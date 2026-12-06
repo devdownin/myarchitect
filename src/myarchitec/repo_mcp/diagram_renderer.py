@@ -287,3 +287,68 @@ def render_dependency_graph_png(
     note = f"{len(cycles)} cycle(s) détecté(s) (en rouge)" if cycles else "Aucun cycle détecté"
     ax.set_title(f"{title}\n({note})", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=8)
     return _save_fig(fig, output_path)
+
+
+def render_sequence_diagram_png(
+    title: str,
+    participants: Sequence[str],
+    steps: Sequence[dict[str, str]],
+    output_path: Path,
+) -> Path | None:
+    """Rendu PNG natif d'un diagramme de séquence (lignes de vie + flèches annotées)."""
+    if not participants or not steps:
+        return None
+
+    n_p = len(participants)
+    n_s = len(steps)
+    width = max(7.5, n_p * 2.4)
+    height = max(4.2, 1.8 + n_s * 0.72)
+
+    fig, ax = plt.subplots(figsize=(width, height))
+    ax.set_xlim(0, width)
+    ax.set_ylim(0, height)
+    ax.axis("off")
+
+    x_step = width / (n_p + 1)
+    top_y = height - 0.85
+    bot_y = 0.45
+    xs: dict[str, float] = {}
+
+    for idx, p in enumerate(participants, start=1):
+        cx = idx * x_step
+        xs[p] = cx
+        _draw_box(
+            ax,
+            cx,
+            top_y,
+            min(2.0, x_step * 0.85),
+            0.55,
+            p,
+            PRIMARY if idx == 2 else MODULE_BG,
+            PRIMARY,
+            textcolor="white" if idx == 2 else PRIMARY,
+            fontsize=8.5,
+        )
+        ax.plot([cx, cx], [top_y - 0.3, bot_y], color="#94A3B8", linestyle="--", linewidth=1.1, zorder=1)
+
+    for s_idx, st in enumerate(steps, start=1):
+        sy = top_y - 0.6 - s_idx * 0.62
+        x1 = xs.get(st["from"], x_step)
+        x2 = xs.get(st["to"], x_step * 2)
+        _draw_arrow(ax, x1, sy, x2, sy, color=SECONDARY, linewidth=1.6)
+        mx = (x1 + x2) / 2.0
+        lbl = st["label"] if len(st["label"]) <= 28 else f"{st['label'][:25]}..."
+        ax.text(
+            mx,
+            sy + 0.14,
+            f"{s_idx}. {lbl}",
+            ha="center",
+            va="bottom",
+            fontsize=8.0,
+            color="#111827",
+            bbox={"boxstyle": "round,pad=0.15", "facecolor": "white", "edgecolor": "none", "alpha": 0.85},
+            zorder=5,
+        )
+
+    ax.set_title(title, fontsize=11.5, fontweight="bold", color=PRIMARY, pad=6)
+    return _save_fig(fig, output_path)

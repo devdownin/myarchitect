@@ -71,6 +71,7 @@ def build_html_dashboard(
         ("Conformité par domaine", chart_paths["compliance_by_domain"]) if "compliance_by_domain" in chart_paths else None,
         ("Cartographie des risques", chart_paths["risk_heatmap"]) if "risk_heatmap" in chart_paths else None,
         ("Feuille de route P0–P3", chart_paths["remediation_roadmap"]) if "remediation_roadmap" in chart_paths else None,
+        ("Hotspots de dette technique", chart_paths["debt_hotspots"]) if "debt_hotspots" in chart_paths else None,
     ]
     for item in visual_items:
         if item is None:

@@ -11,8 +11,10 @@ from myarchitec import __version__
 from myarchitec.common.errors import AuditError
 
 from .architecture import build_architecture_map
+from .ast_analyzer import analyze_code_ast
 from .dependencies import extract_dependency_graph
 from .heuristics import run_heuristics_scan
+from .hotspots import compute_debt_hotspots
 from .inventory import collect_repository_inventory
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
@@ -28,6 +30,8 @@ IMPLEMENTED_TOOLS = [
     "dependency_graph",
     "architecture_map",
     "scan_heuristics",
+    "analyze_ast",
+    "analyze_debt_hotspots",
 ]
 
 
@@ -152,6 +156,59 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 stack=stack,
                 extra_excludes=extra_excludes or (),
                 max_matches_per_rule=max_matches_per_rule,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="analyze_ast",
+        description=(
+            "Analyse AST tree-sitter (Java & C#) sans faux positifs commentaires/chaînes : "
+            "complexité cyclomatique, God Classes, méthodes longues, catch vides multi-lignes, "
+            "@Transactional invalide, entités exposées, async void / .Result."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def analyze_ast(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+        complexity_threshold: int = 10,
+        max_method_lines: int = 80,
+        max_class_lines: int = 400,
+    ) -> dict[str, Any]:
+        try:
+            return analyze_code_ast(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+                complexity_threshold=complexity_threshold,
+                max_method_lines=max_method_lines,
+                max_class_lines=max_class_lines,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="analyze_debt_hotspots",
+        description=(
+            "Calcule la matrice des hotspots de dette technique (taille × churn Git × "
+            "complexité AST × alertes heuristiques × couplage package)."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def analyze_debt_hotspots(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+        top_n: int = 15,
+    ) -> dict[str, Any]:
+        try:
+            return compute_debt_hotspots(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+                top_n=top_n,
             )
         except AuditError as exc:
             return exc.to_dict()

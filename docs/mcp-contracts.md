@@ -35,10 +35,12 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, mode `read_only`, outils disponibles | Permet la découverte de capacités |
-| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor` (commit exact ou SHA-256 dossier), modules Maven/Gradle/`.sln`/`.csproj`, langages, frameworks, versions, CI/K8s, hotspots Git | Ne devine jamais une version absente des manifests |
+| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor`, modules Maven/Gradle/`.sln`/`.csproj`, langages, frameworks, versions, CI/K8s, hotspots Git et `eol_assessment` (Java/Spring Boot/.NET) | Ne devine jamais une version absente des manifests |
 | `dependency_graph` | Implémenté | `source_path`, `ref?`, `granularity?` | Nœuds, arêtes, cycles détectés (Tarjan), métriques de centralité | Couvre Java (Maven/Gradle + imports) et .NET (`ProjectReference` + namespaces) |
-| `architecture_map` | Implémenté | `source_path`, `ref?`, `output_dir?` | Points d'entrée (REST, Kafka, batchs), datastores, brokers, sorties sortantes, diagrammes `.mmd` (+ `.png` si `mmdc` dispo) | Chaque élément est tracé à un fichier:ligne ou marqué hypothétique |
+| `architecture_map` | Implémenté | `source_path`, `ref?`, `output_dir?` | Points d'entrée, couches, intégrations, diagrammes `.mmd`/`.png` (Contexte, Conteneurs, Graphe, **Séquences critiques**) | Chaque élément est tracé à un fichier:ligne ou marqué hypothétique |
 | `scan_heuristics` | Implémenté | `source_path`, `ref?`, `stack?` | Indices géolocalisés (`fichier`, `lignes`, `extrait masqué`, `req_ids`) issus de `heuristiques-detection.md` | Retourne des indices, jamais des constats définitifs sans lecture |
+| `analyze_ast` | Implémenté | `source_path`, `ref?`, `complexity_threshold?` | Analyse AST `tree-sitter` (Java & C#) : complexité cyclomatique, God Classes, `catch` vides multi-lignes, `@Transactional` invalide, entités exposées, `async void`/`.Result` | Zéro faux positif dans commentaires/chaînes |
+| `analyze_debt_hotspots` | Implémenté | `source_path`, `ref?`, `top_n?` | Classement des fichiers à risque (taille × churn Git × complexité AST × alertes × couplage) + score 0–100 | Alimente `evidence/charts/debt-hotspots.png` |
 
 ---
 

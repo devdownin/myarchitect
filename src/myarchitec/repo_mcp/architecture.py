@@ -20,8 +20,10 @@ from .diagram_renderer import (
     render_containers_diagram_png,
     render_context_diagram_png,
     render_dependency_graph_png,
+    render_sequence_diagram_png,
 )
 from .inventory import collect_repository_inventory
+from .sequence import extract_critical_sequences
 
 JAVA_ENTRY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("rest_controller", re.compile(r"@(?:RestController|Controller)\b")),
@@ -175,6 +177,8 @@ def build_architecture_map(
                             }
                         )
 
+        critical_flows = extract_critical_sequences(root_path, extra_excludes=extra_excludes)
+
     module_graph = dep_graph.get("module_graph", {})
     module_nodes: list[str] = module_graph.get("nodes", [])
     module_edges: list[dict[str, str]] = module_graph.get("edges", [])
@@ -241,6 +245,10 @@ def build_architecture_map(
         context_path.write_text(context_mmd, encoding="utf-8")
         containers_path.write_text(containers_mmd, encoding="utf-8")
         artifacts["mmd_files"] = [str(context_path), str(containers_path)]
+        for flow in critical_flows:
+            seq_mmd = diagrams_dir / f"sequence-{flow['slug']}.mmd"
+            seq_mmd.write_text(flow["mermaid"], encoding="utf-8")
+            artifacts["mmd_files"].append(str(seq_mmd))
 
         if render_png:
             mmdc = shutil.which("mmdc")
@@ -307,6 +315,16 @@ def build_architecture_map(
             if dep_png is not None:
                 artifacts["png_files"].append(str(dep_png))
 
+            for flow in critical_flows:
+                seq_png = render_sequence_diagram_png(
+                    title=f"Flux critique : {flow['entry_symbol']}",
+                    participants=flow["participants"],
+                    steps=flow["steps"],
+                    output_path=diagrams_dir / f"sequence-{flow['slug']}.png",
+                )
+                if seq_png is not None:
+                    artifacts["png_files"].append(str(seq_png))
+
     return {
         "source": descriptor.model_dump(mode="json"),
         "architectural_style_observation": style_hypothesis,
@@ -317,9 +335,11 @@ def build_architecture_map(
         "datastores": inventory.get("datastores", []),
         "brokers": inventory.get("brokers", []),
         "modules": module_nodes,
+        "critical_flows": critical_flows,
         "diagrams_mermaid": {
             "context": context_mmd,
             "containers": containers_mmd,
+            "sequences": {flow["slug"]: flow["mermaid"] for flow in critical_flows},
         },
         "artifacts": artifacts,
     }

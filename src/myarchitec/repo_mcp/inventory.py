@@ -15,6 +15,8 @@ from myarchitec.common.exclusions import is_excluded, iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
+from .eol import evaluate_eol_status
+
 LANGUAGE_BY_EXT: dict[str, str] = {
     ".java": "Java",
     ".kt": "Kotlin",
@@ -494,7 +496,7 @@ def _inspect_root(
         for pkg in proj.get("package_references", []):
             external_deps.append({"ecosystem": "nuget", "module": proj.get("name"), **pkg})
 
-    return {
+    payload = {
         "source": source_dict,
         "summary_counts": {
             "total_files": len(files),
@@ -537,6 +539,8 @@ def _inspect_root(
         "largest_source_files": largest_files,
         "git_hotspots": hotspots,
     }
+    payload["eol_assessment"] = evaluate_eol_status(payload)
+    return payload
 
 
 def collect_repository_inventory(

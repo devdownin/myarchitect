@@ -400,3 +400,43 @@ def generate_all_charts(
         generated["remediation_roadmap"] = roadmap
 
     return generated
+
+
+def render_debt_hotspots_chart(
+    hotspots_items: list[dict[str, Any]],
+    output_path: Path,
+) -> Path | None:
+    """Graphique à bulles des hotspots de dette (Complexité/Couplage × Churn Git × Taille)."""
+    if not hotspots_items:
+        return None
+
+    fig, ax = plt.subplots(figsize=(7.6, 5.0))
+    xs = [float(it["max_complexity"]) + float(it["package_coupling"]) for it in hotspots_items]
+    ys = [float(it["git_touches"]) for it in hotspots_items]
+    sizes = [max(80.0, min(900.0, float(it["lines"]) * 2.5)) for it in hotspots_items]
+    colors = [float(it["total_alerts"]) for it in hotspots_items]
+
+    sc = ax.scatter(xs, ys, s=sizes, c=colors, cmap="YlOrRd", alpha=0.78, edgecolors=PRIMARY, linewidth=1.2)
+    cbar = fig.colorbar(sc, ax=ax)
+    cbar.set_label("Nombre d'alertes (AST + heuristiques)", fontsize=8.5, color=SLATE)
+
+    for idx, it in enumerate(hotspots_items[:6]):
+        short = Path(it["path"]).name
+        ax.annotate(
+            short,
+            (xs[idx], ys[idx]),
+            textcoords="offset points",
+            xytext=(6, 6),
+            fontsize=8,
+            fontweight="bold",
+            color="#111827",
+        )
+
+    ax.set_xlabel("Complexité cyclomatique max + Couplage package", fontsize=9.5, color=SLATE)
+    ax.set_ylabel("Churn Git (nb commits récents)", fontsize=9.5, color=SLATE)
+    ax.set_title("Matrice Hotspots de dette technique (taille = lignes)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(True, linestyle="--", alpha=0.35)
+
+    return _save_fig(fig, output_path)

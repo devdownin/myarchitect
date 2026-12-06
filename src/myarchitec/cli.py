@@ -43,7 +43,18 @@ def _skill_source_dir() -> Path:
 def run_doctor() -> dict[str, Any]:
     """Vérifie l'environnement Python, les artefacts internes, les schémas et les outils externes."""
     py_ok = sys.version_info >= (3, 11)
-    required_modules = ["mcp", "pydantic", "jsonschema", "docx", "yaml", "matplotlib", "PIL"]
+    required_modules = [
+        "mcp",
+        "pydantic",
+        "jsonschema",
+        "docx",
+        "yaml",
+        "matplotlib",
+        "PIL",
+        "tree_sitter",
+        "tree_sitter_java",
+        "tree_sitter_c_sharp",
+    ]
     deps = {
         mod: importlib.util.find_spec(mod) is not None
         for mod in required_modules

@@ -528,6 +528,7 @@ def _build_docx(
     for chart_key, cap_txt in (
         ("domain_radar", "Profil de conformité par domaine (%)"),
         ("compliance_by_domain", "Répartition des statuts de conformité par domaine"),
+        ("debt_hotspots", "Matrice des hotspots de dette technique (Complexité/Couplage × Churn Git)"),
     ):
         if chart_key in chart_paths:
             added = _embed_picture(
@@ -924,6 +925,9 @@ def generate_report(
     chart_paths: dict[str, Path] = {}
     if "docx" in formats or "html" in formats:
         chart_paths = generate_all_charts(results, out, baseline_results=baseline_results)
+        hotspots_png = out / "evidence" / "charts" / "debt-hotspots.png"
+        if hotspots_png.is_file():
+            chart_paths["debt_hotspots"] = hotspots_png
 
     generated: dict[str, str] = {}
     checks: dict[str, Any] = {}
