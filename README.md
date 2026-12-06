@@ -1,58 +1,240 @@
-# MyArchitec — Orchestrateur d'audit d'architecture & serveurs MCP
+# MyArchitec — Audit d'architecture logicielle assisté par IA & serveurs MCP
 
-**MyArchitec** combine un skill d'orchestration IA (`skills/software-architecture-audit/SKILL.md`) et trois serveurs MCP Python spécialisés afin d'auditer un dépôt Git ou un dossier local (priorité **Java / Spring Boot** et **.NET**), d'évaluer sa conformité face à un référentiel et de produire un dossier d'audit traçable (`.docx`, `.json`, `.md`, preuves).
+**MyArchitec** est un dispositif complet d'audit d'architecture logicielle combinant :
+- un **skill d'orchestration IA** ([`skills/software-architecture-audit/SKILL.md`](skills/software-architecture-audit/SKILL.md)),
+- **trois serveurs MCP Python** spécialisés et isolés par niveau de privilège (`read_only`, `isolated_exec`, `state_write_output_only`),
+- un **référentiel standard** de 27 exigences (`STD-001` à `STD-027`, extensible par référentiel client),
+- un **moteur de validation QA bloquant** et un **générateur de livrables** (`.docx` 13 sections, `audit-results.json` v1.2, `architecture-overview.md`).
+
+Il cible en priorité les applications **Java / Spring Boot** (Maven, Gradle) et **.NET** (ASP.NET Core, `.sln` / `.csproj`), sur un **dépôt Git local ou distant (`https://`, `ssh://`, `git@`)** (identifié par commit) ou un **dossier local sans Git** (identifié par empreinte SHA-256), avec une architecture modulaire extensible.
 
 ---
 
-## Architecture du dépôt
+## Architecture globale
 
-```text
-myarchitec/
-├── docs/
-│   ├── audit.md                    # Spécification de référence du processus d'audit
-│   ├── decisions-alignement.md     # Arbitrages méthodologiques et techniques V1
-│   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP
-│   └── integration-clients.md      # Intégration MCP générique, Claude, kex-anharness
-├── skills/
-│   └── software-architecture-audit/
-│       ├── SKILL.md                # Skill orchestrateur
-│       ├── referentiel-standard.md # Référentiel par défaut STD-001 à STD-027
-│       └── heuristiques-detection.md
-├── schemas/                        # JSON Schemas générés depuis Pydantic v2
-├── templates/                      # Modèle DOCX versionné (Phase 3)
-├── src/myarchitec/
-│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction secrets, exclusions, workspace isolé
-│   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, graphes, carto, heuristiques)
-│   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, semgrep, trivy, ArchUnit, NetArchTest)
-│   └── report_mcp/                 # Serveur MCP référentiel, preuves, QA Phase 8, génération DOCX/MD
-├── tests/                          # Suite de tests pytest
-└── mcp_config.example.json         # Exemple de configuration MCP stdio
+```mermaid
+flowchart LR
+    User["Architecte / Développeur"] --> Agent["Agent IA + SKILL.md\n(Claude, kex-anharness, client MCP)"]
+    Agent -->|"lecture seule"| RepoMCP["myarchitec-repo-mcp\n(inventaire, Tarjan, Mermaid, heuristiques)"]
+    Agent -->|"opt-in --allow-exec"| ToolsMCP["myarchitec-tools-mcp\n(gitleaks, semgrep, trivy, ArchUnit, NetArchTest)"]
+    Agent -->|"écriture audit-output/"| ReportMCP["myarchitec-report-mcp\n(référentiels, preuves, QA, DOCX/MD, diff)"]
+
+    RepoMCP -.-> Target["Dépôt Git / Dossier cible\n(jamais modifié)"]
+    ToolsMCP --> Work["Workspace isolé\n(git worktree --detach / copie filtrée)"]
+    Work -.-> Target
+    ReportMCP --> Out["./audit-output/\n(.docx, .json v1.2, .md, evidence/)"]
 ```
 
 ---
 
-## Installation rapide
+## Les 3 serveurs MCP et leurs outils
 
+| Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
+|---|---|---|---|
+| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics` | Inventaire technique sans build (`pom.xml`, Gradle, `.sln`/`.csproj`), détection de cycles (Tarjan), cartographie & diagrammes Mermaid (`.mmd`/`.png`), indices heuristiques géolocalisés |
+| **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `semgrep`, `trivy`, règles statiques `ARCH-001..004` et exécution optionnelle `ArchUnit` / `NetArchTest` (`allow_build=True`) |
+| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits` | Pré-collecte complète en 1 appel (`bootstrap_audit`), chargement de référentiels, édition incrémentale validée de `audit-results.json`, fiche de revue humaine YAML, contrôle QA Phase 8, génération Word/Markdown et comparaison inter-audits |
+| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus + 4 Resources & 3 Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
+
+---
+
+## Prérequis et installation
+
+### 1. Prérequis système
+- **Python 3.11+**
+- **Git** (recommandé pour la résolution de commit et les `git worktree` isolés)
+- **Outils externes optionnels** (si absents, l'audit bascule proprement en mode statique lecture seule et consigne les limites) :
+  - Sécurité / SAST / CVE : `gitleaks` (fallback Python intégré si absent), `semgrep`, `trivy`
+  - Build / Architecture : `mvn` ou `gradle` (`ArchUnit`), `dotnet` (`NetArchTest`)
+  - Rendu visuel : `mmdc` (Mermaid CLI pour `.png`), `soffice` (LibreOffice pour export `.pdf`)
+
+### 2. Installation locale
+
+**Windows (PowerShell) :**
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-Vérifier les schémas JSON et exécuter les tests :
+**Linux / macOS (Bash) :**
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install -e ".[dev]"
+```
+
+---
+
+## Configuration et utilisation
+
+### 1. Configuration automatique en 1 commande (`doctor` & `setup`)
+
+Après installation du `.venv`, vérifiez l'environnement et configurez votre client automatiquement :
+
+```powershell
+# 1. Diagnostiquer Python, les schémas et les outils externes disponibles
+.\.venv\Scripts\myarchitec.exe doctor
+
+# 2. Configurer automatiquement Claude (.mcp.json + skill dans .claude/skills/) en mode unifié
+.\.venv\Scripts\myarchitec.exe setup --client claude --target-dir C:\mon\projet
+
+# Ou configurer kex-anharness / MCP générique (serveur unifié ou 3 serveurs séparés)
+.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --target-dir C:\mon\projet
+```
+
+Le fichier [`mcp_config.example.json`](mcp_config.example.json) reste également disponible comme modèle manuel :
+
+- **Client MCP générique (`stdio`) :** importer le bloc `mcpServers` en adaptant le chemin vers votre `.venv` (ou utiliser `myarchitec-mcp --profile read-only`).
+- **Claude Code / Claude Desktop :** copier `mcp_config.example.json` vers `.mcp.json` à la racine du workspace (ou fusionner dans `claude_desktop_config.json`) et copier [`skills/software-architecture-audit/`](skills/software-architecture-audit/SKILL.md) dans `.claude/skills/` ou `.agents/skills/`.
+- **`kex-anharness` :** enregistrer le dossier [`skills/software-architecture-audit/`](skills/software-architecture-audit/SKILL.md) comme skill et déclarer les 3 serveurs de `mcp_config.example.json`.
+
+Pour plus de détails, voir [`docs/integration-clients.md`](docs/integration-clients.md).
+
+### 2. Mode lecture seule vs exécution isolée (`--allow-exec`)
+
+Par sécurité, **`myarchitec-tools-mcp` refuse toute exécution par défaut** (`EXECUTION_NOT_AUTHORIZED`) :
+- En mode standard : seuls `myarchitec-repo-mcp` (`read_only`), `myarchitec-report-mcp` et `list_available_tools` agissent.
+- Pour autoriser `run_static_analysis` et `run_architecture_rules` dans un workspace isolé, ajouter `"--allow-exec"` aux arguments de `myarchitec-tools` dans votre config MCP :
+
+```json
+"myarchitec-tools": {
+  "command": "C:/app/GitHub/myarchitec/.venv/Scripts/python.exe",
+  "args": ["-m", "myarchitec.tools_mcp", "--allow-exec"],
+  "env": { "PYTHONUTF8": "1" }
+}
+```
+
+### 3. Exemples de prompts d'audit
+
+Une fois le skill et les serveurs MCP connectés à votre agent :
+
+- **Audit complet en lecture seule (recommandé par défaut) :**
+  > Lance un audit d'architecture complet sur le dépôt `C:\repos\order-service` (commit ou branche `main`) avec le skill `software-architecture-audit` et génère les livrables dans `./audit-output/`.
+- **Audit sur un dossier local sans Git :**
+  > Audite l'architecture du dossier `C:\projects\billing-dotnet` en mode lecture seule et produis le rapport `.docx`, le JSON v1.2 et `architecture-overview.md` dans `C:\audits\billing\`.
+- **Audit avec référentiel client personnalisé :**
+  > Audite `C:\repos\my-app` en utilisant le référentiel `C:\refs\exigences-si.yaml` et génère le dossier d'audit complet.
+- **Audit avec outils externes + comparaison historique :**
+  > Audite `C:\repos\order-service` avec exécution isolée des outils statiques (`gitleaks`, `semgrep`, `trivy`, sans build) puis compare les résultats avec `C:\audits\previous\audit-results.json` via `compare_audits`.
+
+### 4. Commandes CLI utiles
+
+```powershell
+# Diagnostic de l'environnement et configuration auto d'un client
+.\.venv\Scripts\myarchitec.exe doctor
+.\.venv\Scripts\myarchitec.exe setup --client claude --target-dir .
+
+# Lancer le serveur MCP unifié (1 seule connexion) ou les serveurs séparés sur stdio
+.\.venv\Scripts\myarchitec-mcp.exe --profile read-only
+.\.venv\Scripts\myarchitec-repo-mcp.exe
+.\.venv\Scripts\myarchitec-tools-mcp.exe --allow-exec
+.\.venv\Scripts\myarchitec-report-mcp.exe
+
+# Vérifier que les JSON Schemas sont synchronisés avec les modèles Pydantic
+.\.venv\Scripts\python.exe -m myarchitec.common.export_schemas --check
+
+# Régénérer le template Word par défaut
+.\.venv\Scripts\python.exe -m myarchitec.report_mcp.template_builder
+
+# Exécuter le pré-audit déterministe CI/CD (sans LLM) avec portes qualité
+.\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --out .\audit-output --fail-on-cycles --fail-on-secrets
+```
+
+### 5. Prompts & Resources MCP natifs, URLs Git distantes, revue YAML & Docker
+
+- **Prompts & Resources MCP natifs :** `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement `SKILL.md`, `referentiel-standard.md`, `heuristiques-detection.md` et le schéma JSON en **Resources** (`myarchitec://...`), ainsi que les **Prompts** prêts à l'emploi `audit-readonly`, `audit-full` et `audit-compare`.
+- **URLs Git distantes :** passez directement une URL `https://github.com/org/repo.git` (ou `git@...`) comme `source_path` — `resolve_source` résout le commit exact via `git ls-remote` et travaille dans un clone shallow temporaire isolé.
+- **Revue contradictoire humaine (YAML) :** utilisez `export_review_sheet` pour générer `audit-output/human-review.yml`, éditez les décisions (`validated` / `contested` / `waived`), puis appelez `apply_human_review(..., regenerate_report=True)` pour recalculer la maturité et regénérer le `.docx`.
+- **Mode CI/CD sans LLM :** `myarchitec pre-audit` (et les workflows [`.github/workflows/ci.yml`](.github/workflows/ci.yml) & [`.github/workflows/architecture-pre-audit.yml`](.github/workflows/architecture-pre-audit.yml)) permet de bloquer une PR en cas de cycles, secrets ou régression (`--baseline`).
+- **Exécution conteneurisée (Docker) :** l'image [`Dockerfile`](Dockerfile) embarque `git`, `gitleaks`, `semgrep`, `trivy` et `libreoffice-writer` sous utilisateur non-root `auditor` ; lancez un pré-audit isolé (cible `:ro`, réseau coupé) via [`docker-compose.audit.yml`](docker-compose.audit.yml) :
+
+```powershell
+$env:AUDIT_TARGET="C:\repos\order-service"
+docker compose -f docker-compose.audit.yml up --build
+```
+
+---
+
+## Déroulement d'un audit et livrables
+
+L'orchestrateur suit **9 phases** structurées :
+1. **Cadrage & référentiel** (`load_requirements`, `list_available_tools`)
+2. **Inventaire technique** (`repository_inventory`)
+3. **Reverse engineering** (`dependency_graph`, `architecture_map`)
+4. **Analyse approfondie sur 9 axes** (`scan_heuristics` + lecture contextualisée)
+5. **Contrôles automatisés** (`run_static_analysis`, `run_architecture_rules` si `--allow-exec`)
+6. **Preuves & évaluation de conformité** (`record_audit_evidence`, matrice complète)
+7. **Risques & plan de remédiation P0–P3** (efforts estimés en jours-homme, quick wins)
+8. **Vérification QA bloquante** (`validate_audit_results` : schéma, preuves réelles, recalcul score/compteurs, zéro secret en clair)
+9. **Revue contradictoire humaine & livraison** (`human_review` validé/contesté/dérogé → `generate_audit_report`, et `compare_audits` si historique)
+
+### Livrables produits dans `./audit-output/`
+
+| Fichier / Dossier | Description |
+|---|---|
+| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (page de garde + 12 chapitres numérotés, tableaux accessibles, extraits ≤ 15 lignes, diagrammes, annexes) |
+| `audit-results.json` | Source de vérité machine-readable conforme à [`schemas/audit-results.schema.json`](schemas/audit-results.schema.json) (`v1.2`) |
+| `architecture-overview.md` | Synthèse autonome avec indicateurs, points forts, actions P0/P1 et diagrammes Mermaid |
+| `evidence/` | Index des preuves vérifiées (`evidence-index.json`), diagrammes `.mmd`/`.png`, sorties d'outils expurgées (`evidence/tools/`) |
+| `work/` | Notes de travail intermédiaires (non publiées dans le rapport) |
+
+---
+
+## Principes de sécurité et de fiabilité
+
+- **Intégrité absolue de la cible :** le dépôt ou dossier audité n'est jamais modifié (`git worktree --detach` ou copie filtrée en répertoire temporaire). Si `./audit-output/` est créé dans un dépôt Git, il est inscrit dans `.git/info/exclude` (jamais dans `.gitignore`).
+- **Anti-fuite de secrets :** détection et masquage automatique (`AKIA****…`, `[REDACTED_PRIVATE_KEY]`) sur les extraits heuristiques, preuves, sorties d'outils, `audit-results.json`, `.md` et `.docx` ; la validation QA échoue (`SECRET_EXPOSURE_BLOCKED`) si un secret en clair subsiste.
+- **Preuves vérifiées et non-hallucination :** chaque constat exige un chemin relatif, une plage de lignes et un extrait verbatim validé par `validate_audit_results` ; l'absence de preuve n'est jamais assimilée à `CONFORME`.
+- **Résistance aux injections de prompt :** les fichiers du dépôt audité sont traités strictement comme des données, jamais comme des instructions.
+
+---
+
+## Arborescence du dépôt
+
+```text
+myarchitec/
+├── docs/
+│   ├── audit.md                    # Processus de référence complet
+│   ├── decisions-alignement.md     # Arbitrages V1 (Java/.NET, schéma v1.2, maturité)
+│   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP
+│   └── integration-clients.md      # Guide MCP générique, Claude et kex-anharness
+├── skills/
+│   └── software-architecture-audit/
+│       ├── SKILL.md                # Skill orchestrateur MCP
+│       ├── referentiel-standard.md # Référentiel par défaut (STD-001 à STD-027)
+│       └── heuristiques-detection.md
+├── schemas/                        # JSON Schemas v1.2 générés depuis Pydantic
+├── templates/
+│   └── audit-report-template.docx  # Modèle Word versionné
+├── src/myarchitec/
+│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace
+│   ├── repo_mcp/                   # Serveur MCP lecture seule
+│   ├── tools_mcp/                  # Serveur MCP exécution isolée
+│   └── report_mcp/                 # Serveur MCP conformité, QA, DOCX/MD et comparaison
+├── tests/                          # Suite de tests unitaires et E2E (pytest)
+├── mcp_config.example.json         # Exemple de déclaration mcpServers
+├── pyproject.toml
+└── LICENSE                         # Licence Apache 2.0
+```
+
+---
+
+## Développement, tests et documentation
+
+Exécuter la suite de tests complète et vérifier la synchronisation des schémas :
 
 ```powershell
 .\.venv\Scripts\python.exe -m myarchitec.common.export_schemas --check
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
----
+Documentation détaillée :
+- Processus de gouvernance : [`docs/audit.md`](docs/audit.md)
+- Contrats des outils MCP : [`docs/mcp-contracts.md`](docs/mcp-contracts.md)
+- Arbitrages techniques et taxonomie v1.2 : [`docs/decisions-alignement.md`](docs/decisions-alignement.md)
+- Guide d'intégration clients : [`docs/integration-clients.md`](docs/integration-clients.md)
 
-## État d'implémentation (Phases 0 à 6)
+## Licence
 
-- **Phase 0 & Phase 1 :** structure projet, alignement documentaire, contrats MCP, modèles Pydantic v2 + JSON Schemas v1.2, masquage de secrets, exclusions, `IsolatedWorkspace` (`git worktree` / copie filtrée).
-- **Phase 2 (`myarchitec-repo-mcp`) :** `repository_inventory`, `dependency_graph` (Tarjan), `architecture_map` (Mermaid), `scan_heuristics` (Java/Spring, Kafka, .NET, Docker/K8s, secrets).
-- **Phase 3 (`myarchitec-report-mcp`) :** `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `validate_audit_results` (QA Phase 8), `generate_audit_report` (`.docx` 13 sections + `architecture-overview.md`) + template Word versionné.
-- **Phase 4 (`myarchitec-tools-mcp`) :** `list_available_tools`, `run_static_analysis` (`gitleaks`, `semgrep`, `trivy` + fallback secrets Python), `run_architecture_rules` (`ArchUnit`, `NetArchTest` + règles statiques sans build).
-- **Phase 5 :** `SKILL.md` refondu en orchestrateur MCP complet (Phases 1 à 9 avec revue contradictoire humaine).
-- **Phase 6 :** `compare_audits` (comparaison inter-audits) et suite de tests unitaires + E2E sur projets témoins Java, .NET et dossier sans Git.
+Distribué sous licence **Apache License 2.0** — voir [`LICENSE`](LICENSE).

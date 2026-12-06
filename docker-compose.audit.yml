@@ -1,0 +1,20 @@
+services:
+  myarchitec-pre-audit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: myarchitec:latest
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      # Remplacer ./sample-target par le chemin local du dépôt à auditer (monté en lecture seule)
+      - ${AUDIT_TARGET:-.}:/target:ro
+      - ./audit-output:/audit-output
+    command:
+      - pre-audit
+      - /target
+      - --out
+      - /audit-output
+      - --allow-exec

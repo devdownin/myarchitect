@@ -1,4 +1,4 @@
-"""Serveur MCP `myarchitec-report-mcp` (écriture limitée à `audit-output/`)."""
+"""Serveur MCP `myarchitec-report-mcp` (référentiel, bootstrap, preuves, QA, rapports et diff)."""
 
 from __future__ import annotations
 
@@ -10,10 +10,19 @@ from mcp.types import ToolAnnotations
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
 
+from .bootstrap import bootstrap_audit_workspace
 from .compare import compare_audit_results
 from .evidence import get_evidence, record_evidence
 from .report_generator import generate_report
 from .requirements import load_requirements_catalog
+from .review import apply_human_review_sheet, export_human_review_sheet
+from .state import (
+    set_compliance_entry,
+    set_human_review_status,
+    upsert_finding_entry,
+    upsert_remediation_entry,
+    upsert_risk_entry,
+)
 from .validator import validate_results
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
@@ -32,9 +41,17 @@ OUTPUT_WRITE_ANNOTATIONS = ToolAnnotations(
 
 IMPLEMENTED_TOOLS = [
     "server_info",
+    "bootstrap_audit",
     "load_requirements",
     "record_audit_evidence",
     "get_audit_evidence",
+    "upsert_finding",
+    "set_compliance_status",
+    "upsert_risk",
+    "upsert_remediation_action",
+    "set_human_review",
+    "export_review_sheet",
+    "apply_human_review",
     "validate_audit_results",
     "generate_audit_report",
     "compare_audits",
@@ -55,24 +72,58 @@ def get_server_info() -> dict[str, Any]:
     }
 
 
-def create_server() -> MCPServer:
-    """Construit l'instance `MCPServer` pour le référentiel, les preuves et les rapports."""
-    server = MCPServer(
-        name="myarchitec-report-mcp",
-        version=__version__,
-        instructions=(
-            "Serveur MCP de gestion des référentiels, preuves vérifiables, validation QA "
-            "et génération des livrables (.docx, .json, .md) dans audit-output/."
-        ),
-    )
+def register_tools(
+    server: MCPServer,
+    allow_exec: bool = False,
+    include_server_info: bool = True,
+) -> None:
+    """Enregistre les outils de `report_mcp` sur une instance `MCPServer`."""
+    if include_server_info:
+        @server.tool(
+            name="server_info",
+            description="Retourne la version, le mode d'écriture et les outils du serveur report_mcp.",
+            annotations=READ_ONLY_ANNOTATIONS,
+        )
+        def server_info() -> dict[str, Any]:
+            return get_server_info()
 
     @server.tool(
-        name="server_info",
-        description="Retourne la version, le mode d'écriture et les outils du serveur report_mcp.",
-        annotations=READ_ONLY_ANNOTATIONS,
+        name="bootstrap_audit",
+        description=(
+            "Pré-collecte déterministe complète en 1 appel (Phases 1-3 + heuristiques) : "
+            "génère audit-manifest.json, discovery-bundle.json, diagrammes .mmd et un "
+            "audit-results.json v1.2 initialisé avec toutes les exigences du référentiel."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
-    def server_info() -> dict[str, Any]:
-        return get_server_info()
+    def bootstrap_audit(
+        source_path: str,
+        output_dir: str,
+        project_name: str | None = None,
+        project_slug: str | None = None,
+        ref: str | None = None,
+        referential_path: str | None = None,
+        run_tools: bool = False,
+        allow_build: bool = False,
+        render_png: bool = False,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return bootstrap_audit_workspace(
+                source_path=source_path,
+                output_dir=output_dir,
+                project_name=project_name,
+                project_slug=project_slug,
+                ref=ref,
+                referential_path=referential_path,
+                run_tools=run_tools,
+                allow_exec=allow_exec,
+                allow_build=allow_build,
+                render_png=render_png,
+                extra_excludes=extra_excludes or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
 
     @server.tool(
         name="load_requirements",
@@ -129,6 +180,172 @@ def create_server() -> MCPServer:
                 evidence_id=evidence_id,
                 evidence_type=evidence_type,
                 path_contains=path_contains,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="upsert_finding",
+        description=(
+            "Ajoute ou met à jour un constat dans `audit-results.json`, masque les secrets, "
+            "vérifie les preuves verbatim si source_path est fourni et recalcule summary."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def upsert_finding(
+        audit_results_path: str,
+        finding: dict[str, Any],
+        source_path: str | None = None,
+        verify_proofs: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            return upsert_finding_entry(
+                audit_results_path=audit_results_path,
+                finding=finding,
+                source_path=source_path,
+                verify_proofs=verify_proofs,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="set_compliance_status",
+        description=(
+            "Met à jour le statut d'une exigence dans `compliance_matrix` en appliquant "
+            "les invariants v1.2 et recalcule automatiquement summary et maturité."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def set_compliance_status(
+        audit_results_path: str,
+        req_id: str,
+        status: str,
+        confidence: str,
+        justification: str,
+        finding_ids: list[str] | None = None,
+        evidence_refs: list[str] | None = None,
+        severity: str | None = None,
+        human_review: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return set_compliance_entry(
+                audit_results_path=audit_results_path,
+                req_id=req_id,
+                status=status,
+                confidence=confidence,
+                justification=justification,
+                finding_ids=finding_ids,
+                evidence_refs=evidence_refs,
+                severity=severity,
+                human_review=human_review,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="upsert_risk",
+        description="Ajoute ou met à jour un risque dans `audit-results.json`.",
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def upsert_risk(
+        audit_results_path: str,
+        risk: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            return upsert_risk_entry(audit_results_path=audit_results_path, risk=risk)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="upsert_remediation_action",
+        description="Ajoute ou met à jour une action dans `remediation_plan` de `audit-results.json`.",
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def upsert_remediation_action(
+        audit_results_path: str,
+        action: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            return upsert_remediation_entry(audit_results_path=audit_results_path, action=action)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="set_human_review",
+        description=(
+            "Enregistre la décision de revue contradictoire humaine (validated, contested, waived) "
+            "sur un constat ou une exigence et recalcule le plafond de maturité."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def set_human_review(
+        audit_results_path: str,
+        target_type: Literal["finding", "requirement"],
+        target_id: str,
+        status: str,
+        reviewer: str | None = None,
+        comment: str | None = None,
+        waiver_reason: str | None = None,
+        waiver_expires_at: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return set_human_review_status(
+                audit_results_path=audit_results_path,
+                target_type=target_type,
+                target_id=target_id,
+                status=status,
+                reviewer=reviewer,
+                comment=comment,
+                waiver_reason=waiver_reason,
+                waiver_expires_at=waiver_expires_at,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="export_review_sheet",
+        description=(
+            "Exporte les constats prioritaires et exigences non vérifiables vers une fiche "
+            "YAML `human-review.yml` éditable par l'architecte humain."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def export_review_sheet(
+        audit_results_path: str,
+        output_path: str | None = None,
+        include_all_findings: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return export_human_review_sheet(
+                audit_results_path=audit_results_path,
+                output_path=output_path,
+                include_all_findings=include_all_findings,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="apply_human_review",
+        description=(
+            "Importe les décisions d'une fiche YAML `human-review.yml`, met à jour "
+            "`audit-results.json` et regénère optionnellement les rapports (.docx/.md)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def apply_human_review(
+        audit_results_path: str,
+        review_sheet_path: str,
+        regenerate_report: bool = False,
+        output_dir: str | None = None,
+        source_path: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return apply_human_review_sheet(
+                audit_results_path=audit_results_path,
+                review_sheet_path=review_sheet_path,
+                regenerate_report=regenerate_report,
+                output_dir=output_dir,
+                source_path=source_path,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -211,6 +428,21 @@ def create_server() -> MCPServer:
         except AuditError as exc:
             return exc.to_dict()
 
+
+def create_server(allow_exec: bool = False) -> MCPServer:
+    """Construit l'instance `MCPServer` pour le référentiel, les preuves et les rapports."""
+    from myarchitec.unified_mcp.resources_prompts import register_resources_and_prompts
+
+    server = MCPServer(
+        name="myarchitec-report-mcp",
+        version=__version__,
+        instructions=(
+            "Serveur MCP de gestion des référentiels, bootstrap, preuves vérifiables, "
+            "validation QA et génération des livrables (.docx, .json, .md) dans audit-output/."
+        ),
+    )
+    register_tools(server, allow_exec=allow_exec, include_server_info=True)
+    register_resources_and_prompts(server)
     return server
 
 

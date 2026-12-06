@@ -95,9 +95,12 @@ def build_architecture_map(
         source_path, ref=ref, granularity="module", extra_excludes=extra_excludes
     )
 
+    use_isolated = descriptor.kind == SourceKind.GIT_REMOTE or (
+        ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+    )
     ctx = (
         IsolatedWorkspace(descriptor, extra_excludes=extra_excludes)
-        if ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+        if use_isolated
         else nullcontext(Path(descriptor.resolved_root))
     )
 

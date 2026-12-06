@@ -75,3 +75,31 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `validate_audit_results` | Implémenté | `audit_results_path`, `source_path?`, `output_dir?` | Rapport QA Phase 8 (`valid: bool`, erreurs bloquantes, `recalculated_summary`) | Bloque sur secret en clair, preuve invalide ou invariant violé |
 | `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`) | Chemins vers `.docx` (13 sections) et `architecture-overview.md` + contrôles | Refuse de livrer si `validate_audit_results` échoue |
 | `compare_audits` | Implémenté | `baseline_results_path`, `current_results_path` | Différence exigence par exigence, constats résolus/nouveaux/persistants | Distingue évolution réelle vs changement de référentiel/périmètre |
+| `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques, `audit-manifest.json`, `audit-results.json` initialisé | Réduit la phase de découverte à 1 seul appel MCP |
+| `upsert_finding` | Implémenté | `audit_results_path`, `finding`, `source_path?` | Constat validé/masqué + `summary` recalculé | Vérifie les preuves verbatim si `source_path` fourni |
+| `set_compliance_status` | Implémenté | `audit_results_path`, `req_id`, `status`, `confidence`, `justification` | Entrée de matrice mise à jour + `summary` recalculé | Applique les invariants v1.2 |
+| `upsert_risk` / `upsert_remediation_action` | Implémenté | `audit_results_path`, `risk` \| `action` | Risque ou action P0–P3 validé et persisté | Auto-numérotation `R-NNN` / `ACT-NNN` |
+| `set_human_review` | Implémenté | `audit_results_path`, `target_type`, `target_id`, `status` | Statut revue humaine (`validated`\|`contested`\|`waived`) + recalcul plafond | Lève le plafond critique si `waived` avec motif |
+| `export_review_sheet` | Implémenté | `audit_results_path`, `output_path?`, `include_all_findings?` | Fiche YAML `human-review.yml` des constats prioritaires & exigences non vérifiables | Simplifie la validation hors LLM |
+| `apply_human_review` | Implémenté | `audit_results_path`, `review_sheet_path`, `regenerate_report?` | Décisions importées, `summary` recalculé, `.docx`/`.md` regénérés | — |
+
+---
+
+## 5. Serveur unifié : `myarchitec-mcp`
+
+- **Entrypoint :** `myarchitec-mcp [--profile read-only|full]` (`python -m myarchitec.unified_mcp`).
+- Regroupe en un seul serveur les outils de `repo_mcp`, `tools_mcp` (`allow_exec=True` uniquement avec `--profile full` ou `--allow-exec`) et `report_mcp`.
+
+---
+
+## 6. Resources et Prompts MCP natifs (`myarchitec-mcp` & `myarchitec-report-mcp`)
+
+| Type | Identifiant / URI | Rôle |
+|---|---|---|
+| **Resource** | `myarchitec://skill/software-architecture-audit` | Instructions complètes d'orchestration (`SKILL.md`) |
+| **Resource** | `myarchitec://referential/standard` | Référentiel par défaut `STD-001` à `STD-027` |
+| **Resource** | `myarchitec://heuristics/detection` | Patterns de détection par stack |
+| **Resource** | `myarchitec://schemas/audit-results` | JSON Schema canonique `v1.2` |
+| **Prompt** | `audit-readonly` | Guide pas-à-pas pour un audit complet en lecture seule |
+| **Prompt** | `audit-full` | Guide pas-à-pas incluant `gitleaks`, `semgrep`, `trivy` et règles d'architecture |
+| **Prompt** | `audit-compare` | Guide de comparaison entre deux audits (`compare_audits`) |

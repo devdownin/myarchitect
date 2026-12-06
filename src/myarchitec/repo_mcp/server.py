@@ -43,24 +43,16 @@ def get_server_info() -> dict[str, Any]:
     }
 
 
-def create_server() -> MCPServer:
-    """Construit et configure l'instance `MCPServer` lecture seule."""
-    server = MCPServer(
-        name="myarchitec-repo-mcp",
-        version=__version__,
-        instructions=(
-            "Serveur MCP strictement lecture seule pour l'inventaire, l'extraction de "
-            "graphes de dépendances, la cartographie et les heuristiques statiques."
-        ),
-    )
-
-    @server.tool(
-        name="server_info",
-        description="Retourne la version, le mode lecture seule et les outils du serveur repo_mcp.",
-        annotations=READ_ONLY_ANNOTATIONS,
-    )
-    def server_info() -> dict[str, Any]:
-        return get_server_info()
+def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
+    """Enregistre les outils lecture seule de `repo_mcp` sur une instance `MCPServer`."""
+    if include_server_info:
+        @server.tool(
+            name="server_info",
+            description="Retourne la version, le mode lecture seule et les outils du serveur repo_mcp.",
+            annotations=READ_ONLY_ANNOTATIONS,
+        )
+        def server_info() -> dict[str, Any]:
+            return get_server_info()
 
     @server.tool(
         name="repository_inventory",
@@ -164,6 +156,18 @@ def create_server() -> MCPServer:
         except AuditError as exc:
             return exc.to_dict()
 
+
+def create_server() -> MCPServer:
+    """Construit et configure l'instance `MCPServer` lecture seule."""
+    server = MCPServer(
+        name="myarchitec-repo-mcp",
+        version=__version__,
+        instructions=(
+            "Serveur MCP strictement lecture seule pour l'inventaire, l'extraction de "
+            "graphes de dépendances, la cartographie et les heuristiques statiques."
+        ),
+    )
+    register_tools(server, include_server_info=True)
     return server
 
 

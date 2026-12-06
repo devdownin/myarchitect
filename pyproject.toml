@@ -22,6 +22,8 @@ dev = [
 ]
 
 [project.scripts]
+myarchitec = "myarchitec.cli:main"
+myarchitec-mcp = "myarchitec.unified_mcp.server:main"
 myarchitec-repo-mcp = "myarchitec.repo_mcp.server:main"
 myarchitec-tools-mcp = "myarchitec.tools_mcp.server:main"
 myarchitec-report-mcp = "myarchitec.report_mcp.server:main"

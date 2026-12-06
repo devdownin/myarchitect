@@ -216,9 +216,12 @@ def run_heuristics_scan(
 ) -> dict[str, Any]:
     """Scanne le dépôt avec les heuristiques statiques et masque tout secret dans les extraits."""
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    use_isolated = descriptor.kind == SourceKind.GIT_REMOTE or (
+        ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+    )
     ctx = (
         IsolatedWorkspace(descriptor, extra_excludes=extra_excludes)
-        if ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+        if use_isolated
         else nullcontext(Path(descriptor.resolved_root))
     )
 
