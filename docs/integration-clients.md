@@ -46,7 +46,7 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 
 ---
 
-## 3. Intégration Claude (Claude Code / Claude Desktop)
+## 4. Intégration Claude (Claude Code / Claude Desktop)
 
 ### Serveurs MCP
 - **Claude Code (projet) :** copier `mcp_config.example.json` vers `.mcp.json` à la racine de votre espace de travail (en adaptant le chemin vers `.venv/Scripts/python.exe` ou `.venv/bin/python`).
@@ -57,7 +57,7 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 
 ---
 
-## 4. Intégration `kex-anharness`
+## 5. Intégration `kex-anharness`
 
 `kex-anharness` consomme les skills au format standard (`SKILL.md` + fichiers frères dans le même répertoire) et les serveurs MCP `stdio` déclarés au format `mcpServers` :
 
@@ -73,7 +73,7 @@ Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement le
 
 ---
 
-## 8. Restitution graphique & tableau de bord offline
+## 7. Restitution graphique & tableau de bord offline
 
 - **Diagrammes d'architecture & séquences :** `architecture_map(..., render_png=True)` génère `context.png`, `containers.png`, `dependency-graph.png` et `sequence-<flux>.png` directement en Python (`matplotlib`) même sans `mmdc` installé.
 - **Profondeur d'analyse :** `analyze_ast` (`tree-sitter` Java/C#), `analyze_debt_hotspots` (`debt-hotspots.png`) et `eol_assessment` (catalogue versionné Java/Spring Boot/.NET) s'exécutent en lecture seule dès `bootstrap_audit`.
@@ -81,7 +81,7 @@ Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement le
 
 ---
 
-## 7. Mode CI/CD sans LLM (`pre-audit`) et Docker
+## 8. Mode CI/CD sans LLM (`pre-audit`) et Docker
 
 ```powershell
 # Contrôle déterministe CI/CD avec portes qualité

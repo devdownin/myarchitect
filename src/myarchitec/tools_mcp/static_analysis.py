@@ -15,7 +15,6 @@ from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import Confidence, EvidenceType, Severity
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
-from myarchitec.report_mcp.evidence import record_evidence
 
 from .runner import CommandExecution, run_command_isolated, save_tool_artifact
 
@@ -229,6 +228,8 @@ def execute_static_analysis(
     normalized_findings: list[dict[str, Any]] = []
     artifacts: list[str] = []
     limitations: list[str] = []
+
+    from myarchitec.report_mcp.evidence import record_evidence
 
     with IsolatedWorkspace(descriptor, extra_excludes=extra_excludes) as workdir:
         for tool_name in tools:

@@ -77,3 +77,23 @@ def test_redact_structure_and_entropy() -> None:
     assert "MySecretPassword42" not in str(redacted)
     assert shannon_entropy("aaaa") == 0.0
     assert shannon_entropy("aB3$kL9!pQ2@") > 3.0
+
+
+def test_redact_text_ignores_unquoted_code_call_expressions() -> None:
+    code_lines = "\n".join(
+        [
+            "pwd = match.group(2)",
+            'token = os.getenv("API_TOKEN")',
+            'password = request.getHeader("X-Auth")',
+        ]
+    )
+    res = redact_text(code_lines)
+    assert res.redaction_count == 0
+    assert res.text == code_lines
+    assert contains_unredacted_secret(code_lines) == []
+
+    real_secrets = 'password = "S3cr3tVal!"\nAPI_KEY=abcdef1234567890'
+    res_real = redact_text(real_secrets)
+    assert res_real.redaction_count == 2
+    assert "S3cr3tVal!" not in res_real.text
+    assert "abcdef1234567890" not in res_real.text

@@ -34,9 +34,6 @@ from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.hotspots import compute_debt_hotspots
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
-from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
-from myarchitec.tools_mcp.runner import list_tools_status
-from myarchitec.tools_mcp.static_analysis import execute_static_analysis
 
 from .charts import render_debt_hotspots_chart
 from .requirements import load_requirements_catalog
@@ -61,6 +58,10 @@ def bootstrap_audit_workspace(
     extra_excludes: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""
+    from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
+    from myarchitec.tools_mcp.runner import list_tools_status
+    from myarchitec.tools_mcp.static_analysis import execute_static_analysis
+
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     resolved_src = Path(descriptor.resolved_root) if descriptor.resolved_root else None
     out = prepare_output_dir(Path(output_dir), source_root=resolved_src)

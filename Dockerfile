@@ -25,7 +25,7 @@ RUN ARCH="$(dpkg --print-architecture)" \
     && chmod +x /usr/local/bin/gitleaks /usr/local/bin/trivy
 
 WORKDIR /app
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY schemas ./schemas
 COPY templates ./templates
 COPY skills ./skills

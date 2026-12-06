@@ -2,20 +2,34 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test-and-validate:
+  test-linux:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -28,5 +42,88 @@ jobs:
       - name: Run MyArchitec Doctor
         run: myarchitec doctor
 
+      - name: Verify standalone entrypoint imports
+        run: |
+          for mod in myarchitec.cli myarchitec.repo_mcp.server myarchitec.tools_mcp.server myarchitec.report_mcp.server myarchitec.unified_mcp.server; do
+            python -c "import $mod"
+          done
+
+      - name: Verify Markdown relative links
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          import re
+
+          root = Path(".")
+          link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+          md_files = [
+              root / "README.md",
+              *sorted((root / "docs").glob("*.md")),
+              *sorted((root / "skills").rglob("*.md")),
+          ]
+          missing = []
+          for md in md_files:
+              text = md.read_text(encoding="utf-8")
+              for match in link_re.finditer(text):
+                  target = match.group(1).strip().split("#")[0]
+                  if not target or target.startswith(("http://", "https://", "mailto:", "myarchitec://")):
+                      continue
+                  if not (md.parent / target).resolve().exists():
+                      missing.append(f"{md.as_posix()} -> {target}")
+          assert not missing, "Broken markdown links:\n" + "\n".join(missing)
+          print(f"Verified {len(md_files)} markdown files with 0 broken links.")
+          EOF
+
       - name: Run test suite
         run: pytest -v
+
+      - name: Run dogfood self pre-audit
+        if: matrix.python-version == '3.12'
+        run: |
+          myarchitec pre-audit . --out "${{ runner.temp }}/myarchitec-self-audit" --fail-on-cycles --fail-on-secrets --json
+
+  test-windows:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Verify JSON Schemas synchronization
+        run: python -m myarchitec.common.export_schemas --check
+
+      - name: Run MyArchitec Doctor
+        run: myarchitec doctor
+
+      - name: Verify standalone entrypoint imports
+        run: |
+          foreach ($mod in @("myarchitec.cli", "myarchitec.repo_mcp.server", "myarchitec.tools_mcp.server", "myarchitec.report_mcp.server", "myarchitec.unified_mcp.server")) {
+            python -c "import $mod"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run test suite
+        run: pytest -v
+
+  docker-validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t myarchitec:ci .
+
+      - name: Smoke-test Docker container
+        run: docker run --rm myarchitec:ci doctor

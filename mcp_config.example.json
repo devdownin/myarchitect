@@ -1,21 +1,21 @@
 {
   "mcpServers": {
     "myarchitec-repo": {
-      "command": "C:/app/GitHub/myarchitec/.venv/Scripts/python.exe",
+      "command": "python",
       "args": ["-m", "myarchitec.repo_mcp"],
       "env": {
         "PYTHONUTF8": "1"
       }
     },
     "myarchitec-tools": {
-      "command": "C:/app/GitHub/myarchitec/.venv/Scripts/python.exe",
+      "command": "python",
       "args": ["-m", "myarchitec.tools_mcp"],
       "env": {
         "PYTHONUTF8": "1"
       }
     },
     "myarchitec-report": {
-      "command": "C:/app/GitHub/myarchitec/.venv/Scripts/python.exe",
+      "command": "python",
       "args": ["-m", "myarchitec.report_mcp"],
       "env": {
         "PYTHONUTF8": "1"

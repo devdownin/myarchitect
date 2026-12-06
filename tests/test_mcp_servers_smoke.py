@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 
 from myarchitec.repo_mcp.server import (
     IMPLEMENTED_TOOLS as REPO_TOOLS,
@@ -75,3 +77,22 @@ def test_mcp_servers_expose_expected_tools_and_modes() -> None:
     assert uni_res.is_error is False
     assert uni_res.structured_content["name"] == "myarchitec-mcp"
     assert uni_res.structured_content["profile"] == "read-only"
+
+
+def test_standalone_module_imports_have_no_circular_dependency() -> None:
+    """Chaque point d'entrée doit pouvoir être importé isolément sans ImportError circulaire."""
+    entrypoints = (
+        "myarchitec.cli",
+        "myarchitec.repo_mcp.server",
+        "myarchitec.tools_mcp.server",
+        "myarchitec.report_mcp.server",
+        "myarchitec.unified_mcp.server",
+    )
+    for mod in entrypoints:
+        proc = subprocess.run(
+            [sys.executable, "-c", f"import {mod}"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, f"Échec import isolé `{mod}`:\n{proc.stderr}"

@@ -99,7 +99,7 @@ Par sécurité, **`myarchitec-tools-mcp` refuse toute exécution par défaut** (
 
 ```json
 "myarchitec-tools": {
-  "command": "C:/app/GitHub/myarchitec/.venv/Scripts/python.exe",
+  "command": "python",
   "args": ["-m", "myarchitec.tools_mcp", "--allow-exec"],
   "env": { "PYTHONUTF8": "1" }
 }
@@ -196,11 +196,14 @@ L'orchestrateur suit **9 phases** structurées :
 
 ```text
 myarchitec/
+├── .github/workflows/
+│   ├── ci.yml                      # CI multi-OS/multi-Python, schémas, auto-audit & Docker
+│   └── architecture-pre-audit.yml  # Workflow réutilisable / manuel de pré-audit CI/CD
 ├── docs/
 │   ├── audit.md                    # Processus de référence complet
 │   ├── decisions-alignement.md     # Arbitrages V1 (Java/.NET, schéma v1.2, maturité)
-│   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP
-│   └── integration-clients.md      # Guide MCP générique, Claude et kex-anharness
+│   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP + unifié
+│   └── integration-clients.md      # Guide MCP générique, Claude, kex-anharness et Docker
 ├── skills/
 │   └── software-architecture-audit/
 │       ├── SKILL.md                # Skill orchestrateur MCP
@@ -210,11 +213,16 @@ myarchitec/
 ├── templates/
 │   └── audit-report-template.docx  # Modèle Word versionné
 ├── src/myarchitec/
+│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`)
 │   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace
-│   ├── repo_mcp/                   # Serveur MCP lecture seule
-│   ├── tools_mcp/                  # Serveur MCP exécution isolée
-│   └── report_mcp/                 # Serveur MCP conformité, QA, DOCX/MD et comparaison
+│   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL, AST tree-sitter, graphes, séquences, hotspots, diagrammes PNG)
+│   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, semgrep, trivy, ArchUnit, NetArchTest)
+│   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, état, revue YAML, QA, graphiques, DOCX/MD et dashboard HTML
+│   └── unified_mcp/                # Serveur MCP unifié (`myarchitec-mcp`, profils `read-only` / `full`, Prompts & Resources)
 ├── tests/                          # Suite de tests unitaires et E2E (pytest)
+├── Dockerfile                      # Image sandboxée (Python 3.12 + gitleaks, trivy, semgrep, LibreOffice)
+├── .dockerignore
+├── docker-compose.audit.yml        # Exécution pré-audit réseau coupé / lecture seule
 ├── mcp_config.example.json         # Exemple de déclaration mcpServers
 ├── pyproject.toml
 └── LICENSE                         # Licence Apache 2.0

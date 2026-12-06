@@ -15,7 +15,6 @@ from myarchitec.common.models import EvidenceType
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
-from myarchitec.report_mcp.evidence import record_evidence
 
 from .runner import CommandExecution, run_command_isolated, save_tool_artifact
 
@@ -209,6 +208,8 @@ def execute_architecture_rules(
             f"architecture-rules-{stack}.json",
             json.dumps(report_payload, indent=2, ensure_ascii=False),
         )
+        from myarchitec.report_mcp.evidence import record_evidence
+
         record_evidence(
             output_dir=out,
             verify_source=False,
