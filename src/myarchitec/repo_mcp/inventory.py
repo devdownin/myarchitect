@@ -471,7 +471,10 @@ def _inspect_root(
 
     total_source_files = len(source_file_sizes)
     hotspots: list[dict[str, Any]] = []
-    if include_git_hotspots and source_dict.get("kind") == SourceKind.GIT_LOCAL.value:
+    if include_git_hotspots and source_dict.get("kind") in (
+        SourceKind.GIT_LOCAL.value,
+        SourceKind.GIT_REMOTE.value,
+    ):
         hotspots = _collect_git_hotspots(root, extra_excludes, max_hotspots)
 
     languages = [
@@ -547,9 +550,12 @@ def collect_repository_inventory(
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     source_dict = descriptor.model_dump(mode="json")
 
+    use_isolated = descriptor.kind == SourceKind.GIT_REMOTE or (
+        ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+    )
     ctx = (
         IsolatedWorkspace(descriptor, extra_excludes=extra_excludes)
-        if ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+        if use_isolated
         else nullcontext(Path(descriptor.resolved_root))
     )
     with ctx as root:

@@ -1,0 +1,57 @@
+name: Architecture Pre-Audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_path:
+        description: "Chemin relatif ou URL Git à auditer"
+        required: false
+        default: "."
+      allow_exec:
+        description: "Autoriser les outils statiques isolés"
+        type: boolean
+        required: false
+        default: false
+      fail_on_cycles:
+        description: "Échouer si des cycles de dépendances sont détectés"
+        type: boolean
+        required: false
+        default: true
+      fail_on_secrets:
+        description: "Échouer si des secrets sont détectés"
+        type: boolean
+        required: false
+        default: true
+
+jobs:
+  pre-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install MyArchitec
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Run deterministic pre-audit
+        run: |
+          ARGS=("${{ inputs.target_path }}" "--out" "./audit-output")
+          if [ "${{ inputs.allow_exec }}" = "true" ]; then ARGS+=("--allow-exec"); fi
+          if [ "${{ inputs.fail_on_cycles }}" = "true" ]; then ARGS+=("--fail-on-cycles"); fi
+          if [ "${{ inputs.fail_on_secrets }}" = "true" ]; then ARGS+=("--fail-on-secrets"); fi
+          myarchitec pre-audit "${ARGS[@]}"
+
+      - name: Upload pre-audit artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: myarchitec-pre-audit
+          path: audit-output/

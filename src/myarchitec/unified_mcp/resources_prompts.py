@@ -1,0 +1,130 @@
+"""Resources et Prompts MCP natifs exposés par `myarchitec-mcp` et `myarchitec-report-mcp`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from mcp.server.mcpserver import MCPServer
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _read_asset(rel_path: str) -> str:
+    target = _repo_root() / rel_path
+    return target.read_text(encoding="utf-8")
+
+
+def register_resources_and_prompts(server: MCPServer) -> None:
+    """Enregistre les 4 Resources et 3 Prompts MCP guidés sur `server`."""
+
+    @server.resource(
+        "myarchitec://skill/software-architecture-audit",
+        name="software_architecture_audit_skill",
+        title="Skill Software Architecture Audit",
+        description="Instructions complètes d'orchestration MCP et invariants de preuve/sécurité.",
+        mime_type="text/markdown",
+    )
+    def skill_resource() -> str:
+        return _read_asset("skills/software-architecture-audit/SKILL.md")
+
+    @server.resource(
+        "myarchitec://referential/standard",
+        name="referentiel_standard",
+        title="Référentiel standard d'architecture (STD-001 à STD-027)",
+        description="Catalogue par défaut des 27 exigences d'architecture.",
+        mime_type="text/markdown",
+    )
+    def referential_resource() -> str:
+        return _read_asset("skills/software-architecture-audit/referentiel-standard.md")
+
+    @server.resource(
+        "myarchitec://heuristics/detection",
+        name="heuristiques_detection",
+        title="Heuristiques de détection par stack",
+        description="Patterns de détection pour Java/Spring Boot, Kafka, .NET et Conteneurs/K8s.",
+        mime_type="text/markdown",
+    )
+    def heuristics_resource() -> str:
+        return _read_asset("skills/software-architecture-audit/heuristiques-detection.md")
+
+    @server.resource(
+        "myarchitec://schemas/audit-results",
+        name="audit_results_schema",
+        title="JSON Schema audit-results v1.2",
+        description="Schéma canonique v1.2 pour la validation des résultats d'audit.",
+        mime_type="application/json",
+    )
+    def schema_resource() -> str:
+        return _read_asset("schemas/audit-results.schema.json")
+
+    @server.prompt(
+        name="audit-readonly",
+        title="Audit d'architecture complet (lecture seule)",
+        description="Lance un audit d'architecture en lecture seule sans exécution de code ou de build.",
+    )
+    def prompt_audit_readonly(
+        source_path: str,
+        output_dir: str = "./audit-output",
+        ref: str = "",
+    ) -> str:
+        ref_clause = f" sur la référence `{ref}`" if ref else ""
+        return (
+            f"Réalise un audit d'architecture complet en lecture seule sur `{source_path}`{ref_clause} "
+            f"avec livraison dans `{output_dir}`.\n\n"
+            "Procédure :\n"
+            "1. Lis la ressource `myarchitec://skill/software-architecture-audit` pour appliquer tous les invariants.\n"
+            f"2. Appelle `bootstrap_audit(source_path={source_path!r}, output_dir={output_dir!r}, "
+            f"ref={ref or None!r}, run_tools=False)`.\n"
+            "3. Inspecte les indices retournés et lis le code autour de chaque indice.\n"
+            "4. Enregistre les preuves via `record_audit_evidence`, qualifie les constats avec `upsert_finding` "
+            "et évalue chaque exigence via `set_compliance_status`.\n"
+            "5. Ajoute risques (`upsert_risk`) et plan P0–P3 (`upsert_remediation_action`).\n"
+            "6. Exécute `validate_audit_results` (bloquant) puis `export_review_sheet` et `generate_audit_report`."
+        )
+
+    @server.prompt(
+        name="audit-full",
+        title="Audit d'architecture avec outils externes isolés",
+        description="Lance un audit complet incluant gitleaks, semgrep, trivy et règles ArchUnit/NetArchTest.",
+    )
+    def prompt_audit_full(
+        source_path: str,
+        output_dir: str = "./audit-output",
+        ref: str = "",
+        allow_build: bool = False,
+    ) -> str:
+        ref_clause = f" sur la référence `{ref}`" if ref else ""
+        return (
+            f"Réalise un audit d'architecture approfondi sur `{source_path}`{ref_clause} "
+            f"avec exécution isolée des outils externes (`run_tools=True`, `allow_build={allow_build}`) "
+            f"et livraison dans `{output_dir}`.\n\n"
+            "Procédure :\n"
+            "1. Lis `myarchitec://skill/software-architecture-audit`.\n"
+            f"2. Appelle `bootstrap_audit(source_path={source_path!r}, output_dir={output_dir!r}, "
+            f"ref={ref or None!r}, run_tools=True, allow_build={allow_build})`.\n"
+            "3. Vérifie le contexte de chaque alerte brute avant d'émettre un constat (`upsert_finding`).\n"
+            "4. Évalue toutes les exigences (`set_compliance_status`), formalise risques/remédiation, "
+            "valide avec `validate_audit_results`, exporte `human-review.yml` (`export_review_sheet`) "
+            "et génère le dossier complet (`generate_audit_report`)."
+        )
+
+    @server.prompt(
+        name="audit-compare",
+        title="Comparaison de deux audits d'architecture",
+        description="Compare un audit baseline et un audit courant et synthétise l'évolution.",
+    )
+    def prompt_audit_compare(
+        baseline_results_path: str,
+        current_results_path: str,
+    ) -> str:
+        return (
+            f"Compare l'audit de référence `{baseline_results_path}` avec l'audit courant "
+            f"`{current_results_path}`.\n"
+            f"Appelle `compare_audits(baseline_results_path={baseline_results_path!r}, "
+            f"current_results_path={current_results_path!r})` puis présente :\n"
+            "- les avertissements de comparabilité éventuels ;\n"
+            "- l'évolution du score de maturité et du taux de non-vérifiable ;\n"
+            "- les exigences améliorées/régressées et les constats résolus/nouveaux/persistants."
+        )

@@ -1,0 +1,301 @@
+"""Pré-collecte déterministe en 1 appel (`bootstrap_audit`) générant manifeste et draft valide."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import date, datetime, timezone
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from myarchitec.common.labels import compute_maturity
+from myarchitec.common.models import (
+    AuditManifest,
+    AuditMetadata,
+    AuditResults,
+    AuditScope,
+    ComplianceEntry,
+    ComplianceStatus,
+    Confidence,
+    ExecutionPolicy,
+    InventorySection,
+    ReferentialRef,
+    SamplingInfo,
+    Severity,
+    SourceDescriptor,
+    ToolExecutionRecord,
+)
+from myarchitec.common.redaction import redact_structure
+from myarchitec.common.workspace import prepare_output_dir, resolve_source
+from myarchitec.repo_mcp.architecture import build_architecture_map
+from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.heuristics import run_heuristics_scan
+from myarchitec.repo_mcp.inventory import collect_repository_inventory
+from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
+from myarchitec.tools_mcp.runner import list_tools_status
+from myarchitec.tools_mcp.static_analysis import execute_static_analysis
+
+from .requirements import load_requirements_catalog
+
+
+def _slugify(raw: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+    return slug or "audited-project"
+
+
+def bootstrap_audit_workspace(
+    source_path: str | Path,
+    output_dir: str | Path,
+    project_name: str | None = None,
+    project_slug: str | None = None,
+    ref: str | None = None,
+    referential_path: str | Path | None = None,
+    run_tools: bool = False,
+    allow_exec: bool = False,
+    allow_build: bool = False,
+    render_png: bool = False,
+    extra_excludes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""
+    descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    resolved_src = Path(descriptor.resolved_root) if descriptor.resolved_root else None
+    out = prepare_output_dir(Path(output_dir), source_root=resolved_src)
+
+    inferred_name = project_name or (resolved_src.name if resolved_src else Path(source_path).name)
+    slug = project_slug or _slugify(inferred_name)
+    now = datetime.now(timezone.utc)
+    audit_id = f"AUD-{now.strftime('%Y%m%d-%H%M%S')}"
+
+    cat_payload = load_requirements_catalog(referential_path)
+    catalog = cat_payload["catalog"]
+    tools_status = list_tools_status()
+
+    inventory = collect_repository_inventory(
+        source_path=source_path,
+        ref=ref,
+        extra_excludes=extra_excludes,
+    )
+    dep_graph = extract_dependency_graph(
+        source_path=source_path,
+        ref=ref,
+        granularity="both",
+        extra_excludes=extra_excludes,
+    )
+    arch_map = build_architecture_map(
+        source_path=source_path,
+        ref=ref,
+        output_dir=out,
+        render_png=render_png,
+        extra_excludes=extra_excludes,
+    )
+    heuristics = run_heuristics_scan(
+        source_path=source_path,
+        ref=ref,
+        stack="auto",
+        extra_excludes=extra_excludes,
+    )
+
+    limitations: list[str] = list(arch_map.get("artifacts", {}).get("limitations", []))
+    tools_executed: list[ToolExecutionRecord] = []
+    static_results: dict[str, Any] | None = None
+    arch_rules_results: dict[str, Any] | None = None
+
+    if run_tools and allow_exec:
+        static_results = execute_static_analysis(
+            source_path=source_path,
+            output_dir=out,
+            ref=ref,
+            allow_exec=True,
+            extra_excludes=extra_excludes,
+        )
+        limitations.extend(static_results.get("limitations", []))
+        for tex in static_results.get("tool_executions", []):
+            tools_executed.append(
+                ToolExecutionRecord(
+                    name=tex["name"],
+                    command=tex.get("command"),
+                    executed=bool(tex.get("executed", False)),
+                    exit_code=tex.get("exit_code"),
+                    notes="fallback Python" if tex.get("fallback_used") else None,
+                )
+            )
+        arch_rules_results = execute_architecture_rules(
+            source_path=source_path,
+            output_dir=out,
+            stack="auto",
+            ref=ref,
+            allow_exec=True,
+            allow_build=allow_build,
+            extra_excludes=extra_excludes,
+        )
+        limitations.extend(arch_rules_results.get("limitations", []))
+        for nex in arch_rules_results.get("native_executions", []):
+            tools_executed.append(
+                ToolExecutionRecord(
+                    name=nex.get("adapter", "arch-rules"),
+                    command=nex.get("command"),
+                    executed=bool(nex.get("executed", False)),
+                    exit_code=nex.get("exit_code"),
+                )
+            )
+    elif run_tools and not allow_exec:
+        limitations.append(
+            "Outils externes (`gitleaks`/`semgrep`/`trivy`/`ArchUnit`/`NetArchTest`) "
+            "non exécutés : mode lecture seule actif (`allow_exec=False`)."
+        )
+    else:
+        limitations.append(
+            "Contrôles dynamiques/externes non exécutés lors du bootstrap ; "
+            "analyse statique en lecture seule effectuée."
+        )
+
+    summary_counts = inventory.get("summary_counts", {})
+    sampling = SamplingInfo(
+        is_sampled=bool(summary_counts.get("sampling_recommended", False)),
+        reason="Dépôt volumineux (> 2 000 fichiers source)"
+        if summary_counts.get("sampling_recommended")
+        else None,
+        total_source_files=int(summary_counts.get("total_source_files", 0)),
+        sampled_files=[h["path"] for h in inventory.get("git_hotspots", [])],
+    )
+
+    manifest = AuditManifest(
+        audit_id=audit_id,
+        project_slug=slug,
+        project_name=inferred_name,
+        source=SourceDescriptor.model_validate(descriptor.model_dump(mode="json")),
+        scope=AuditScope(excluded_paths=list(extra_excludes)),
+        execution_policy=ExecutionPolicy(
+            allow_external_tools=bool(run_tools and allow_exec),
+            allow_build=bool(run_tools and allow_exec and allow_build),
+            allow_tests=bool(run_tools and allow_exec and allow_build),
+            allow_network=False,
+        ),
+        referential=ReferentialRef(
+            name=catalog["name"],
+            version=catalog["version"],
+            path=catalog.get("source_path"),
+            sha256=cat_payload["source_sha256"],
+        ),
+        sampling=sampling,
+        limitations=limitations,
+    )
+
+    manifest_path = out / "audit-manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    bundle_raw = {
+        "audit_id": audit_id,
+        "tools_available": tools_status,
+        "inventory": inventory,
+        "dependency_graph": dep_graph,
+        "architecture_map": arch_map,
+        "heuristics": heuristics,
+        "static_analysis": static_results,
+        "architecture_rules": arch_rules_results,
+    }
+    safe_bundle, _, _ = redact_structure(bundle_raw)
+    bundle_path = out / "work" / "discovery-bundle.json"
+    bundle_path.write_text(
+        json.dumps(safe_bundle, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    # Initialiser toutes les exigences en NOT_VERIFIABLE avec justification explicite
+    initial_matrix = [
+        ComplianceEntry(
+            req_id=req["id"],
+            domain=req["domain"],
+            requirement=req["title"],
+            status=ComplianceStatus.NOT_VERIFIABLE,
+            severity=Severity(req["severity"]),
+            confidence=Confidence.LOW,
+            justification="Initialisé par bootstrap_audit : en attente d'évaluation par l'auditeur.",
+        )
+        for req in catalog["requirements"]
+    ]
+
+    comp = compute_maturity(initial_matrix, [])
+    modules_flat: list[dict[str, Any]] = []
+    for mod in inventory.get("modules", {}).get("maven", []):
+        modules_flat.append({"name": mod.get("name"), "ecosystem": "maven", "path": mod.get("path")})
+    for mod in inventory.get("modules", {}).get("gradle", []):
+        modules_flat.append({"name": mod.get("name"), "ecosystem": "gradle", "path": mod.get("path")})
+    for mod in inventory.get("modules", {}).get("dotnet_projects", []):
+        modules_flat.append({"name": mod.get("name"), "ecosystem": "dotnet", "path": mod.get("path")})
+
+    inv_section = InventorySection(
+        languages=inventory.get("languages", []),
+        frameworks=inventory.get("frameworks", []),
+        modules=modules_flat,
+        dependencies=inventory.get("dependencies", [])[:100],
+        datastores=inventory.get("datastores", []),
+        brokers=inventory.get("brokers", []),
+        deployment=inventory.get("deployment", []),
+    )
+
+    results_draft = AuditResults(
+        audit_id=audit_id,
+        metadata=AuditMetadata(
+            project=inferred_name,
+            project_slug=slug,
+            repository=str(source_path),
+            branch=descriptor.branch,
+            commit=descriptor.commit,
+            directory_sha256=descriptor.directory_sha256,
+            audit_date=date.today(),
+            referential=catalog["name"],
+            referential_version=catalog["version"],
+            tools_executed=tools_executed,
+            limitations=limitations,
+            sampling=sampling,
+        ),
+        summary={
+            "overall_maturity": comp.overall_maturity,
+            "compliance_stats": comp.compliance_stats,
+            "findings_by_severity": comp.findings_by_severity,
+            "not_verifiable_rate": comp.not_verifiable_rate,
+            "strengths": [],
+        },
+        inventory=inv_section,
+        compliance_matrix=initial_matrix,
+        findings=[],
+        risks=[],
+        remediation_plan=[],
+    )
+
+    safe_results, _, _ = redact_structure(results_draft.model_dump(mode="json"))
+    results_path = out / "audit-results.json"
+    results_path.write_text(
+        json.dumps(safe_results, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    return {
+        "audit_id": audit_id,
+        "output_dir": str(out),
+        "files": {
+            "manifest": str(manifest_path),
+            "discovery_bundle": str(bundle_path),
+            "audit_results": str(results_path),
+            "diagrams_mmd": arch_map.get("artifacts", {}).get("mmd_files", []),
+        },
+        "overview": {
+            "source_kind": descriptor.kind.value,
+            "commit": descriptor.commit,
+            "directory_sha256": descriptor.directory_sha256,
+            "requirements_count": len(initial_matrix),
+            "languages": inventory.get("languages", []),
+            "frameworks": [f["name"] for f in inventory.get("frameworks", [])],
+            "module_cycles": dep_graph.get("module_graph", {}).get("cycles", []),
+            "package_cycles": dep_graph.get("package_graph", {}).get("cycles", []),
+            "heuristics_by_requirement": heuristics.get("by_requirement", {}),
+            "heuristics_total_hits": heuristics.get("total_hits", 0),
+            "available_tools": tools_status.get("available_tools", []),
+            "limitations": limitations,
+        },
+    }

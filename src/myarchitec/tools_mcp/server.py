@@ -51,24 +51,20 @@ def get_server_info(allow_exec: bool) -> dict[str, Any]:
     }
 
 
-def create_server(allow_exec: bool = False) -> MCPServer:
-    """Construit l'instance `MCPServer` avec exécution isolée désactivée par défaut."""
-    server = MCPServer(
-        name="myarchitec-tools-mcp",
-        version=__version__,
-        instructions=(
-            "Serveur MCP d'exécution isolée pour outils d'analyse statique et règles "
-            "d'architecture. L'exécution est désactivée par défaut sans --allow-exec."
-        ),
-    )
-
-    @server.tool(
-        name="server_info",
-        description="Retourne la version, le statut allow_exec et les adaptateurs V1 de tools_mcp.",
-        annotations=READ_ONLY_ANNOTATIONS,
-    )
-    def server_info() -> dict[str, Any]:
-        return get_server_info(allow_exec=allow_exec)
+def register_tools(
+    server: MCPServer,
+    allow_exec: bool = False,
+    include_server_info: bool = True,
+) -> None:
+    """Enregistre les outils d'exécution isolée de `tools_mcp` sur une instance `MCPServer`."""
+    if include_server_info:
+        @server.tool(
+            name="server_info",
+            description="Retourne la version, le statut allow_exec et les adaptateurs V1 de tools_mcp.",
+            annotations=READ_ONLY_ANNOTATIONS,
+        )
+        def server_info() -> dict[str, Any]:
+            return get_server_info(allow_exec=allow_exec)
 
     @server.tool(
         name="list_available_tools",
@@ -141,6 +137,18 @@ def create_server(allow_exec: bool = False) -> MCPServer:
         except AuditError as exc:
             return exc.to_dict()
 
+
+def create_server(allow_exec: bool = False) -> MCPServer:
+    """Construit l'instance `MCPServer` avec exécution isolée désactivée par défaut."""
+    server = MCPServer(
+        name="myarchitec-tools-mcp",
+        version=__version__,
+        instructions=(
+            "Serveur MCP d'exécution isolée pour outils d'analyse statique et règles "
+            "d'architecture. L'exécution est désactivée par défaut sans --allow-exec."
+        ),
+    )
+    register_tools(server, allow_exec=allow_exec, include_server_info=True)
     return server
 
 

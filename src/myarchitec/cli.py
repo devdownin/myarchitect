@@ -1,0 +1,436 @@
+"""Interface ligne de commande `myarchitec` (`doctor` et `setup`)."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import sys
+from typing import Any, Literal
+
+from myarchitec import __version__
+from myarchitec.common.errors import AuditError
+from myarchitec.common.export_schemas import export_all
+from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+from myarchitec.report_mcp.compare import compare_audit_results
+from myarchitec.report_mcp.requirements import default_referential_path
+from myarchitec.report_mcp.template_builder import default_template_path
+from myarchitec.tools_mcp.runner import list_tools_status
+
+INSTALL_HINTS: dict[str, str] = {
+    "git": "Installer Git : https://git-scm.com/downloads",
+    "gitleaks": "winget install Gitleaks.Gitleaks  |  brew install gitleaks (fallback Python actif si absent)",
+    "semgrep": "pip install semgrep  |  brew install semgrep",
+    "trivy": "winget install AquaSecurity.Trivy  |  brew install trivy",
+    "mvn": "Installer Apache Maven (requis seulement pour exécuter ArchUnit)",
+    "gradle": "Installer Gradle (optionnel)",
+    "dotnet": "Installer .NET SDK (requis seulement pour exécuter NetArchTest)",
+    "mmdc": "npm install -g @mermaid-js/mermaid-cli (pour rendu PNG ; .mmd toujours générés)",
+    "soffice": "Installer LibreOffice (optionnel, pour export PDF du .docx)",
+}
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _skill_source_dir() -> Path:
+    return _repo_root() / "skills" / "software-architecture-audit"
+
+
+def run_doctor() -> dict[str, Any]:
+    """Vérifie l'environnement Python, les artefacts internes, les schémas et les outils externes."""
+    py_ok = sys.version_info >= (3, 11)
+    required_modules = ["mcp", "pydantic", "jsonschema", "docx", "yaml"]
+    deps = {
+        mod: importlib.util.find_spec(mod) is not None
+        for mod in required_modules
+    }
+
+    skill_dir = _skill_source_dir()
+    assets = {
+        "skill_md": (skill_dir / "SKILL.md").is_file(),
+        "referentiel_standard": default_referential_path().is_file(),
+        "heuristiques_detection": (skill_dir / "heuristiques-detection.md").is_file(),
+        "docx_template": default_template_path().is_file(),
+    }
+
+    schema_drifts = export_all(check=True)
+    tools_status = list_tools_status()
+    enriched_tools = []
+    for t in tools_status["tools"]:
+        item = dict(t)
+        if not item["available"] and item["name"] in INSTALL_HINTS:
+            item["install_hint"] = INSTALL_HINTS[item["name"]]
+        enriched_tools.append(item)
+
+    core_ok = py_ok and all(deps.values()) and all(assets.values()) and not schema_drifts
+    return {
+        "version": __version__,
+        "core_ok": core_ok,
+        "python": {
+            "executable": sys.executable,
+            "version": sys.version.split()[0],
+            "ok": py_ok,
+        },
+        "dependencies": deps,
+        "assets": assets,
+        "schemas_synchronized": not schema_drifts,
+        "schema_drifts": schema_drifts,
+        "external_tools": enriched_tools,
+        "available_external_tools": tools_status["available_tools"],
+    }
+
+
+def _print_doctor_human(report: dict[str, Any]) -> None:
+    print(f"MyArchitec Doctor v{report['version']}")
+    print(f"- Python : {report['python']['version']} ({report['python']['executable']})")
+    deps_missing = [k for k, ok in report["dependencies"].items() if not ok]
+    print(
+        f"- Dépendances Python : {'OK' if not deps_missing else 'MANQUANTES: ' + ', '.join(deps_missing)}"
+    )
+    assets_missing = [k for k, ok in report["assets"].items() if not ok]
+    print(
+        f"- Ressources skill/template : {'OK' if not assets_missing else 'MANQUANTES: ' + ', '.join(assets_missing)}"
+    )
+    print(
+        f"- JSON Schemas : {'Synchronisés' if report['schemas_synchronized'] else 'Dérive: ' + ', '.join(report['schema_drifts'])}"
+    )
+    print("\nOutils externes :")
+    for tool in report["external_tools"]:
+        if tool["available"]:
+            ver = f" ({tool['version']})" if tool.get("version") else ""
+            print(f"  [OK]   {tool['name']}{ver}")
+        else:
+            hint = f" -> {tool['install_hint']}" if tool.get("install_hint") else ""
+            print(f"  [ABS]  {tool['name']}{hint}")
+    print(f"\nStatut global : {'PRÊT' if report['core_ok'] else 'INCOMPLET'}")
+
+
+def build_mcp_servers_config(
+    mode: Literal["unified", "split"] = "unified",
+    profile: Literal["read-only", "full"] = "read-only",
+    python_executable: str | None = None,
+) -> dict[str, Any]:
+    """Construit le bloc `mcpServers` avec le chemin absolu de l'interpréteur courant."""
+    py_cmd = Path(python_executable or sys.executable).as_posix()
+    env = {"PYTHONUTF8": "1"}
+
+    if mode == "unified":
+        args = ["-m", "myarchitec.unified_mcp", "--profile", profile]
+        return {
+            "myarchitec": {
+                "command": py_cmd,
+                "args": args,
+                "env": env,
+            }
+        }
+
+    tools_args = ["-m", "myarchitec.tools_mcp"]
+    if profile == "full":
+        tools_args.append("--allow-exec")
+    return {
+        "myarchitec-repo": {
+            "command": py_cmd,
+            "args": ["-m", "myarchitec.repo_mcp"],
+            "env": env,
+        },
+        "myarchitec-tools": {
+            "command": py_cmd,
+            "args": tools_args,
+            "env": env,
+        },
+        "myarchitec-report": {
+            "command": py_cmd,
+            "args": ["-m", "myarchitec.report_mcp"],
+            "env": env,
+        },
+    }
+
+
+def run_setup(
+    client: Literal["generic", "claude", "kex-anharness"] = "generic",
+    mode: Literal["unified", "split"] = "unified",
+    profile: Literal["read-only", "full"] = "read-only",
+    target_dir: str | Path = ".",
+    output_config: str | Path | None = None,
+    install_skill: bool = True,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Génère la config MCP fusionnée et installe le skill pour le client demandé."""
+    target_root = Path(target_dir).expanduser().resolve()
+    if output_config is not None:
+        config_path = Path(output_config).expanduser().resolve()
+    elif client == "claude":
+        config_path = target_root / ".mcp.json"
+    else:
+        config_path = target_root / "mcp_config.json"
+
+    servers_block = build_mcp_servers_config(mode=mode, profile=profile)
+    existing_data: dict[str, Any] = {}
+    if config_path.exists():
+        loaded = json.loads(config_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            existing_data = loaded
+
+    merged_servers = dict(existing_data.get("mcpServers") or {})
+    merged_servers.update(servers_block)
+    final_config = dict(existing_data)
+    final_config["mcpServers"] = merged_servers
+
+    skill_src = _skill_source_dir().resolve()
+    if client == "claude":
+        skill_dst = (target_root / ".claude" / "skills" / "software-architecture-audit").resolve()
+    else:
+        skill_dst = (target_root / ".agents" / "skills" / "software-architecture-audit").resolve()
+
+    skill_action = "skipped"
+    if install_skill:
+        if skill_src == skill_dst:
+            skill_action = "already_in_place"
+        else:
+            skill_action = "would_copy" if dry_run else "copied"
+            if not dry_run:
+                skill_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(skill_src, skill_dst, dirs_exist_ok=True)
+
+    if not dry_run:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            json.dumps(final_config, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+    return {
+        "client": client,
+        "mode": mode,
+        "profile": profile,
+        "dry_run": dry_run,
+        "config_path": str(config_path),
+        "skill_destination": str(skill_dst) if install_skill else None,
+        "skill_action": skill_action,
+        "config": final_config,
+    }
+
+
+def run_pre_audit(
+    source_path: str,
+    output_dir: str = "./audit-output",
+    ref: str | None = None,
+    referential_path: str | None = None,
+    allow_exec: bool = False,
+    allow_build: bool = False,
+    baseline: str | None = None,
+    fail_on_cycles: bool = False,
+    fail_on_secrets: bool = False,
+    fail_on_regression: bool = False,
+) -> dict[str, Any]:
+    """Exécute la pré-collecte déterministe CI/CD et évalue les portes qualité."""
+    boot = bootstrap_audit_workspace(
+        source_path=source_path,
+        output_dir=output_dir,
+        ref=ref,
+        referential_path=referential_path,
+        run_tools=allow_exec,
+        allow_exec=allow_exec,
+        allow_build=allow_build,
+    )
+    overview = boot["overview"]
+    module_cycles = overview.get("module_cycles", [])
+    package_cycles = overview.get("package_cycles", [])
+    total_cycles = len(module_cycles) + len(package_cycles)
+
+    bundle_path = Path(boot["files"]["discovery_bundle"])
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    sec_hits = 0
+    for h in bundle.get("heuristics", {}).get("heuristics", []):
+        if h.get("rule_id") == "SEC-001":
+            sec_hits += int(h.get("total_occurrences") or 0)
+    static = bundle.get("static_analysis") or {}
+    for nf in static.get("normalized_findings", []):
+        if nf.get("req_id") == "STD-019":
+            sec_hits += 1
+
+    diff_result: dict[str, Any] | None = None
+    regressions_count = 0
+    if baseline is not None:
+        diff_result = compare_audit_results(
+            baseline_results_path=baseline,
+            current_results_path=boot["files"]["audit_results"],
+        )
+        regressions_count = len(diff_result["requirements_diff"]["regressed"]) + len(
+            diff_result["findings_diff"]["new"]
+        )
+
+    gate_failures: list[str] = []
+    if fail_on_cycles and total_cycles > 0:
+        gate_failures.append(f"{total_cycles} cycle(s) de dépendances détecté(s).")
+    if fail_on_secrets and sec_hits > 0:
+        gate_failures.append(f"{sec_hits} alerte(s) de secret potentiel détectée(s).")
+    if fail_on_regression and baseline is not None and regressions_count > 0:
+        gate_failures.append(f"{regressions_count} régression(s) par rapport à la baseline.")
+
+    summary = {
+        "audit_id": boot["audit_id"],
+        "output_dir": boot["output_dir"],
+        "files": boot["files"],
+        "gates_passed": len(gate_failures) == 0,
+        "gate_failures": gate_failures,
+        "metrics": {
+            "module_cycles": len(module_cycles),
+            "package_cycles": len(package_cycles),
+            "secret_alerts": sec_hits,
+            "heuristics_total_hits": overview.get("heuristics_total_hits", 0),
+            "regressions": regressions_count,
+        },
+        "comparison": diff_result,
+        "limitations": overview.get("limitations", []),
+    }
+    summary_path = Path(boot["output_dir"]) / "pre-audit-summary.json"
+    summary_path.write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    summary["summary_path"] = str(summary_path)
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="myarchitec",
+        description="CLI d'installation et de diagnostic pour MyArchitec.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_doc = sub.add_parser("doctor", help="Vérifie l'environnement, les schémas et les outils externes.")
+    p_doc.add_argument("--json", action="store_true", help="Affiche le diagnostic au format JSON.")
+
+    p_set = sub.add_parser("setup", help="Génère la config MCP et installe le skill.")
+    p_set.add_argument(
+        "--client",
+        choices=["generic", "claude", "kex-anharness"],
+        default="generic",
+        help="Client cible (défaut: generic).",
+    )
+    p_set.add_argument(
+        "--mode",
+        choices=["unified", "split"],
+        default="unified",
+        help="Serveur MCP unifié (1 entrée) ou split (3 serveurs).",
+    )
+    p_set.add_argument(
+        "--profile",
+        choices=["read-only", "full"],
+        default="read-only",
+        help="read-only (défaut) ou full (active --allow-exec).",
+    )
+    p_set.add_argument(
+        "--target-dir",
+        default=".",
+        help="Dossier du projet cible où écrire la config et le skill.",
+    )
+    p_set.add_argument(
+        "--output-config",
+        default=None,
+        help="Chemin explicite du fichier JSON MCP à créer/mettre à jour.",
+    )
+    p_set.add_argument(
+        "--no-install-skill",
+        action="store_true",
+        help="Ne copie pas le dossier du skill.",
+    )
+    p_set.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Simule sans écrire sur disque.",
+    )
+
+    p_pre = sub.add_parser(
+        "pre-audit",
+        help="Exécute le pré-audit déterministe sans LLM (adapté aux pipelines CI/CD).",
+    )
+    p_pre.add_argument("source", help="Chemin local ou URL Git du dépôt à analyser.")
+    p_pre.add_argument("--out", default="./audit-output", help="Dossier de sortie.")
+    p_pre.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_pre.add_argument("--referential", default=None, help="Référentiel personnalisé.")
+    p_pre.add_argument(
+        "--allow-exec",
+        action="store_true",
+        help="Active gitleaks/semgrep/trivy et règles statiques isolées.",
+    )
+    p_pre.add_argument(
+        "--allow-build",
+        action="store_true",
+        help="Active ArchUnit/NetArchTest (requiert --allow-exec).",
+    )
+    p_pre.add_argument("--baseline", default=None, help="audit-results.json de référence pour diff.")
+    p_pre.add_argument("--fail-on-cycles", action="store_true", help="Échoue (code 2) si cycles.")
+    p_pre.add_argument("--fail-on-secrets", action="store_true", help="Échoue (code 2) si secrets.")
+    p_pre.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="Échoue (code 2) si régression par rapport à --baseline.",
+    )
+    p_pre.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    args = parser.parse_args(argv)
+
+    if args.command == "doctor":
+        report = run_doctor()
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            _print_doctor_human(report)
+        return 0 if report["core_ok"] else 1
+
+    if args.command == "pre-audit":
+        try:
+            summary = run_pre_audit(
+                source_path=args.source,
+                output_dir=args.out,
+                ref=args.ref,
+                referential_path=args.referential,
+                allow_exec=args.allow_exec,
+                allow_build=args.allow_build,
+                baseline=args.baseline,
+                fail_on_cycles=args.fail_on_cycles,
+                fail_on_secrets=args.fail_on_secrets,
+                fail_on_regression=args.fail_on_regression,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(summary, indent=2, ensure_ascii=False))
+        else:
+            m = summary["metrics"]
+            print(
+                f"Pre-audit {summary['audit_id']} -> {summary['output_dir']}\n"
+                f"- Cycles : {m['module_cycles']} module(s), {m['package_cycles']} package(s)\n"
+                f"- Alertes secrets : {m['secret_alerts']}\n"
+                f"- Indices heuristiques : {m['heuristics_total_hits']}\n"
+                f"- Portes qualité : {'OK' if summary['gates_passed'] else 'ÉCHEC: ' + '; '.join(summary['gate_failures'])}"
+            )
+        return 0 if summary["gates_passed"] else 2
+
+    res = run_setup(
+        client=args.client,
+        mode=args.mode,
+        profile=args.profile,
+        target_dir=args.target_dir,
+        output_config=args.output_config,
+        install_skill=not args.no_install_skill,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

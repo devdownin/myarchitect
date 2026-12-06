@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -13,8 +15,28 @@ from .errors import AuditError, ErrorCode
 from .exclusions import compute_directory_fingerprint, ensure_within_root, is_excluded
 from .models import SourceDescriptor, SourceKind
 
+REMOTE_URL_PREFIXES = ("https://", "http://", "ssh://", "git://", "file://")
+SCP_GIT_RE = re.compile(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:.+")
+HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
-def _run_git(repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+
+def is_git_remote_url(target: str | Path) -> bool:
+    """Détecte une URL Git distante (`https://`, `ssh://`, `git@host:...`, `file://`)."""
+    raw = str(target).strip()
+    if raw.startswith(REMOTE_URL_PREFIXES):
+        return True
+    if SCP_GIT_RE.match(raw):
+        return True
+    return False
+
+
+def _run_git(
+    repo_root: Path | None,
+    args: list[str],
+    timeout_sec: int = 30,
+) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
     return subprocess.run(
         ["git", *args],
         cwd=repo_root,
@@ -22,6 +44,8 @@ def _run_git(repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[st
         text=True,
         encoding="utf-8",
         errors="replace",
+        timeout=timeout_sec,
+        env=env,
         check=False,
     )
 
@@ -45,12 +69,87 @@ def _is_git_repo(path: Path) -> bool:
     return proc.returncode == 0 and proc.stdout.strip().lower() == "true"
 
 
+def _resolve_remote_git(url: str, ref: str | None) -> SourceDescriptor:
+    try:
+        proc = _run_git(None, ["ls-remote", url], timeout_sec=30)
+    except subprocess.TimeoutExpired as exc:
+        raise AuditError(
+            ErrorCode.REPO_INACCESSIBLE,
+            f"Timeout lors de l'accès au dépôt distant '{url}'.",
+            {"target": url},
+        ) from exc
+
+    if proc.returncode != 0:
+        raise AuditError(
+            ErrorCode.REPO_INACCESSIBLE,
+            f"Impossible d'accéder au dépôt Git distant '{url}': {proc.stderr.strip()}",
+            {"target": url},
+        )
+
+    refs_map: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split("\t")
+        if len(parts) == 2:
+            sha, ref_name = parts
+            refs_map[ref_name] = sha
+
+    if not refs_map:
+        raise AuditError(
+            ErrorCode.REPO_INACCESSIBLE,
+            f"Le dépôt Git distant '{url}' est vide ou inaccessible.",
+            {"target": url},
+        )
+
+    branch_name: str | None = None
+    tag_name: str | None = None
+    commit_sha: str | None = None
+
+    if ref is None:
+        commit_sha = refs_map.get("HEAD") or next(iter(refs_map.values()))
+        for rname, sha in refs_map.items():
+            if rname.startswith("refs/heads/") and sha == commit_sha:
+                branch_name = rname.removeprefix("refs/heads/")
+                break
+    else:
+        if f"refs/heads/{ref}" in refs_map:
+            commit_sha = refs_map[f"refs/heads/{ref}"]
+            branch_name = ref
+        elif f"refs/tags/{ref}^{{}}" in refs_map:
+            commit_sha = refs_map[f"refs/tags/{ref}^{{}}"]
+            tag_name = ref
+        elif f"refs/tags/{ref}" in refs_map:
+            commit_sha = refs_map[f"refs/tags/{ref}"]
+            tag_name = ref
+        elif ref in refs_map:
+            commit_sha = refs_map[ref]
+        elif HEX_SHA_RE.match(ref):
+            commit_sha = ref
+        else:
+            raise AuditError(
+                ErrorCode.COMMIT_NOT_FOUND,
+                f"Référence Git '{ref}' introuvable sur le dépôt distant '{url}'.",
+                {"ref": ref, "target": url},
+            )
+
+    return SourceDescriptor(
+        kind=SourceKind.GIT_REMOTE,
+        location=url,
+        resolved_root=None,
+        branch=branch_name,
+        tag=tag_name,
+        commit=commit_sha,
+    )
+
+
 def resolve_source(
     target: str | Path,
     ref: str | None = None,
     extra_excludes: Sequence[str] = (),
 ) -> SourceDescriptor:
-    """Résout un dépôt Git local ou un dossier local sans Git avec preuve d'empreinte."""
+    """Résout un dépôt Git (local ou distant) ou un dossier local sans Git avec preuve d'empreinte."""
+    if is_git_remote_url(target):
+        return _resolve_remote_git(str(target).strip(), ref=ref)
+
     source_path = Path(target).expanduser()
     if not source_path.exists() or not source_path.is_dir():
         raise AuditError(
@@ -146,14 +245,44 @@ class IsolatedWorkspace:
         self._used_worktree = False
 
     def __enter__(self) -> Path:
+        self._temp_parent = Path(tempfile.mkdtemp(prefix="myarchitec-work-")).resolve()
+        target_dir = self._temp_parent / "src"
+
+        if self.source.kind == SourceKind.GIT_REMOTE:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            _run_git(target_dir, ["init"], timeout_sec=30)
+            _run_git(target_dir, ["remote", "add", "origin", self.source.location], timeout_sec=30)
+            fetch_ref = self.source.branch or self.source.tag or self.source.commit or "HEAD"
+            proc = _run_git(
+                target_dir,
+                ["fetch", "--depth", "1", "origin", fetch_ref],
+                timeout_sec=120,
+            )
+            if proc.returncode != 0 and self.source.commit:
+                proc = _run_git(target_dir, ["fetch", "origin"], timeout_sec=120)
+            if proc.returncode != 0:
+                raise AuditError(
+                    ErrorCode.REPO_INACCESSIBLE,
+                    f"Échec du fetch distant '{self.source.location}': {proc.stderr.strip()}",
+                )
+            checkout_target = self.source.commit or "FETCH_HEAD"
+            chk = _run_git(target_dir, ["checkout", "--detach", checkout_target], timeout_sec=30)
+            if chk.returncode != 0:
+                chk = _run_git(target_dir, ["checkout", "--detach", "FETCH_HEAD"], timeout_sec=30)
+            if chk.returncode != 0:
+                raise AuditError(
+                    ErrorCode.COMMIT_NOT_FOUND,
+                    f"Impossible de checkout '{checkout_target}' depuis '{self.source.location}'.",
+                )
+            self.workdir = target_dir
+            return target_dir
+
         if not self.source.resolved_root:
             raise AuditError(
                 ErrorCode.REPO_INACCESSIBLE,
                 "SourceDescriptor.resolved_root est manquant pour créer le workspace isolé.",
             )
         source_root = Path(self.source.resolved_root).resolve()
-        self._temp_parent = Path(tempfile.mkdtemp(prefix="myarchitec-work-")).resolve()
-        target_dir = self._temp_parent / "src"
 
         if self.source.kind == SourceKind.GIT_LOCAL and self.source.commit:
             proc = _run_git(

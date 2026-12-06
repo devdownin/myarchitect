@@ -1,4 +1,4 @@
-"""Tests smoke des trois serveurs MCP (enregistrement complet des outils et mode allow_exec)."""
+"""Tests smoke des serveurs MCP (séparés et unifié `myarchitec-mcp`)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from myarchitec.tools_mcp.server import (
     create_server as create_tools_server,
     get_server_info as tools_info,
 )
+from myarchitec.unified_mcp.server import create_unified_server, get_unified_server_info
 
 
 def test_mcp_servers_expose_expected_tools_and_modes() -> None:
@@ -26,6 +27,8 @@ def test_mcp_servers_expose_expected_tools_and_modes() -> None:
     tools_srv_default = create_tools_server()
     tools_srv_exec = create_tools_server(allow_exec=True)
     report_srv = create_report_server()
+    unified_ro = create_unified_server(profile="read-only")
+    unified_full = create_unified_server(profile="full")
 
     repo_listed = [t.name for t in asyncio.run(repo_srv.list_tools())]
     assert repo_listed == REPO_TOOLS
@@ -39,10 +42,18 @@ def test_mcp_servers_expose_expected_tools_and_modes() -> None:
         assert tools[0].annotations is not None
         assert tools[0].annotations.read_only_hint is True
 
+    unified_ro_names = {t.name for t in asyncio.run(unified_ro.list_tools())}
+    unified_full_names = {t.name for t in asyncio.run(unified_full.list_tools())}
+    expected_all = set(REPO_TOOLS) | set(TOOLS_LIST) | set(REPORT_TOOLS)
+    assert unified_ro_names == expected_all
+    assert unified_full_names == expected_all
+
     assert repo_info()["permission_mode"] == "read_only"
     assert report_info()["permission_mode"] == "state_write_output_only"
     assert tools_info(allow_exec=False)["allow_exec"] is False
     assert tools_info(allow_exec=True)["allow_exec"] is True
+    assert get_unified_server_info("read-only")["allow_exec"] is False
+    assert get_unified_server_info("full")["allow_exec"] is True
 
     repo_res = asyncio.run(repo_srv.call_tool("server_info", {}))
     assert repo_res.is_error is False
@@ -59,3 +70,8 @@ def test_mcp_servers_expose_expected_tools_and_modes() -> None:
     assert report_res.is_error is False
     assert report_res.structured_content["schema_version"] == "1.2"
     assert report_res.structured_content["planned_tools"] == []
+
+    uni_res = asyncio.run(unified_ro.call_tool("server_info", {}))
+    assert uni_res.is_error is False
+    assert uni_res.structured_content["name"] == "myarchitec-mcp"
+    assert uni_res.structured_content["profile"] == "read-only"

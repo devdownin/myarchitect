@@ -15,7 +15,22 @@ Ce guide explique comment brancher le skill `software-architecture-audit` et les
 
 ---
 
-## 2. Configuration générique MCP (`stdio`)
+## 2. Configuration automatique (`myarchitec setup` & `myarchitec doctor`)
+
+Vérifiez d'abord votre environnement puis générez automatiquement le fichier JSON MCP et la copie du skill avec les chemins résolus du poste :
+
+```powershell
+.\.venv\Scripts\myarchitec.exe doctor
+.\.venv\Scripts\myarchitec.exe setup --client claude --mode unified --profile read-only --target-dir C:\mon\projet
+# ou pour kex-anharness / client générique :
+.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --target-dir C:\mon\projet
+```
+
+Utilisez `--mode split` pour déclarer les 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`) et `--profile full` pour autoriser l'exécution isolée (`--allow-exec`).
+
+---
+
+## 3. Configuration manuelle MCP (`stdio`)
 
 Le fichier [mcp_config.example.json](../mcp_config.example.json) fournit la déclaration standard `mcpServers` :
 
@@ -46,6 +61,26 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 
 `kex-anharness` consomme les skills au format standard (`SKILL.md` + fichiers frères dans le même répertoire) et les serveurs MCP `stdio` déclarés au format `mcpServers` :
 
-1. **Enregistrer le skill :** pointer ou copier `skills/software-architecture-audit/` dans le répertoire de skills configuré pour `kex-anharness`.
-2. **Déclarer les serveurs MCP :** importer les entrées `myarchitec-repo`, `myarchitec-tools` et `myarchitec-report` de `mcp_config.example.json` dans la configuration MCP de votre harness.
-3. **Politique de sécurité recommandée :** laisser `myarchitec-tools` sans `--allow-exec` par défaut ; n'activer `--allow-exec` que dans un profil d'audit dédié avec environnement isolé.
+1. **Enregistrer le skill :** pointer ou copier `skills/software-architecture-audit/` dans le répertoire de skills configuré pour `kex-anharness` (ou utiliser `myarchitec setup --client kex-anharness`).
+2. **Déclarer les serveurs MCP :** importer l'entrée unifiée (`myarchitec`) ou les 3 entrées de `mcp_config.example.json` dans la configuration MCP de votre harness.
+3. **Politique de sécurité recommandée :** laisser le profil `read-only` par défaut ; n'activer `--profile full` / `--allow-exec` que dans un profil d'audit dédié avec environnement isolé.
+
+---
+
+## 6. Prompts & Resources MCP natifs
+
+Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides en Resources (`myarchitec://skill/software-architecture-audit`, `myarchitec://referential/standard`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`) ainsi que trois Prompts prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`).
+
+---
+
+## 7. Mode CI/CD sans LLM (`pre-audit`) et Docker
+
+```powershell
+# Contrôle déterministe CI/CD avec portes qualité
+myarchitec pre-audit . --out ./audit-output --fail-on-cycles --fail-on-secrets
+
+# Exécution sandboxée via Docker (lecture seule sur la cible, réseau coupé)
+docker compose -f docker-compose.audit.yml up --build
+```
+
+Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml` et `.github/workflows/architecture-pre-audit.yml`.

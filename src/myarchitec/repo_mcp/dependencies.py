@@ -296,9 +296,12 @@ def extract_dependency_graph(
 ) -> dict[str, Any]:
     """Construit les graphes de dépendances (modules et/ou packages) et détecte les cycles."""
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    use_isolated = descriptor.kind == SourceKind.GIT_REMOTE or (
+        ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+    )
     ctx = (
         IsolatedWorkspace(descriptor, extra_excludes=extra_excludes)
-        if ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+        if use_isolated
         else nullcontext(Path(descriptor.resolved_root))
     )
 
