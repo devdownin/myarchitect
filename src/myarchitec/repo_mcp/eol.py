@@ -3,60 +3,34 @@
 from __future__ import annotations
 
 from datetime import date
+import json
+from pathlib import Path
 import re
 from typing import Any
 
-EOL_CATALOG_VERSION = "2026.12"
-EOL_CATALOG_DATE = "2026-12-06"
-APPROACHING_DAYS = 180
+DEFAULT_CATALOG_PATH = Path(__file__).with_name("eol_catalog.json")
+
+
+def load_eol_catalog(catalog_path: Path | None = None) -> dict[str, Any]:
+    """Charge le catalogue EOL versionné depuis `eol_catalog.json`."""
+    path = catalog_path or DEFAULT_CATALOG_PATH
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+_CATALOG = load_eol_catalog()
+
+EOL_CATALOG_VERSION: str = str(_CATALOG.get("catalog_version", "2026.12"))
+EOL_CATALOG_DATE: str = str(_CATALOG.get("catalog_date", "2026-12-06"))
+APPROACHING_DAYS: int = int(_CATALOG.get("approaching_days", 180))
 
 # Dates indicatives de fin de support (année-mois-jour)
-JAVA_EOL_DATES: dict[str, str] = {
-    "8": "2030-12-31",   # Support étendu existant mais techniquement obsolète (>10 ans) - signalé séparément si besoin
-    "1.8": "2022-03-31",
-    "11": "2026-09-30",
-    "12": "2019-09-30",
-    "13": "2020-03-31",
-    "14": "2020-09-30",
-    "15": "2021-03-31",
-    "16": "2021-09-30",
-    "17": "2029-10-31",
-    "18": "2022-09-30",
-    "19": "2023-03-31",
-    "20": "2023-09-30",
-    "21": "2031-09-30",
-    "22": "2024-09-30",
-    "23": "2025-03-31",
-    "24": "2025-09-30",
-    "25": "2033-09-30",
-}
-
-# Java 8 est considéré obsolète pour les architectures modernes Spring Boot 3+
-JAVA_LEGACY_VERSIONS = frozenset({"8", "1.8"})
-
+JAVA_EOL_DATES: dict[str, str] = {str(k): str(v) for k, v in (_CATALOG.get("java") or {}).items()}
+JAVA_LEGACY_VERSIONS: frozenset[str] = frozenset(_CATALOG.get("java_legacy_versions") or ("8", "1.8"))
 SPRING_BOOT_EOL_DATES: dict[str, str] = {
-    "2.5": "2022-05-19",
-    "2.6": "2022-11-24",
-    "2.7": "2023-11-18",
-    "3.0": "2023-11-24",
-    "3.1": "2024-05-18",
-    "3.2": "2024-12-23",
-    "3.3": "2025-06-24",
-    "3.4": "2025-12-31",
-    "3.5": "2026-06-30",
-    "4.0": "2028-12-31",
+    str(k): str(v) for k, v in (_CATALOG.get("spring_boot") or {}).items()
 }
-
 DOTNET_EOL_DATES: dict[str, str] = {
-    "netcoreapp3.1": "2022-12-13",
-    "net5.0": "2022-05-10",
-    "net6.0": "2024-11-12",
-    "net7.0": "2024-05-14",
-    "net8.0": "2026-11-10",
-    "net9.0": "2026-05-12",
-    "net10.0": "2028-11-14",
-    "net472": "2022-04-26",
-    "net48": "2029-01-09",
+    str(k): str(v) for k, v in (_CATALOG.get("dotnet") or {}).items()
 }
 
 

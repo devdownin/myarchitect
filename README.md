@@ -31,9 +31,9 @@ flowchart LR
 
 | Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
 |---|---|---|---|
-| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots` | Inventaire technique & obsolescence EOL (`Java`/`Spring Boot`/`.NET`), détection de cycles (Tarjan), cartographie + diagrammes de séquence `.mmd`/`.png` natifs, analyse AST `tree-sitter` sans faux positifs et matrice hotspots de dette |
-| **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `semgrep`, `trivy`, règles statiques `ARCH-001..004` et exécution optionnelle `ArchUnit` / `NetArchTest` (`allow_build=True`) |
-| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits` | Pré-collecte complète en 1 appel (`bootstrap_audit`), chargement de référentiels, édition incrémentale validée de `audit-results.json`, fiche de revue humaine YAML, contrôle QA Phase 8, génération Word/Markdown et comparaison inter-audits |
+| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals` | Inventaire technique & obsolescence EOL (`Java`/`Spring Boot`/`.NET`), détection de cycles (Tarjan), cartographie + séquences `.mmd`/`.png`, AST `tree-sitter`, hotspots croisés couverture JaCoCo/Cobertura & *co-change*, et signaux contexte (ADR, transverses, OpenAPI/AsyncAPI, migrations BDD) |
+| **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint`, règles `ARCH-001..004` et `ArchUnit` / `NetArchTest` (`allow_build=True`) |
+| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif` | Pré-collecte complète en 1 appel (`bootstrap_audit`), ingestion SARIF 2.1.0 (`import_sarif`), chargement de référentiels, édition incrémentale validée de `audit-results.json`, revue humaine YAML, contrôle QA Phase 8, génération Word/Markdown/HTML et comparaison inter-audits |
 | **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus + 4 Resources & 3 Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
 
 ---
@@ -44,7 +44,7 @@ flowchart LR
 - **Python 3.11+**
 - **Git** (recommandé pour la résolution de commit et les `git worktree` isolés)
 - **Outils externes optionnels** (si absents, l'audit bascule proprement en mode statique lecture seule et consigne les limites) :
-  - Sécurité / SAST / CVE : `gitleaks` (fallback Python intégré si absent), `semgrep`, `trivy`
+  - Sécurité / SAST / Supply Chain / CVE : `gitleaks` (fallback Python intégré), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM), `hadolint` (Dockerfile)
   - Build / Architecture : `mvn` ou `gradle` (`ArchUnit`), `dotnet` (`NetArchTest`)
   - Rendu visuel : `mmdc` (Mermaid CLI pour `.png`), `soffice` (LibreOffice pour export `.pdf`)
 
@@ -198,7 +198,8 @@ L'orchestrateur suit **9 phases** structurées :
 myarchitec/
 ├── .github/workflows/
 │   ├── ci.yml                      # CI multi-OS/multi-Python, schémas, auto-audit & Docker
-│   └── architecture-pre-audit.yml  # Workflow réutilisable / manuel de pré-audit CI/CD
+│   ├── architecture-pre-audit.yml  # Workflow réutilisable / manuel de pré-audit CI/CD
+│   └── sync-eol-catalog.yml        # Synchronisation mensuelle EOL via endoflife.date
 ├── docs/
 │   ├── audit.md                    # Processus de référence complet
 │   ├── decisions-alignement.md     # Arbitrages V1 (Java/.NET, schéma v1.2, maturité)
@@ -215,12 +216,12 @@ myarchitec/
 ├── src/myarchitec/
 │   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`)
 │   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace
-│   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL, AST tree-sitter, graphes, séquences, hotspots, diagrammes PNG)
-│   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, semgrep, trivy, ArchUnit, NetArchTest)
-│   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, état, revue YAML, QA, graphiques, DOCX/MD et dashboard HTML
+│   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL JSON/sync, AST, graphes, séquences, hotspots/couverture/co-change, context_signals)
+│   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, ArchUnit, NetArchTest)
+│   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, état, revue YAML, SARIF, QA, graphiques, DOCX/MD et dashboard HTML
 │   └── unified_mcp/                # Serveur MCP unifié (`myarchitec-mcp`, profils `read-only` / `full`, Prompts & Resources)
 ├── tests/                          # Suite de tests unitaires et E2E (pytest)
-├── Dockerfile                      # Image sandboxée (Python 3.12 + gitleaks, trivy, semgrep, LibreOffice)
+├── Dockerfile                      # Image sandboxée (Python 3.12 + gitleaks, trufflehog, trivy, osv-scanner, syft, hadolint, semgrep, LibreOffice)
 ├── .dockerignore
 ├── docker-compose.audit.yml        # Exécution pré-audit réseau coupé / lecture seule
 ├── mcp_config.example.json         # Exemple de déclaration mcpServers

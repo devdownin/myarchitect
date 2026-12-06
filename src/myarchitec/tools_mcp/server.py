@@ -29,7 +29,17 @@ ISOLATED_EXEC_ANNOTATIONS = ToolAnnotations(
     open_world_hint=True,
 )
 
-V1_ADAPTERS = ["gitleaks", "semgrep", "trivy", "ArchUnit", "NetArchTest"]
+V1_ADAPTERS = [
+    "gitleaks",
+    "semgrep",
+    "trivy",
+    "ArchUnit",
+    "NetArchTest",
+    "syft",
+    "osv-scanner",
+    "hadolint",
+    "trufflehog",
+]
 IMPLEMENTED_TOOLS = [
     "server_info",
     "list_available_tools",
@@ -70,7 +80,7 @@ def register_tools(
         name="list_available_tools",
         description=(
             "Détecte en lecture seule les binaires externes disponibles sur l'hôte "
-            "(git, gitleaks, semgrep, trivy, mvn, gradle, dotnet, mmdc, soffice)."
+            "(git, gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, mvn, gradle, dotnet, mmdc, soffice)."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -80,8 +90,9 @@ def register_tools(
     @server.tool(
         name="run_static_analysis",
         description=(
-            "Exécute en workspace isolé les analyseurs V1 (gitleaks, semgrep, trivy + "
-            "fallback secrets Python) et archive les sorties expurgées dans evidence/tools/."
+            "Exécute en workspace isolé les analyseurs statiques et supply-chain "
+            "(gitleaks, semgrep, trivy, osv-scanner, syft, hadolint, trufflehog ou 'all') "
+            "et archive les sorties expurgées dans evidence/tools/."
         ),
         annotations=ISOLATED_EXEC_ANNOTATIONS,
     )

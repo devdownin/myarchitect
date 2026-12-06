@@ -1,4 +1,4 @@
-"""Adaptateurs d'analyse statique isolée (`gitleaks`, `semgrep`, `trivy` + fallback secrets)."""
+"""Adaptateurs d'analyse statique isolée (`gitleaks`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `trufflehog`)."""
 
 from __future__ import annotations
 
@@ -13,10 +13,20 @@ from typing import Any
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import Confidence, EvidenceType, Severity
-from myarchitec.common.redaction import redact_text
+from myarchitec.common.redaction import mask_secret, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .runner import CommandExecution, run_command_isolated, save_tool_artifact
+
+ALL_STATIC_TOOLS: tuple[str, ...] = (
+    "gitleaks",
+    "semgrep",
+    "trivy",
+    "osv-scanner",
+    "syft",
+    "hadolint",
+    "trufflehog",
+)
 
 
 def _relativize(raw_path: str, workdir: Path) -> str:
@@ -168,6 +178,189 @@ def parse_trivy_json(raw_json: str, scan_date: str) -> list[dict[str, Any]]:
     return findings
 
 
+def parse_osv_scanner_json(raw_json: str, scan_date: str) -> list[dict[str, Any]]:
+    """Normalise une sortie JSON `osv-scanner` (vulnérabilités transitives OSV/CVE)."""
+    if not raw_json.strip():
+        return []
+    try:
+        payload = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(payload, dict):
+        return []
+
+    findings: list[dict[str, Any]] = []
+    for res in payload.get("results") or []:
+        if not isinstance(res, dict):
+            continue
+        source_info = res.get("source") or {}
+        src_path = str(source_info.get("path") or "dependencies")
+        for pkg_block in res.get("packages") or []:
+            if not isinstance(pkg_block, dict):
+                continue
+            pkg_meta = pkg_block.get("package") or {}
+            pkg_name = str(pkg_meta.get("name") or "")
+            pkg_ver = str(pkg_meta.get("version") or "")
+            ecosystem = str(pkg_meta.get("ecosystem") or "")
+            for vuln in pkg_block.get("vulnerabilities") or []:
+                if not isinstance(vuln, dict):
+                    continue
+                vuln_id = str(vuln.get("id") or "OSV-UNKNOWN")
+                db_spec = vuln.get("database_specific") or {}
+                raw_sev = str(db_spec.get("severity") or "HIGH").upper()
+                sev_map = {
+                    "CRITICAL": Severity.CRITICAL.value,
+                    "HIGH": Severity.HIGH.value,
+                    "MODERATE": Severity.MEDIUM.value,
+                    "MEDIUM": Severity.MEDIUM.value,
+                    "LOW": Severity.LOW.value,
+                }
+                summary = redact_text(str(vuln.get("summary") or "")).text
+                findings.append(
+                    {
+                        "tool": "osv-scanner",
+                        "kind": "vulnerability",
+                        "cve_id": vuln_id,
+                        "pkg_name": pkg_name,
+                        "ecosystem": ecosystem,
+                        "installed_version": pkg_ver,
+                        "req_id": "STD-021",
+                        "severity": sev_map.get(raw_sev, Severity.HIGH.value),
+                        "confidence": Confidence.HIGH.value,
+                        "path": src_path,
+                        "scan_date": scan_date,
+                        "message": f"{vuln_id} sur {pkg_name}@{pkg_ver}"
+                        + (f" — {summary}" if summary else ""),
+                    }
+                )
+    return findings
+
+
+def parse_syft_cyclonedx_json(raw_json: str) -> dict[str, Any]:
+    """Extrait un résumé SBOM structuré depuis une sortie CycloneDX JSON de Syft."""
+    if not raw_json.strip():
+        return {"components_count": 0, "ecosystems": {}, "components": []}
+    try:
+        payload = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return {"components_count": 0, "ecosystems": {}, "components": []}
+    if not isinstance(payload, dict):
+        return {"components_count": 0, "ecosystems": {}, "components": []}
+
+    components: list[dict[str, Any]] = []
+    ecosystems: dict[str, int] = {}
+    for comp in payload.get("components") or []:
+        if not isinstance(comp, dict):
+            continue
+        purl = str(comp.get("purl") or "")
+        eco = "unknown"
+        if purl.startswith("pkg:"):
+            eco = purl[4:].split("/", 1)[0]
+        ecosystems[eco] = ecosystems.get(eco, 0) + 1
+        components.append(
+            {
+                "name": str(comp.get("name") or ""),
+                "version": str(comp.get("version") or ""),
+                "type": str(comp.get("type") or "library"),
+                "ecosystem": eco,
+                "purl": purl or None,
+            }
+        )
+    return {
+        "bom_format": str(payload.get("bomFormat") or "CycloneDX"),
+        "spec_version": str(payload.get("specVersion") or ""),
+        "components_count": len(components),
+        "ecosystems": ecosystems,
+        "components": components[:200],
+    }
+
+
+def parse_hadolint_json(raw_json: str, workdir: Path) -> list[dict[str, Any]]:
+    """Normalise une sortie JSON `hadolint` (sécurité & qualité Dockerfile)."""
+    if not raw_json.strip():
+        return []
+    try:
+        items = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(items, list):
+        return []
+
+    sev_map = {
+        "error": Severity.HIGH.value,
+        "warning": Severity.MEDIUM.value,
+        "info": Severity.LOW.value,
+        "style": Severity.LOW.value,
+    }
+    findings: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_lvl = str(item.get("level") or "warning").lower()
+        code = str(item.get("code") or "DL0000")
+        findings.append(
+            {
+                "tool": "hadolint",
+                "rule_id": code,
+                "req_id": "STD-024",
+                "severity": sev_map.get(raw_lvl, Severity.MEDIUM.value),
+                "confidence": Confidence.HIGH.value,
+                "path": _relativize(str(item.get("file") or "Dockerfile"), workdir),
+                "start_line": int(item.get("line") or 1),
+                "message": redact_text(str(item.get("message") or code)).text,
+            }
+        )
+    return findings
+
+
+def parse_trufflehog_jsonl(raw_output: str, workdir: Path) -> list[dict[str, Any]]:
+    """Normalise une sortie JSONL `trufflehog` en masquant systématiquement tout secret brut."""
+    if not raw_output.strip():
+        return []
+    findings: list[dict[str, Any]] = []
+    for line in raw_output.splitlines():
+        line_s = line.strip()
+        if not line_s or not line_s.startswith("{"):
+            continue
+        try:
+            item = json.loads(line_s)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        detector = str(item.get("DetectorName") or item.get("DetectorType") or "secret")
+        raw_secret = str(item.get("Raw") or item.get("RawV2") or "")
+        safe_excerpt = redact_text(raw_secret).text
+        if safe_excerpt == raw_secret and raw_secret:
+            safe_excerpt = mask_secret(raw_secret, prefix_len=4)
+
+        src_meta = item.get("SourceMetadata") or {}
+        data_obj = src_meta.get("Data") or {}
+        git_meta = data_obj.get("Git") or {}
+        fs_meta = data_obj.get("Filesystem") or {}
+        raw_path = str(git_meta.get("file") or fs_meta.get("file") or "")
+        rel_path = _relativize(raw_path, workdir) if raw_path else "repository"
+        line_no = int(git_meta.get("line") or fs_meta.get("line") or 1)
+        commit_sha = git_meta.get("commit")
+
+        findings.append(
+            {
+                "tool": "trufflehog",
+                "rule_id": detector,
+                "req_id": "STD-019",
+                "severity": Severity.CRITICAL.value,
+                "confidence": Confidence.HIGH.value,
+                "verified": bool(item.get("Verified", False)),
+                "path": rel_path,
+                "start_line": line_no,
+                "commit": str(commit_sha) if commit_sha else None,
+                "message": f"Secret potentiel TruffleHog ({detector})",
+                "excerpt": safe_excerpt or "****…",
+            }
+        )
+    return findings
+
+
 def _python_secrets_fallback(workdir: Path) -> list[dict[str, Any]]:
     resolved_workdir = workdir.resolve()
     findings: list[dict[str, Any]] = []
@@ -228,11 +421,19 @@ def execute_static_analysis(
     normalized_findings: list[dict[str, Any]] = []
     artifacts: list[str] = []
     limitations: list[str] = []
+    sbom_summary: dict[str, Any] | None = None
+
+    requested_tools: list[str] = []
+    for t in tools:
+        expanded = ALL_STATIC_TOOLS if t == "all" else (t,)
+        for item in expanded:
+            if item not in requested_tools:
+                requested_tools.append(item)
 
     from myarchitec.report_mcp.evidence import record_evidence
 
     with IsolatedWorkspace(descriptor, extra_excludes=extra_excludes) as workdir:
-        for tool_name in tools:
+        for tool_name in requested_tools:
             exe = which_fn(tool_name)
 
             if tool_name == "gitleaks":
@@ -397,6 +598,170 @@ def execute_static_analysis(
                     },
                 )
 
+            elif tool_name == "osv-scanner":
+                if not exe:
+                    limitations.append("Binaire `osv-scanner` absent : scan OSV transitif non exécuté.")
+                    executions.append(
+                        {"name": "osv-scanner", "executed": False, "status": "unavailable"}
+                    )
+                    continue
+                cmd = [exe, "scan", "--format", "json", "--recursive", str(workdir)]
+                res = exec_fn(cmd, workdir, timeout_sec)
+                parsed = parse_osv_scanner_json(res.stdout, scan_date=scan_date)
+                art = save_tool_artifact(out, "osv-scanner.json", res.stdout or "{}")
+                artifacts.append(str(art))
+                executions.append(
+                    {
+                        "name": "osv-scanner",
+                        "executed": True,
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "findings_count": len(parsed),
+                    }
+                )
+                normalized_findings.extend(parsed)
+                record_evidence(
+                    output_dir=out,
+                    verify_source=False,
+                    evidence={
+                        "evidence_id": "EV-TOOL-OSV",
+                        "audit_id": audit_id,
+                        "type": EvidenceType.TOOL_RESULT.value,
+                        "tool_name": "osv-scanner",
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "artifact_path": str(Path(art).relative_to(out).as_posix()),
+                        "excerpt": f"{len(parsed)} vulnérabilité(s) OSV détectée(s).",
+                    },
+                )
+
+            elif tool_name == "syft":
+                if not exe:
+                    limitations.append("Binaire `syft` absent : SBOM CycloneDX non généré.")
+                    executions.append(
+                        {"name": "syft", "executed": False, "status": "unavailable"}
+                    )
+                    continue
+                cmd = [exe, str(workdir), "-o", "cyclonedx-json", "--quiet"]
+                res = exec_fn(cmd, workdir, timeout_sec)
+                sbom_summary = parse_syft_cyclonedx_json(res.stdout)
+                art = save_tool_artifact(out, "sbom-cyclonedx.json", res.stdout or "{}")
+                artifacts.append(str(art))
+                executions.append(
+                    {
+                        "name": "syft",
+                        "executed": True,
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "components_count": sbom_summary["components_count"],
+                    }
+                )
+                record_evidence(
+                    output_dir=out,
+                    verify_source=False,
+                    evidence={
+                        "evidence_id": "EV-TOOL-SYFT",
+                        "audit_id": audit_id,
+                        "type": EvidenceType.TOOL_RESULT.value,
+                        "tool_name": "syft",
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "artifact_path": str(Path(art).relative_to(out).as_posix()),
+                        "excerpt": f"SBOM CycloneDX généré ({sbom_summary['components_count']} composant(s)).",
+                    },
+                )
+
+            elif tool_name == "hadolint":
+                if not exe:
+                    limitations.append("Binaire `hadolint` absent : lint Dockerfile non exécuté.")
+                    executions.append(
+                        {"name": "hadolint", "executed": False, "status": "unavailable"}
+                    )
+                    continue
+                dockerfiles = [
+                    p
+                    for p in iter_audit_files(workdir.resolve(), extra_excludes=extra_excludes)
+                    if p.name == "Dockerfile" or p.name.startswith("Dockerfile.")
+                ]
+                if not dockerfiles:
+                    executions.append(
+                        {"name": "hadolint", "executed": False, "status": "skipped_no_dockerfile"}
+                    )
+                    continue
+                cmd = [exe, "--format", "json", *[str(df) for df in dockerfiles]]
+                res = exec_fn(cmd, workdir, timeout_sec)
+                parsed = parse_hadolint_json(res.stdout, workdir)
+                art = save_tool_artifact(out, "hadolint.json", res.stdout or "[]")
+                artifacts.append(str(art))
+                executions.append(
+                    {
+                        "name": "hadolint",
+                        "executed": True,
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "findings_count": len(parsed),
+                    }
+                )
+                normalized_findings.extend(parsed)
+                record_evidence(
+                    output_dir=out,
+                    verify_source=False,
+                    evidence={
+                        "evidence_id": "EV-TOOL-HADOLINT",
+                        "audit_id": audit_id,
+                        "type": EvidenceType.TOOL_RESULT.value,
+                        "tool_name": "hadolint",
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "artifact_path": str(Path(art).relative_to(out).as_posix()),
+                        "excerpt": f"{len(parsed)} alerte(s) Hadolint sur {len(dockerfiles)} Dockerfile(s).",
+                    },
+                )
+
+            elif tool_name == "trufflehog":
+                if not exe:
+                    limitations.append("Binaire `trufflehog` absent : scan étendu/historique secrets non exécuté.")
+                    executions.append(
+                        {"name": "trufflehog", "executed": False, "status": "unavailable"}
+                    )
+                    continue
+                target_kind = "git" if (workdir / ".git").exists() else "filesystem"
+                target_uri = f"file://{workdir}" if target_kind == "git" else str(workdir)
+                cmd = [exe, target_kind, target_uri, "--json", "--no-update"]
+                res = exec_fn(cmd, workdir, timeout_sec)
+                parsed = parse_trufflehog_jsonl(res.stdout, workdir)
+                # Archiver uniquement la vue normalisée & masquée pour éviter toute fuite Raw
+                art = save_tool_artifact(
+                    out,
+                    "trufflehog.json",
+                    json.dumps(parsed, indent=2, ensure_ascii=False),
+                )
+                artifacts.append(str(art))
+                executions.append(
+                    {
+                        "name": "trufflehog",
+                        "executed": True,
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "findings_count": len(parsed),
+                    }
+                )
+                normalized_findings.extend(parsed)
+                record_evidence(
+                    output_dir=out,
+                    verify_source=False,
+                    evidence={
+                        "evidence_id": "EV-TOOL-TRUFFLEHOG",
+                        "audit_id": audit_id,
+                        "type": EvidenceType.TOOL_RESULT.value,
+                        "tool_name": "trufflehog",
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "artifact_path": str(Path(art).relative_to(out).as_posix()),
+                        "excerpt": f"{len(parsed)} secret(s) potentiel(s) TruffleHog (extraits masqués).",
+                    },
+                )
+
             else:
                 limitations.append(f"Outil non supporté en V1 ignoré: '{tool_name}'.")
 
@@ -405,6 +770,7 @@ def execute_static_analysis(
         "scan_date": scan_date,
         "tool_executions": executions,
         "normalized_findings": normalized_findings,
+        "sbom": sbom_summary,
         "artifacts": artifacts,
         "limitations": limitations,
     }

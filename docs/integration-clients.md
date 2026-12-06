@@ -11,7 +11,7 @@ Ce guide explique comment brancher le skill `software-architecture-audit` et les
    python -m venv .venv
    .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
    ```
-2. (Optionnel) Outils externes dans le `PATH` pour les contrôles déterministes complets : `git`, `gitleaks`, `semgrep`, `trivy`, `mvn`/`gradle`, `dotnet`, `mmdc`, `soffice`.
+2. (Optionnel) Outils externes dans le `PATH` pour les contrôles déterministes complets : `git`, `gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `mvn`/`gradle`, `dotnet`, `mmdc`, `soffice`.
 
 ---
 
@@ -76,7 +76,7 @@ Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement le
 ## 7. Restitution graphique & tableau de bord offline
 
 - **Diagrammes d'architecture & séquences :** `architecture_map(..., render_png=True)` génère `context.png`, `containers.png`, `dependency-graph.png` et `sequence-<flux>.png` directement en Python (`matplotlib`) même sans `mmdc` installé.
-- **Profondeur d'analyse :** `analyze_ast` (`tree-sitter` Java/C#), `analyze_debt_hotspots` (`debt-hotspots.png`) et `eol_assessment` (catalogue versionné Java/Spring Boot/.NET) s'exécutent en lecture seule dès `bootstrap_audit`.
+- **Profondeur d'analyse :** `analyze_ast` (`tree-sitter` Java/C#), `analyze_debt_hotspots` (`debt-hotspots.png`, croisé avec la couverture `JaCoCo`/`Cobertura` via `coverage_paths` et le couplage *co-change* Git), `analyze_context_signals` (ADR, mécanismes transverses globaux, contrats OpenAPI/AsyncAPI, migrations BDD), `import_sarif` (CodeQL, Roslyn, SpotBugs, Checkov) et `eol_assessment` (catalogue `eol_catalog.json` synchronisé via `.github/workflows/sync-eol-catalog.yml`) s'exécutent sans modification du dépôt cible.
 - **Rapport Word & HTML :** `generate_audit_report` produit simultanément le rapport `.docx` (graphiques analytiques, cartes KPI, sections Paysage) et `audit-dashboard.html` (100 % offline, filtres interactifs, export PDF navigateur).
 
 ---

@@ -22,8 +22,12 @@ from myarchitec.tools_mcp.runner import list_tools_status
 INSTALL_HINTS: dict[str, str] = {
     "git": "Installer Git : https://git-scm.com/downloads",
     "gitleaks": "winget install Gitleaks.Gitleaks  |  brew install gitleaks (fallback Python actif si absent)",
+    "trufflehog": "brew install trufflehog  |  https://github.com/trufflesecurity/trufflehog/releases",
     "semgrep": "pip install semgrep  |  brew install semgrep",
     "trivy": "winget install AquaSecurity.Trivy  |  brew install trivy",
+    "osv-scanner": "winget install Google.OSVScanner  |  brew install osv-scanner",
+    "syft": "winget install Anchore.Syft  |  brew install syft",
+    "hadolint": "winget install Hadolint.Hadolint  |  brew install hadolint",
     "mvn": "Installer Apache Maven (requis seulement pour exécuter ArchUnit)",
     "gradle": "Installer Gradle (optionnel)",
     "dotnet": "Installer .NET SDK (requis seulement pour exécuter NetArchTest)",

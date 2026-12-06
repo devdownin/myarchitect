@@ -16,6 +16,7 @@ from .evidence import get_evidence, record_evidence
 from .report_generator import generate_report
 from .requirements import load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
+from .sarif import import_sarif_report
 from .state import (
     set_compliance_entry,
     set_human_review_status,
@@ -55,6 +56,7 @@ IMPLEMENTED_TOOLS = [
     "validate_audit_results",
     "generate_audit_report",
     "compare_audits",
+    "import_sarif",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -426,6 +428,28 @@ def register_tools(
             return compare_audit_results(
                 baseline_results_path=baseline_results_path,
                 current_results_path=current_results_path,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="import_sarif",
+        description=(
+            "Ingère un rapport SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Semgrep, Trivy, Checkov), "
+            "normalise les résultats, masque tout secret et archive la preuve dans audit-output/."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def import_sarif(
+        sarif_path: str,
+        output_dir: str,
+        audit_id: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return import_sarif_report(
+                sarif_path=sarif_path,
+                output_dir=output_dir,
+                audit_id=audit_id,
             )
         except AuditError as exc:
             return exc.to_dict()
