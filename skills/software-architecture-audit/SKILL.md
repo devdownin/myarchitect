@@ -110,8 +110,8 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 | **Pré-collecte rapide (recommandée)** | `bootstrap_audit` (enchaîne Phases 1–3 + heuristiques et initialise `audit-results.json` v1.2) | Appeler unitairement les outils Phases 1–4 ci-dessous |
 | **Phase 1 — Cadrage & référentiel** | `myarchitec-report:load_requirements` · `myarchitec-tools:list_available_tools` | Lire `referentiel-standard.md` localement ; vérifier les binaires via `command -v` / `Get-Command` |
 | **Phase 2 — Inventaire technique** | `myarchitec-repo:repository_inventory` | Inspection directe des `pom.xml`, `build.gradle*`, `*.sln`, `*.csproj`, `Dockerfile`, CI |
-| **Phase 3 — Reverse engineering** | `myarchitec-repo:dependency_graph` · `myarchitec-repo:architecture_map` | Graphe d'imports Python + génération manuelle des `.mmd` dans `evidence/diagrams/` |
-| **Phase 4 — Analyse approfondie (9 axes)** | `myarchitec-repo:scan_heuristics` + lecture ciblée des fichiers | `grep -rn` ciblé selon `heuristiques-detection.md` puis lecture du contexte |
+| **Phase 3 — Reverse engineering** | `myarchitec-repo:dependency_graph` · `myarchitec-repo:architecture_map` (inclut `sequence-*.mmd`/`.png`) | Graphe d'imports Python + génération manuelle des `.mmd` dans `evidence/diagrams/` |
+| **Phase 4 — Analyse approfondie (9 axes)** | `myarchitec-repo:scan_heuristics` · `analyze_ast` (`tree-sitter`) · `analyze_debt_hotspots` + lecture ciblée | `grep -rn` ciblé selon `heuristiques-detection.md` puis lecture du contexte |
 | **Phase 5 — Contrôles automatisés** | `myarchitec-tools:run_static_analysis` (`gitleaks`, `semgrep`, `trivy`) · `myarchitec-tools:run_architecture_rules` (`ArchUnit`, `NetArchTest`) | Si `allow_exec=False` : rester en lecture seule (`scan_heuristics`, `dependency_graph`) et consigner la limite |
 | **Phase 6 — Preuves & conformité** | `myarchitec-report:record_audit_evidence` · `upsert_finding` · `set_compliance_status` | Rédaction directe dans `audit-output/evidence/` et `audit-results.json` avec masquage |
 | **Phase 7 — Risques & remédiation** | `upsert_risk` · `upsert_remediation_action` (recalcul automatique de `summary`) | Édition structurée + `validate_audit_results(rewrite_summary=True)` |
@@ -126,17 +126,17 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 - **Critère d'arrêt** : poser des questions uniquement si la source est inaccessible/vide (`REPO_INACCESSIBLE`), si la référence Git demandée est introuvable (`COMMIT_NOT_FOUND` — ne jamais substituer silencieusement), ou si le périmètre est bloquant.
 
 #### Phase 2 — Inventaire technique
-- Exécuter `repository_inventory`. Ne jamais deviner une version absente des manifests.
+- Exécuter `repository_inventory` (inclut l'évaluation d'obsolescence `eol_assessment` Java/Spring Boot/.NET pour `STD-021`). Ne jamais deviner une version absente des manifests.
 - Pour un monorepo/multi-services : inventorier chaque module/service puis analyser les couplages transverses.
 
 #### Phase 3 — Reverse engineering
-- Exécuter `dependency_graph(granularity="both")` et `architecture_map(output_dir=..., render_png=...)`.
-- Conserver `evidence/diagrams/context.mmd` et `containers.mmd` (et `.png` si `mmdc` disponible). Marquer les éléments hypothétiques en pointillés (`-.->`).
+- Exécuter `dependency_graph(granularity="both")` et `architecture_map(output_dir=..., render_png=True)`.
+- Conserver `evidence/diagrams/context.mmd`, `containers.mmd` et `sequence-<slug>.mmd` ainsi que les rendus PNG (`context.png`, `containers.png`, `dependency-graph.png`, `sequence-<slug>.png`, générés via `mmdc` si présent ou le moteur natif Python `matplotlib`). Marquer les éléments hypothétiques en pointillés (`-.->`).
 
 #### Phase 4 — Analyse approfondie (9 axes)
 Adapter au contexte (pas de règles microservices sur un CRUD simple) :
 1. Structure & modularité · 2. Conception & dette · 3. API & contrats · 4. Données & persistance · 5. Messaging & événements (si applicable) · 6. Résilience & scalabilité · 7. Sécurité · 8. Observabilité & exploitation · 9. Tests & qualité.
-- Lancer `scan_heuristics` puis **lire le code réel autour de chaque indice** avant d'émettre un constat.
+- Lancer `scan_heuristics`, `analyze_ast` (détection multi-lignes Java/C# sans faux positifs commentaires : complexité cyclomatique, God Classes, `catch` vides, `@Transactional` invalide, entités exposées, `async void`/`.Result`) et `analyze_debt_hotspots`, puis **lire le code réel autour de chaque indice** avant d'émettre un constat.
 - **Regroupement** : un défaut répété = **un** constat avec `occurrences` et 3 à 5 preuves représentatives.
 
 #### Phase 5 — Contrôles automatisés
@@ -163,8 +163,9 @@ Exécuter `validate_audit_results(audit_results_path, source_path, referential_p
 
 #### Phase 9 — Revue contradictoire humaine et livraison
 - Présenter les constats `critical` / `high`, les exigences `not_verifiable` majeures et les recommandations structurantes pour validation humaine : soit directement via `set_human_review` (`validated`, `contested` ou `waived` avec `waiver_reason`), soit en exportant `human-review.yml` via `export_review_sheet` puis en l'important via `apply_human_review(..., regenerate_report=True)`.
-- Générer les livrables via `generate_audit_report(formats=["docx", "md"])` :
-  - `audit-architecture-<project_slug>-<YYYY-MM-DD>.docx` (13 sections : page de garde + 12 sections numérotées, contrôle post-génération automatique) ;
+- Générer les livrables via `generate_audit_report(formats=["docx", "md", "html"], baseline_results_path=...)` :
+  - `audit-architecture-<project_slug>-<YYYY-MM-DD>.docx` (13 sections, cartes KPI, graphiques `evidence/charts/*.png`, sections Paysage pour matrice/plan, contrôle post-génération automatique) ;
+  - `audit-dashboard.html` (tableau de bord interactif 100 % offline, filtres et impression PDF) ;
   - `architecture-overview.md` (synthèse autonome avec diagrammes Mermaid).
 - Si un `audit-results.json` précédent est fourni, exécuter `compare_audits(baseline, current)` et signaler tout changement de périmètre ou de référentiel.
 

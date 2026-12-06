@@ -16,7 +16,14 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .dependencies import extract_dependency_graph
+from .diagram_renderer import (
+    render_containers_diagram_png,
+    render_context_diagram_png,
+    render_dependency_graph_png,
+    render_sequence_diagram_png,
+)
 from .inventory import collect_repository_inventory
+from .sequence import extract_critical_sequences
 
 JAVA_ENTRY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("rest_controller", re.compile(r"@(?:RestController|Controller)\b")),
@@ -92,7 +99,7 @@ def build_architecture_map(
         source_path, ref=ref, extra_excludes=extra_excludes, include_git_hotspots=False
     )
     dep_graph = extract_dependency_graph(
-        source_path, ref=ref, granularity="module", extra_excludes=extra_excludes
+        source_path, ref=ref, granularity="both", extra_excludes=extra_excludes
     )
 
     use_isolated = descriptor.kind == SourceKind.GIT_REMOTE or (
@@ -170,6 +177,8 @@ def build_architecture_map(
                             }
                         )
 
+        critical_flows = extract_critical_sequences(root_path, extra_excludes=extra_excludes)
+
     module_graph = dep_graph.get("module_graph", {})
     module_nodes: list[str] = module_graph.get("nodes", [])
     module_edges: list[dict[str, str]] = module_graph.get("edges", [])
@@ -236,10 +245,16 @@ def build_architecture_map(
         context_path.write_text(context_mmd, encoding="utf-8")
         containers_path.write_text(containers_mmd, encoding="utf-8")
         artifacts["mmd_files"] = [str(context_path), str(containers_path)]
+        for flow in critical_flows:
+            seq_mmd = diagrams_dir / f"sequence-{flow['slug']}.mmd"
+            seq_mmd.write_text(flow["mermaid"], encoding="utf-8")
+            artifacts["mmd_files"].append(str(seq_mmd))
 
         if render_png:
             mmdc = shutil.which("mmdc")
+            mmdc_ok = False
             if mmdc:
+                all_ok = True
                 for mmd_file in (context_path, containers_path):
                     png_file = mmd_file.with_suffix(".png")
                     proc = subprocess.run(
@@ -253,13 +268,62 @@ def build_architecture_map(
                     if proc.returncode == 0 and png_file.exists():
                         artifacts["png_files"].append(str(png_file))
                     else:
+                        all_ok = False
                         artifacts["limitations"].append(
                             f"Échec du rendu PNG via mmdc pour {mmd_file.name}: {proc.stderr.strip()}"
                         )
-            else:
-                artifacts["limitations"].append(
-                    "Rendu PNG non effectué : binaire `mmdc` absent du PATH (sources .mmd conservées)."
+                mmdc_ok = all_ok
+                if mmdc_ok:
+                    artifacts["renderer"] = "mmdc"
+
+            if not mmdc_ok:
+                ctx_png = render_context_diagram_png(
+                    project_name=project_label,
+                    datastores=inventory.get("datastores", []),
+                    brokers=inventory.get("brokers", []),
+                    has_external_http=any(o["kind"] == "http_client" for o in outbound_integrations),
+                    output_path=diagrams_dir / "context.png",
                 )
+                cnt_png = render_containers_diagram_png(
+                    project_name=project_label,
+                    module_nodes=module_nodes,
+                    module_edges=module_edges,
+                    module_cycles=module_graph.get("cycles", []),
+                    datastores=inventory.get("datastores", []),
+                    brokers=inventory.get("brokers", []),
+                    output_path=diagrams_dir / "containers.png",
+                )
+                artifacts["png_files"].extend([str(ctx_png), str(cnt_png)])
+                artifacts["renderer"] = "native_matplotlib"
+
+            # Toujours générer le graphe de dépendances analytique (packages ou modules)
+            pkg_graph = dep_graph.get("package_graph", {})
+            target_graph = pkg_graph if pkg_graph.get("nodes") else module_graph
+            dep_title = (
+                "Graphe des dépendances internes (packages/namespaces)"
+                if pkg_graph.get("nodes")
+                else "Graphe des dépendances entre modules"
+            )
+            dep_png = render_dependency_graph_png(
+                nodes=target_graph.get("nodes", []),
+                edges=target_graph.get("edges", []),
+                cycles=target_graph.get("cycles", []),
+                metrics=target_graph.get("metrics", []),
+                title=dep_title,
+                output_path=diagrams_dir / "dependency-graph.png",
+            )
+            if dep_png is not None:
+                artifacts["png_files"].append(str(dep_png))
+
+            for flow in critical_flows:
+                seq_png = render_sequence_diagram_png(
+                    title=f"Flux critique : {flow['entry_symbol']}",
+                    participants=flow["participants"],
+                    steps=flow["steps"],
+                    output_path=diagrams_dir / f"sequence-{flow['slug']}.png",
+                )
+                if seq_png is not None:
+                    artifacts["png_files"].append(str(seq_png))
 
     return {
         "source": descriptor.model_dump(mode="json"),
@@ -271,9 +335,11 @@ def build_architecture_map(
         "datastores": inventory.get("datastores", []),
         "brokers": inventory.get("brokers", []),
         "modules": module_nodes,
+        "critical_flows": critical_flows,
         "diagrams_mermaid": {
             "context": context_mmd,
             "containers": containers_mmd,
+            "sequences": {flow["slug"]: flow["mermaid"] for flow in critical_flows},
         },
         "artifacts": artifacts,
     }

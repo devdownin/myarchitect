@@ -29,13 +29,16 @@ from myarchitec.common.models import (
 from myarchitec.common.redaction import redact_structure
 from myarchitec.common.workspace import prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
+from myarchitec.repo_mcp.ast_analyzer import analyze_code_ast
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
+from myarchitec.repo_mcp.hotspots import compute_debt_hotspots
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
 from myarchitec.tools_mcp.runner import list_tools_status
 from myarchitec.tools_mcp.static_analysis import execute_static_analysis
 
+from .charts import render_debt_hotspots_chart
 from .requirements import load_requirements_catalog
 
 
@@ -54,7 +57,7 @@ def bootstrap_audit_workspace(
     run_tools: bool = False,
     allow_exec: bool = False,
     allow_build: bool = False,
-    render_png: bool = False,
+    render_png: bool = True,
     extra_excludes: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""
@@ -95,6 +98,21 @@ def bootstrap_audit_workspace(
         stack="auto",
         extra_excludes=extra_excludes,
     )
+    ast_analysis = analyze_code_ast(
+        source_path=source_path,
+        ref=ref,
+        extra_excludes=extra_excludes,
+    )
+    debt_hotspots = compute_debt_hotspots(
+        source_path=source_path,
+        ref=ref,
+        extra_excludes=extra_excludes,
+    )
+    if debt_hotspots.get("hotspots"):
+        render_debt_hotspots_chart(
+            debt_hotspots["hotspots"],
+            out / "evidence" / "charts" / "debt-hotspots.png",
+        )
 
     limitations: list[str] = list(arch_map.get("artifacts", {}).get("limitations", []))
     tools_executed: list[ToolExecutionRecord] = []
@@ -195,6 +213,8 @@ def bootstrap_audit_workspace(
         "dependency_graph": dep_graph,
         "architecture_map": arch_map,
         "heuristics": heuristics,
+        "ast_analysis": ast_analysis,
+        "debt_hotspots": debt_hotspots,
         "static_analysis": static_results,
         "architecture_rules": arch_rules_results,
     }
@@ -295,6 +315,10 @@ def bootstrap_audit_workspace(
             "package_cycles": dep_graph.get("package_graph", {}).get("cycles", []),
             "heuristics_by_requirement": heuristics.get("by_requirement", {}),
             "heuristics_total_hits": heuristics.get("total_hits", 0),
+            "ast_total_issues": ast_analysis.get("total_issues", 0),
+            "ast_issues_by_rule": ast_analysis.get("issues_by_rule", {}),
+            "top_debt_hotspots": debt_hotspots.get("hotspots", [])[:5],
+            "eol_counts": inventory.get("eol_assessment", {}).get("counts", {}),
             "available_tools": tools_status.get("available_tools", []),
             "limitations": limitations,
         },

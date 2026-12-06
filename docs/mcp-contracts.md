@@ -35,10 +35,12 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, mode `read_only`, outils disponibles | Permet la découverte de capacités |
-| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor` (commit exact ou SHA-256 dossier), modules Maven/Gradle/`.sln`/`.csproj`, langages, frameworks, versions, CI/K8s, hotspots Git | Ne devine jamais une version absente des manifests |
+| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor`, modules Maven/Gradle/`.sln`/`.csproj`, langages, frameworks, versions, CI/K8s, hotspots Git et `eol_assessment` (Java/Spring Boot/.NET) | Ne devine jamais une version absente des manifests |
 | `dependency_graph` | Implémenté | `source_path`, `ref?`, `granularity?` | Nœuds, arêtes, cycles détectés (Tarjan), métriques de centralité | Couvre Java (Maven/Gradle + imports) et .NET (`ProjectReference` + namespaces) |
-| `architecture_map` | Implémenté | `source_path`, `ref?`, `output_dir?` | Points d'entrée (REST, Kafka, batchs), datastores, brokers, sorties sortantes, diagrammes `.mmd` (+ `.png` si `mmdc` dispo) | Chaque élément est tracé à un fichier:ligne ou marqué hypothétique |
+| `architecture_map` | Implémenté | `source_path`, `ref?`, `output_dir?` | Points d'entrée, couches, intégrations, diagrammes `.mmd`/`.png` (Contexte, Conteneurs, Graphe, **Séquences critiques**) | Chaque élément est tracé à un fichier:ligne ou marqué hypothétique |
 | `scan_heuristics` | Implémenté | `source_path`, `ref?`, `stack?` | Indices géolocalisés (`fichier`, `lignes`, `extrait masqué`, `req_ids`) issus de `heuristiques-detection.md` | Retourne des indices, jamais des constats définitifs sans lecture |
+| `analyze_ast` | Implémenté | `source_path`, `ref?`, `complexity_threshold?` | Analyse AST `tree-sitter` (Java & C#) : complexité cyclomatique, God Classes, `catch` vides multi-lignes, `@Transactional` invalide, entités exposées, `async void`/`.Result` | Zéro faux positif dans commentaires/chaînes |
+| `analyze_debt_hotspots` | Implémenté | `source_path`, `ref?`, `top_n?` | Classement des fichiers à risque (taille × churn Git × complexité AST × alertes × couplage) + score 0–100 | Alimente `evidence/charts/debt-hotspots.png` |
 
 ---
 
@@ -73,7 +75,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `record_audit_evidence` | Implémenté | `output_dir`, `source_path?`, `evidence` | `EvidenceRecord` validé, masqué (`redaction.py`) et persisté | Vérifie que le fichier et les lignes existent réellement |
 | `get_audit_evidence` | Implémenté | `output_dir`, `evidence_id?`, `evidence_type?`, `path_contains?` | Liste ou détail des `EvidenceRecord` archivés | — |
 | `validate_audit_results` | Implémenté | `audit_results_path`, `source_path?`, `output_dir?` | Rapport QA Phase 8 (`valid: bool`, erreurs bloquantes, `recalculated_summary`) | Bloque sur secret en clair, preuve invalide ou invariant violé |
-| `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`) | Chemins vers `.docx` (13 sections) et `architecture-overview.md` + contrôles | Refuse de livrer si `validate_audit_results` échoue |
+| `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`, `html`), `baseline_results_path?` | Graphiques analytiques PNG (`evidence/charts/`), `.docx` (13 sections, KPI, Paysage), `architecture-overview.md` et `audit-dashboard.html` offline | Refuse de livrer si `validate_audit_results` échoue |
 | `compare_audits` | Implémenté | `baseline_results_path`, `current_results_path` | Différence exigence par exigence, constats résolus/nouveaux/persistants | Distingue évolution réelle vs changement de référentiel/périmètre |
 | `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques, `audit-manifest.json`, `audit-results.json` initialisé | Réduit la phase de découverte à 1 seul appel MCP |
 | `upsert_finding` | Implémenté | `audit_results_path`, `finding`, `source_path?` | Constat validé/masqué + `summary` recalculé | Vérifie les preuves verbatim si `source_path` fourni |

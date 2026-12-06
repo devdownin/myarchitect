@@ -73,6 +73,14 @@ Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement le
 
 ---
 
+## 8. Restitution graphique & tableau de bord offline
+
+- **Diagrammes d'architecture & séquences :** `architecture_map(..., render_png=True)` génère `context.png`, `containers.png`, `dependency-graph.png` et `sequence-<flux>.png` directement en Python (`matplotlib`) même sans `mmdc` installé.
+- **Profondeur d'analyse :** `analyze_ast` (`tree-sitter` Java/C#), `analyze_debt_hotspots` (`debt-hotspots.png`) et `eol_assessment` (catalogue versionné Java/Spring Boot/.NET) s'exécutent en lecture seule dès `bootstrap_audit`.
+- **Rapport Word & HTML :** `generate_audit_report` produit simultanément le rapport `.docx` (graphiques analytiques, cartes KPI, sections Paysage) et `audit-dashboard.html` (100 % offline, filtres interactifs, export PDF navigateur).
+
+---
+
 ## 7. Mode CI/CD sans LLM (`pre-audit`) et Docker
 
 ```powershell

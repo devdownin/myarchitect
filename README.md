@@ -4,7 +4,7 @@
 - un **skill d'orchestration IA** ([`skills/software-architecture-audit/SKILL.md`](skills/software-architecture-audit/SKILL.md)),
 - **trois serveurs MCP Python** spécialisés et isolés par niveau de privilège (`read_only`, `isolated_exec`, `state_write_output_only`),
 - un **référentiel standard** de 27 exigences (`STD-001` à `STD-027`, extensible par référentiel client),
-- un **moteur de validation QA bloquant** et un **générateur de livrables** (`.docx` 13 sections, `audit-results.json` v1.2, `architecture-overview.md`).
+- un **moteur de validation QA bloquant** et un **générateur de livrables graphiques** (`.docx` 13 sections avec cartes KPI, graphiques `matplotlib`, sections Paysage, `audit-dashboard.html` offline, `audit-results.json` v1.2, `architecture-overview.md`).
 
 Il cible en priorité les applications **Java / Spring Boot** (Maven, Gradle) et **.NET** (ASP.NET Core, `.sln` / `.csproj`), sur un **dépôt Git local ou distant (`https://`, `ssh://`, `git@`)** (identifié par commit) ou un **dossier local sans Git** (identifié par empreinte SHA-256), avec une architecture modulaire extensible.
 
@@ -31,7 +31,7 @@ flowchart LR
 
 | Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
 |---|---|---|---|
-| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics` | Inventaire technique sans build (`pom.xml`, Gradle, `.sln`/`.csproj`), détection de cycles (Tarjan), cartographie & diagrammes Mermaid (`.mmd`/`.png`), indices heuristiques géolocalisés |
+| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots` | Inventaire technique & obsolescence EOL (`Java`/`Spring Boot`/`.NET`), détection de cycles (Tarjan), cartographie + diagrammes de séquence `.mmd`/`.png` natifs, analyse AST `tree-sitter` sans faux positifs et matrice hotspots de dette |
 | **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `semgrep`, `trivy`, règles statiques `ARCH-001..004` et exécution optionnelle `ArchUnit` / `NetArchTest` (`allow_build=True`) |
 | **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits` | Pré-collecte complète en 1 appel (`bootstrap_audit`), chargement de référentiels, édition incrémentale validée de `audit-results.json`, fiche de revue humaine YAML, contrôle QA Phase 8, génération Word/Markdown et comparaison inter-audits |
 | **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus + 4 Resources & 3 Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
@@ -146,6 +146,7 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 - **Prompts & Resources MCP natifs :** `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement `SKILL.md`, `referentiel-standard.md`, `heuristiques-detection.md` et le schéma JSON en **Resources** (`myarchitec://...`), ainsi que les **Prompts** prêts à l'emploi `audit-readonly`, `audit-full` et `audit-compare`.
 - **URLs Git distantes :** passez directement une URL `https://github.com/org/repo.git` (ou `git@...`) comme `source_path` — `resolve_source` résout le commit exact via `git ls-remote` et travaille dans un clone shallow temporaire isolé.
 - **Revue contradictoire humaine (YAML) :** utilisez `export_review_sheet` pour générer `audit-output/human-review.yml`, éditez les décisions (`validated` / `contested` / `waived`), puis appelez `apply_human_review(..., regenerate_report=True)` pour recalculer la maturité et regénérer le `.docx`.
+- **Analyse AST précise, séquences critiques, hotspots & EOL :** `analyze_ast` (`tree-sitter` Java/C#), `architecture_map` (diagrammes de séquence `sequence-*.mmd`/`.png`), `analyze_debt_hotspots` (graphique à bulles `debt-hotspots.png`) et `eol_assessment` (Java, Spring Boot, .NET) sont intégrés directement dans `bootstrap_audit`.
 - **Mode CI/CD sans LLM :** `myarchitec pre-audit` (et les workflows [`.github/workflows/ci.yml`](.github/workflows/ci.yml) & [`.github/workflows/architecture-pre-audit.yml`](.github/workflows/architecture-pre-audit.yml)) permet de bloquer une PR en cas de cycles, secrets ou régression (`--baseline`).
 - **Exécution conteneurisée (Docker) :** l'image [`Dockerfile`](Dockerfile) embarque `git`, `gitleaks`, `semgrep`, `trivy` et `libreoffice-writer` sous utilisateur non-root `auditor` ; lancez un pré-audit isolé (cible `:ro`, réseau coupé) via [`docker-compose.audit.yml`](docker-compose.audit.yml) :
 
@@ -173,10 +174,11 @@ L'orchestrateur suit **9 phases** structurées :
 
 | Fichier / Dossier | Description |
 |---|---|
-| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (page de garde + 12 chapitres numérotés, tableaux accessibles, extraits ≤ 15 lignes, diagrammes, annexes) |
+| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (cartes KPI, encadrés Callout, graphiques analytiques haute résolution, diagrammes PNG, matrice & plan P0–P3 en **Paysage**, extraits ≤ 15 lignes, annexes) |
+| `audit-dashboard.html` | Tableau de bord HTML autonome **100 % offline** (graphiques base64 + zoom lightbox, filtres interactifs matrice/constats/Quick Wins, impression PDF) |
 | `audit-results.json` | Source de vérité machine-readable conforme à [`schemas/audit-results.schema.json`](schemas/audit-results.schema.json) (`v1.2`) |
 | `architecture-overview.md` | Synthèse autonome avec indicateurs, points forts, actions P0/P1 et diagrammes Mermaid |
-| `evidence/` | Index des preuves vérifiées (`evidence-index.json`), diagrammes `.mmd`/`.png`, sorties d'outils expurgées (`evidence/tools/`) |
+| `evidence/` | Index des preuves vérifiées (`evidence-index.json`), graphiques analytiques (`evidence/charts/*.png`), diagrammes (`evidence/diagrams/*.mmd|*.png`), sorties d'outils expurgées (`evidence/tools/`) |
 | `work/` | Notes de travail intermédiaires (non publiées dans le rapport) |
 
 ---
