@@ -1,4 +1,4 @@
-"""Génération du rapport Word (.docx) et de la synthèse Markdown (`architecture-overview.md`)."""
+"""Génération du rapport Word (.docx) enrichi, de `architecture-overview.md` et `audit-dashboard.html`."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import subprocess
 from typing import Any, Literal
 
 from docx import Document
+from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
@@ -27,11 +28,13 @@ from myarchitec.common.labels import (
     MATURITY_LEVEL_FR,
     SEVERITY_FR,
 )
-from myarchitec.common.models import AuditResults
+from myarchitec.common.models import AuditResults, Severity
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
+from .charts import generate_all_charts
 from .evidence import get_evidence
+from .html_dashboard import build_html_dashboard
 from .template_builder import PRIMARY_HEX, build_default_template, default_template_path
 from .validator import validate_results
 
@@ -78,10 +81,24 @@ def _mark_header_row(row) -> None:
     tr_pr.append(OxmlElement("w:tblHeader"))
 
 
+def _semantic_fill(text: str) -> tuple[str, RGBColor | None] | None:
+    upper = text.upper()
+    if "[CONFORME]" in upper or upper.strip() == "CONFORME" or upper.strip() == "OUI":
+        return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
+    if "[PARTIELLEMENT CONFORME]" in upper or "PARTIELLEMENT CONFORME" in upper or "MOYENNE" in upper:
+        return "FEF3C7", RGBColor(0x92, 0x40, 0x0E)
+    if "NON CONFORME" in upper or "CRITIQUE" in upper or "ÉLEVÉE" in upper or "CONTESTÉ" in upper:
+        return "FEE2E2", RGBColor(0x99, 0x1B, 0x1B)
+    if "NON VÉRIFIABLE" in upper or "NON APPLICABLE" in upper:
+        return "F3F4F6", RGBColor(0x47, 0x55, 0x69)
+    return None
+
+
 def _add_styled_table(
     doc: Document,
     headers: Sequence[str],
     rows: Sequence[Sequence[str]],
+    semantic_cols: set[int] | None = None,
 ) -> None:
     table = doc.add_table(rows=1 + len(rows), cols=len(headers))
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -102,17 +119,110 @@ def _add_styled_table(
 
     for row_idx, row_vals in enumerate(rows):
         row = table.rows[1 + row_idx]
-        bg = "F8FAFC" if row_idx % 2 == 1 else "FFFFFF"
+        default_bg = "F8FAFC" if row_idx % 2 == 1 else "FFFFFF"
         for col_idx, val in enumerate(row_vals):
             cell = row.cells[col_idx]
-            _set_cell_shading(cell, bg)
+            text_val = str(val)
+            sem = _semantic_fill(text_val) if (semantic_cols and col_idx in semantic_cols) else None
+            _set_cell_shading(cell, sem[0] if sem else default_bg)
             _set_cell_margins(cell)
             p = cell.paragraphs[0]
             p.paragraph_format.space_after = Pt(0)
-            run = p.add_run(str(val))
-            run.font.size = Pt(9)
+            run = p.add_run(text_val)
+            run.font.size = Pt(8.5)
+            if sem and sem[1] is not None:
+                run.bold = True
+                run.font.color.rgb = sem[1]
 
     doc.add_paragraph()
+
+
+def _add_kpi_cards(doc: Document, cards: Sequence[tuple[str, str, str]]) -> None:
+    """Ajoute une rangée de 4 cartes KPI stylisées en Synthèse exécutive."""
+    table = doc.add_table(rows=1, cols=len(cards))
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_borders(table)
+    row = table.rows[0]
+    for idx, (value, label, accent_hex) in enumerate(cards):
+        cell = row.cells[idx]
+        _set_cell_shading(cell, "F8FAFC")
+        _set_cell_margins(cell, top=110, bottom=110, left=140, right=140)
+        tc_pr = cell._tc.get_or_add_tcPr()
+        borders = OxmlElement("w:tcBorders")
+        top_b = OxmlElement("w:top")
+        top_b.set(qn("w:val"), "single")
+        top_b.set(qn("w:sz"), "24")
+        top_b.set(qn("w:space"), "0")
+        top_b.set(qn("w:color"), accent_hex)
+        borders.append(top_b)
+        tc_pr.append(borders)
+
+        p = cell.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(2)
+        r_val = p.add_run(value)
+        r_val.bold = True
+        r_val.font.size = Pt(15)
+        r_val.font.color.rgb = RGBColor.from_string(accent_hex)
+
+        p2 = cell.add_paragraph()
+        p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p2.paragraph_format.space_after = Pt(0)
+        r_lbl = p2.add_run(label)
+        r_lbl.font.size = Pt(8.5)
+        r_lbl.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
+
+    doc.add_paragraph()
+
+
+def _add_callout_box(
+    doc: Document,
+    title: str,
+    body: str,
+    border_hex: str = "1B365D",
+    fill_hex: str = "EFF6FF",
+) -> None:
+    """Ajoute un encadré Callout à bordure gauche épaisse et fond doux."""
+    p = doc.add_paragraph()
+    p.paragraph_format.left_indent = Cm(0.35)
+    p.paragraph_format.right_indent = Cm(0.25)
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(6)
+    p_pr = p._element.get_or_add_pPr()
+
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), fill_hex)
+    p_pr.append(shd)
+
+    p_bdr = OxmlElement("w:pBdr")
+    left_b = OxmlElement("w:left")
+    left_b.set(qn("w:val"), "single")
+    left_b.set(qn("w:sz"), "24")
+    left_b.set(qn("w:space"), "10")
+    left_b.set(qn("w:color"), border_hex)
+    p_bdr.append(left_b)
+    p_pr.append(p_bdr)
+
+    r_title = p.add_run(f"{title}\n")
+    r_title.bold = True
+    r_title.font.size = Pt(9.5)
+    r_title.font.color.rgb = RGBColor.from_string(border_hex)
+    r_body = p.add_run(body)
+    r_body.font.size = Pt(9.5)
+
+
+def _switch_orientation(doc: Document, landscape: bool) -> None:
+    new_sec = doc.add_section(WD_SECTION.NEW_PAGE)
+    target_orient = WD_ORIENT.LANDSCAPE if landscape else WD_ORIENT.PORTRAIT
+    if new_sec.orientation != target_orient:
+        new_sec.orientation = target_orient
+        new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
+    new_sec.top_margin = Cm(1.8)
+    new_sec.bottom_margin = Cm(1.8)
+    new_sec.left_margin = Cm(1.8)
+    new_sec.right_margin = Cm(1.8)
 
 
 def _add_code_block(doc: Document, code_text: str) -> tuple[str, bool]:
@@ -149,6 +259,27 @@ def _set_picture_alt_text(inline_shape, alt_text: str) -> None:
     doc_pr.set("descr", alt_text)
 
 
+def _embed_picture(
+    doc: Document,
+    image_path: Path,
+    caption: str,
+    alt_text: str,
+    figure_num: int,
+    width_inches: float = 5.9,
+) -> int:
+    if not image_path.exists() or not image_path.is_file():
+        return 0
+    pic_p = doc.add_paragraph()
+    pic_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = pic_p.add_run()
+    inline = run.add_picture(str(image_path), width=Inches(width_inches))
+    _set_picture_alt_text(inline, alt_text)
+    cap = doc.add_paragraph(f"Figure {figure_num} — {caption}")
+    cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    cap.italic = True
+    return 1
+
+
 def _load_diagrams(output_dir: Path) -> tuple[list[Path], list[Path]]:
     diagrams_dir = output_dir / "evidence" / "diagrams"
     if not diagrams_dir.exists():
@@ -164,14 +295,15 @@ def _build_docx(
     docx_path: Path,
     template_file: Path,
     qa_report: dict[str, Any],
+    chart_paths: dict[str, Path],
 ) -> dict[str, Any]:
     doc = Document(str(template_file))
     meta = results.metadata
     summary = results.summary
     mat = summary.overall_maturity
     stats = summary.compliance_stats
+    fbs = summary.findings_by_severity
 
-    # Mettre à jour l'en-tête avec le nom du projet et la classification
     for section in doc.sections:
         header_p = section.header.paragraphs[0]
         header_p.text = f"Audit d'architecture — {meta.project} | {meta.classification}"
@@ -208,57 +340,104 @@ def _build_docx(
     _add_toc_block(doc)
     doc.add_page_break()
 
+    figure_counter = 1
+    images_embedded = 0
+
     # 2. Synthèse exécutive
     doc.add_heading("1. Synthèse exécutive", level=1)
     level_fr = MATURITY_LEVEL_FR[mat.level]
+    quick_wins_count = sum(
+        1 for a in results.remediation_plan if a.is_quick_win and a.priority.value in ("P0", "P1")
+    )
+    _add_kpi_cards(
+        doc,
+        [
+            (f"{mat.score_0_100:.1f}/100", f"Maturité : {level_fr}", "1B365D"),
+            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
+            (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
+            (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
+        ],
+    )
+
     indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
     capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
-    doc.add_paragraph(
+    _add_callout_box(
+        doc,
+        "Verdict exécutif",
         f"Maturité globale : {level_fr} ({mat.score_0_100}/100){indicative_note}{capped_note}. "
         f"Taux d'exigences non vérifiables : {summary.not_verifiable_rate * 100:.1f} %. "
         f"Constats recensés : {len(results.findings)} "
-        f"(Critique: {summary.findings_by_severity.critical}, "
-        f"Élevée: {summary.findings_by_severity.high}, "
-        f"Moyenne: {summary.findings_by_severity.medium}, "
-        f"Faible: {summary.findings_by_severity.low})."
+        f"(Critique: {fbs.critical}, Élevée: {fbs.high}, Moyenne: {fbs.medium}, Faible: {fbs.low}).",
+        border_hex="991B1B" if mat.capped_by_critical_finding else "1B365D",
+        fill_hex="FEF2F2" if mat.capped_by_critical_finding else "EFF6FF",
     )
+
+    if "maturity_gauge" in chart_paths:
+        added = _embed_picture(
+            doc,
+            chart_paths["maturity_gauge"],
+            "Indice de maturité architecturale",
+            "Jauge de maturité architecturale 0-100",
+            figure_counter,
+            width_inches=5.2,
+        )
+        images_embedded += added
+        figure_counter += added
+
+    if "findings_severity" in chart_paths:
+        added = _embed_picture(
+            doc,
+            chart_paths["findings_severity"],
+            "Répartition des constats par criticité",
+            "Graphique des constats par criticité",
+            figure_counter,
+            width_inches=5.2,
+        )
+        images_embedded += added
+        figure_counter += added
 
     _add_styled_table(
         doc,
         ["Statut de conformité", "Nombre", "Part"],
         [
             [
-                "CONFORME",
+                "[CONFORME]",
                 str(stats.compliant),
                 f"{(100.0 * stats.compliant / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "PARTIELLEMENT CONFORME",
+                "[PARTIELLEMENT CONFORME]",
                 str(stats.partially_compliant),
                 f"{(100.0 * stats.partially_compliant / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "NON CONFORME",
+                "[NON CONFORME]",
                 str(stats.non_compliant),
                 f"{(100.0 * stats.non_compliant / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "NON VÉRIFIABLE",
+                "[NON VÉRIFIABLE]",
                 str(stats.not_verifiable),
                 f"{(100.0 * stats.not_verifiable / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "NON APPLICABLE",
+                "[NON APPLICABLE]",
                 str(stats.not_applicable),
                 f"{(100.0 * stats.not_applicable / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
         ],
+        semantic_cols={0},
     )
 
     doc.add_heading("Points forts relevés", level=2)
     if summary.strengths:
-        for strength in summary.strengths:
-            doc.add_paragraph(strength, style="List Bullet")
+        _add_callout_box(
+            doc,
+            "Atouts architecturaux observés",
+            "\n".join(f"• {s}" for s in summary.strengths),
+            border_hex="16A34A",
+            fill_hex="F0FDF4",
+        )
     else:
         doc.add_paragraph("Aucun point fort explicite consigné.")
 
@@ -273,11 +452,12 @@ def _build_docx(
                     r.description,
                     SEVERITY_FR[r.likelihood],
                     SEVERITY_FR[r.impact],
-                    SEVERITY_FR[r.level],
+                    f"[{SEVERITY_FR[r.level]}]",
                     ", ".join(r.related_findings) or "-",
                 ]
                 for r in results.risks[:5]
             ],
+            semantic_cols={4},
         )
     else:
         doc.add_paragraph("Aucun risque formalisé.")
@@ -295,9 +475,13 @@ def _build_docx(
             f"({len(meta.sampling.sampled_files)}/{meta.sampling.total_source_files} fichiers)."
         )
     if meta.limitations:
-        doc.add_heading("Limites et contrôles non exécutés", level=2)
-        for lim in meta.limitations:
-            doc.add_paragraph(lim, style="List Bullet")
+        _add_callout_box(
+            doc,
+            "Limites et contrôles non exécutés",
+            "\n".join(f"• {lim}" for lim in meta.limitations),
+            border_hex="D97706",
+            fill_hex="FFFBEB",
+        )
 
     # 4. Cartographie technique
     doc.add_heading("3. Cartographie technique", level=1)
@@ -316,17 +500,19 @@ def _build_docx(
     # 5. Architecture existante
     doc.add_heading("4. Architecture existante", level=1)
     pngs, mmds = _load_diagrams(output_dir)
-    images_embedded = 0
     if pngs:
-        for idx, png in enumerate(pngs, start=1):
-            doc.add_heading(f"Diagramme {idx} : {png.stem}", level=2)
-            pic_p = doc.add_paragraph()
-            run = pic_p.add_run()
-            inline = run.add_picture(str(png), width=Inches(6.0))
-            _set_picture_alt_text(inline, f"Diagramme d'architecture {png.stem}")
-            cap = doc.add_paragraph(f"Figure {idx} — {png.stem} (source : {png.name})")
-            cap.italic = True
-            images_embedded += 1
+        for png in pngs:
+            doc.add_heading(f"Diagramme : {png.stem}", level=2)
+            added = _embed_picture(
+                doc,
+                png,
+                f"{png.stem} (source : {png.name})",
+                f"Diagramme d'architecture {png.stem}",
+                figure_counter,
+                width_inches=6.0,
+            )
+            images_embedded += added
+            figure_counter += added
     elif mmds:
         doc.add_paragraph(
             "Aucun rendu PNG disponible ; les sources Mermaid générées depuis les éléments observés figurent ci-dessous."
@@ -339,6 +525,22 @@ def _build_docx(
 
     # 6. Analyse détaillée par domaine
     doc.add_heading("5. Analyse détaillée par domaine", level=1)
+    for chart_key, cap_txt in (
+        ("domain_radar", "Profil de conformité par domaine (%)"),
+        ("compliance_by_domain", "Répartition des statuts de conformité par domaine"),
+    ):
+        if chart_key in chart_paths:
+            added = _embed_picture(
+                doc,
+                chart_paths[chart_key],
+                cap_txt,
+                cap_txt,
+                figure_counter,
+                width_inches=5.6,
+            )
+            images_embedded += added
+            figure_counter += added
+
     by_domain: dict[str, list] = defaultdict(list)
     for entry in results.compliance_matrix:
         by_domain[entry.domain].append(entry)
@@ -369,16 +571,18 @@ def _build_docx(
                     f.finding_id,
                     f.domain,
                     f.title,
-                    f"[{SEVERITY_FR[f.severity]}] {SEVERITY_FR[f.severity]}",
+                    f"[{SEVERITY_FR[f.severity]}]",
                     f.priority.value,
                 ]
                 for f in sec_res_findings
             ],
+            semantic_cols={3},
         )
     else:
         doc.add_paragraph("Aucun constat spécifique enregistré dans les domaines sécurité/résilience/observabilité.")
 
-    # 8. Matrice de conformité
+    # 8. Matrice de conformité (Section PAYSAGE pour lisibilité optimale)
+    _switch_orientation(doc, landscape=True)
     doc.add_heading("7. Matrice de conformité", level=1)
     _add_styled_table(
         doc,
@@ -389,16 +593,18 @@ def _build_docx(
                 c.domain,
                 c.requirement,
                 f"[{COMPLIANCE_STATUS_FR[c.status]}]",
-                SEVERITY_FR[c.severity],
+                f"[{SEVERITY_FR[c.severity]}]",
                 CONFIDENCE_FR[c.confidence],
                 ", ".join(c.finding_ids) or "-",
                 HUMAN_REVIEW_FR[c.human_review.status],
             ]
             for c in results.compliance_matrix
         ],
+        semantic_cols={3, 4},
     )
+    _switch_orientation(doc, landscape=False)
 
-    # 9. Registre des constats
+    # 9. Registre des constats (cartes structurées)
     doc.add_heading("8. Registre des constats", level=1)
     if not results.findings:
         doc.add_paragraph("Aucun constat ouvert.")
@@ -407,15 +613,32 @@ def _build_docx(
             f"{f.finding_id} — {f.title} [{SEVERITY_FR[f.severity]}]",
             level=2,
         )
-        doc.add_paragraph(
-            f"Domaine : {f.domain} · Statut : [{FINDING_STATUS_FR[f.status]}] · "
-            f"Confiance : {CONFIDENCE_FR[f.confidence]} · Niveau : {INFO_LEVEL_FR[f.info_level]} · "
-            f"Priorité : {f.priority.value} · Revue humaine : {HUMAN_REVIEW_FR[f.human_review.status]}"
+        _add_styled_table(
+            doc,
+            ["Domaine", "Statut", "Criticité", "Confiance", "Niveau", "Priorité", "Revue humaine"],
+            [
+                [
+                    f.domain,
+                    f"[{FINDING_STATUS_FR[f.status]}]",
+                    f"[{SEVERITY_FR[f.severity]}]",
+                    CONFIDENCE_FR[f.confidence],
+                    INFO_LEVEL_FR[f.info_level],
+                    f.priority.value,
+                    HUMAN_REVIEW_FR[f.human_review.status],
+                ]
+            ],
+            semantic_cols={1, 2},
         )
-        doc.add_paragraph(f"Observation : {f.observation}")
-        doc.add_paragraph(f"Impact : {f.impact}")
-        doc.add_paragraph(f"Recommandation : {f.recommendation}")
-        doc.add_paragraph(f"Critère d'acceptation : {f.acceptance_criteria}")
+        _add_callout_box(
+            doc,
+            f"Analyse et action — {f.finding_id}",
+            f"Observation : {f.observation}\n"
+            f"Impact : {f.impact}\n"
+            f"Recommandation : {f.recommendation}\n"
+            f"Critère d'acceptation : {f.acceptance_criteria}",
+            border_hex="DC2626" if f.severity in (Severity.CRITICAL, Severity.HIGH) else "2B4C7E",
+            fill_hex="FEF2F2" if f.severity == Severity.CRITICAL else "F8FAFC",
+        )
         for proof in f.proofs:
             loc = proof.path
             if proof.start_line is not None:
@@ -427,6 +650,18 @@ def _build_docx(
 
     # 10. Analyse des risques
     doc.add_heading("9. Analyse des risques", level=1)
+    if "risk_heatmap" in chart_paths:
+        added = _embed_picture(
+            doc,
+            chart_paths["risk_heatmap"],
+            "Cartographie des risques (Probabilité × Impact)",
+            "Heatmap des risques 4x4",
+            figure_counter,
+            width_inches=5.2,
+        )
+        images_embedded += added
+        figure_counter += added
+
     if results.risks:
         _add_styled_table(
             doc,
@@ -442,6 +677,7 @@ def _build_docx(
                 ]
                 for r in results.risks
             ],
+            semantic_cols={4},
         )
     else:
         doc.add_paragraph("Aucun risque enregistré.")
@@ -458,8 +694,21 @@ def _build_docx(
             style="List Bullet",
         )
 
-    # 12. Plan de remédiation P0-P3
+    # 12. Plan de remédiation P0-P3 (Section PAYSAGE)
+    _switch_orientation(doc, landscape=True)
     doc.add_heading("11. Plan de remédiation P0–P3", level=1)
+    if "remediation_roadmap" in chart_paths:
+        added = _embed_picture(
+            doc,
+            chart_paths["remediation_roadmap"],
+            "Feuille de route de remédiation P0–P3 (efforts estimés)",
+            "Feuille de route P0-P3",
+            figure_counter,
+            width_inches=7.6,
+        )
+        images_embedded += added
+        figure_counter += added
+
     if results.remediation_plan:
         ordered = sorted(
             results.remediation_plan,
@@ -480,9 +729,11 @@ def _build_docx(
                 ]
                 for a in ordered
             ],
+            semantic_cols={2},
         )
     else:
         doc.add_paragraph("Aucune action de remédiation définie.")
+    _switch_orientation(doc, landscape=False)
 
     # 13. Annexes
     doc.add_heading("12. Annexes", level=1)
@@ -561,6 +812,9 @@ def _build_docx(
         "total_sections": len(heading1s) + 1,  # 12 Heading 1 + Page de garde = 13 sections
         "table_count": len(reopened.tables),
         "images_embedded": images_embedded,
+        "landscape_sections": sum(
+            1 for s in reopened.sections if s.orientation == WD_ORIENT.LANDSCAPE
+        ),
     }
 
 
@@ -634,12 +888,13 @@ def generate_report(
     output_dir: str | Path,
     source_path: str | Path | None = None,
     referential_path: str | Path | None = None,
-    formats: Sequence[Literal["docx", "md"]] = ("docx", "md"),
+    formats: Sequence[Literal["docx", "md", "html"]] = ("docx", "md", "html"),
     template_path: str | Path | None = None,
     skip_validation: bool = False,
     convert_pdf: bool = False,
+    baseline_results_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Valide `audit-results.json` puis génère les livrables DOCX et/ou Markdown."""
+    """Valide `audit-results.json`, génère les graphiques puis les livrables DOCX, MD et HTML."""
     out = prepare_output_dir(Path(output_dir))
     results_file = Path(audit_results_path).expanduser().resolve()
 
@@ -658,6 +913,18 @@ def generate_report(
         )
 
     results = AuditResults.model_validate(json.loads(results_file.read_text(encoding="utf-8")))
+    baseline_results: AuditResults | None = None
+    if baseline_results_path is not None:
+        b_path = Path(baseline_results_path).expanduser().resolve()
+        if b_path.is_file():
+            baseline_results = AuditResults.model_validate(
+                json.loads(b_path.read_text(encoding="utf-8"))
+            )
+
+    chart_paths: dict[str, Path] = {}
+    if "docx" in formats or "html" in formats:
+        chart_paths = generate_all_charts(results, out, baseline_results=baseline_results)
+
     generated: dict[str, str] = {}
     checks: dict[str, Any] = {}
     limitations: list[str] = []
@@ -668,7 +935,7 @@ def generate_report(
             tpl = build_default_template(tpl)
         docx_name = f"audit-architecture-{results.metadata.project_slug}-{results.metadata.audit_date.isoformat()}.docx"
         docx_path = out / docx_name
-        checks["docx"] = _build_docx(results, out, docx_path, tpl, qa_report)
+        checks["docx"] = _build_docx(results, out, docx_path, tpl, qa_report, chart_paths)
         generated["docx"] = str(docx_path)
 
         if convert_pdf:
@@ -695,8 +962,19 @@ def generate_report(
         _build_markdown_overview(results, out, md_path)
         generated["md"] = str(md_path)
 
+    if "html" in formats:
+        diag_pngs, _ = _load_diagrams(out)
+        html_path = build_html_dashboard(
+            results=results,
+            output_dir=out,
+            chart_paths=chart_paths,
+            diagram_paths=diag_pngs,
+        )
+        generated["html"] = str(html_path)
+
     return {
         "generated_files": generated,
+        "charts": {k: str(v) for k, v in chart_paths.items()},
         "qa_valid": qa_report["valid"],
         "checks": checks,
         "limitations": limitations,

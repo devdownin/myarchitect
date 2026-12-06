@@ -130,8 +130,8 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 - Pour un monorepo/multi-services : inventorier chaque module/service puis analyser les couplages transverses.
 
 #### Phase 3 — Reverse engineering
-- Exécuter `dependency_graph(granularity="both")` et `architecture_map(output_dir=..., render_png=...)`.
-- Conserver `evidence/diagrams/context.mmd` et `containers.mmd` (et `.png` si `mmdc` disponible). Marquer les éléments hypothétiques en pointillés (`-.->`).
+- Exécuter `dependency_graph(granularity="both")` et `architecture_map(output_dir=..., render_png=True)`.
+- Conserver `evidence/diagrams/context.mmd` et `containers.mmd` ainsi que les rendus PNG (`context.png`, `containers.png`, `dependency-graph.png`, générés via `mmdc` si présent ou le moteur natif Python `matplotlib`). Marquer les éléments hypothétiques en pointillés (`-.->`).
 
 #### Phase 4 — Analyse approfondie (9 axes)
 Adapter au contexte (pas de règles microservices sur un CRUD simple) :
@@ -163,8 +163,9 @@ Exécuter `validate_audit_results(audit_results_path, source_path, referential_p
 
 #### Phase 9 — Revue contradictoire humaine et livraison
 - Présenter les constats `critical` / `high`, les exigences `not_verifiable` majeures et les recommandations structurantes pour validation humaine : soit directement via `set_human_review` (`validated`, `contested` ou `waived` avec `waiver_reason`), soit en exportant `human-review.yml` via `export_review_sheet` puis en l'important via `apply_human_review(..., regenerate_report=True)`.
-- Générer les livrables via `generate_audit_report(formats=["docx", "md"])` :
-  - `audit-architecture-<project_slug>-<YYYY-MM-DD>.docx` (13 sections : page de garde + 12 sections numérotées, contrôle post-génération automatique) ;
+- Générer les livrables via `generate_audit_report(formats=["docx", "md", "html"], baseline_results_path=...)` :
+  - `audit-architecture-<project_slug>-<YYYY-MM-DD>.docx` (13 sections, cartes KPI, graphiques `evidence/charts/*.png`, sections Paysage pour matrice/plan, contrôle post-génération automatique) ;
+  - `audit-dashboard.html` (tableau de bord interactif 100 % offline, filtres et impression PDF) ;
   - `architecture-overview.md` (synthèse autonome avec diagrammes Mermaid).
 - Si un `audit-results.json` précédent est fourni, exécuter `compare_audits(baseline, current)` et signaler tout changement de périmètre ou de référentiel.
 

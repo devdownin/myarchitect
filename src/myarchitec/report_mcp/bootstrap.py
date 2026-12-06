@@ -54,7 +54,7 @@ def bootstrap_audit_workspace(
     run_tools: bool = False,
     allow_exec: bool = False,
     allow_build: bool = False,
-    render_png: bool = False,
+    render_png: bool = True,
     extra_excludes: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""

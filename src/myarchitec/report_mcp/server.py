@@ -379,8 +379,8 @@ def register_tools(
     @server.tool(
         name="generate_audit_report",
         description=(
-            "Valide `audit-results.json` et génère le rapport Word (.docx) 13 sections "
-            "ainsi que `architecture-overview.md` dans `output_dir`."
+            "Valide `audit-results.json`, génère les graphiques analytiques et produit "
+            "le rapport Word (.docx) 13 sections, `architecture-overview.md` et `audit-dashboard.html`."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -389,10 +389,11 @@ def register_tools(
         output_dir: str,
         source_path: str | None = None,
         referential_path: str | None = None,
-        formats: list[Literal["docx", "md"]] | None = None,
+        formats: list[Literal["docx", "md", "html"]] | None = None,
         template_path: str | None = None,
         skip_validation: bool = False,
         convert_pdf: bool = False,
+        baseline_results_path: str | None = None,
     ) -> dict[str, Any]:
         try:
             return generate_report(
@@ -400,10 +401,11 @@ def register_tools(
                 output_dir=output_dir,
                 source_path=source_path,
                 referential_path=referential_path,
-                formats=formats or ("docx", "md"),
+                formats=formats or ("docx", "md", "html"),
                 template_path=template_path,
                 skip_validation=skip_validation,
                 convert_pdf=convert_pdf,
+                baseline_results_path=baseline_results_path,
             )
         except AuditError as exc:
             return exc.to_dict()
