@@ -1,0 +1,177 @@
+"""Serveur MCP `myarchitec-repo-mcp` (strictement lecture seule)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
+
+from myarchitec import __version__
+from myarchitec.common.errors import AuditError
+
+from .architecture import build_architecture_map
+from .dependencies import extract_dependency_graph
+from .heuristics import run_heuristics_scan
+from .inventory import collect_repository_inventory
+
+READ_ONLY_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+
+IMPLEMENTED_TOOLS = [
+    "server_info",
+    "repository_inventory",
+    "dependency_graph",
+    "architecture_map",
+    "scan_heuristics",
+]
+
+
+def get_server_info() -> dict[str, Any]:
+    """Retourne les métadonnées et capacités du serveur `repo_mcp`."""
+    return {
+        "name": "myarchitec-repo-mcp",
+        "version": __version__,
+        "permission_mode": "read_only",
+        "implemented_tools": IMPLEMENTED_TOOLS,
+        "planned_tools": [],
+        "supported_stacks_v1": ["java", "dotnet"],
+    }
+
+
+def create_server() -> MCPServer:
+    """Construit et configure l'instance `MCPServer` lecture seule."""
+    server = MCPServer(
+        name="myarchitec-repo-mcp",
+        version=__version__,
+        instructions=(
+            "Serveur MCP strictement lecture seule pour l'inventaire, l'extraction de "
+            "graphes de dépendances, la cartographie et les heuristiques statiques."
+        ),
+    )
+
+    @server.tool(
+        name="server_info",
+        description="Retourne la version, le mode lecture seule et les outils du serveur repo_mcp.",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def server_info() -> dict[str, Any]:
+        return get_server_info()
+
+    @server.tool(
+        name="repository_inventory",
+        description=(
+            "Inventorie en lecture seule les modules (Maven/Gradle/.sln/.csproj), "
+            "langages, frameworks, datastores, brokers, déploiement, CI/CD et hotspots."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def repository_inventory(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+        include_git_hotspots: bool = True,
+        max_hotspots: int = 10,
+    ) -> dict[str, Any]:
+        try:
+            return collect_repository_inventory(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+                include_git_hotspots=include_git_hotspots,
+                max_hotspots=max_hotspots,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="dependency_graph",
+        description=(
+            "Extrait le graphe des dépendances internes (modules et/ou packages Java/.NET), "
+            "détecte les cycles via Tarjan et calcule les métriques de couplage."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def dependency_graph(
+        source_path: str,
+        ref: str | None = None,
+        granularity: Literal["module", "package", "both"] = "both",
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return extract_dependency_graph(
+                source_path=source_path,
+                ref=ref,
+                granularity=granularity,
+                extra_excludes=extra_excludes or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="architecture_map",
+        description=(
+            "Reconstitue les points d'entrée, couches, intégrations sortantes et "
+            "génère les diagrammes Mermaid (.mmd et optionnellement .png)."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def architecture_map(
+        source_path: str,
+        ref: str | None = None,
+        output_dir: str | None = None,
+        render_png: bool = False,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return build_architecture_map(
+                source_path=source_path,
+                ref=ref,
+                output_dir=output_dir,
+                render_png=render_png,
+                extra_excludes=extra_excludes or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="scan_heuristics",
+        description=(
+            "Détecte de façon déterministe les indices architecturaux (Java/Spring, "
+            "Kafka, .NET, Docker/K8s, secrets masqués) avec localisation fichier:ligne."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def scan_heuristics(
+        source_path: str,
+        ref: str | None = None,
+        stack: Literal["auto", "java", "dotnet", "all"] = "auto",
+        extra_excludes: list[str] | None = None,
+        max_matches_per_rule: int = 50,
+    ) -> dict[str, Any]:
+        try:
+            return run_heuristics_scan(
+                source_path=source_path,
+                ref=ref,
+                stack=stack,
+                extra_excludes=extra_excludes or (),
+                max_matches_per_rule=max_matches_per_rule,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    return server
+
+
+def main() -> None:
+    """Lance le serveur MCP sur stdio."""
+    server = create_server()
+    server.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,62 @@
+# Heuristiques de détection
+
+Chaque pattern est un **indice**, pas une preuve : lire le contexte avant tout constat. Vérifier qu'une configuration n'est pas surchargée par profil (`application-prod.yml`, variables d'environnement, Helm values).
+
+## Java / Spring Boot
+
+| Indice | Commande indicative | Exigences |
+|---|---|---|
+| Injection sur champ | `grep -rnE '@Autowired\s*$\|@Autowired\s+(private\|protected)' src/main` | STD-005 |
+| Appel sortant sans timeout | `grep -rnE 'new RestTemplate\(\)\|RestTemplateBuilder\|WebClient\.(create\|builder)\|HttpClient\.newHttpClient' src/main` puis chercher `connectTimeout/readTimeout/responseTimeout` | STD-016 |
+| `@Transactional` inefficace (méthode privée, auto-invocation, `final`) | `grep -rn '@Transactional' src/main` + lecture | STD-011 |
+| Entités exposées par l'API | contrôleurs retournant des classes annotées `@Entity` | STD-008 |
+| Open-in-view actif (défaut `true`) | clé `spring.jpa.open-in-view` absente ou `true` | STD-012 |
+| Schéma auto-généré | `spring.jpa.hibernate.ddl-auto` = `update\|create\|create-drop` hors profil test | STD-010 |
+| N+1 potentiel | `FetchType.EAGER`, boucles appelant un repository, `findAll()` sans `Pageable` | STD-012 |
+| Actuator exposé | `management.endpoints.web.exposure.include: "*"` ; `management.endpoint.health.probes.enabled` absent | STD-024 |
+| Sécurité désactivée / permissive | `csrf().disable()`, `.permitAll()` large, `@CrossOrigin(origins = "*")`, absence de `SecurityFilterChain` | STD-020 |
+| Secrets en dur | `password\|secret\|token\|api[-_]?key` dans `*.yml\|*.properties\|*.java\|Dockerfile\|*.env` ; clés `AKIA`, `-----BEGIN` | STD-019 |
+| `@Async`/`@Scheduled` sans exécuteur configuré ni verrou distribué | lecture config + multi-instances | STD-018 |
+| Catch muet | `catch\s*\(.*\)\s*\{\s*\}` | STD-006 |
+| Pas de gestion centralisée d'erreurs | absence de `@RestControllerAdvice` / `ProblemDetail` | STD-006, STD-009 |
+| Résilience | présence/absence de `resilience4j`, `@CircuitBreaker`, `@Retry` | STD-017 |
+| Logs | `System.out`, `printStackTrace`, absence de pattern JSON, logging de payloads/PII | STD-022 |
+| Corrélation | `micrometer-tracing`, `opentelemetry`, MDC | STD-023 |
+| Tests | ratio fichiers `*Test`/`*IT` ; `Testcontainers` ; ArchUnit ; tests sans `assert`/`verify` | STD-025 à STD-027 |
+| Versions | `pom.xml`/`build.gradle` : parent Boot, JDK (`<java.version>`, toolchain) vs fin de support ; dépendances `SNAPSHOT`/plages de versions | STD-021 |
+
+## Kafka (Spring Kafka / clients)
+
+| Indice | Exigences |
+|---|---|
+| `enable.auto.commit=true` ou `AckMode` implicite avec traitement non idempotent | STD-013, STD-014 |
+| Absence de `DefaultErrorHandler`/`DeadLetterPublishingRecoverer`/`@RetryableTopic` | STD-014 |
+| Retry infini (`FixedBackOff` avec `UNLIMITED_ATTEMPTS`) sans DLT | STD-014 |
+| Écriture BDD puis `kafkaTemplate.send` dans la même méthode (double écriture) sans outbox | STD-015 |
+| Clés de message nulles sur topics où l'ordre compte ; `JsonSerializer` avec `trusted.packages=*` | STD-013, STD-020 |
+| Absence de Schema Registry / de version dans le payload | STD-015 |
+| `acks`, `enable.idempotence`, `min.insync.replicas` non définis côté producteur | STD-013 |
+
+## .NET
+
+| Indice | Exigences |
+|---|---|
+| `new HttpClient()` en dur (épuisement de sockets) au lieu de `IHttpClientFactory` ; absence de `Timeout`/Polly | STD-016, STD-017 |
+| `DbContext` singleton, `.Result`/`.Wait()` (blocage async) | STD-011, STD-018 |
+| `AllowAnyOrigin`, `[AllowAnonymous]` large, secrets dans `appsettings*.json` | STD-019, STD-020 |
+| `EnsureCreated()` / `Database.Migrate()` au démarrage en prod sans contrôle | STD-010 |
+| Absence de `AddHealthChecks`, de `ProblemDetails`, de `ILogger` structuré | STD-022, STD-024 |
+
+## Conteneurs / K8s / CI
+
+| Indice | Exigences |
+|---|---|
+| `FROM …:latest` ; absence de `USER` ; `ADD` d'URL distante ; secrets en `ENV`/`ARG` | STD-019, STD-021 |
+| Manifestes sans `resources.requests/limits`, `readinessProbe`/`livenessProbe`, `securityContext.runAsNonRoot` | STD-018, STD-021, STD-024 |
+| `Secret` K8s en clair (base64 versionné) | STD-019 |
+| Pipeline sans scan de dépendances/images/secrets, sans tests, sans quality gate | STD-021, STD-027 |
+
+## Graphe de dépendances internes (indice rapide)
+- Java : extraire les `import <package-racine>…` par package, construire le graphe, détecter les cycles (Tarjan) via script Python.
+- Maven/Gradle : modules et dépendances inter-modules depuis les manifestes.
+- .NET : `ProjectReference` dans les `*.csproj`.

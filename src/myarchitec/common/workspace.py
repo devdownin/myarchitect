@@ -1,0 +1,234 @@
+"""Résolution de source (Git ou dossier local) et gestion d'un espace de travail isolé."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+
+from .errors import AuditError, ErrorCode
+from .exclusions import compute_directory_fingerprint, ensure_within_root, is_excluded
+from .models import SourceDescriptor, SourceKind
+
+
+def _run_git(repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
+def _handle_remove_readonly(func, path: str, exc: BaseException) -> None:
+    """Retire l'attribut lecture seule sous Windows avant suppression."""
+    try:
+        Path(path).chmod(stat.S_IWRITE)
+        func(path)
+    except OSError:
+        raise exc
+
+
+def _robust_rmtree(path: Path) -> None:
+    if path.exists():
+        shutil.rmtree(path, onexc=_handle_remove_readonly)
+
+
+def _is_git_repo(path: Path) -> bool:
+    proc = _run_git(path, ["rev-parse", "--is-inside-work-tree"])
+    return proc.returncode == 0 and proc.stdout.strip().lower() == "true"
+
+
+def resolve_source(
+    target: str | Path,
+    ref: str | None = None,
+    extra_excludes: Sequence[str] = (),
+) -> SourceDescriptor:
+    """Résout un dépôt Git local ou un dossier local sans Git avec preuve d'empreinte."""
+    source_path = Path(target).expanduser()
+    if not source_path.exists() or not source_path.is_dir():
+        raise AuditError(
+            ErrorCode.REPO_INACCESSIBLE,
+            f"La source '{target}' est inaccessible ou n'est pas un dossier.",
+            {"target": str(target)},
+        )
+
+    resolved_root = source_path.resolve()
+    if not any(resolved_root.iterdir()):
+        raise AuditError(
+            ErrorCode.REPO_INACCESSIBLE,
+            f"Le dossier source '{resolved_root}' est vide.",
+            {"resolved_root": str(resolved_root)},
+        )
+
+    if _is_git_repo(resolved_root):
+        top_proc = _run_git(resolved_root, ["rev-parse", "--show-toplevel"])
+        git_root = Path(top_proc.stdout.strip()).resolve() if top_proc.returncode == 0 else resolved_root
+
+        target_ref = ref or "HEAD"
+        commit_proc = _run_git(git_root, ["rev-parse", "--verify", f"{target_ref}^{{commit}}"])
+        if commit_proc.returncode != 0:
+            raise AuditError(
+                ErrorCode.COMMIT_NOT_FOUND,
+                f"Référence Git '{target_ref}' introuvable dans '{git_root}'.",
+                {"ref": target_ref, "stderr": commit_proc.stderr.strip()},
+            )
+        commit_sha = commit_proc.stdout.strip()
+
+        branch_name: str | None = None
+        if ref is None:
+            branch_proc = _run_git(git_root, ["symbolic-ref", "--short", "HEAD"])
+            if branch_proc.returncode == 0:
+                branch_name = branch_proc.stdout.strip()
+        else:
+            branch_check = _run_git(git_root, ["show-ref", "--verify", f"refs/heads/{ref}"])
+            if branch_check.returncode == 0:
+                branch_name = ref
+
+        tag_name: str | None = None
+        if ref is not None:
+            tag_check = _run_git(git_root, ["show-ref", "--verify", f"refs/tags/{ref}"])
+            if tag_check.returncode == 0:
+                tag_name = ref
+
+        submodules: list[str] = []
+        sub_proc = _run_git(git_root, ["submodule", "status"])
+        if sub_proc.returncode == 0:
+            for line in sub_proc.stdout.splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2:
+                    submodules.append(parts[1])
+
+        return SourceDescriptor(
+            kind=SourceKind.GIT_LOCAL,
+            location=str(target),
+            resolved_root=str(git_root),
+            branch=branch_name,
+            tag=tag_name,
+            commit=commit_sha,
+            submodules=submodules,
+        )
+
+    if ref is not None:
+        raise AuditError(
+            ErrorCode.COMMIT_NOT_FOUND,
+            f"Référence '{ref}' demandée mais '{resolved_root}' n'est pas un dépôt Git.",
+            {"ref": ref, "resolved_root": str(resolved_root)},
+        )
+
+    fingerprint = compute_directory_fingerprint(resolved_root, extra_excludes=extra_excludes)
+    return SourceDescriptor(
+        kind=SourceKind.LOCAL_DIR,
+        location=str(target),
+        resolved_root=str(resolved_root),
+        directory_sha256=fingerprint,
+    )
+
+
+class IsolatedWorkspace:
+    """Context manager fournissant une copie de travail isolée hors du dépôt audité."""
+
+    def __init__(
+        self,
+        source: SourceDescriptor,
+        extra_excludes: Sequence[str] = (),
+    ) -> None:
+        self.source = source
+        self.extra_excludes = tuple(extra_excludes)
+        self._temp_parent: Path | None = None
+        self.workdir: Path | None = None
+        self._used_worktree = False
+
+    def __enter__(self) -> Path:
+        if not self.source.resolved_root:
+            raise AuditError(
+                ErrorCode.REPO_INACCESSIBLE,
+                "SourceDescriptor.resolved_root est manquant pour créer le workspace isolé.",
+            )
+        source_root = Path(self.source.resolved_root).resolve()
+        self._temp_parent = Path(tempfile.mkdtemp(prefix="myarchitec-work-")).resolve()
+        target_dir = self._temp_parent / "src"
+
+        if self.source.kind == SourceKind.GIT_LOCAL and self.source.commit:
+            proc = _run_git(
+                source_root,
+                ["worktree", "add", "--detach", str(target_dir), self.source.commit],
+            )
+            if proc.returncode == 0:
+                self._used_worktree = True
+                self.workdir = target_dir
+                return target_dir
+
+        self._copy_filtered(source_root, target_dir)
+        self.workdir = target_dir
+        return target_dir
+
+    def _copy_filtered(self, src_root: Path, dst_root: Path) -> None:
+        def _ignore(dirpath: str, names: list[str]) -> list[str]:
+            current = Path(dirpath)
+            rel_dir = current.relative_to(src_root)
+            ignored: list[str] = []
+            for name in names:
+                candidate = current / name
+                if candidate.is_symlink():
+                    try:
+                        ensure_within_root(src_root, candidate)
+                    except AuditError:
+                        ignored.append(name)
+                        continue
+                rel_posix = (rel_dir / name).as_posix()
+                check_path = f"{rel_posix}/" if candidate.is_dir() else rel_posix
+                if is_excluded(check_path, self.extra_excludes):
+                    ignored.append(name)
+            return ignored
+
+        shutil.copytree(src_root, dst_root, ignore=_ignore, symlinks=False)
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        try:
+            if self._used_worktree and self.workdir and self.source.resolved_root:
+                source_root = Path(self.source.resolved_root)
+                _run_git(source_root, ["worktree", "remove", "--force", str(self.workdir)])
+                _run_git(source_root, ["worktree", "prune"])
+        finally:
+            if self._temp_parent is not None:
+                _robust_rmtree(self._temp_parent)
+            self.workdir = None
+            self._temp_parent = None
+            self._used_worktree = False
+
+
+def prepare_output_dir(output_dir: Path, source_root: Path | None = None) -> Path:
+    """Crée l'arborescence `./audit-output/` et protège `.git/info/exclude` si interne au repo."""
+    resolved_out = output_dir.expanduser().resolve()
+    resolved_out.mkdir(parents=True, exist_ok=True)
+    (resolved_out / "evidence").mkdir(parents=True, exist_ok=True)
+    (resolved_out / "work").mkdir(parents=True, exist_ok=True)
+
+    if source_root is not None:
+        resolved_src = source_root.resolve()
+        try:
+            rel_out = resolved_out.relative_to(resolved_src)
+        except ValueError:
+            rel_out = None
+
+        if rel_out is not None and _is_git_repo(resolved_src):
+            exclude_file = resolved_src / ".git" / "info" / "exclude"
+            if exclude_file.parent.exists():
+                entry = f"/{rel_out.as_posix().rstrip('/')}/"
+                existing = (
+                    exclude_file.read_text(encoding="utf-8") if exclude_file.exists() else ""
+                )
+                lines = [ln.strip() for ln in existing.splitlines()]
+                if entry not in lines:
+                    prefix = "" if not existing or existing.endswith("\n") else "\n"
+                    with exclude_file.open("a", encoding="utf-8") as fh:
+                        fh.write(f"{prefix}{entry}\n")
+
+    return resolved_out

@@ -1,0 +1,182 @@
+"""Détection et masquage automatique des secrets dans les preuves, sorties d'outils et rapports."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+import re
+from typing import Any
+
+PLACEHOLDER_VALUES = frozenset(
+    {
+        "changeme",
+        "change_me",
+        "change-me",
+        "example",
+        "dummy",
+        "test",
+        "placeholder",
+        "your_secret_here",
+        "your-api-key",
+        "null",
+        "none",
+        "true",
+        "false",
+        "redacted",
+    }
+)
+
+PLACEHOLDER_PREFIXES = ("${", "{{", "<", "ENC(", "vault:")
+
+PEM_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    re.DOTALL,
+)
+AWS_ACCESS_KEY_RE = re.compile(r"\b(AKIA[0-9A-Z]{16})\b")
+GITHUB_TOKEN_RE = re.compile(
+    r"\b((?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,})\b"
+)
+JWT_RE = re.compile(
+    r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"
+)
+CONNECTION_URI_SECRET_RE = re.compile(
+    r"((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|amqp|amqps|redis|rediss|sqlserver|https?)://[^:\s/@]+:)([^@\s/]+)(@)"
+)
+SECRET_ASSIGNMENT_RE = re.compile(
+    r"(?i)"
+    r"(\b(?:password|passwd|pwd|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
+    r"""\s*[:=]\s*["']?)"""
+    r"""([^\s"',;}{)\]]+)"""
+    r"""(["']?)"""
+)
+
+
+@dataclass(frozen=True)
+class RedactionResult:
+    """Résultat d'une passe de masquage de secrets."""
+
+    text: str
+    redaction_count: int
+    secret_types: list[str]
+
+
+def shannon_entropy(value: str) -> float:
+    """Calcule l'entropie de Shannon (en bits par caractère) d'une chaîne."""
+    if not value:
+        return 0.0
+    length = len(value)
+    counts: dict[str, int] = {}
+    for ch in value:
+        counts[ch] = counts.get(ch, 0) + 1
+    return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
+
+def mask_secret(value: str, prefix_len: int = 4) -> str:
+    """Masque un secret en conservant au maximum `prefix_len` caractères initiaux."""
+    if "****" in value:
+        return value
+    if len(value) <= 8:
+        return "****…"
+    keep = min(prefix_len, max(0, len(value) - 5))
+    return f"{value[:keep]}****…"
+
+
+def _is_placeholder(candidate: str) -> bool:
+    stripped = candidate.strip()
+    if not stripped or "****" in stripped:
+        return True
+    if stripped.startswith(PLACEHOLDER_PREFIXES):
+        return True
+    lowered = stripped.lower()
+    if lowered in PLACEHOLDER_VALUES:
+        return True
+    if stripped.startswith("REDACTED"):
+        return True
+    return False
+
+
+def redact_text(text: str) -> RedactionResult:
+    """Masque tous les secrets reconnus dans un texte et retourne le détail des détections."""
+    if not text:
+        return RedactionResult(text=text, redaction_count=0, secret_types=[])
+
+    count = 0
+    found_types: list[str] = []
+
+    def _record(secret_type: str) -> None:
+        nonlocal count
+        count += 1
+        if secret_type not in found_types:
+            found_types.append(secret_type)
+
+    def _replace_pem(match: re.Match[str]) -> str:
+        _record("private_key_pem")
+        return "[REDACTED_PRIVATE_KEY]"
+
+    def _replace_aws(match: re.Match[str]) -> str:
+        _record("aws_access_key")
+        return mask_secret(match.group(1), prefix_len=4)
+
+    def _replace_github(match: re.Match[str]) -> str:
+        _record("github_token")
+        return mask_secret(match.group(1), prefix_len=4)
+
+    def _replace_jwt(match: re.Match[str]) -> str:
+        _record("jwt_token")
+        return mask_secret(match.group(1), prefix_len=4)
+
+    def _replace_uri(match: re.Match[str]) -> str:
+        pwd = match.group(2)
+        if _is_placeholder(pwd):
+            return match.group(0)
+        _record("connection_string_password")
+        return f"{match.group(1)}{mask_secret(pwd, prefix_len=0)}{match.group(3)}"
+
+    def _replace_assignment(match: re.Match[str]) -> str:
+        prefix, value, suffix = match.group(1), match.group(2), match.group(3)
+        if _is_placeholder(value) or len(value) < 4:
+            return match.group(0)
+        _record("secret_assignment")
+        return f"{prefix}{mask_secret(value, prefix_len=4)}{suffix}"
+
+    result = PEM_PRIVATE_KEY_RE.sub(_replace_pem, text)
+    result = AWS_ACCESS_KEY_RE.sub(_replace_aws, result)
+    result = GITHUB_TOKEN_RE.sub(_replace_github, result)
+    result = JWT_RE.sub(_replace_jwt, result)
+    result = CONNECTION_URI_SECRET_RE.sub(_replace_uri, result)
+    result = SECRET_ASSIGNMENT_RE.sub(_replace_assignment, result)
+
+    return RedactionResult(text=result, redaction_count=count, secret_types=found_types)
+
+
+def redact_structure(data: Any) -> tuple[Any, int, list[str]]:
+    """Applique `redact_text` récursivement sur toute structure JSON-compatible."""
+    total_count = 0
+    all_types: list[str] = []
+
+    def _merge(types: list[str]) -> None:
+        for t in types:
+            if t not in all_types:
+                all_types.append(t)
+
+    def _walk(node: Any) -> Any:
+        nonlocal total_count
+        if isinstance(node, str):
+            res = redact_text(node)
+            total_count += res.redaction_count
+            _merge(res.secret_types)
+            return res.text
+        if isinstance(node, list):
+            return [_walk(item) for item in node]
+        if isinstance(node, tuple):
+            return [_walk(item) for item in node]
+        if isinstance(node, dict):
+            return {k: _walk(v) for k, v in node.items()}
+        return node
+
+    return _walk(data), total_count, all_types
+
+
+def contains_unredacted_secret(text: str) -> list[str]:
+    """Retourne les types de secrets non masqués détectés dans `text` (vide si sain)."""
+    return redact_text(text).secret_types

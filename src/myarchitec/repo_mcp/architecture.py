@@ -1,0 +1,276 @@
+"""Reverse engineering de l'architecture existante et génération de diagrammes Mermaid."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Sequence
+from contextlib import nullcontext
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from typing import Any
+
+from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.common.models import SourceKind
+from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
+
+from .dependencies import extract_dependency_graph
+from .inventory import collect_repository_inventory
+
+JAVA_ENTRY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("rest_controller", re.compile(r"@(?:RestController|Controller)\b")),
+    ("http_endpoint", re.compile(r"@(?:Get|Post|Put|Delete|Patch|Request)Mapping\s*(?:\(([^)]*)\))?")),
+    ("kafka_listener", re.compile(r"@KafkaListener\s*\(([^)]*)\)")),
+    ("rabbit_listener", re.compile(r"@RabbitListener\s*\(([^)]*)\)")),
+    ("jms_listener", re.compile(r"@JmsListener\s*\(([^)]*)\)")),
+    ("scheduled_job", re.compile(r"@Scheduled\s*\(([^)]*)\)")),
+    ("cli_runner", re.compile(r"\bimplements\s+[^{]*\bCommandLineRunner\b")),
+]
+
+DOTNET_ENTRY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("rest_controller", re.compile(r"\[ApiController\]|\bclass\s+\w+\s*:\s*Controller(?:Base)?\b")),
+    ("http_endpoint", re.compile(r"\[(?:Http(?:Get|Post|Put|Delete|Patch)|Route)\s*(?:\(([^)]*)\))?\]")),
+    ("minimal_api", re.compile(r"\.Map(?:Get|Post|Put|Delete|Patch)\s*\(\s*([^,\n]+)")),
+    ("background_worker", re.compile(r"\bclass\s+\w+\s*:\s*(?:BackgroundService|IHostedService)\b")),
+    ("messaging_consumer", re.compile(r"\bIConsumer<([^>]+)>")),
+]
+
+OUTBOUND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("http_client", re.compile(r"\b(?:RestTemplate|WebClient|RestClient|FeignClient|HttpClient|IHttpClientFactory|Refit)\b")),
+    ("kafka_producer", re.compile(r"\b(?:KafkaTemplate|KafkaProducer|IProducer<|MassTransit|IPublishEndpoint)\b")),
+    ("jpa_repository", re.compile(r"\b(?:JpaRepository|CrudRepository|EntityManager|JdbcTemplate|DbContext)\b")),
+    ("cache_client", re.compile(r"\b(?:RedisTemplate|StringRedisTemplate|IConnectionMultiplexer|IDistributedCache|@Cacheable)\b")),
+]
+
+LAYER_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "presentation": ("controller", "controllers", "api", "web", "rest", "endpoints", "presentation"),
+    "application": ("service", "services", "application", "usecase", "usecases", "handler", "handlers"),
+    "domain": ("domain", "model", "models", "entity", "entities", "core", "aggregate"),
+    "infrastructure": ("infra", "infrastructure", "repository", "repositories", "persistence", "adapter", "adapters", "client"),
+    "messaging": ("messaging", "kafka", "rabbit", "events", "consumer", "producer", "listeners"),
+    "config": ("config", "configuration", "security"),
+}
+
+
+def _safe_id(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", value)
+    if not cleaned or cleaned[0].isdigit():
+        return f"n_{cleaned}"
+    return cleaned
+
+
+def _infer_layer(rel_posix: str) -> str | None:
+    parts = [p.lower() for p in Path(rel_posix).parts[:-1]]
+    for layer, keywords in LAYER_KEYWORDS.items():
+        if any(kw in parts for kw in keywords):
+            return layer
+    return None
+
+
+def _find_symbol_near(lines: list[str], idx: int) -> str | None:
+    for lookahead in range(idx, min(idx + 6, len(lines))):
+        m = re.search(r"\b(?:class|interface|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", lines[lookahead])
+        if m:
+            return m.group(1)
+        m_fn = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", lines[lookahead])
+        if m_fn and not lines[lookahead].lstrip().startswith(("@", "[")):
+            return m_fn.group(1)
+    return None
+
+
+def build_architecture_map(
+    source_path: str | Path,
+    ref: str | None = None,
+    output_dir: str | Path | None = None,
+    render_png: bool = False,
+    extra_excludes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Reconstitue les composants, points d'entrée, flux sortants et diagrammes Mermaid."""
+    descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    inventory = collect_repository_inventory(
+        source_path, ref=ref, extra_excludes=extra_excludes, include_git_hotspots=False
+    )
+    dep_graph = extract_dependency_graph(
+        source_path, ref=ref, granularity="module", extra_excludes=extra_excludes
+    )
+
+    ctx = (
+        IsolatedWorkspace(descriptor, extra_excludes=extra_excludes)
+        if ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
+        else nullcontext(Path(descriptor.resolved_root))
+    )
+
+    entry_points: list[dict[str, Any]] = []
+    outbound_integrations: list[dict[str, Any]] = []
+    layer_counts: Counter[str] = Counter()
+    layer_leaks: list[dict[str, Any]] = []
+
+    with ctx as root:
+        root_path = Path(root)
+        for path in iter_audit_files(root_path, extra_excludes=extra_excludes):
+            suffix = path.suffix.lower()
+            if suffix not in (".java", ".kt", ".cs"):
+                continue
+            rel_posix = path.relative_to(root_path).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            lines = text.splitlines()
+
+            layer = _infer_layer(rel_posix)
+            if layer:
+                layer_counts[layer] += 1
+
+            # Fuites de couches simples (indices factuels)
+            if layer == "domain" and re.search(
+                r"org\.springframework|jakarta\.persistence|javax\.persistence|Microsoft\.EntityFrameworkCore|Microsoft\.AspNetCore",
+                text,
+            ):
+                layer_leaks.append(
+                    {
+                        "path": rel_posix,
+                        "kind": "domain_depends_on_framework_or_orm",
+                        "detail": "Le package/dossier domaine importe un framework web ou ORM.",
+                    }
+                )
+            if layer == "presentation" and re.search(r"Repository\b|DbContext\b|@Entity\b", text):
+                layer_leaks.append(
+                    {
+                        "path": rel_posix,
+                        "kind": "controller_references_persistence",
+                        "detail": "Un contrôleur/endpoint référence un repository, DbContext ou @Entity.",
+                    }
+                )
+
+            patterns = DOTNET_ENTRY_PATTERNS if suffix == ".cs" else JAVA_ENTRY_PATTERNS
+            for idx, line in enumerate(lines, start=1):
+                for kind, pat in patterns:
+                    m = pat.search(line)
+                    if m:
+                        detail = m.group(1).strip() if m.lastindex and m.group(1) else None
+                        entry_points.append(
+                            {
+                                "path": rel_posix,
+                                "line": idx,
+                                "kind": kind,
+                                "symbol": _find_symbol_near(lines, idx - 1),
+                                "detail": detail,
+                            }
+                        )
+                for out_kind, out_pat in OUTBOUND_PATTERNS:
+                    if out_pat.search(line):
+                        outbound_integrations.append(
+                            {
+                                "path": rel_posix,
+                                "line": idx,
+                                "kind": out_kind,
+                                "symbol": _find_symbol_near(lines, idx - 1),
+                            }
+                        )
+
+    module_graph = dep_graph.get("module_graph", {})
+    module_nodes: list[str] = module_graph.get("nodes", [])
+    module_edges: list[dict[str, str]] = module_graph.get("edges", [])
+
+    # Inférence prudente du style architectural
+    if len(module_nodes) > 1:
+        style_hypothesis = f"Système multi-modules ({len(module_nodes)} modules détectés)"
+    elif any(f["name"] in ("Spring Boot", "ASP.NET Core") for f in inventory.get("frameworks", [])):
+        style_hypothesis = "Service/application web en couches"
+    else:
+        style_hypothesis = "Application logicielle (style à confirmer par lecture métier)"
+
+    # Génération context.mmd
+    project_label = Path(descriptor.resolved_root or descriptor.location).name
+    ctx_lines = [
+        "flowchart LR",
+        '    Clients["Clients / Consommateurs API"] -.-> System',
+        f'    System["{project_label}"]',
+    ]
+    for ds in inventory.get("datastores", []):
+        ds_id = _safe_id(f"ds_{ds['name']}")
+        ctx_lines.append(f'    {ds_id}[("{ds["name"]}")]')
+        ctx_lines.append(f"    System --> {ds_id}")
+    for br in inventory.get("brokers", []):
+        br_id = _safe_id(f"br_{br['name']}")
+        ctx_lines.append(f'    {br_id}[["{br["name"]}"]]')
+        ctx_lines.append(f"    System --> {br_id}")
+    if any(o["kind"] == "http_client" for o in outbound_integrations):
+        ctx_lines.append('    ExtHTTP["Services externes HTTP"]')
+        ctx_lines.append("    System -.-> ExtHTTP")
+    context_mmd = "\n".join(ctx_lines) + "\n"
+
+    # Génération containers.mmd
+    cnt_lines = ["flowchart TD"]
+    if module_nodes:
+        for mod in module_nodes:
+            cnt_lines.append(f'    {_safe_id(mod)}["{mod}"]')
+        for edge in module_edges:
+            cnt_lines.append(f"    {_safe_id(edge['from'])} --> {_safe_id(edge['to'])}")
+    else:
+        cnt_lines.append(f'    app["{project_label}"]')
+
+    anchor = _safe_id(module_nodes[0]) if module_nodes else "app"
+    for ds in inventory.get("datastores", []):
+        ds_id = _safe_id(f"ds_{ds['name']}")
+        cnt_lines.append(f'    {ds_id}[("{ds["name"]}")]')
+        cnt_lines.append(f"    {anchor} -.-> {ds_id}")
+    for br in inventory.get("brokers", []):
+        br_id = _safe_id(f"br_{br['name']}")
+        cnt_lines.append(f'    {br_id}[["{br["name"]}"]]')
+        cnt_lines.append(f"    {anchor} -.-> {br_id}")
+    containers_mmd = "\n".join(cnt_lines) + "\n"
+
+    artifacts: dict[str, Any] = {"mmd_files": [], "png_files": [], "limitations": []}
+    if output_dir is not None:
+        out = prepare_output_dir(
+            Path(output_dir),
+            source_root=Path(descriptor.resolved_root) if descriptor.resolved_root else None,
+        )
+        diagrams_dir = out / "evidence" / "diagrams"
+        diagrams_dir.mkdir(parents=True, exist_ok=True)
+        context_path = diagrams_dir / "context.mmd"
+        containers_path = diagrams_dir / "containers.mmd"
+        context_path.write_text(context_mmd, encoding="utf-8")
+        containers_path.write_text(containers_mmd, encoding="utf-8")
+        artifacts["mmd_files"] = [str(context_path), str(containers_path)]
+
+        if render_png:
+            mmdc = shutil.which("mmdc")
+            if mmdc:
+                for mmd_file in (context_path, containers_path):
+                    png_file = mmd_file.with_suffix(".png")
+                    proc = subprocess.run(
+                        [mmdc, "-i", str(mmd_file), "-o", str(png_file), "-s", "2"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        check=False,
+                    )
+                    if proc.returncode == 0 and png_file.exists():
+                        artifacts["png_files"].append(str(png_file))
+                    else:
+                        artifacts["limitations"].append(
+                            f"Échec du rendu PNG via mmdc pour {mmd_file.name}: {proc.stderr.strip()}"
+                        )
+            else:
+                artifacts["limitations"].append(
+                    "Rendu PNG non effectué : binaire `mmdc` absent du PATH (sources .mmd conservées)."
+                )
+
+    return {
+        "source": descriptor.model_dump(mode="json"),
+        "architectural_style_observation": style_hypothesis,
+        "layers_distribution": dict(sorted(layer_counts.items())),
+        "layer_leak_signals": layer_leaks,
+        "entry_points": entry_points,
+        "outbound_integrations": outbound_integrations,
+        "datastores": inventory.get("datastores", []),
+        "brokers": inventory.get("brokers", []),
+        "modules": module_nodes,
+        "diagrams_mermaid": {
+            "context": context_mmd,
+            "containers": containers_mmd,
+        },
+        "artifacts": artifacts,
+    }

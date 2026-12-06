@@ -1,0 +1,79 @@
+"""Tests de détection et de masquage automatique des secrets."""
+
+from __future__ import annotations
+
+from myarchitec.common.redaction import (
+    contains_unredacted_secret,
+    mask_secret,
+    redact_structure,
+    redact_text,
+    shannon_entropy,
+)
+
+
+def test_mask_secret_keeps_at_most_four_chars() -> None:
+    assert mask_secret("AKIAIOSFODNN7EXAMPLE") == "AKIA****…"
+    assert mask_secret("short") == "****…"
+    assert mask_secret("already****…") == "already****…"
+
+
+def test_redact_text_masks_common_secret_formats() -> None:
+    sample = "\n".join(
+        [
+            "aws_key = AKIAIOSFODNN7EXAMPLE",
+            "github = ghp_1234567890abcdef1234567890abcdef1234",
+            "jwt = eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+            "db_url = postgresql://appuser:SuperSecretPass99@db.internal:5432/orders",
+            'password: "S3cr3tVal!"',
+            "API_KEY=abcdef1234567890",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+        ]
+    )
+
+    res = redact_text(sample)
+    assert res.redaction_count >= 7
+    assert "AKIAIOSFODNN7EXAMPLE" not in res.text
+    assert "AKIA****…" in res.text
+    assert "ghp_1234567890abcdef1234567890abcdef1234" not in res.text
+    assert "ghp_****…" in res.text
+    assert "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U" not in res.text
+    assert "SuperSecretPass99" not in res.text
+    assert "S3cr3tVal!" not in res.text
+    assert "abcdef1234567890" not in res.text
+    assert "MIIEowIBAAKCAQEA" not in res.text
+    assert "[REDACTED_PRIVATE_KEY]" in res.text
+    assert contains_unredacted_secret(res.text) == []
+
+
+def test_redact_text_preserves_placeholders() -> None:
+    safe_config = "\n".join(
+        [
+            "spring.datasource.password=${DB_PASSWORD}",
+            "jwt.secret={{JWT_SECRET}}",
+            "api_key=<your-api-key>",
+            "dev_password=changeme",
+            "db_url=postgresql://user:${DB_PASS}@localhost:5432/db",
+        ]
+    )
+    res = redact_text(safe_config)
+    assert res.redaction_count == 0
+    assert res.text == safe_config
+    assert contains_unredacted_secret(safe_config) == []
+
+
+def test_redact_structure_and_entropy() -> None:
+    payload = {
+        "tool": "gitleaks",
+        "matches": [
+            {"line": 'token = "ghp_abcdefghijklmnopqrstuvwxyz123456"'},
+            {"nested": ["password=MySecretPassword42"]},
+        ],
+    }
+    redacted, count, types = redact_structure(payload)
+    assert count == 2
+    assert "github_token" in types
+    assert "secret_assignment" in types
+    assert "ghp_abcdefghijklmnopqrstuvwxyz123456" not in str(redacted)
+    assert "MySecretPassword42" not in str(redacted)
+    assert shannon_entropy("aaaa") == 0.0
+    assert shannon_entropy("aB3$kL9!pQ2@") > 3.0

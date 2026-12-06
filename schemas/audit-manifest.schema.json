@@ -1,0 +1,356 @@
+{
+  "$defs": {
+    "AuditScope": {
+      "additionalProperties": false,
+      "properties": {
+        "included_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Included Paths",
+          "type": "array"
+        },
+        "excluded_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Excluded Paths",
+          "type": "array"
+        },
+        "target_languages": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Target Languages",
+          "type": "array"
+        },
+        "target_environment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Environment"
+        },
+        "business_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Business Context"
+        }
+      },
+      "title": "AuditScope",
+      "type": "object"
+    },
+    "ExecutionPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_external_tools": {
+          "default": false,
+          "title": "Allow External Tools",
+          "type": "boolean"
+        },
+        "allow_build": {
+          "default": false,
+          "title": "Allow Build",
+          "type": "boolean"
+        },
+        "allow_tests": {
+          "default": false,
+          "title": "Allow Tests",
+          "type": "boolean"
+        },
+        "allow_network": {
+          "default": false,
+          "title": "Allow Network",
+          "type": "boolean"
+        },
+        "allowed_tools": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Tools",
+          "type": "array"
+        }
+      },
+      "title": "ExecutionPolicy",
+      "type": "object"
+    },
+    "ReferentialRef": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sha256"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "title": "ReferentialRef",
+      "type": "object"
+    },
+    "SamplingInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "is_sampled": {
+          "default": false,
+          "title": "Is Sampled",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "total_source_files": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Source Files",
+          "type": "integer"
+        },
+        "sampled_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sampled Files",
+          "type": "array"
+        }
+      },
+      "title": "SamplingInfo",
+      "type": "object"
+    },
+    "SourceDescriptor": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "location": {
+          "minLength": 1,
+          "title": "Location",
+          "type": "string"
+        },
+        "resolved_root": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Root"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tag"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "directory_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Directory Sha256"
+        },
+        "submodules": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Submodules",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "location"
+      ],
+      "title": "SourceDescriptor",
+      "type": "object"
+    },
+    "SourceKind": {
+      "enum": [
+        "git_local",
+        "git_remote",
+        "local_dir"
+      ],
+      "title": "SourceKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.2",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "audit_id": {
+      "minLength": 1,
+      "title": "Audit Id",
+      "type": "string"
+    },
+    "project_slug": {
+      "minLength": 1,
+      "title": "Project Slug",
+      "type": "string"
+    },
+    "project_name": {
+      "minLength": 1,
+      "title": "Project Name",
+      "type": "string"
+    },
+    "organization": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Organization"
+    },
+    "classification": {
+      "default": "Confidentiel – usage interne",
+      "title": "Classification",
+      "type": "string"
+    },
+    "language": {
+      "default": "fr",
+      "title": "Language",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/SourceDescriptor"
+    },
+    "scope": {
+      "$ref": "#/$defs/AuditScope"
+    },
+    "execution_policy": {
+      "$ref": "#/$defs/ExecutionPolicy"
+    },
+    "referential": {
+      "$ref": "#/$defs/ReferentialRef"
+    },
+    "sampling": {
+      "$ref": "#/$defs/SamplingInfo"
+    },
+    "assumptions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Assumptions",
+      "type": "array"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    }
+  },
+  "required": [
+    "audit_id",
+    "project_slug",
+    "project_name",
+    "source",
+    "referential"
+  ],
+  "title": "AuditManifest",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "myarchitec"
+version = "0.1.0"
+description = "Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés (Java, .NET)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.0.0",
+    "pydantic>=2.9.0",
+    "jsonschema>=4.23.0",
+    "python-docx>=1.1.2",
+    "pyyaml>=6.0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[project.scripts]
+myarchitec-repo-mcp = "myarchitec.repo_mcp.server:main"
+myarchitec-tools-mcp = "myarchitec.tools_mcp.server:main"
+myarchitec-report-mcp = "myarchitec.report_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

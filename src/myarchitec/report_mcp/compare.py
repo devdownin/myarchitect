@@ -1,0 +1,194 @@
+"""Comparaison reproductible entre deux audits (`baseline` vs `current`)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReviewStatus
+
+STATUS_RANK: dict[ComplianceStatus, int] = {
+    ComplianceStatus.NON_COMPLIANT: 0,
+    ComplianceStatus.PARTIALLY_COMPLIANT: 1,
+    ComplianceStatus.COMPLIANT: 2,
+}
+
+
+def _load_results(path: str | Path, label: str) -> AuditResults:
+    target = Path(path).expanduser().resolve()
+    if not target.exists() or not target.is_file():
+        raise AuditError(
+            ErrorCode.VALIDATION_FAILED,
+            f"Fichier {label} introuvable: '{target}'.",
+            {"path": str(target)},
+        )
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        return AuditResults.model_validate(raw)
+    except (json.JSONDecodeError, ValidationError) as exc:
+        raise AuditError(
+            ErrorCode.VALIDATION_FAILED,
+            f"Fichier {label} invalide '{target}': {exc}",
+        ) from exc
+
+
+def compare_audit_results(
+    baseline_results_path: str | Path,
+    current_results_path: str | Path,
+) -> dict[str, Any]:
+    """Compare deux `audit-results.json` en distinguant les changements réels de périmètre/méthode."""
+    base = _load_results(baseline_results_path, "baseline")
+    curr = _load_results(current_results_path, "current")
+
+    warnings: list[str] = []
+    if base.metadata.repository != curr.metadata.repository:
+        warnings.append(
+            f"Repository différent ({base.metadata.repository} vs {curr.metadata.repository})."
+        )
+    if (
+        base.metadata.referential != curr.metadata.referential
+        or base.metadata.referential_version != curr.metadata.referential_version
+    ):
+        warnings.append(
+            "Référentiel ou version différent(e) : "
+            f"{base.metadata.referential} v{base.metadata.referential_version} vs "
+            f"{curr.metadata.referential} v{curr.metadata.referential_version}."
+        )
+    if base.metadata.sampling.is_sampled != curr.metadata.sampling.is_sampled:
+        warnings.append(
+            "Changement de méthode d'échantillonnage entre les deux audits "
+            f"(baseline={base.metadata.sampling.is_sampled}, current={curr.metadata.sampling.is_sampled})."
+        )
+
+    b_mat = base.summary.overall_maturity
+    c_mat = curr.summary.overall_maturity
+    maturity_delta = {
+        "baseline_score": b_mat.score_0_100,
+        "current_score": c_mat.score_0_100,
+        "score_delta": round(c_mat.score_0_100 - b_mat.score_0_100, 1),
+        "baseline_level": b_mat.level.value,
+        "current_level": c_mat.level.value,
+        "not_verifiable_rate_delta": round(
+            curr.summary.not_verifiable_rate - base.summary.not_verifiable_rate, 4
+        ),
+    }
+
+    base_reqs = {e.req_id: e for e in base.compliance_matrix}
+    curr_reqs = {e.req_id: e for e in curr.compliance_matrix}
+    all_req_ids = sorted(set(base_reqs) | set(curr_reqs))
+
+    req_diff: dict[str, list[dict[str, Any]]] = {
+        "improved": [],
+        "regressed": [],
+        "unchanged": [],
+        "status_changed_non_comparable": [],
+        "added": [],
+        "removed": [],
+    }
+
+    for req_id in all_req_ids:
+        b_entry = base_reqs.get(req_id)
+        c_entry = curr_reqs.get(req_id)
+        if b_entry is None and c_entry is not None:
+            req_diff["added"].append({"req_id": req_id, "current_status": c_entry.status.value})
+            continue
+        if c_entry is None and b_entry is not None:
+            req_diff["removed"].append({"req_id": req_id, "baseline_status": b_entry.status.value})
+            continue
+        assert b_entry is not None and c_entry is not None
+
+        if b_entry.status == c_entry.status:
+            req_diff["unchanged"].append({"req_id": req_id, "status": c_entry.status.value})
+        elif b_entry.status in STATUS_RANK and c_entry.status in STATUS_RANK:
+            item = {
+                "req_id": req_id,
+                "baseline_status": b_entry.status.value,
+                "current_status": c_entry.status.value,
+            }
+            if STATUS_RANK[c_entry.status] > STATUS_RANK[b_entry.status]:
+                req_diff["improved"].append(item)
+            else:
+                req_diff["regressed"].append(item)
+        else:
+            req_diff["status_changed_non_comparable"].append(
+                {
+                    "req_id": req_id,
+                    "baseline_status": b_entry.status.value,
+                    "current_status": c_entry.status.value,
+                }
+            )
+
+    def _finding_key(f) -> str:
+        return f"{f.domain}::{f.title.strip().lower()}"
+
+    base_findings = {_finding_key(f): f for f in base.findings}
+    curr_findings = {_finding_key(f): f for f in curr.findings}
+
+    resolved: list[dict[str, Any]] = []
+    new_findings: list[dict[str, Any]] = []
+    persisting: list[dict[str, Any]] = []
+    waived_or_contested: list[dict[str, Any]] = []
+
+    for key, bf in sorted(base_findings.items()):
+        if key not in curr_findings:
+            resolved.append(
+                {
+                    "finding_id": bf.finding_id,
+                    "title": bf.title,
+                    "severity": bf.severity.value,
+                }
+            )
+
+    for key, cf in sorted(curr_findings.items()):
+        if cf.human_review.status in (HumanReviewStatus.WAIVED, HumanReviewStatus.CONTESTED):
+            waived_or_contested.append(
+                {
+                    "finding_id": cf.finding_id,
+                    "title": cf.title,
+                    "review_status": cf.human_review.status.value,
+                }
+            )
+        if key not in base_findings:
+            new_findings.append(
+                {
+                    "finding_id": cf.finding_id,
+                    "title": cf.title,
+                    "severity": cf.severity.value,
+                }
+            )
+        else:
+            persisting.append(
+                {
+                    "finding_id": cf.finding_id,
+                    "baseline_finding_id": base_findings[key].finding_id,
+                    "title": cf.title,
+                    "severity": cf.severity.value,
+                }
+            )
+
+    return {
+        "baseline": {
+            "audit_id": base.audit_id,
+            "commit": base.metadata.commit,
+            "audit_date": base.metadata.audit_date.isoformat(),
+        },
+        "current": {
+            "audit_id": curr.audit_id,
+            "commit": curr.metadata.commit,
+            "audit_date": curr.metadata.audit_date.isoformat(),
+        },
+        "comparable": len(warnings) == 0,
+        "comparability_warnings": warnings,
+        "maturity_delta": maturity_delta,
+        "requirements_diff": req_diff,
+        "findings_diff": {
+            "resolved": resolved,
+            "new": new_findings,
+            "persisting": persisting,
+            "waived_or_contested": waived_or_contested,
+        },
+    }

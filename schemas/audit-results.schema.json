@@ -1,0 +1,1016 @@
+{
+  "$defs": {
+    "AuditMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "minLength": 1,
+          "title": "Project",
+          "type": "string"
+        },
+        "project_slug": {
+          "minLength": 1,
+          "title": "Project Slug",
+          "type": "string"
+        },
+        "repository": {
+          "minLength": 1,
+          "title": "Repository",
+          "type": "string"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "directory_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Directory Sha256"
+        },
+        "audit_date": {
+          "format": "date",
+          "title": "Audit Date",
+          "type": "string"
+        },
+        "referential": {
+          "minLength": 1,
+          "title": "Referential",
+          "type": "string"
+        },
+        "referential_version": {
+          "minLength": 1,
+          "title": "Referential Version",
+          "type": "string"
+        },
+        "classification": {
+          "default": "Confidentiel – usage interne",
+          "title": "Classification",
+          "type": "string"
+        },
+        "tools_executed": {
+          "items": {
+            "$ref": "#/$defs/ToolExecutionRecord"
+          },
+          "title": "Tools Executed",
+          "type": "array"
+        },
+        "limitations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Limitations",
+          "type": "array"
+        },
+        "sampling": {
+          "$ref": "#/$defs/SamplingInfo"
+        }
+      },
+      "required": [
+        "project",
+        "project_slug",
+        "repository",
+        "audit_date",
+        "referential",
+        "referential_version"
+      ],
+      "title": "AuditMetadata",
+      "type": "object"
+    },
+    "AuditSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "overall_maturity": {
+          "$ref": "#/$defs/OverallMaturity"
+        },
+        "compliance_stats": {
+          "$ref": "#/$defs/ComplianceStats"
+        },
+        "findings_by_severity": {
+          "$ref": "#/$defs/FindingsBySeverity"
+        },
+        "not_verifiable_rate": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Not Verifiable Rate",
+          "type": "number"
+        },
+        "strengths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Strengths",
+          "type": "array"
+        }
+      },
+      "required": [
+        "overall_maturity",
+        "compliance_stats",
+        "findings_by_severity",
+        "not_verifiable_rate"
+      ],
+      "title": "AuditSummary",
+      "type": "object"
+    },
+    "ComplianceEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "req_id": {
+          "minLength": 1,
+          "title": "Req Id",
+          "type": "string"
+        },
+        "domain": {
+          "minLength": 1,
+          "title": "Domain",
+          "type": "string"
+        },
+        "requirement": {
+          "minLength": 1,
+          "title": "Requirement",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ComplianceStatus"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "justification": {
+          "default": "",
+          "title": "Justification",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "finding_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Finding Ids",
+          "type": "array"
+        },
+        "human_review": {
+          "$ref": "#/$defs/HumanReview"
+        }
+      },
+      "required": [
+        "req_id",
+        "domain",
+        "requirement",
+        "status",
+        "severity",
+        "confidence"
+      ],
+      "title": "ComplianceEntry",
+      "type": "object"
+    },
+    "ComplianceStats": {
+      "additionalProperties": false,
+      "properties": {
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "compliant": {
+          "minimum": 0,
+          "title": "Compliant",
+          "type": "integer"
+        },
+        "partially_compliant": {
+          "minimum": 0,
+          "title": "Partially Compliant",
+          "type": "integer"
+        },
+        "non_compliant": {
+          "minimum": 0,
+          "title": "Non Compliant",
+          "type": "integer"
+        },
+        "not_verifiable": {
+          "minimum": 0,
+          "title": "Not Verifiable",
+          "type": "integer"
+        },
+        "not_applicable": {
+          "minimum": 0,
+          "title": "Not Applicable",
+          "type": "integer"
+        },
+        "evaluable": {
+          "minimum": 0,
+          "title": "Evaluable",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "compliant",
+        "partially_compliant",
+        "non_compliant",
+        "not_verifiable",
+        "not_applicable",
+        "evaluable"
+      ],
+      "title": "ComplianceStats",
+      "type": "object"
+    },
+    "ComplianceStatus": {
+      "enum": [
+        "compliant",
+        "partially_compliant",
+        "non_compliant",
+        "not_verifiable",
+        "not_applicable"
+      ],
+      "title": "ComplianceStatus",
+      "type": "string"
+    },
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "EffortEstimate": {
+      "additionalProperties": false,
+      "properties": {
+        "min_days": {
+          "exclusiveMinimum": 0.0,
+          "title": "Min Days",
+          "type": "number"
+        },
+        "max_days": {
+          "exclusiveMinimum": 0.0,
+          "title": "Max Days",
+          "type": "number"
+        },
+        "is_estimate": {
+          "const": true,
+          "default": true,
+          "title": "Is Estimate",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "min_days",
+        "max_days"
+      ],
+      "title": "EffortEstimate",
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "finding_id": {
+          "minLength": 1,
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "domain": {
+          "minLength": 1,
+          "title": "Domain",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus"
+        },
+        "related_requirements": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Related Requirements",
+          "type": "array"
+        },
+        "info_level": {
+          "$ref": "#/$defs/InfoLevel",
+          "default": "fact"
+        },
+        "observation": {
+          "minLength": 1,
+          "title": "Observation",
+          "type": "string"
+        },
+        "proofs": {
+          "items": {
+            "$ref": "#/$defs/FindingProof"
+          },
+          "minItems": 1,
+          "title": "Proofs",
+          "type": "array"
+        },
+        "occurrences": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Occurrences"
+        },
+        "affected_components": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Components",
+          "type": "array"
+        },
+        "impact": {
+          "minLength": 1,
+          "title": "Impact",
+          "type": "string"
+        },
+        "recommendation": {
+          "minLength": 1,
+          "title": "Recommendation",
+          "type": "string"
+        },
+        "priority": {
+          "$ref": "#/$defs/Priority"
+        },
+        "acceptance_criteria": {
+          "minLength": 1,
+          "title": "Acceptance Criteria",
+          "type": "string"
+        },
+        "human_review": {
+          "$ref": "#/$defs/HumanReview"
+        }
+      },
+      "required": [
+        "finding_id",
+        "title",
+        "domain",
+        "severity",
+        "confidence",
+        "status",
+        "observation",
+        "proofs",
+        "impact",
+        "recommendation",
+        "priority",
+        "acceptance_criteria"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "FindingProof": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "start_line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Line"
+        },
+        "end_line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Line"
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol"
+        },
+        "excerpt": {
+          "minLength": 1,
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "evidence_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence Id"
+        }
+      },
+      "required": [
+        "path",
+        "excerpt"
+      ],
+      "title": "FindingProof",
+      "type": "object"
+    },
+    "FindingStatus": {
+      "enum": [
+        "non_compliant",
+        "partially_compliant",
+        "observation"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    },
+    "FindingsBySeverity": {
+      "additionalProperties": false,
+      "properties": {
+        "critical": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Critical",
+          "type": "integer"
+        },
+        "high": {
+          "default": 0,
+          "minimum": 0,
+          "title": "High",
+          "type": "integer"
+        },
+        "medium": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Medium",
+          "type": "integer"
+        },
+        "low": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Low",
+          "type": "integer"
+        },
+        "info": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Info",
+          "type": "integer"
+        }
+      },
+      "title": "FindingsBySeverity",
+      "type": "object"
+    },
+    "HumanReview": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/HumanReviewStatus",
+          "default": "pending"
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewer"
+        },
+        "reviewed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewed At"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        },
+        "waiver_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiver Reason"
+        },
+        "waiver_expires_at": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiver Expires At"
+        }
+      },
+      "title": "HumanReview",
+      "type": "object"
+    },
+    "HumanReviewStatus": {
+      "enum": [
+        "pending",
+        "validated",
+        "contested",
+        "waived"
+      ],
+      "title": "HumanReviewStatus",
+      "type": "string"
+    },
+    "InfoLevel": {
+      "enum": [
+        "fact",
+        "deduction",
+        "hypothesis"
+      ],
+      "title": "InfoLevel",
+      "type": "string"
+    },
+    "InventorySection": {
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Languages",
+          "type": "array"
+        },
+        "frameworks": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Frameworks",
+          "type": "array"
+        },
+        "modules": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Modules",
+          "type": "array"
+        },
+        "dependencies": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "datastores": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Datastores",
+          "type": "array"
+        },
+        "brokers": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Brokers",
+          "type": "array"
+        },
+        "external_services": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "External Services",
+          "type": "array"
+        },
+        "deployment": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Deployment",
+          "type": "array"
+        }
+      },
+      "title": "InventorySection",
+      "type": "object"
+    },
+    "MaturityLevel": {
+      "enum": [
+        "low",
+        "medium",
+        "good",
+        "high"
+      ],
+      "title": "MaturityLevel",
+      "type": "string"
+    },
+    "OverallMaturity": {
+      "additionalProperties": false,
+      "properties": {
+        "score_0_100": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Score 0 100",
+          "type": "number"
+        },
+        "level": {
+          "$ref": "#/$defs/MaturityLevel"
+        },
+        "method": {
+          "minLength": 1,
+          "title": "Method",
+          "type": "string"
+        },
+        "is_indicative": {
+          "default": false,
+          "title": "Is Indicative",
+          "type": "boolean"
+        },
+        "capped_by_critical_finding": {
+          "default": false,
+          "title": "Capped By Critical Finding",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "score_0_100",
+        "level",
+        "method"
+      ],
+      "title": "OverallMaturity",
+      "type": "object"
+    },
+    "Priority": {
+      "enum": [
+        "P0",
+        "P1",
+        "P2",
+        "P3"
+      ],
+      "title": "Priority",
+      "type": "string"
+    },
+    "RemediationAction": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "minLength": 1,
+          "title": "Action Id",
+          "type": "string"
+        },
+        "priority": {
+          "$ref": "#/$defs/Priority"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "related_findings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Related Findings",
+          "type": "array"
+        },
+        "effort_estimate": {
+          "$ref": "#/$defs/EffortEstimate"
+        },
+        "dependencies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "acceptance_criteria": {
+          "minLength": 1,
+          "title": "Acceptance Criteria",
+          "type": "string"
+        },
+        "is_quick_win": {
+          "default": false,
+          "title": "Is Quick Win",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action_id",
+        "priority",
+        "title",
+        "effort_estimate",
+        "acceptance_criteria"
+      ],
+      "title": "RemediationAction",
+      "type": "object"
+    },
+    "RiskItem": {
+      "additionalProperties": false,
+      "properties": {
+        "risk_id": {
+          "minLength": 1,
+          "title": "Risk Id",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "likelihood": {
+          "$ref": "#/$defs/Severity"
+        },
+        "impact": {
+          "$ref": "#/$defs/Severity"
+        },
+        "level": {
+          "$ref": "#/$defs/Severity"
+        },
+        "related_findings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Related Findings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "risk_id",
+        "description",
+        "likelihood",
+        "impact",
+        "level"
+      ],
+      "title": "RiskItem",
+      "type": "object"
+    },
+    "SamplingInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "is_sampled": {
+          "default": false,
+          "title": "Is Sampled",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "total_source_files": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Source Files",
+          "type": "integer"
+        },
+        "sampled_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sampled Files",
+          "type": "array"
+        }
+      },
+      "title": "SamplingInfo",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "ToolExecutionRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
+        },
+        "executed": {
+          "default": true,
+          "title": "Executed",
+          "type": "boolean"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exit Code"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ToolExecutionRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.2",
+      "default": "1.2",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "audit_id": {
+      "minLength": 1,
+      "title": "Audit Id",
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/AuditMetadata"
+    },
+    "summary": {
+      "$ref": "#/$defs/AuditSummary"
+    },
+    "inventory": {
+      "$ref": "#/$defs/InventorySection"
+    },
+    "compliance_matrix": {
+      "items": {
+        "$ref": "#/$defs/ComplianceEntry"
+      },
+      "title": "Compliance Matrix",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "risks": {
+      "items": {
+        "$ref": "#/$defs/RiskItem"
+      },
+      "title": "Risks",
+      "type": "array"
+    },
+    "remediation_plan": {
+      "items": {
+        "$ref": "#/$defs/RemediationAction"
+      },
+      "title": "Remediation Plan",
+      "type": "array"
+    }
+  },
+  "required": [
+    "audit_id",
+    "metadata",
+    "summary"
+  ],
+  "title": "AuditResults",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
