@@ -157,9 +157,9 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
     $env:AUDIT_TARGET="C:\repos\order-service"
     docker compose -f docker-compose.audit.yml up --build
     ```
-  - Mode agent interactif complet avec **`Kex-anHarness`** (`myarchitec-mcp` en Streamable HTTP sur `:8090` + Control Center `kex-anharness` sur `:8081`) via [`docker-compose.kex-anharness.yml`](docker-compose.kex-anharness.yml) et [`.env.kex-anharness.example`](.env.kex-anharness.example) :
+  - Mode agent interactif complet avec **[`Kex-anHarness`](https://github.com/devdownin/Kex-anHarness)** (`myarchitec-mcp` en Streamable HTTP sur `:8090` + Console `/` & Espace utilisateur `/app` sur `:8081`, compatible Anthropic / OpenRouter / Ollama) via [`docker-compose.kex-anharness.yml`](docker-compose.kex-anharness.yml) et [`.env.kex-anharness.example`](.env.kex-anharness.example) :
     ```powershell
-    Copy-Item .env.kex-anharness.example .env   # renseigner votre clé LLM et AUDIT_TARGET
+    Copy-Item .env.kex-anharness.example .env   # renseigner KEX_AGENT_API_KEY, fournisseur LLM et AUDIT_TARGET
     docker compose -f docker-compose.kex-anharness.yml up --build
     ```
 

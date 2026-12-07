@@ -113,11 +113,16 @@ def test_kex_anharness_compose_env_and_dockerfile_valid() -> None:
     env_example = (root / ".env.kex-anharness.example").read_text(encoding="utf-8")
     assert "KEX_ANHARNESS_IMAGE" in env_example
     assert "MYARCHITEC_PROFILE" in env_example
+    assert "KEX_AGENT_LLM_PROVIDER" in env_example
+    assert "OPENROUTER_API_KEY" in env_example
     assert contains_unredacted_secret(env_example) == []
 
-    compose = yaml.safe_load((root / "docker-compose.kex-anharness.yml").read_text(encoding="utf-8"))
+    compose_raw = (root / "docker-compose.kex-anharness.yml").read_text(encoding="utf-8")
+    assert contains_unredacted_secret(compose_raw) == []
+    compose = yaml.safe_load(compose_raw)
     services = compose["services"]
     assert {"myarchitec-mcp", "kex-anharness", "myarchitec-pre-audit"} <= set(services.keys())
+    assert "kex_agent_state" in compose["volumes"]
 
     mcp_svc = services["myarchitec-mcp"]
     assert mcp_svc["command"][0] == "mcp"
@@ -130,13 +135,17 @@ def test_kex_anharness_compose_env_and_dockerfile_valid() -> None:
 
     kex_svc = services["kex-anharness"]
     assert kex_svc["depends_on"]["myarchitec-mcp"]["condition"] == "service_healthy"
-    env_list = kex_svc["environment"]
-    assert any(
-        "SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL=http://myarchitec-mcp:8090" in e
-        for e in env_list
+    assert "kex_agent_state:/var/lib/kex" in kex_svc["volumes"]
+    assert "/dev/tcp/127.0.0.1/8081" in " ".join(kex_svc["healthcheck"]["test"])
+    raw_env = kex_svc["environment"]
+    env_map = (
+        dict(raw_env)
+        if isinstance(raw_env, dict)
+        else {item.split("=", 1)[0]: item.split("=", 1)[1] for item in raw_env}
     )
-    assert any(
-        "SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT=/mcp" in e
-        for e in env_list
-    )
+    assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL"] == "http://myarchitec-mcp:8090"
+    assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT"] == "/mcp"
+    assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_PROTOCOL"] == "LEGACY"
+    assert "KEX_AGENT_LLM_PROVIDER" in env_map
+    assert "OPENROUTER_API_KEY" in env_map
     assert any(":8081" in str(p) for p in kex_svc["ports"])
