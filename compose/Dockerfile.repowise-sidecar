@@ -1,0 +1,50 @@
+# =============================================================================
+# Sidecar MCP Repowise optionnel & isolé pour MyArchitec (AGPL-3.0-or-later)
+# =============================================================================
+# AVERTISSEMENT LICENCE :
+#   `repowise` (https://github.com/repowise-dev/repowise) est distribué sous
+#   licence AGPL-3.0-or-later (copyleft réseau). Pour préserver la licence
+#   Apache-2.0 du cœur `myarchitec` et éviter tout conflit de dépendance
+#   (`mcp>=1.30.0,<2` vs `mcp>=2.0.0`), ce composant est 100 % optionnel et
+#   strictement isolé dans ce conteneur sidecar.
+#   Le démarrage échoue tant que `REPOWISE_ACCEPT_AGPL_LICENSE=true` n'est pas
+#   explicitement défini.
+# =============================================================================
+
+FROM python:3.12-slim
+
+LABEL org.opencontainers.image.title="myarchitec-repowise-sidecar" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.description="Optional isolated Repowise MCP sidecar for call-graph and dead-code enrichment"
+
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG REPOWISE_VERSION=0.63.0
+RUN pip install --no-cache-dir "repowise==${REPOWISE_VERSION}"
+
+RUN useradd -r -u 10001 -m -d /home/repowise -s /sbin/nologin repowise \
+    && mkdir -p /work /target \
+    && chown -R repowise:repowise /work /target
+
+COPY compose/repowise-sidecar-entrypoint.sh /usr/local/bin/repowise-sidecar-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/repowise-sidecar-entrypoint.sh \
+    && chmod 0755 /usr/local/bin/repowise-sidecar-entrypoint.sh
+
+USER repowise
+WORKDIR /work
+
+ENV PYTHONUNBUFFERED=1 \
+    REPOWISE_SKIP_EDITOR_SETUP=1 \
+    DO_NOT_TRACK=1 \
+    REPOWISE_HOST=0.0.0.0 \
+    REPOWISE_PORT=7338 \
+    REPOWISE_MCP_TOOLS="standard,+get_dependency_path,+get_execution_flows" \
+    REPOWISE_ACCEPT_AGPL_LICENSE=false
+
+EXPOSE 7338
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=10 \
+    CMD ["python3", "-c", "import os, socket; s = socket.create_connection(('127.0.0.1', int(os.environ.get('REPOWISE_PORT', '7338'))), 2); s.close()"]
+
+ENTRYPOINT ["/usr/local/bin/repowise-sidecar-entrypoint.sh"]

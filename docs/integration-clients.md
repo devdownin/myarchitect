@@ -72,6 +72,24 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
    # Avec SpectraLLM (0.10.0+) :
    docker compose -f docker-compose.kex-anharness.yml -f compose/spectrallm-overlay.yml up --build
    ```
+
+#### Sidecar optionnel Repowise MCP (`compose/repowise-sidecar.yml`, licence `AGPL-3.0-or-later`)
+
+Pour enrichir `Kex-anHarness` et `software-specification-discovery` avec un graphe d'appels inter-symboles, des flux d'exécution (`get_execution_flows`) et la détection de code mort (`get_dead_code`) sur 30 langages (dont Java, Kotlin, C#, VB.NET, TypeScript, Python) :
+
+> **Séparation stricte de licence :** le cœur `myarchitec` reste distribué sous licence **Apache-2.0**. `repowise==0.63.0` étant distribué sous licence **`AGPL-3.0-or-later`** (copyleft réseau) et épinglant `mcp<2`, il est strictement isolé dans le conteneur opt-in [`compose/Dockerfile.repowise-sidecar`](../compose/Dockerfile.repowise-sidecar) et refuse de démarrer sans `REPOWISE_ACCEPT_AGPL_LICENSE=true`. La cible `${AUDIT_TARGET:-.}` reste montée en lecture seule (`:/target:ro`) et seuls les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`) sont exposés par défaut.
+
+```bash
+# Linux / macOS
+REPOWISE_ACCEPT_AGPL_LICENSE=true \
+  docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml up --build
+```
+
+```powershell
+# PowerShell
+$env:REPOWISE_ACCEPT_AGPL_LICENSE = "true"
+docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml up --build
+```
 3. Vérifier la connexion et consulter les interfaces :
    - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur).
    - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré.
