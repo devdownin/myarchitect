@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -9,6 +10,11 @@ from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
+from myarchitec.common.mcp_transport import (
+    add_transport_args,
+    register_health_route,
+    run_mcp_server,
+)
 
 from .bootstrap import bootstrap_audit_workspace
 from .compare import compare_audit_results
@@ -469,13 +475,17 @@ def create_server(allow_exec: bool = False) -> MCPServer:
     )
     register_tools(server, allow_exec=allow_exec, include_server_info=True)
     register_resources_and_prompts(server)
+    register_health_route(server, get_server_info)
     return server
 
 
-def main() -> None:
-    """Lance le serveur MCP sur stdio."""
+def main(argv: list[str] | None = None) -> None:
+    """Lance le serveur MCP (`stdio`, `streamable-http` ou `sse`)."""
+    parser = argparse.ArgumentParser(description="Serveur MCP myarchitec-report-mcp")
+    add_transport_args(parser)
+    args = parser.parse_args(argv)
     server = create_server()
-    server.run(transport="stdio")
+    run_mcp_server(server, args)
 
 
 if __name__ == "__main__":

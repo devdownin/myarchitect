@@ -89,9 +89,14 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 
 ---
 
-## 5. Serveur unifié : `myarchitec-mcp`
+## 5. Serveur unifié : `myarchitec-mcp` & Transports réseau
 
-- **Entrypoint :** `myarchitec-mcp [--profile read-only|full]` (`python -m myarchitec.unified_mcp`).
+- **Entrypoint :** `myarchitec-mcp [--profile read-only|full]` (`python -m myarchitec.unified_mcp`) ou `myarchitec mcp [--profile read-only|full]`.
+- **Transports supportés :**
+  - `stdio` (défaut) : JSON-RPC MCP standard pour Claude, IDE ou clients locaux.
+  - `streamable-http` (`--transport streamable-http --host 0.0.0.0 --port 8090 --path /mcp`) : recommandé pour Docker Compose et **`Kex-anHarness`** (Spring AI 2 Streamable HTTP MCP Client).
+  - `sse` (`--transport sse --host 0.0.0.0 --port 8090`) : compatibilité clients SSE legacy.
+- **Healthcheck HTTP :** lorsqu'un transport HTTP/SSE est actif, tous les serveurs exposent `GET /health` retournant `{"status": "ok", ...}` (utilisé par `docker-compose.kex-anharness.yml`).
 - Regroupe en un seul serveur les outils de `repo_mcp`, `tools_mcp` (`allow_exec=True` uniquement avec `--profile full` ou `--allow-exec`) et `report_mcp`.
 
 ---

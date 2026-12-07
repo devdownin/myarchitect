@@ -13,6 +13,7 @@ from typing import Any, Literal
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
 from myarchitec.common.export_schemas import export_all
+from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.requirements import default_referential_path
@@ -390,7 +391,33 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_pre.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_mcp = sub.add_parser(
+        "mcp",
+        help="Lance le serveur MCP unifié (`stdio`, `streamable-http` ou `sse`).",
+    )
+    p_mcp.add_argument(
+        "--profile",
+        choices=["read-only", "full"],
+        default="read-only",
+        help="Profil d'autorisation : read-only (défaut) ou full (active --allow-exec).",
+    )
+    p_mcp.add_argument(
+        "--allow-exec",
+        action="store_true",
+        default=False,
+        help="Alias pour --profile full.",
+    )
+    add_transport_args(p_mcp)
+
     args = parser.parse_args(argv)
+
+    if args.command == "mcp":
+        from myarchitec.unified_mcp.server import create_unified_server
+
+        profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
+        server = create_unified_server(profile=profile)
+        run_mcp_server(server, args)
+        return 0
 
     if args.command == "doctor":
         report = run_doctor()

@@ -53,5 +53,7 @@ RUN useradd --create-home --shell /bin/bash auditor \
 USER auditor
 WORKDIR /workspace
 
+EXPOSE 8090
+
 ENTRYPOINT ["myarchitec"]
 CMD ["doctor"]

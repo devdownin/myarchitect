@@ -139,6 +139,9 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 
 # Exécuter le pré-audit déterministe CI/CD (sans LLM) avec portes qualité
 .\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --out .\audit-output --fail-on-cycles --fail-on-secrets
+
+# Démarrer le serveur MCP unifié en Streamable HTTP (ex. pour Kex-anHarness / Docker)
+.\.venv\Scripts\myarchitec.exe mcp --profile read-only --transport streamable-http --host 0.0.0.0 --port 8090
 ```
 
 ### 5. Prompts & Resources MCP natifs, URLs Git distantes, revue YAML & Docker
@@ -148,12 +151,17 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 - **Revue contradictoire humaine (YAML) :** utilisez `export_review_sheet` pour générer `audit-output/human-review.yml`, éditez les décisions (`validated` / `contested` / `waived`), puis appelez `apply_human_review(..., regenerate_report=True)` pour recalculer la maturité et regénérer le `.docx`.
 - **Analyse AST précise, séquences critiques, hotspots & EOL :** `analyze_ast` (`tree-sitter` Java/C#), `architecture_map` (diagrammes de séquence `sequence-*.mmd`/`.png`), `analyze_debt_hotspots` (graphique à bulles `debt-hotspots.png`) et `eol_assessment` (Java, Spring Boot, .NET) sont intégrés directement dans `bootstrap_audit`.
 - **Mode CI/CD sans LLM :** `myarchitec pre-audit` (et les workflows [`.github/workflows/ci.yml`](.github/workflows/ci.yml) & [`.github/workflows/architecture-pre-audit.yml`](.github/workflows/architecture-pre-audit.yml)) permet de bloquer une PR en cas de cycles, secrets ou régression (`--baseline`).
-- **Exécution conteneurisée (Docker) :** l'image [`Dockerfile`](Dockerfile) embarque `git`, `gitleaks`, `semgrep`, `trivy` et `libreoffice-writer` sous utilisateur non-root `auditor` ; lancez un pré-audit isolé (cible `:ro`, réseau coupé) via [`docker-compose.audit.yml`](docker-compose.audit.yml) :
-
-```powershell
-$env:AUDIT_TARGET="C:\repos\order-service"
-docker compose -f docker-compose.audit.yml up --build
-```
+- **Exécution conteneurisée (Docker) & intégration `Kex-anHarness` :**
+  - Mode pré-audit isolé **air-gapped** (sans LLM, cible `:ro`, réseau coupé) via [`docker-compose.audit.yml`](docker-compose.audit.yml) :
+    ```powershell
+    $env:AUDIT_TARGET="C:\repos\order-service"
+    docker compose -f docker-compose.audit.yml up --build
+    ```
+  - Mode agent interactif complet avec **`Kex-anHarness`** (`myarchitec-mcp` en Streamable HTTP sur `:8090` + Control Center `kex-anharness` sur `:8081`) via [`docker-compose.kex-anharness.yml`](docker-compose.kex-anharness.yml) et [`.env.kex-anharness.example`](.env.kex-anharness.example) :
+    ```powershell
+    Copy-Item .env.kex-anharness.example .env   # renseigner votre clé LLM et AUDIT_TARGET
+    docker compose -f docker-compose.kex-anharness.yml up --build
+    ```
 
 ---
 
@@ -214,8 +222,8 @@ myarchitec/
 ├── templates/
 │   └── audit-report-template.docx  # Modèle Word versionné
 ├── src/myarchitec/
-│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`)
-│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace
+│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`)
+│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace, transport HTTP/SSE MCP
 │   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL JSON/sync, AST, graphes, séquences, hotspots/couverture/co-change, context_signals)
 │   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, ArchUnit, NetArchTest)
 │   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, état, revue YAML, SARIF, QA, graphiques, DOCX/MD et dashboard HTML
@@ -224,6 +232,8 @@ myarchitec/
 ├── Dockerfile                      # Image sandboxée (Python 3.12 + gitleaks, trufflehog, trivy, osv-scanner, syft, hadolint, semgrep, LibreOffice)
 ├── .dockerignore
 ├── docker-compose.audit.yml        # Exécution pré-audit réseau coupé / lecture seule
+├── docker-compose.kex-anharness.yml # Stack Docker Compose complète MyArchitec MCP + Kex-anHarness
+├── .env.kex-anharness.example      # Variables d'environnement exemple pour la stack Kex-anHarness
 ├── mcp_config.example.json         # Exemple de déclaration mcpServers
 ├── pyproject.toml
 └── LICENSE                         # Licence Apache 2.0

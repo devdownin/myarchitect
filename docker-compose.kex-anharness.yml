@@ -1,0 +1,84 @@
+services:
+  myarchitec-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: myarchitec:latest
+    command:
+      - mcp
+      - --profile
+      - ${MYARCHITEC_PROFILE:-read-only}
+      - --transport
+      - streamable-http
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8090"
+      - --path
+      - /mcp
+    ports:
+      - "127.0.0.1:${MYARCHITEC_MCP_PORT:-8090}:8090"
+    volumes:
+      - ${AUDIT_TARGET:-.}:/target:ro
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - myarchitec-net
+    restart: unless-stopped
+
+  kex-anharness:
+    image: ${KEX_ANHARNESS_IMAGE:-ghcr.io/devdownin/kex-agent-ai:latest}
+    ports:
+      - "${KEX_ANHARNESS_PORT:-8081}:8081"
+    depends_on:
+      myarchitec-mcp:
+        condition: service_healthy
+    environment:
+      - KEX_AGENT_API_KEY=${KEX_AGENT_API_KEY:-changeme}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      - SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL=http://myarchitec-mcp:8090
+      - SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT=/mcp
+      - MYARCHITEC_MCP_URL=http://myarchitec-mcp:8090/mcp
+      - MYARCHITEC_TARGET_PATH=/target
+      - MYARCHITEC_OUTPUT_DIR=/audit-output
+    volumes:
+      - ./skills/software-architecture-audit:/app/skills/software-architecture-audit:ro
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output:ro
+    networks:
+      - myarchitec-net
+    restart: unless-stopped
+
+  myarchitec-pre-audit:
+    profiles:
+      - pre-audit
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: myarchitec:latest
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${AUDIT_TARGET:-.}:/target:ro
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output
+    command:
+      - pre-audit
+      - /target
+      - --out
+      - /audit-output
+      - --allow-exec
+
+networks:
+  myarchitec-net:
+    driver: bridge

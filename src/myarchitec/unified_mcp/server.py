@@ -9,6 +9,11 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
+from myarchitec.common.mcp_transport import (
+    add_transport_args,
+    register_health_route,
+    run_mcp_server,
+)
 from myarchitec.repo_mcp.server import (
     IMPLEMENTED_TOOLS as REPO_TOOLS,
     register_tools as register_repo_tools,
@@ -80,11 +85,12 @@ def create_unified_server(profile: Literal["read-only", "full"] = "read-only") -
     register_exec_tools(server, allow_exec=allow_exec, include_server_info=False)
     register_report_tools(server, allow_exec=allow_exec, include_server_info=False)
     register_resources_and_prompts(server)
+    register_health_route(server, lambda: get_unified_server_info(profile=profile))
     return server
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Parse `--profile` / `--allow-exec` et démarre le serveur MCP unifié sur stdio."""
+    """Parse `--profile` / `--allow-exec` et démarre le serveur MCP unifié."""
     parser = argparse.ArgumentParser(description="Serveur MCP unifié MyArchitec")
     parser.add_argument(
         "--profile",
@@ -98,10 +104,11 @@ def main(argv: list[str] | None = None) -> None:
         default=False,
         help="Alias pour --profile full.",
     )
+    add_transport_args(parser)
     args = parser.parse_args(argv)
     profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
     server = create_unified_server(profile=profile)
-    server.run(transport="stdio")
+    run_mcp_server(server, args)
 
 
 if __name__ == "__main__":
