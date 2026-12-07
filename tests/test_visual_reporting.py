@@ -239,6 +239,18 @@ def test_enriched_docx_landscape_kpis_and_offline_html_dashboard(tmp_path: Path,
 
     doc = Document(gen["generated_files"]["docx"])
     assert any(s.orientation == WD_ORIENT.LANDSCAPE for s in doc.sections)
+    # Vérifier le format A4 et les en-têtes sur les sections >= 2
+    assert round(doc.sections[0].page_width.cm, 1) == 21.0
+    assert round(doc.sections[0].page_height.cm, 1) == 29.7
+    for sec in doc.sections[1:]:
+        assert sec.different_first_page_header_footer is False
+
+    from myarchitec.report_mcp.docx_theme import clean_md_inline, translate_spec_token_fr
+
+    assert clean_md_inline("Surface `/api/**` et [guide](docs/guide.md)") == "Surface /api/** et guide"
+    assert clean_md_inline("Hors /api/mcp/** et **important**") == "Hors /api/mcp/** et important"
+    assert translate_spec_token_fr("high") == "ÉLEVÉE"
+    assert translate_spec_token_fr("fact") == "Fait"
 
     html_path = Path(gen["generated_files"]["html"])
     assert html_path.is_file()

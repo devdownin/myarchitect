@@ -34,8 +34,8 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "myarchitec://referential/standard",
         name="referentiel_standard",
-        title="Référentiel standard d'architecture (STD-001 à STD-027)",
-        description="Catalogue par défaut des 27 exigences d'architecture.",
+        title="Référentiel standard d'architecture (STD-001 à STD-035)",
+        description="Catalogue par défaut des 35 exigences d'architecture (incluant VAP/DAT, RGPD, batch/legacy et obsolescence).",
         mime_type="text/markdown",
     )
     def referential_resource() -> str:
@@ -44,8 +44,8 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "myarchitec://heuristics/detection",
         name="heuristiques_detection",
-        title="Heuristiques de détection par stack",
-        description="Patterns de détection pour Java/Spring Boot, Kafka, .NET et Conteneurs/K8s.",
+        title="Heuristiques de détection par stack et axes transverses",
+        description="Patterns de détection par stack et axe (Java/Spring Boot, Kafka, .NET, Conteneurs/K8s, VAP/DAT, RGPD, Batch/Legacy, Obsolescence).",
         mime_type="text/markdown",
     )
     def heuristics_resource() -> str:

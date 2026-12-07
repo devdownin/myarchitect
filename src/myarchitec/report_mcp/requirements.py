@@ -17,7 +17,9 @@ from myarchitec.common.models import Requirement, RequirementCatalog, Severity
 from myarchitec.common.paths import resolve_project_root
 
 CRITICAL_STD_IDS = frozenset({"STD-019", "STD-020"})
-MEDIUM_STD_IDS = frozenset({"STD-004", "STD-005", "STD-006", "STD-009", "STD-022", "STD-025", "STD-027"})
+MEDIUM_STD_IDS = frozenset(
+    {"STD-004", "STD-005", "STD-006", "STD-009", "STD-022", "STD-025", "STD-027", "STD-029", "STD-031", "STD-035"}
+)
 
 
 def default_referential_path() -> Path:
@@ -103,7 +105,22 @@ def _parse_markdown_referential(path: Path) -> RequirementCatalog:
                 severity=_normalize_severity(None, req_id),
                 applicability=applicability or "Toujours",
                 verification_methods=["analyse statique", "inspection de configuration"],
-                automatable=req_id in {"STD-001", "STD-005", "STD-010", "STD-019", "STD-021", "STD-027"},
+                automatable=req_id
+                in {
+                    "STD-001",
+                    "STD-005",
+                    "STD-010",
+                    "STD-019",
+                    "STD-021",
+                    "STD-027",
+                    "STD-028",
+                    "STD-029",
+                    "STD-030",
+                    "STD-032",
+                    "STD-033",
+                    "STD-034",
+                    "STD-035",
+                },
             )
         )
 

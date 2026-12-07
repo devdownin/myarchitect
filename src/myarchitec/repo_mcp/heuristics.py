@@ -190,6 +190,83 @@ RULES: tuple[HeuristicRule, ...] = (
         pattern=re.compile(r"^\s*(?:ENV|ARG)\s+[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN|API_KEY)", re.I),
         exclude_test_paths=False,
     ),
+    # RGPD
+    HeuristicRule(
+        rule_id="RGPD-001",
+        stack="rgpd",
+        title="Journalisation potentielle de données personnelles (PII) en clair",
+        requirements=("STD-030", "STD-022"),
+        file_extensions=(".java", ".kt", ".cs", ".ts", ".js", ".py"),
+        pattern=re.compile(
+            r"(?:log(?:ger)?\.(?:info|debug|warn|error|trace)|Console\.WriteLine|System\.out\.print).*?\b(?:email|iban|bic|nir|ssn|immatriculation|plaque|badge|obu|telephone|phone|adresse|dateNaissance|birthDate|creditCard|cardNumber)\b",
+            re.I,
+        ),
+    ),
+    HeuristicRule(
+        rule_id="RGPD-002",
+        stack="rgpd",
+        title="Protocole ou transport réseau non chiffré (FTP/Telnet/SSL désactivé)",
+        requirements=("STD-030", "STD-020"),
+        file_extensions=(".java", ".kt", ".cs", ".yml", ".yaml", ".properties", ".json", ".xml", ".sh"),
+        pattern=re.compile(
+            r"\bnew\s+FTPClient\b|(?:ftp|telnet)://|(?:useSSL|ssl|encrypt)\s*[:=]\s*['\"]?false\b",
+            re.I,
+        ),
+    ),
+    HeuristicRule(
+        rule_id="RGPD-003",
+        stack="rgpd",
+        title="Export ou écriture fichier de champs potentiellement PII sans masquage",
+        requirements=("STD-030", "STD-031"),
+        file_extensions=(".java", ".kt", ".cs", ".py", ".ts"),
+        pattern=re.compile(
+            r"(?:FileWriter|Files\.write|CsvWriter|PrintWriter|StreamWriter).*?\b(?:email|iban|immatriculation|plaque|badge|obu|telephone|adresse)\b",
+            re.I,
+        ),
+    ),
+    # Batch & Legacy
+    HeuristicRule(
+        rule_id="BATCH-001",
+        stack="batch_legacy",
+        title="Traitement batch ou ordonnanceur détecté (vérifier supervision & idempotence)",
+        requirements=("STD-032", "STD-018"),
+        file_extensions=(".java", ".kt", ".cs", ".yml", ".yaml", ".sh"),
+        pattern=re.compile(
+            r"\b(?:JobBuilder|StepBuilder|FlatFileItemReader|JobExecutionContext|IHostedService|Hangfire)\b|@EnableBatchProcessing\b|\bcrontab\b"
+        ),
+    ),
+    HeuristicRule(
+        rule_id="BATCH-002",
+        stack="batch_legacy",
+        title="Échange fichier / passerelle MFT détecté (vérifier AR, intégrité & rejeu)",
+        requirements=("STD-032", "STD-013"),
+        file_extensions=(".java", ".kt", ".cs", ".sh", ".py"),
+        pattern=re.compile(
+            r"\b(?:ChannelSftp|SftpClient|JSch|FTPClient|FileSystemWatcher|FlatFileItemReader)\b"
+        ),
+    ),
+    HeuristicRule(
+        rule_id="LEGACY-001",
+        stack="batch_legacy",
+        title="Référence à un composant legacy ou middleware à risque (Oracle Forms, DataStage, Struts...)",
+        requirements=("STD-033", "STD-034"),
+        file_extensions=(".java", ".kt", ".cs", ".xml", ".yml", ".yaml", ".properties", ".sh", ".sql"),
+        pattern=re.compile(
+            r"\b(?:oracle\.forms|frmservlet|webutil|datastage|dsjob|org\.apache\.struts|weblogic|websphere)\b",
+            re.I,
+        ),
+    ),
+    # Obsolescence & dette technologique
+    HeuristicRule(
+        rule_id="OBS-001",
+        stack="obsolescence",
+        title="Dépendance non épinglée ou version SNAPSHOT/LATEST détectée",
+        requirements=("STD-034", "STD-021"),
+        file_extensions=(".xml", ".gradle", ".kts", ".csproj", ".props"),
+        pattern=re.compile(
+            r"-SNAPSHOT\b|<version>\s*(?:LATEST|RELEASE)\s*</version>|Version\s*=\s*\"[^\"]*\*[^\"]*\""
+        ),
+    ),
 )
 
 
@@ -232,7 +309,7 @@ def run_heuristics_scan(
         if stack == "auto":
             has_java = any(p.suffix.lower() in (".java", ".kt") or p.name.lower() == "pom.xml" for p in files)
             has_dotnet = any(p.suffix.lower() in (".cs", ".csproj", ".sln") for p in files)
-            active_stacks = {"kafka", "container"}
+            active_stacks = {"kafka", "container", "rgpd", "batch_legacy", "obsolescence"}
             if has_java:
                 active_stacks.add("java")
             if has_dotnet:
@@ -240,9 +317,9 @@ def run_heuristics_scan(
             if not has_java and not has_dotnet:
                 active_stacks.update({"java", "dotnet"})
         elif stack == "all":
-            active_stacks = {"java", "dotnet", "kafka", "container"}
+            active_stacks = {"java", "dotnet", "kafka", "container", "rgpd", "batch_legacy", "obsolescence"}
         else:
-            active_stacks = {stack, "kafka", "container"}
+            active_stacks = {stack, "kafka", "container", "rgpd", "batch_legacy", "obsolescence"}
 
         rule_matches: dict[str, list[dict[str, Any]]] = {}
         rule_totals: Counter[str] = Counter()

@@ -32,6 +32,22 @@ SPRING_BOOT_EOL_DATES: dict[str, str] = {
 DOTNET_EOL_DATES: dict[str, str] = {
     str(k): str(v) for k, v in (_CATALOG.get("dotnet") or {}).items()
 }
+ANGULAR_EOL_DATES: dict[str, str] = {
+    str(k): str(v) for k, v in (_CATALOG.get("angular") or {}).items()
+}
+NODEJS_EOL_DATES: dict[str, str] = {
+    str(k): str(v) for k, v in (_CATALOG.get("nodejs") or {}).items()
+}
+ORACLE_FORMS_EOL_DATES: dict[str, str] = {
+    str(k): str(v) for k, v in (_CATALOG.get("oracle_forms") or {}).items()
+}
+
+
+def _extract_major_version(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    mm = re.search(r"(\d+)", raw)
+    return mm.group(1) if mm else None
 
 
 def _classify_date(eol_iso: str | None, ref_date: date, legacy: bool = False) -> str:
@@ -52,12 +68,20 @@ def evaluate_eol_status(
     inventory_data: dict[str, Any],
     reference_date: date | None = None,
 ) -> dict[str, Any]:
-    """Évalue la fin de support des runtimes Java, Spring Boot et .NET détectés."""
+    """Évalue la fin de support des runtimes, frameworks (Java, Spring Boot, .NET, Angular, Node.js) et risques legacy."""
     ref_dt = reference_date or date.fromisoformat(EOL_CATALOG_DATE)
     items: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
 
-    def _add(tech: str, version: str, status: str, eol_date: str | None, path: str) -> None:
+    def _add(
+        tech: str,
+        version: str,
+        status: str,
+        eol_date: str | None,
+        path: str,
+        req_id: str = "STD-034",
+        related_req_ids: list[str] | None = None,
+    ) -> None:
         key = (tech, version, path)
         if key in seen:
             return
@@ -68,7 +92,8 @@ def evaluate_eol_status(
                 "version": version,
                 "status": status,
                 "eol_date": eol_date,
-                "req_id": "STD-021",
+                "req_id": req_id,
+                "related_req_ids": related_req_ids or ["STD-034", "STD-021"],
                 "evidence_path": path,
             }
         )
@@ -117,11 +142,41 @@ def evaluate_eol_status(
             eol_iso = DOTNET_EOL_DATES.get(tf_clean)
             _add(".NET", tf, _classify_date(eol_iso, ref_dt), eol_iso, path)
 
+    # Node / Frontend (Angular, Node.js)
+    for nmod in modules.get("node", []):
+        path = nmod.get("path", "package.json")
+        ang_raw = str(nmod.get("angular_version") or "").strip()
+        if ang_raw:
+            major = _extract_major_version(ang_raw)
+            eol_iso = ANGULAR_EOL_DATES.get(major or "")
+            _add("Angular", ang_raw, _classify_date(eol_iso, ref_dt), eol_iso, path)
+        node_raw = str(nmod.get("node_engine") or "").strip()
+        if node_raw:
+            major = _extract_major_version(node_raw)
+            eol_iso = NODEJS_EOL_DATES.get(major or "")
+            _add("Node.js", node_raw, _classify_date(eol_iso, ref_dt), eol_iso, path)
+
+    # Composants legacy explicites (Oracle Forms, DataStage, Struts...)
+    for leg in inventory_data.get("legacy_components", []):
+        tech = str(leg.get("technology") or "").strip()
+        path = str(leg.get("path") or "")
+        if tech:
+            _add(
+                tech,
+                "unversioned",
+                "legacy_risk",
+                None,
+                path,
+                req_id="STD-033",
+                related_req_ids=["STD-033", "STD-034"],
+            )
+
     counts = {
         "eol": sum(1 for it in items if it["status"] == "eol"),
         "approaching_eol": sum(1 for it in items if it["status"] == "approaching_eol"),
         "supported": sum(1 for it in items if it["status"] == "supported"),
         "unknown": sum(1 for it in items if it["status"] == "unknown"),
+        "legacy_risk": sum(1 for it in items if it["status"] == "legacy_risk"),
     }
 
     return {

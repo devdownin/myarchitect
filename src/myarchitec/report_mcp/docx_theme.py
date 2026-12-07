@@ -24,7 +24,31 @@ from .template_builder import PRIMARY_HEX
 
 MAX_EXCERPT_LINES = 15
 
-_INLINE_TOKEN_RE = re.compile(r"(`[^`]+`|\*\*[^*]+\*\*|(?<!\w)\*[^*\n]+\*(?!\w))")
+_INLINE_TOKEN_RE = re.compile(
+    r"(`[^`]+`|\[[^\]\n]+\]\([^\)\n]+\)|(?<!/)\*\*(?!\s)(?:(?!\*\*).)+?(?<!\s)(?<!/)\*\*|(?<!\w)(?<!/)\*[^*\n]+\*(?!\w)(?!/))"
+)
+
+_SPEC_TOKEN_FR: dict[str, str] = {
+    "critical": "CRITIQUE",
+    "high": "ÉLEVÉE",
+    "medium": "MOYENNE",
+    "low": "FAIBLE",
+    "info": "INFORMATION",
+    "fact": "Fait",
+    "deduction": "Déduction",
+    "hypothesis": "Hypothèse",
+}
+
+
+def translate_spec_token_fr(text: str) -> str:
+    """Traduit les énumérations anglaises courantes (sévérité, niveau) en libellés français."""
+    raw = str(text or "").strip()
+    mapped = _SPEC_TOKEN_FR.get(raw.lower())
+    return mapped if mapped is not None else raw
+
+
+def _replace_md_links(text: str) -> str:
+    return re.sub(r"\[([^\]\n]+)\]\([^\)\n]+\)", r"\1", text)
 
 
 def clean_md_inline(text: str) -> str:
@@ -36,8 +60,9 @@ def clean_md_inline(text: str) -> str:
         if part.startswith("`") and part.endswith("`") and len(part) >= 2:
             cleaned.append(part[1:-1])
         else:
-            p = re.sub(r"\*\*([^*]+)\*\*", r"\1", part)
-            p = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", p)
+            p = _replace_md_links(part)
+            p = re.sub(r"(?<!/)\*\*(?!\s)((?:(?!\*\*).)+?)(?<!\s)(?<!/)\*\*", r"\1", p)
+            p = re.sub(r"(?<!\w)(?<!/)\*([^*\n]+)\*(?!\w)(?!/)", r"\1", p)
             cleaned.append(p)
     return re.sub(r"\s+", " ", "".join(cleaned)).strip()
 
@@ -117,6 +142,13 @@ def add_rich_runs(
             r.font.size = Pt(max(7.5, font_size - 0.8))
             r.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
             apply_run_shading(r, "F1F5F9")
+        elif tok.startswith("[") and "](" in tok and tok.endswith(")"):
+            lbl = tok[1 : tok.index("](")]
+            r = paragraph.add_run(lbl)
+            r.font.size = Pt(font_size)
+            r.bold = base_bold
+            r.font.color.rgb = RGBColor(0x1D, 0x4E, 0xD8)
+            r.underline = True
         elif tok.startswith("**") and tok.endswith("**"):
             r = paragraph.add_run(tok[2:-2])
             r.font.size = Pt(font_size)
@@ -307,6 +339,7 @@ def add_callout_box(
     p.paragraph_format.right_indent = Cm(0.25)
     p.paragraph_format.space_before = Pt(4)
     p.paragraph_format.space_after = Pt(6)
+    p.paragraph_format.line_spacing = 1.15
     p_pr = p._element.get_or_add_pPr()
 
     shd = OxmlElement("w:shd")
@@ -324,11 +357,27 @@ def add_callout_box(
     p_bdr.append(left_b)
     p_pr.append(p_bdr)
 
-    r_title = p.add_run(f"{title}\n")
+    r_title = p.add_run(f"{clean_md_inline(title)}\n")
     r_title.bold = True
     r_title.font.size = Pt(9.5)
     r_title.font.color.rgb = RGBColor.from_string(border_hex)
-    add_rich_runs(p, body, font_size=9.5)
+    lines_body = [ln for ln in str(body or "").splitlines() if ln.strip()]
+    for idx, line in enumerate(lines_body):
+        if idx > 0:
+            p.add_run("\n")
+        add_rich_runs(p, line, font_size=9.5)
+
+
+def ensure_a4_section(section, *, landscape: bool = False) -> None:
+    """Impose le format A4 (21,0 × 29,7 cm ou 29,7 × 21,0 cm en Paysage)."""
+    if landscape:
+        section.orientation = WD_ORIENT.LANDSCAPE
+        section.page_width = Cm(29.7)
+        section.page_height = Cm(21.0)
+    else:
+        section.orientation = WD_ORIENT.PORTRAIT
+        section.page_width = Cm(21.0)
+        section.page_height = Cm(29.7)
 
 
 def is_landscape_active(doc: Document) -> bool:
@@ -337,10 +386,8 @@ def is_landscape_active(doc: Document) -> bool:
 
 def switch_orientation(doc: Document, landscape: bool) -> None:
     new_sec = doc.add_section(WD_SECTION.NEW_PAGE)
-    target_orient = WD_ORIENT.LANDSCAPE if landscape else WD_ORIENT.PORTRAIT
-    if new_sec.orientation != target_orient:
-        new_sec.orientation = target_orient
-        new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
+    ensure_a4_section(new_sec, landscape=landscape)
+    new_sec.different_first_page_header_footer = False
     new_sec.top_margin = Cm(1.8)
     new_sec.bottom_margin = Cm(1.8)
     new_sec.left_margin = Cm(1.8)

@@ -31,8 +31,11 @@ from .docx_theme import (
     add_code_block as _add_code_block,
     add_cover_page as _add_cover_page,
     add_kpi_cards as _add_kpi_cards,
+    add_rich_runs as _add_rich_runs,
+    clean_md_inline as _clean_md_inline,
     convert_docx_to_pdf,
     embed_picture as _embed_picture,
+    ensure_a4_section as _ensure_a4_section,
     is_landscape_active as _is_landscape_active,
     switch_orientation as _switch_orientation,
     verify_docx_no_secrets,
@@ -69,6 +72,30 @@ def _load_diagrams(output_dir: Path) -> tuple[list[Path], list[Path]]:
     return pngs, mmds
 
 
+def _add_rich_paragraph(
+    doc: Document,
+    text: str,
+    *,
+    style: str | None = None,
+    font_size: float = 9.6,
+) -> None:
+    p = doc.add_paragraph(style=style) if style else doc.add_paragraph()
+    _add_rich_runs(p, text, font_size=font_size)
+
+
+def _friendly_diagram_title(stem: str) -> str:
+    low = stem.lower()
+    if low == "context":
+        return "Diagramme de contexte (C4)"
+    if low == "containers":
+        return "Vue conteneurs & modules (C4)"
+    if low == "dependency-graph":
+        return "Graphe des dépendances internes"
+    if low.startswith("sequence-"):
+        return f"Diagramme de séquence — {stem[len('sequence-'):]}"
+    return f"Diagramme — {stem}"
+
+
 def _build_docx(
     results: AuditResults,
     output_dir: Path,
@@ -76,6 +103,7 @@ def _build_docx(
     template_file: Path,
     qa_report: dict[str, Any],
     chart_paths: dict[str, Path],
+    project_name_override: str | None = None,
 ) -> dict[str, Any]:
     doc = Document(str(template_file))
     meta = results.metadata
@@ -83,19 +111,21 @@ def _build_docx(
     mat = summary.overall_maturity
     stats = summary.compliance_stats
     fbs = summary.findings_by_severity
+    display_project = project_name_override or meta.project
 
     for section in doc.sections:
+        _ensure_a4_section(section, landscape=(section.orientation == WD_ORIENT.LANDSCAPE))
         header_p = section.header.paragraphs[0]
-        header_p.text = f"Audit d'architecture — {meta.project} | {meta.classification}"
+        header_p.text = f"Audit d'architecture — {display_project} | {meta.classification}"
 
     # 1. Page de garde unifiée
     _add_cover_page(
         doc,
         doc_title="Rapport d'audit d'architecture logicielle",
-        project_name=meta.project,
+        project_name=display_project,
         meta_rows=[
             ["Identifiant d'audit", results.audit_id],
-            ["Projet", f"`{meta.project}` (`{meta.project_slug}`)"],
+            ["Projet", f"`{display_project}` (`{meta.project_slug}`)"],
             ["Repository", f"`{meta.repository}`"],
             ["Branche / Commit", f"`{meta.branch or '-'}` / `{meta.commit or meta.directory_sha256 or '-'}`"],
             ["Date de l'audit", meta.audit_date.isoformat()],
@@ -120,7 +150,7 @@ def _build_docx(
             (f"{mat.score_0_100:.1f}/100", f"Maturité : {level_fr}", "1B365D"),
             (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
             (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
-            (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
+            (f"{quick_wins_count}", "Quick Win P0/P1" if quick_wins_count <= 1 else "Quick Wins P0/P1", "16A34A"),
         ],
     )
 
@@ -267,11 +297,12 @@ def _build_docx(
     pngs, mmds = _load_diagrams(output_dir)
     if pngs:
         for png in pngs:
-            doc.add_heading(f"Diagramme : {png.stem}", level=2)
+            friendly = _friendly_diagram_title(png.stem)
+            doc.add_heading(friendly, level=2)
             added = _embed_picture(
                 doc,
                 png,
-                f"{png.stem} (source : {png.name})",
+                f"{friendly} (source : {png.name})",
                 f"Diagramme d'architecture {png.stem}",
                 figure_counter,
                 width_inches=6.0,
@@ -283,7 +314,7 @@ def _build_docx(
             "Aucun rendu PNG disponible ; les sources Mermaid générées depuis les éléments observés figurent ci-dessous."
         )
         for mmd in mmds:
-            doc.add_heading(f"Diagramme Mermaid : {mmd.stem}", level=2)
+            doc.add_heading(_friendly_diagram_title(mmd.stem), level=2)
             _add_code_block(doc, mmd.read_text(encoding="utf-8"))
     else:
         doc.add_paragraph("Aucun diagramme généré dans `evidence/diagrams/` pour cet audit.")
@@ -314,8 +345,10 @@ def _build_docx(
         doc.add_heading(domain, level=2)
         for entry in entries:
             status_fr = COMPLIANCE_STATUS_FR[entry.status]
-            doc.add_paragraph(
-                f"[{status_fr}] {entry.req_id} — {entry.requirement} : {entry.justification or 'Voir matrice.'}"
+            _add_rich_paragraph(
+                doc,
+                f"**[{status_fr}] {entry.req_id}** — {entry.requirement} : {entry.justification or 'Voir matrice.'}",
+                font_size=9.3,
             )
 
     # 7. Sécurité, résilience, exploitabilité
@@ -325,10 +358,14 @@ def _build_docx(
         for f in results.findings
         if any(
             kw in f.domain.lower()
-            for kw in ("sécurité", "securite", "résilience", "resilience", "observabilité", "observabilite")
+            for kw in ("sécurité", "securite", "résilience", "resilience", "observabilité", "observabilite", "rgpd", "batch", "legacy")
         )
     ]
     if sec_res_findings:
+        doc.add_paragraph(
+            f"Synthèse transversale des {len(sec_res_findings)} constat(s) touchant la sécurité applicative, "
+            "la conformité RGPD, la résilience d'exécution et l'observabilité opérationnelle :"
+        )
         _add_styled_table(
             doc,
             ["ID", "Domaine", "Titre", "Criticité", "Priorité"],
@@ -376,7 +413,7 @@ def _build_docx(
         doc.add_paragraph("Aucun constat ouvert.")
     for f in results.findings:
         doc.add_heading(
-            f"{f.finding_id} — {f.title} [{SEVERITY_FR[f.severity]}]",
+            _clean_md_inline(f"{f.finding_id} — {f.title} [{SEVERITY_FR[f.severity]}]"),
             level=2,
         )
         _add_styled_table(
@@ -451,14 +488,27 @@ def _build_docx(
     # 11. Architecture cible et recommandations
     doc.add_heading("10. Architecture cible et recommandations", level=1)
     doc.add_paragraph(
-        "Les propositions ci-dessous constituent une trajectoire d'évolution incrémentale "
-        "et doivent être validées lors de la revue d'architecture."
+        "La trajectoire cible est structurée par vague de priorité afin de traiter d'abord "
+        "l'exposition sécurité (P0), puis le découplage modulaire (P1) et l'industrialisation des contrats et logs (P2–P3)."
     )
-    for f in results.findings:
-        doc.add_paragraph(
-            f"[{f.priority.value}] {f.finding_id} ({f.domain}) : {f.recommendation}",
-            style="List Bullet",
-        )
+    prio_labels = {
+        "P0": "Priorité P0 — Sécurisation critique immédiate",
+        "P1": "Priorité P1 — Découplage architectural & garde-fous CI",
+        "P2": "Priorité P2 — Contrats, migrations, RGPD & observabilité",
+        "P3": "Priorité P3 — Hygiène & alignement opérationnel",
+    }
+    for prio_code, prio_title in prio_labels.items():
+        group_f = [f for f in results.findings if f.priority.value == prio_code and f.status.value != "observation"]
+        if not group_f:
+            continue
+        doc.add_heading(prio_title, level=2)
+        for f in group_f:
+            _add_rich_paragraph(
+                doc,
+                f"**{f.finding_id}** ({f.domain}) : {f.recommendation}",
+                style="List Bullet",
+                font_size=9.3,
+            )
 
     # 12. Plan de remédiation P0-P3 (Section PAYSAGE)
     _switch_orientation(doc, landscape=True)
@@ -548,10 +598,18 @@ def _build_docx(
         doc.add_paragraph("Index des preuves vide.")
 
     doc.add_heading("Annexe D — Vérification QA (Phase 8)", level=2)
+    checked_counts = qa_report.get("checked_counts", {})
+    proofs_indexed = len(ev["items"])
+    proofs_verified = int(checked_counts.get("proofs_verified") or 0)
+    proofs_label = (
+        f"Preuves indexées : {proofs_indexed} (vérifiées verbatim : {proofs_verified})"
+        if proofs_verified > 0
+        else f"Preuves indexées et vérifiées à la collecte : {proofs_indexed}"
+    )
     doc.add_paragraph(
         f"Statut QA : {'VALIDE' if qa_report.get('valid') else 'NON VALIDE'} · "
-        f"Exigences vérifiées : {qa_report.get('checked_counts', {}).get('requirements', 0)} · "
-        f"Preuves vérifiées : {qa_report.get('checked_counts', {}).get('proofs_verified', 0)}."
+        f"Exigences évaluées : {checked_counts.get('requirements', 0)} · "
+        f"{proofs_label}."
     )
 
     doc.save(str(docx_path))
@@ -646,6 +704,7 @@ def generate_report(
     skip_validation: bool = False,
     convert_pdf: bool = False,
     baseline_results_path: str | Path | None = None,
+    project_name_override: str | None = None,
 ) -> dict[str, Any]:
     """Valide `audit-results.json`, génère les graphiques puis les livrables DOCX, MD et HTML."""
     out = prepare_output_dir(Path(output_dir))
@@ -691,7 +750,15 @@ def generate_report(
             tpl = build_default_template(tpl)
         docx_name = f"audit-architecture-{results.metadata.project_slug}-{results.metadata.audit_date.isoformat()}.docx"
         docx_path = out / docx_name
-        checks["docx"] = _build_docx(results, out, docx_path, tpl, qa_report, chart_paths)
+        checks["docx"] = _build_docx(
+            results,
+            out,
+            docx_path,
+            tpl,
+            qa_report,
+            chart_paths,
+            project_name_override=project_name_override,
+        )
         generated["docx"] = str(docx_path)
 
         if convert_pdf:

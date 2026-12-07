@@ -908,22 +908,22 @@ def render_functional_capability_map(metrics: dict[str, Any], output_path: Path)
     cols = 3 if n_dom >= 5 else max(1, min(2, n_dom))
     rows_grid = math.ceil(n_dom / cols)
 
-    fig_w = cols * 4.2 + 0.6
-    fig_h = rows_grid * 2.55 + 1.15
-    fig, ax = plt.subplots(figsize=(min(14.0, fig_w), min(11.5, fig_h)))
-    ax.set_xlim(0, cols * 4.2)
-    ax.set_ylim(0, rows_grid * 2.6 + 0.75)
+    fig_w = cols * 4.5 + 0.6
+    fig_h = rows_grid * 2.85 + 1.25
+    fig, ax = plt.subplots(figsize=(min(14.5, fig_w), min(12.0, fig_h)))
+    ax.set_xlim(0, cols * 4.5)
+    ax.set_ylim(0, rows_grid * 2.9 + 0.8)
     ax.axis("off")
 
-    top_y = rows_grid * 2.6 + 0.15
-    card_w = 3.85
-    card_h = 2.25
+    top_y = rows_grid * 2.9 + 0.2
+    card_w = 4.18
+    card_h = 2.55
 
     for idx, (dom_name, items) in enumerate(domains):
         r_idx = idx // cols
         c_idx = idx % cols
-        x0 = 0.18 + c_idx * 4.2
-        y0 = top_y - (r_idx + 1) * 2.55
+        x0 = 0.16 + c_idx * 4.5
+        y0 = top_y - (r_idx + 1) * 2.82
 
         card = patches.FancyBboxPatch(
             (x0, y0),
@@ -950,7 +950,7 @@ def render_functional_capability_map(metrics: dict[str, Any], output_path: Path)
         ax.text(
             x0 + 0.16,
             y0 + card_h - 0.25,
-            textwrap.shorten(dom_name, width=36, placeholder="…"),
+            textwrap.shorten(dom_name, width=38, placeholder="…"),
             ha="left",
             va="center",
             fontsize=9.0,
@@ -959,12 +959,12 @@ def render_functional_capability_map(metrics: dict[str, Any], output_path: Path)
             zorder=4,
         )
 
-        # Affichage jusqu'à 3 FEAT par carte
-        item_y = y0 + card_h - 0.76
+        # Affichage jusqu'à 3 FEAT par carte (titre complet wrappé si 1 carte / domaine)
+        item_y = y0 + card_h - 0.80
         for fid, fname, desc in items[:3]:
             badge = patches.FancyBboxPatch(
                 (x0 + 0.14, item_y - 0.14),
-                0.86,
+                0.88,
                 0.28,
                 boxstyle="round,pad=0.01,rounding_size=0.05",
                 facecolor="#DBEAFE",
@@ -973,18 +973,35 @@ def render_functional_capability_map(metrics: dict[str, Any], output_path: Path)
                 zorder=3,
             )
             ax.add_patch(badge)
-            ax.text(x0 + 0.57, item_y, fid, ha="center", va="center", fontsize=7.5, fontweight="bold", color=PRIMARY, zorder=4)
+            ax.text(x0 + 0.58, item_y, fid, ha="center", va="center", fontsize=7.5, fontweight="bold", color=PRIMARY, zorder=4)
 
-            title_short = textwrap.shorten(fname, width=34, placeholder="…")
-            ax.text(x0 + 1.12, item_y, title_short, ha="left", va="center", fontsize=8.3, fontweight="bold", color="#0F172A", zorder=4)
-            if len(items) == 1 and desc:
-                wrapped_d = "\n".join(textwrap.wrap(desc, width=48)[:3])
-                ax.text(x0 + 0.16, item_y - 0.58, wrapped_d, ha="left", va="center", fontsize=7.7, color=SLATE, zorder=4)
-            item_y -= 0.52
+            if len(items) == 1:
+                title_lines = textwrap.wrap(fname, width=34)[:2]
+                title_txt = "\n".join(title_lines)
+                ax.text(
+                    x0 + 1.12,
+                    item_y + (0.04 if len(title_lines) == 1 else -0.05),
+                    title_txt,
+                    ha="left",
+                    va="center",
+                    fontsize=8.2,
+                    fontweight="bold",
+                    color="#0F172A",
+                    zorder=4,
+                )
+                if desc:
+                    desc_short = textwrap.shorten(desc, width=185, placeholder="…")
+                    wrapped_d = "\n".join(textwrap.wrap(desc_short, width=48)[:4])
+                    desc_y = item_y - (0.72 if len(title_lines) == 1 else 0.86)
+                    ax.text(x0 + 0.16, desc_y, wrapped_d, ha="left", va="center", fontsize=7.6, color=SLATE, zorder=4)
+            else:
+                title_short = textwrap.shorten(fname, width=36, placeholder="…")
+                ax.text(x0 + 1.12, item_y, title_short, ha="left", va="center", fontsize=8.2, fontweight="bold", color="#0F172A", zorder=4)
+            item_y -= 0.56
 
     ax.text(
-        (cols * 4.2) / 2.0,
-        top_y + 0.34,
+        (cols * 4.5) / 2.0,
+        top_y + 0.36,
         f"Cartographie fonctionnelle par domaines — {metrics['project_name']} "
         f"({len(feat_rows)} fonctionnalités · {len(metrics['use_cases'])} UC · {len(metrics['business_rules'])} RG)",
         ha="center",

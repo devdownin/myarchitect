@@ -6,8 +6,8 @@ description: Orchestre l'audit d'architecture logicielle d'un repository Git ou 
 # Skill : Software Architecture Audit (Orchestrateur MCP)
 
 Fichiers associés (même répertoire) :
-- `referentiel-standard.md` : référentiel par défaut `STD-001` à `STD-027`.
-- `heuristiques-detection.md` : patterns de détection par stack (Java/Spring Boot, Kafka, .NET, Docker/K8s/CI).
+- `referentiel-standard.md` : référentiel par défaut `STD-001` à `STD-035`.
+- `heuristiques-detection.md` : patterns de détection par stack et axe transverse (Java/Spring Boot, Kafka, .NET, Docker/K8s/CI, VAP/DAT, RGPD, Batch/Legacy, Obsolescence).
 
 Références projet (dépôt `myarchitec`) :
 - `schemas/audit-results.schema.json` (schéma unifié `v1.2`), `schemas/audit-manifest.schema.json`, `schemas/evidence.schema.json`, `schemas/requirements.schema.json`.
@@ -111,7 +111,7 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 | **Phase 1 — Cadrage & référentiel** | `myarchitec-report:load_requirements` · `myarchitec-tools:list_available_tools` | Lire `referentiel-standard.md` localement ; vérifier les binaires via `command -v` / `Get-Command` |
 | **Phase 2 — Inventaire technique** | `myarchitec-repo:repository_inventory` | Inspection directe des `pom.xml`, `build.gradle*`, `*.sln`, `*.csproj`, `Dockerfile`, CI |
 | **Phase 3 — Reverse engineering** | `myarchitec-repo:dependency_graph` · `myarchitec-repo:architecture_map` (inclut `sequence-*.mmd`/`.png`) | Graphe d'imports Python + génération manuelle des `.mmd` dans `evidence/diagrams/` |
-| **Phase 4 — Analyse approfondie (9 axes)** | `myarchitec-repo:scan_heuristics` · `analyze_ast` (`tree-sitter`) · `analyze_debt_hotspots` (`coverage_paths`, co-change) · `analyze_context_signals` (ADR, transverses, API, BDD) | `grep -rn` ciblé selon `heuristiques-detection.md` puis lecture du contexte |
+| **Phase 4 — Analyse approfondie (13 axes)** | `myarchitec-repo:scan_heuristics` · `analyze_ast` (`tree-sitter`) · `analyze_debt_hotspots` (`coverage_paths`, co-change) · `analyze_context_signals` (ADR, transverses, API, BDD, RGPD, batch/legacy) · `analyze_vap_dat` (VAP/DAT `.docx`/`.md`) | `grep -rn` ciblé selon `heuristiques-detection.md` puis lecture du contexte |
 | **Phase 5 — Contrôles automatisés** | `myarchitec-tools:run_static_analysis` (`gitleaks`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `trufflehog` / `"all"`) · `run_architecture_rules` · `import_sarif` | Si `allow_exec=False` : rester en lecture seule (`scan_heuristics`, `analyze_context_signals`, `import_sarif`) et consigner la limite |
 | **Phase 6 — Preuves & conformité** | `myarchitec-report:record_audit_evidence` · `get_audit_evidence` · `upsert_finding` · `set_compliance_status` | Rédaction directe dans `audit-output/evidence/` et `audit-results.json` avec masquage |
 | **Phase 7 — Risques & remédiation** | `upsert_risk` · `upsert_remediation_action` (recalcul automatique de `summary`) | Édition structurée + `validate_audit_results(rewrite_summary=True)` |
@@ -122,21 +122,22 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 
 #### Phase 1 — Cadrage et manifeste
 - Entrées : chemin local ou URL Git distante (`https://`, `ssh://`, `git@...`) ou dossier local sans Git, branche/tag/commit (ou empreinte SHA-256 pour un dossier sans Git), périmètre, contexte métier, langue, classification (défaut : `Confidentiel – usage interne`), autorisation d'exécution (`allow_exec`, `allow_build`).
-- Charger le référentiel via `load_requirements` (`STD-001` à `STD-027` par défaut, ou référentiel client `.md`/`.json`/`.yaml`/`.csv`).
+- Charger le référentiel via `load_requirements` (`STD-001` à `STD-035` par défaut, ou référentiel client `.md`/`.json`/`.yaml`/`.csv`).
+- Si un dossier d'architecture (`VAP*.docx`, `DAT*.docx`/`.md`) accompagne le projet, passer ses chemins via `arch_doc_paths` à `bootstrap_audit` / `analyze_vap_dat`.
 - **Critère d'arrêt** : poser des questions uniquement si la source est inaccessible/vide (`REPO_INACCESSIBLE`), si la référence Git demandée est introuvable (`COMMIT_NOT_FOUND` — ne jamais substituer silencieusement), ou si le périmètre est bloquant.
 
 #### Phase 2 — Inventaire technique
-- Exécuter `repository_inventory` (inclut l'évaluation d'obsolescence `eol_assessment` Java/Spring Boot/.NET pour `STD-021`). Ne jamais deviner une version absente des manifests.
+- Exécuter `repository_inventory` (inclut l'évaluation d'obsolescence `eol_assessment` Java/Spring Boot/.NET/Angular/Node.js et la détection des composants legacy pour `STD-021`, `STD-033`, `STD-034`). Ne jamais deviner une version absente des manifests.
 - Pour un monorepo/multi-services : inventorier chaque module/service puis analyser les couplages transverses.
 
 #### Phase 3 — Reverse engineering
 - Exécuter `dependency_graph(granularity="both")` et `architecture_map(output_dir=..., render_png=True)`.
 - Conserver `evidence/diagrams/context.mmd`, `containers.mmd` et `sequence-<slug>.mmd` ainsi que les rendus PNG (`context.png`, `containers.png`, `dependency-graph.png`, `sequence-<slug>.png`, générés via `mmdc` si présent ou le moteur natif Python `matplotlib`). Marquer les éléments hypothétiques en pointillés (`-.->`).
 
-#### Phase 4 — Analyse approfondie (9 axes)
+#### Phase 4 — Analyse approfondie (13 axes)
 Adapter au contexte (pas de règles microservices sur un CRUD simple) :
-1. Structure & modularité · 2. Conception & dette · 3. API & contrats · 4. Données & persistance · 5. Messaging & événements (si applicable) · 6. Résilience & scalabilité · 7. Sécurité · 8. Observabilité & exploitation · 9. Tests & qualité.
-- Lancer `scan_heuristics`, `analyze_ast` (détection multi-lignes Java/C# sans faux positifs commentaires : complexité cyclomatique, God Classes, `catch` vides, `@Transactional` invalide, entités exposées, `async void`/`.Result`), `analyze_debt_hotspots` (croisant couverture JaCoCo/Cobertura et couplage logique Git *co-change*) et `analyze_context_signals` (ADR, mécanismes transverses globaux, contrats OpenAPI/AsyncAPI, migrations Flyway/Liquibase/EF Core), puis **lire le code réel autour de chaque indice** avant d'émettre un constat.
+1. Structure & modularité · 2. Conception & dette · 3. API & contrats · 4. Données & persistance · 5. Messaging & événements (si applicable) · 6. Résilience & scalabilité · 7. Sécurité · 8. Observabilité & exploitation · 9. Tests & qualité · 10. Conformité croisée VAP / DAT (`STD-028..029`) · 11. Conformité RGPD (`STD-030..031`) · 12. Supervision batch & Risque legacy (`STD-032..033`) · 13. Obsolescence & dette technologique (`STD-034..035`).
+- Lancer `scan_heuristics`, `analyze_ast` (détection multi-lignes Java/C# sans faux positifs commentaires : complexité cyclomatique, God Classes, `catch` vides, `@Transactional` invalide, entités exposées, `async void`/`.Result`), `analyze_debt_hotspots` (croisant couverture JaCoCo/Cobertura et couplage logique Git *co-change*), `analyze_context_signals` (ADR, mécanismes transverses globaux, contrats OpenAPI/AsyncAPI, migrations Flyway/Liquibase/EF Core, signaux RGPD et batch/legacy) et `analyze_vap_dat` (si un VAP/DAT existe ou est fourni via `arch_doc_paths`), puis **lire le code réel autour de chaque indice** avant d'émettre un constat.
 - **Regroupement** : un défaut répété = **un** constat avec `occurrences` et 3 à 5 preuves représentatives.
 
 #### Phase 5 — Contrôles automatisés

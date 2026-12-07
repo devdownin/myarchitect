@@ -60,3 +60,38 @@ Chaque pattern est un **indice**, pas une preuve : lire le contexte avant tout c
 - Java : extraire les `import <package-racine>…` par package, construire le graphe, détecter les cycles (Tarjan) via script Python.
 - Maven/Gradle : modules et dépendances inter-modules depuis les manifestes.
 - .NET : `ProjectReference` dans les `*.csproj`.
+
+## Conformité croisée VAP / DAT
+
+| Indice | Exigences |
+|---|---|
+| Document `VAP*.docx`/`.md` ou `DAT*` au statut `BROUILLON`, placeholders (`A compléter`, `xx vv`, `[P. NOM]`, `?`) | STD-029 |
+| Contradiction interne : `Multi-Tenant = Non` avec `Locataires externes = Oui` ou fréquences incohérentes (mensuelle vs quinzaine) | STD-029 |
+| Cases critiques laissées vides (RGPD/sensibilité, sécurisation des flux E/S, APM, tests de performance) | STD-029, STD-030 |
+| Risque contractuel/financier déclaré avec PRA, supervision, chiffrement ou réversibilité à `Non` | STD-029, STD-033 |
+| Écart déclaratif ↔ code réel : technologie ou usine logicielle déclarée absente du code, composant legacy/code absent du dossier, logs texte vs structurés | STD-028 |
+
+## Conformité RGPD
+
+| Indice | Exigences |
+|---|---|
+| `RGPD-001` : journalisation de champs PII (`email`, `iban`, `immatriculation`, `plaque`, `badge`, `obu`, `nir`, `telephone`) en clair | STD-030, STD-022 |
+| `RGPD-002` : transfert ou connexion non chiffrée (`ftp://`, `telnet://`, `new FTPClient`, `useSSL=false`, `encrypt=false`) | STD-030, STD-020 |
+| `RGPD-003` : export fichier plat contenant des champs PII sans anonymisation/chiffrement | STD-030, STD-031 |
+| PII détectées sans mécanisme de purge/rétention/anonymisation ni cloisonnement locataire (`tenant_id`, `sca_id`, `concession_id`) | STD-031 |
+
+## Supervision d'exploitation batch & Risque legacy
+
+| Indice | Exigences |
+|---|---|
+| `BATCH-001` : batch/ordonnanceur (`JobBuilder`, `StepBuilder`, `@EnableBatchProcessing`, `IHostedService`, `Hangfire`, `crontab`) | STD-032, STD-018 |
+| `BATCH-002` : client fichier/MFT (`ChannelSftp`, `SftpClient`, `JSch`, `FTPClient`, `FlatFileItemReader`, `FileSystemWatcher`) sans suivi AR/idempotence/alerting | STD-032, STD-013 |
+| `LEGACY-001` & extensions `.fmb`/`.mmb`/`.pll`/`.dsx`/`.isx` : présence d'Oracle Forms, IBM DataStage, Struts, WebLogic/WebSphere | STD-033, STD-034 |
+
+## Obsolescence & dette technologique
+
+| Indice | Exigences |
+|---|---|
+| Runtimes/frameworks en fin de support ou proches EOL (`Java`, `Spring Boot`, `.NET`, `Angular`, `Node.js`, `Oracle Forms`) via `eol_assessment` | STD-034, STD-021 |
+| `OBS-001` : versions non épinglées (`-SNAPSHOT`, `LATEST`, `RELEASE`, wildcard `*`) ou stack déclarée sans version dans le VAP/DAT | STD-034, STD-021 |
+| Hotspots de dette technique (`analyze_debt_hotspots`) : complexité élevée × churn Git × faible couverture sans plan de remédiation | STD-035 |

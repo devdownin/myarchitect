@@ -125,6 +125,7 @@ def register_tools(
         allow_build: bool = False,
         render_png: bool = False,
         extra_excludes: list[str] | None = None,
+        arch_doc_paths: list[str] | None = None,
     ) -> dict[str, Any]:
         try:
             return bootstrap_audit_workspace(
@@ -139,6 +140,7 @@ def register_tools(
                 allow_build=allow_build,
                 render_png=render_png,
                 extra_excludes=extra_excludes or (),
+                arch_doc_paths=arch_doc_paths or (),
             )
         except AuditError as exc:
             return exc.to_dict()

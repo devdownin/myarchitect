@@ -35,6 +35,7 @@ from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.hotspots import compute_debt_hotspots
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
+from myarchitec.repo_mcp.vap_dat import analyze_vap_dat_documents
 
 from .charts import render_debt_hotspots_chart
 from .requirements import load_requirements_catalog
@@ -57,6 +58,7 @@ def bootstrap_audit_workspace(
     allow_build: bool = False,
     render_png: bool = True,
     extra_excludes: Sequence[str] = (),
+    arch_doc_paths: Sequence[str | Path] = (),
 ) -> dict[str, Any]:
     """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""
     from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
@@ -113,6 +115,16 @@ def bootstrap_audit_workspace(
     context_signals = analyze_context_signals(
         source_path=source_path,
         ref=ref,
+        extra_excludes=extra_excludes,
+        arch_doc_paths=arch_doc_paths,
+    )
+    vap_dat = analyze_vap_dat_documents(
+        source_path=source_path,
+        ref=ref,
+        arch_doc_paths=arch_doc_paths,
+        inventory=inventory,
+        heuristics=heuristics,
+        cross_check_code=True,
         extra_excludes=extra_excludes,
     )
     if debt_hotspots.get("hotspots"):
@@ -223,6 +235,7 @@ def bootstrap_audit_workspace(
         "ast_analysis": ast_analysis,
         "debt_hotspots": debt_hotspots,
         "context_signals": context_signals,
+        "vap_dat": vap_dat,
         "static_analysis": static_results,
         "architecture_rules": arch_rules_results,
     }
@@ -327,6 +340,9 @@ def bootstrap_audit_workspace(
             "ast_issues_by_rule": ast_analysis.get("issues_by_rule", {}),
             "top_debt_hotspots": debt_hotspots.get("hotspots", [])[:5],
             "context_signals_summary": context_signals.get("summary", {}),
+            "vap_dat_docs_count": vap_dat.get("summary", {}).get("documents_count", 0),
+            "vap_dat_issues_count": vap_dat.get("summary", {}).get("issues_count", 0),
+            "legacy_components_count": len(inventory.get("legacy_components", [])),
             "eol_counts": inventory.get("eol_assessment", {}).get("counts", {}),
             "available_tools": tools_status.get("available_tools", []),
             "limitations": limitations,

@@ -25,6 +25,7 @@ from .hotspots import compute_debt_hotspots
 from .inventory import collect_repository_inventory
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
+from .vap_dat import analyze_vap_dat_documents
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -42,6 +43,7 @@ IMPLEMENTED_TOOLS = [
     "analyze_ast",
     "analyze_debt_hotspots",
     "analyze_context_signals",
+    "analyze_vap_dat",
     "discover_topology",
     "extract_spec_surfaces",
 ]
@@ -232,20 +234,50 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         name="analyze_context_signals",
         description=(
             "Analyse en lecture seule les ADR, les mécanismes transverses globaux "
-            "(gestion d'erreurs, sécurité, résilience), les contrats OpenAPI/AsyncAPI "
-            "et les migrations BDD (Flyway, Liquibase, EF Core)."
+            "(gestion d'erreurs, sécurité, résilience), les contrats OpenAPI/AsyncAPI, "
+            "les migrations BDD (Flyway, Liquibase, EF Core) ainsi que les signaux RGPD, "
+            "batch/legacy et dossiers VAP/DAT."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
     def tool_analyze_context_signals(
         source_path: str,
         ref: str | None = None,
+        arch_doc_paths: list[str] | None = None,
         extra_excludes: list[str] | None = None,
     ) -> dict[str, Any]:
         try:
             return analyze_context_signals(
                 source_path=source_path,
                 ref=ref,
+                extra_excludes=extra_excludes or (),
+                arch_doc_paths=arch_doc_paths or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="analyze_vap_dat",
+        description=(
+            "Analyse un ou plusieurs dossiers d'architecture VAP/DAT (.docx/.md) pour détecter "
+            "les contradictions internes, zones non statuées, risques contractuels/legacy et "
+            "écarts par rapport au code réel du dépôt."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_analyze_vap_dat(
+        source_path: str,
+        ref: str | None = None,
+        arch_doc_paths: list[str] | None = None,
+        cross_check_code: bool = True,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return analyze_vap_dat_documents(
+                source_path=source_path,
+                ref=ref,
+                arch_doc_paths=arch_doc_paths or (),
+                cross_check_code=cross_check_code,
                 extra_excludes=extra_excludes or (),
             )
         except AuditError as exc:

@@ -22,6 +22,8 @@ PRODUCT_MAP: tuple[tuple[str, str], ...] = (
     ("dotnet", "dotnet"),
     ("postgresql", "postgresql"),
     ("kafka", "kafka"),
+    ("angular", "angular"),
+    ("nodejs", "nodejs"),
 )
 
 

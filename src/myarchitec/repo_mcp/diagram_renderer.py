@@ -250,9 +250,9 @@ def render_dependency_graph_png(
             if e["from"] in cset and e["to"] in cset:
                 cycle_edges.add((e["from"], e["to"]))
 
-    fig, ax = plt.subplots(figsize=(7.6, 6.4), subplot_kw={"aspect": "equal"})
-    ax.set_xlim(-1.45, 1.45)
-    ax.set_ylim(-1.45, 1.45)
+    fig, ax = plt.subplots(figsize=(9.2, 7.6), subplot_kw={"aspect": "equal"})
+    ax.set_xlim(-1.82, 1.82)
+    ax.set_ylim(-1.62, 1.62)
     ax.axis("off")
 
     n = len(display_nodes)
@@ -270,19 +270,19 @@ def render_dependency_graph_png(
         is_cyc = (src, dst) in cycle_edges
         _draw_arrow(
             ax,
-            x1 * 0.90,
-            y1 * 0.90,
-            x2 * 0.90,
-            y2 * 0.90,
+            x1 * 0.88,
+            y1 * 0.88,
+            x2 * 0.88,
+            y2 * 0.88,
             color=CYCLE_RED if is_cyc else "#64748B",
-            linewidth=2.1 if is_cyc else 1.1,
+            linewidth=2.0 if is_cyc else 1.1,
             rad=0.14,
         )
 
     for idx, name in enumerate(display_nodes):
         x, y = pos[name]
         deg = deg_map.get(name, 1)
-        radius = min(0.14, 0.065 + 0.012 * deg)
+        radius = min(0.135, 0.062 + 0.011 * deg)
         is_cyc = name in cycle_nodes
         circle = patches.Circle(
             (x, y),
@@ -294,8 +294,22 @@ def render_dependency_graph_png(
         )
         ax.add_patch(circle)
         short = name.split(".")[-1] if "." in name else name
-        lx, ly = x * 1.20, y * 1.20
-        ax.text(lx, ly, short[:20], ha="center", va="center", fontsize=8, fontweight="bold", color=CYCLE_RED if is_cyc else PRIMARY)
+        r_lbl = 1.0 + radius + 0.09
+        lx, ly = x * r_lbl, y * r_lbl
+        ha = "left" if x > 0.22 else ("right" if x < -0.22 else "center")
+        va = "bottom" if y > 0.78 else ("top" if y < -0.78 else "center")
+        ax.text(
+            lx,
+            ly,
+            short[:24],
+            ha=ha,
+            va=va,
+            fontsize=8.3,
+            fontweight="bold",
+            color=CYCLE_RED if is_cyc else PRIMARY,
+            bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none", "pad": 1.2},
+            zorder=6,
+        )
 
     note = f"{len(cycles)} cycle(s) détecté(s) (en rouge)" if cycles else "Aucun cycle détecté"
     ax.set_title(f"{title}\n({note})", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=8)

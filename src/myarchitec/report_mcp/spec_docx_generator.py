@@ -29,11 +29,13 @@ from .docx_theme import (
     clean_md_inline,
     convert_docx_to_pdf,
     embed_picture,
+    ensure_a4_section,
     ensure_orientation,
     is_landscape_active,
     set_cell_margins,
     set_cell_shading,
     set_table_borders,
+    translate_spec_token_fr,
     verify_docx_no_secrets,
 )
 from .html_dashboard import build_specs_html_dashboard
@@ -68,7 +70,7 @@ def _render_use_case_card(doc: Document, heading_text: str, block_lines: list[st
     left_b.set(qn("w:color"), PRIMARY_HEX)
     p_bdr.append(left_b)
     p_pr.append(p_bdr)
-    r_title = p_hdr.add_run(f" {heading_text}")
+    r_title = p_hdr.add_run(f" {clean_md_inline(heading_text)}")
     r_title.bold = True
     r_title.font.size = Pt(10.5)
     r_title.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
@@ -93,6 +95,13 @@ def _render_use_case_card(doc: Document, heading_text: str, block_lines: list[st
             _flush()
             current_key = m_kv.group(1).strip()
             val = m_kv.group(2).strip()
+            if current_key.lower().startswith("fonctionnalit"):
+                val = re.sub(
+                    r"(Niveau\s*:\s*)(fact|deduction|hypothesis)\b",
+                    lambda m: f"{m.group(1)}{translate_spec_token_fr(m.group(2))}",
+                    val,
+                    flags=re.I,
+                )
             if val:
                 current_parts.append(val)
         elif current_key is not None:
@@ -145,6 +154,7 @@ def _render_markdown_document(
     extra_after_h2: dict[str, tuple[Path, str, str, bool]] | None = None,
     callout_h3_prefixes: tuple[str, ...] = (),
     default_landscape: bool = False,
+    section_prefix: str = "",
 ) -> tuple[int, int]:
     """Rend un document Markdown dans Word en regroupant proprement Portrait et Paysage."""
     lines = md_text.splitlines()
@@ -216,10 +226,13 @@ def _render_markdown_document(
                     doc.add_paragraph(code_txt, style="CodeBlock")
             continue
 
-        # H2 : ne force PAS un retour Portrait intempestif si déjà dans une section Paysage compacte
+        # H2 : renumérotation hiérarchique cohérente (`2.1`, `3.1`, `4.1`...)
         if stripped.startswith("## "):
             _flush_pending_extra()
-            current_h2 = clean_md_inline(stripped[3:])
+            raw_h2 = clean_md_inline(stripped[3:])
+            if section_prefix:
+                raw_h2 = re.sub(r"^(\d+)\.\s+", rf"{section_prefix}.\1 ", raw_h2)
+            current_h2 = raw_h2
             doc.add_heading(current_h2, level=2)
             if extra_after_h2:
                 low_h2 = current_h2.lower()
@@ -290,10 +303,11 @@ def _render_markdown_document(
                 if wide:
                     ensure_orientation(doc, True)
                 use_ls = is_landscape_active(doc)
+                norm_rows = [[translate_spec_token_fr(c) for c in row] for row in rows]
                 add_styled_table(
                     doc,
                     headers,
-                    rows,
+                    norm_rows,
                     auto_semantic=True,
                     landscape=use_ls,
                     rich_inline=True,
@@ -335,11 +349,11 @@ def _render_markdown_document(
 
 def _extract_meta_bullet(doc01_text: str, key_pattern: str, default: str = "-") -> str:
     m = re.search(
-        rf"^\s*-\s*\*\*{key_pattern}\*\*\s*:\s*(.+)$",
+        rf"^\s*-\s*\*\*(?:{key_pattern})\*\*\s*:\s*(.+)$",
         doc01_text,
         re.IGNORECASE | re.MULTILINE,
     )
-    if m:
+    if m and m.group(1):
         return clean_md_inline(m.group(1))
     return default
 
@@ -348,8 +362,12 @@ def _extract_purpose_paragraph(doc01_text: str) -> str:
     m = re.search(r"^##\s+2\.\s+[^\n]+\n+(.*?)(?=^##\s+|\Z)", doc01_text, re.MULTILINE | re.DOTALL)
     if not m:
         return ""
-    body_lines = [ln.strip() for ln in m.group(1).strip().splitlines() if ln.strip() and not ln.strip().startswith("```")]
-    return clean_md_inline(" ".join(body_lines[:6]))
+    body_lines = [
+        clean_md_inline(ln)
+        for ln in m.group(1).strip().splitlines()
+        if ln.strip() and not ln.strip().startswith("```")
+    ]
+    return "\n".join(ln for ln in body_lines[:8] if ln)
 
 
 def _find_audit_diagrams(audit_results_path: Path | None) -> list[tuple[Path, str]]:
@@ -457,6 +475,7 @@ def generate_spec_docx(
 
     doc = Document(str(tpl))
     for section in doc.sections:
+        ensure_a4_section(section, landscape=(section.orientation == WD_ORIENT.LANDSCAPE))
         section.header.paragraphs[0].text = f"Spécifications fonctionnelles & techniques — {resolved_project}"
 
     doc01 = docs_text["01-project-overview.md"]
@@ -465,16 +484,23 @@ def generate_spec_docx(
 
     source_val = _extract_meta_bullet(doc01, "Source", "-")
     vol_val = _extract_meta_bullet(doc01, "Volumétrie", "-")
-    conf_val = _extract_meta_bullet(doc01, r"Date d['’]analyse", gen_date)
-    audit_val = _extract_meta_bullet(
+    conf_val_raw = _extract_meta_bullet(doc01, r"Date d['’]analyse", gen_date)
+    conf_val = re.sub(
+        r"\b(high|medium|low|critical)\b",
+        lambda m: translate_spec_token_fr(m.group(1)).capitalize(),
+        conf_val_raw,
+        flags=re.I,
+    )
+    audit_fallback = "-"
+    if audit_data:
+        mat_a = audit_data.get("summary", {}).get("overall_maturity", {})
+        audit_fallback = f"{audit_data.get('audit_id')} (score {mat_a.get('score_0_100')}/100)"
+    audit_val_extracted = _extract_meta_bullet(
         doc01,
         "Audit d'architecture associé|Audit d'architecture lié",
-        (
-            f"{audit_data.get('audit_id')} (score {audit_data.get('summary', {}).get('overall_maturity', {}).get('score_0_100')}/100)"
-            if audit_data
-            else "Aucun"
-        ),
+        audit_fallback,
     )
+    audit_val = audit_val_extracted if audit_val_extracted and audit_val_extracted != "-" else audit_fallback
 
     # 1. Page de garde unifiée
     add_cover_page(
@@ -541,7 +567,7 @@ def generate_spec_docx(
 
     # 3. Partie I — Vue d'ensemble du projet (Portrait + bascule ponctuelle si large)
     doc.add_page_break()
-    doc.add_heading("2. Vue d'ensemble du projet (01-project-overview)", level=1)
+    doc.add_heading("2. Vue d'ensemble du projet", level=1)
     figure_counter, added_01 = _render_markdown_document(
         doc,
         doc01,
@@ -561,13 +587,14 @@ def generate_spec_docx(
         ),
         callout_h3_prefixes=("Écarts constatés", "Ecarts constates"),
         default_landscape=False,
+        section_prefix="2",
     )
     images_embedded += added_01
 
     # 4. Partie II — Spécifications fonctionnelles (Portrait pour UC, Paysage pour matrices)
     ensure_orientation(doc, False)
     doc.add_page_break()
-    doc.add_heading("3. Spécifications fonctionnelles (02-functional-specifications)", level=1)
+    doc.add_heading("3. Spécifications fonctionnelles", level=1)
     extra_02: dict[str, tuple[Path, str, str, bool]] = {}
     if "functional_map" in charts:
         extra_02["domaines"] = (
@@ -584,12 +611,13 @@ def generate_spec_docx(
         extra_after_h2=extra_02 or None,
         callout_h3_prefixes=("Zones d'ombre", "Zones d’ombre"),
         default_landscape=False,
+        section_prefix="3",
     )
     images_embedded += added_02
 
     # 5. Partie III — Spécifications techniques (Bloc Paysage continu pour matrices + diagrammes)
     ensure_orientation(doc, True)
-    doc.add_heading("4. Spécifications techniques (03-technical-specifications)", level=1)
+    doc.add_heading("4. Spécifications techniques", level=1)
     extra_03: dict[str, tuple[Path, str, str, bool]] = {}
     if "tech_landscape" in charts:
         extra_03["architecture"] = (
@@ -605,6 +633,7 @@ def generate_spec_docx(
         figure_counter=figure_counter,
         extra_after_h2=extra_03 or None,
         default_landscape=True,
+        section_prefix="4",
     )
     images_embedded += added_03
 

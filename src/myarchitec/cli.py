@@ -288,6 +288,7 @@ def run_pre_audit(
     fail_on_cycles: bool = False,
     fail_on_secrets: bool = False,
     fail_on_regression: bool = False,
+    arch_doc_paths: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Exécute la pré-collecte déterministe CI/CD et évalue les portes qualité."""
     boot = bootstrap_audit_workspace(
@@ -298,6 +299,7 @@ def run_pre_audit(
         run_tools=allow_exec,
         allow_exec=allow_exec,
         allow_build=allow_build,
+        arch_doc_paths=arch_doc_paths,
     )
     overview = boot["overview"]
     module_cycles = overview.get("module_cycles", [])
@@ -423,6 +425,12 @@ def main(argv: list[str] | None = None) -> int:
     p_pre.add_argument("--out", default="./audit-output", help="Dossier de sortie.")
     p_pre.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_pre.add_argument("--referential", default=None, help="Référentiel personnalisé.")
+    p_pre.add_argument(
+        "--arch-doc",
+        action="append",
+        default=None,
+        help="Dossier VAP/DAT (.docx/.md) externe à croiser avec le dépôt (répétable).",
+    )
     p_pre.add_argument(
         "--allow-exec",
         action="store_true",
@@ -776,6 +784,7 @@ def main(argv: list[str] | None = None) -> int:
                 fail_on_cycles=args.fail_on_cycles,
                 fail_on_secrets=args.fail_on_secrets,
                 fail_on_regression=args.fail_on_regression,
+                arch_doc_paths=args.arch_doc or (),
             )
         except AuditError as exc:
             if args.json:

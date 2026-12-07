@@ -35,13 +35,14 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, mode `read_only`, outils disponibles | Permet la découverte de capacités |
-| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor`, modules Maven/Gradle/`.sln`/`.csproj`, langages, frameworks, versions, CI/K8s, hotspots Git et `eol_assessment` (Java/Spring Boot/.NET) | Ne devine jamais une version absente des manifests |
+| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor`, modules Maven/Gradle/`.sln`/`.csproj`/Node, langages, frameworks, composants legacy, CI/K8s, hotspots Git et `eol_assessment` (Java/Spring Boot/.NET/Angular/Node.js) | Ne devine jamais une version absente des manifests |
 | `dependency_graph` | Implémenté | `source_path`, `ref?`, `granularity?` | Nœuds, arêtes, cycles détectés (Tarjan), métriques de centralité | Couvre Java (Maven/Gradle + imports) et .NET (`ProjectReference` + namespaces) |
 | `architecture_map` | Implémenté | `source_path`, `ref?`, `output_dir?` | Points d'entrée, couches, intégrations, diagrammes `.mmd`/`.png` (Contexte, Conteneurs, Graphe, **Séquences critiques**) | Chaque élément est tracé à un fichier:ligne ou marqué hypothétique |
 | `scan_heuristics` | Implémenté | `source_path`, `ref?`, `stack?` | Indices géolocalisés (`fichier`, `lignes`, `extrait masqué`, `req_ids`) issus de `heuristiques-detection.md` | Retourne des indices, jamais des constats définitifs sans lecture |
 | `analyze_ast` | Implémenté | `source_path`, `ref?`, `complexity_threshold?` | Analyse AST `tree-sitter` (Java & C#) : complexité cyclomatique, God Classes, `catch` vides multi-lignes, `@Transactional` invalide, entités exposées, `async void`/`.Result` | Zéro faux positif dans commentaires/chaînes |
 | `analyze_debt_hotspots` | Implémenté | `source_path`, `ref?`, `top_n?`, `coverage_paths?` | Classement des fichiers à risque (taille × churn Git × complexité AST × alertes × couplage × sous-couverture JaCoCo/Cobertura) + couplage logique Git (*co-change*) | Alimente `evidence/charts/debt-hotspots.png` |
-| `analyze_context_signals` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | Inventaire des ADR, mécanismes transverses globaux (`@ControllerAdvice`, filtres sécurité, Polly/Resilience4j), contrats OpenAPI/AsyncAPI (`API-001..004`) et migrations Flyway/Liquibase/EF Core (`DB-001..004`) | Réduit les faux positifs et détecte le *Shared Database* |
+| `analyze_context_signals` | Implémenté | `source_path`, `ref?`, `arch_doc_paths?`, `extra_excludes?` | Inventaire des ADR, mécanismes transverses globaux (`@ControllerAdvice`, filtres sécurité, Polly/Resilience4j), contrats OpenAPI/AsyncAPI (`API-001..004`), migrations Flyway/Liquibase/EF Core (`DB-001..004`), signaux RGPD/batch/legacy et synthèse VAP/DAT | Réduit les faux positifs et détecte le *Shared Database* |
+| `analyze_vap_dat` | Implémenté | `source_path`, `ref?`, `arch_doc_paths?`, `cross_check_code?` | Extraction des cases à cocher/tableaux VAP & DAT (`.docx`/`.md`), détection des contradictions internes (`VAP-001..005`), risques obsolescence/legacy (`VAP-007`), écarts déclaratif ↔ code (`VAP-006`) et questions d'audit/CAT | Supporte les cases à cocher OOXML Word (`w14:checkbox`, `w:checkBox`, `w:sym`) |
 | `discover_topology` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | Topologie détectée (`single_repo_remote`, `single_repo_local`, `plain_directory`, `monorepo`, `multi_microservices`), liste `applications`, flux inter-services, `recommended_skills` | Supporte un dossier parent multi-dépôts ou un manifeste `spec-workspace.yml`/`.json` |
 | `extract_spec_surfaces` | Implémenté | `source_path`, `ref?`, `max_items_per_category?` | Surfaces fonctionnelles/techniques géolocalisées (`endpoints`, `data_models`, `messaging_and_events`, `scheduled_and_async_jobs`, `config_properties`, `security_boundaries`, `business_rules_hints`) | Extraction déterministe Tree-sitter Java/C# + Python/TS/SQL/YAML |
 
@@ -74,14 +75,14 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, mode `state_write_output_only`, outils disponibles | — |
-| `load_requirements` | Implémenté | `referential_path?` | `RequirementCatalog` normalisé (`STD-001..STD-027` par défaut ou `REQ-001..`) | Supporte Markdown, JSON, YAML et CSV |
+| `load_requirements` | Implémenté | `referential_path?` | `RequirementCatalog` normalisé (`STD-001..STD-035` par défaut ou `REQ-001..`) | Supporte Markdown, JSON, YAML et CSV |
 | `record_audit_evidence` | Implémenté | `output_dir`, `source_path?`, `evidence` | `EvidenceRecord` validé, masqué (`redaction.py`) et persisté | Vérifie que le fichier et les lignes existent réellement |
 | `get_audit_evidence` | Implémenté | `output_dir`, `evidence_id?`, `evidence_type?`, `path_contains?` | Liste ou détail des `EvidenceRecord` archivés | — |
 | `validate_audit_results` | Implémenté | `audit_results_path`, `source_path?`, `output_dir?` | Rapport QA Phase 8 (`valid: bool`, erreurs bloquantes, `recalculated_summary`) | Bloque sur secret en clair, preuve invalide ou invariant violé |
 | `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`, `html`), `baseline_results_path?` | Graphiques analytiques PNG (`evidence/charts/`), `.docx` (13 sections, KPI, Paysage), `architecture-overview.md` et `audit-dashboard.html` offline | Refuse de livrer si `validate_audit_results` échoue |
 | `compare_audits` | Implémenté | `baseline_results_path`, `current_results_path` | Différence exigence par exigence, constats résolus/nouveaux/persistants | Distingue évolution réelle vs changement de référentiel/périmètre |
 | `import_sarif` | Implémenté | `sarif_path`, `output_dir`, `audit_id?` | Normalisation SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Semgrep, Trivy, Checkov), masquage secrets + preuve `EV-SARIF-*` | Consigne les alertes CI existantes sans build local |
-| `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques, `audit-manifest.json`, `audit-results.json` initialisé | Réduit la phase de découverte à 1 seul appel MCP |
+| `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `arch_doc_paths?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques + VAP/DAT, `audit-manifest.json`, `audit-results.json` initialisé | Réduit la phase de découverte à 1 seul appel MCP |
 | `upsert_finding` | Implémenté | `audit_results_path`, `finding`, `source_path?` | Constat validé/masqué + `summary` recalculé | Vérifie les preuves verbatim si `source_path` fourni |
 | `set_compliance_status` | Implémenté | `audit_results_path`, `req_id`, `status`, `confidence`, `justification` | Entrée de matrice mise à jour + `summary` recalculé | Applique les invariants v1.2 |
 | `upsert_risk` / `upsert_remediation_action` | Implémenté | `audit_results_path`, `risk` \| `action` | Risque ou action P0–P3 validé et persisté | Auto-numérotation `R-NNN` / `ACT-NNN` |
@@ -116,7 +117,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 |---|---|---|
 | **Resource** | `myarchitec://skill/software-architecture-audit` | Instructions complètes d'orchestration (`SKILL.md`) |
 | **Resource** | `myarchitec://skill/software-specification-discovery` | Instructions maîtresses de découverte & rédaction de spécifications |
-| **Resource** | `myarchitec://referential/standard` | Référentiel par défaut `STD-001` à `STD-027` |
+| **Resource** | `myarchitec://referential/standard` | Référentiel par défaut `STD-001` à `STD-035` |
 | **Resource** | `myarchitec://heuristics/detection` | Patterns de détection par stack |
 | **Resource** | `myarchitec://schemas/audit-results` | JSON Schema canonique `v1.2` |
 | **Prompt** | `audit-readonly` | Guide pas-à-pas pour un audit complet en lecture seule |

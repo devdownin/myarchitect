@@ -95,6 +95,7 @@ def build_project_dossier(
             output_dir=out,
             formats=("docx", "md", "html"),
             convert_pdf=convert_pdf,
+            project_name_override=project_name,
         )
 
     resolved_proj = (

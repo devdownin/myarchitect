@@ -3,7 +3,7 @@
 **MyArchitec** est un dispositif complet d'audit d'architecture logicielle et de **découverte de spécifications fonctionnelles & techniques** combinant :
 - un **skill d'audit d'architecture** ([`skills/software-architecture-audit/SKILL.md`](skills/software-architecture-audit/SKILL.md)) et un **skill maître de spécifications** ([`skills/software-specification-discovery/SKILL.md`](skills/software-specification-discovery/SKILL.md)) complété par **6 skills spécialisés** (`spec-*`),
 - **trois serveurs MCP Python** spécialisés et isolés par niveau de privilège (`read_only`, `isolated_exec`, `state_write_output_only`),
-- un **référentiel standard** de 27 exigences (`STD-001` à `STD-027`, extensible par référentiel client),
+- un **référentiel standard** de 35 exigences (`STD-001` à `STD-035`, extensible par référentiel client ; inclut conformité croisée VAP/DAT, RGPD, supervision batch/risque legacy et obsolescence/dette),
 - un **Design System unifié (`240 DPI` + Word/HTML)** avec validation QA bloquante (`audit-results.json`, rapport Word `.docx`, `specifications-<slug>.docx`, portail `audit-dashboard.html` à onglets offline, `openapi-inferred.yaml`, `workspace.dsl`, `dossier-index.md`).
 
 Il cible en priorité les applications **Java / Spring Boot** (Maven, Gradle) et **.NET** (ASP.NET Core, `.sln` / `.csproj`), sur un **dépôt Git local ou distant (`https://`, `ssh://`, `git@`)** (identifié par commit) ou un **dossier local sans Git** (identifié par empreinte SHA-256), avec une architecture modulaire extensible.
@@ -190,7 +190,7 @@ L'orchestrateur suit **9 phases** structurées :
 1. **Cadrage & référentiel** (`load_requirements`, `list_available_tools`)
 2. **Inventaire technique** (`repository_inventory`)
 3. **Reverse engineering** (`dependency_graph`, `architecture_map`)
-4. **Analyse approfondie sur 9 axes** (`scan_heuristics` + lecture contextualisée)
+4. **Analyse approfondie sur 13 axes** (`scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `analyze_vap_dat` + lecture contextualisée)
 5. **Contrôles automatisés** (`run_static_analysis`, `run_architecture_rules` si `--allow-exec`)
 6. **Preuves & évaluation de conformité** (`record_audit_evidence`, matrice complète)
 7. **Risques & plan de remédiation P0–P3** (efforts estimés en jours-homme, quick wins)
@@ -265,7 +265,7 @@ myarchitec/
 ├── skills/
 │   ├── software-architecture-audit/
 │   │   ├── SKILL.md                # Skill orchestrateur d'audit MCP
-│   │   ├── referentiel-standard.md # Référentiel par défaut (STD-001 à STD-027)
+│   │   ├── referentiel-standard.md # Référentiel par défaut (STD-001 à STD-035)
 │   │   └── heuristiques-detection.md
 │   ├── software-specification-discovery/
 │   │   ├── SKILL.md                # Skill maître de découverte de spécifications (5 topologies)
