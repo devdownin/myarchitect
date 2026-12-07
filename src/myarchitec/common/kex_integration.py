@@ -1,0 +1,164 @@
+"""Aides d'intégration avancée avec Kex-anHarness : compétence condensée (<= 3 000 car.) et sonde HTTP."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import json
+from pathlib import Path
+from typing import Any
+import urllib.error
+import urllib.request
+
+KEX_SKILL_MAX_CHARS = 3000
+
+
+def build_kex_compact_skill() -> dict[str, Any]:
+    """Génère la compétence MyArchitec calibrée sous `characters-per-skill: 3000` de Kex-anHarness."""
+    procedure = """# Audit d'architecture logicielle (MyArchitec MCP)
+
+## Règles impératives
+- Ne jamais modifier le dépôt cible (`/target`) ni écrire hors de `/audit-output`.
+- Ne jamais exposer de secret en clair ni marquer `CONFORME` sans preuve vérifiée (`fichier:lignes`).
+- Avant tout constat `critical`/`high`, effectuer la passe de contre-vérification avec `analyze_context_signals` (ADR + mécanismes transverses globaux).
+
+## Procédure MCP en 6 étapes
+1. **Pré-collecte déterministe :** appeler `bootstrap_audit(source_path="/target", output_dir="/audit-output")` (inventaire + EOL, graphe/cycles Tarjan, `architecture_map`, `scan_heuristics`, AST `tree-sitter`, hotspots de dette + co-change + couverture, `context_signals`).
+2. **Approfondissement :** si des rapports CI SARIF existent, appeler `import_sarif` ; si `--profile full` est actif et approuvé, appeler `run_static_analysis` et `run_architecture_rules` (`governed-only`). Lire le code réel autour des indices AST/heuristiques.
+3. **Évaluation & preuves :** enregistrer les preuves (`record_audit_evidence`), les constats regroupés (`upsert_finding`) et évaluer chaque exigence (`set_compliance_status`).
+4. **Risques & remédiation :** formaliser `upsert_risk` et `upsert_remediation_action` (P0–P3, Quick Wins < 2 j).
+5. **QA bloquante :** exécuter `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == True`.
+6. **Livraison :** appeler `generate_audit_report(formats=["docx", "md", "html"])`, puis partager `/reports/audit-dashboard.html` et la fiche `human-review.yml` pour validation humaine.""".strip()
+
+    return {
+        "name": "software-architecture-audit",
+        "title": "Audit d'architecture logicielle (Java / .NET)",
+        "description": (
+            "Orchestre un audit d'architecture Java/.NET reproductible via MyArchitec MCP "
+            "(inventaire, EOL, AST, graphes, SARIF, QA bloquante et livraison DOCX/HTML)."
+        ),
+        "max_chars": KEX_SKILL_MAX_CHARS,
+        "char_count": len(procedure),
+        "within_budget": len(procedure) <= KEX_SKILL_MAX_CHARS,
+        "preconditions": [
+            "Connexion MCP `myarchitec` initialisée et saine (`/health` HTTP 200).",
+            "Cible montée en lecture seule dans `/target` (ou chemin/URL Git valide).",
+            "Dossier de sortie `/audit-output` accessible en écriture.",
+        ],
+        "procedure_markdown": procedure,
+        "verification_criteria": [
+            "`validate_audit_results` retourne `valid == true` sans secret en clair.",
+            "Livrables présents dans `/audit-output` (`audit-results.json`, `.docx`, `audit-dashboard.html`, `architecture-overview.md`).",
+        ],
+    }
+
+
+def _default_http_get(url: str, headers: dict[str, str], timeout_sec: int) -> tuple[int, str]:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            return int(resp.status), resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        return int(exc.code), body
+
+
+def probe_kex_integration(
+    kex_url: str = "http://127.0.0.1:8081",
+    api_key: str = "",
+    connection_name: str = "myarchitec",
+    timeout_sec: int = 10,
+    fetch_fn: Callable[[str, dict[str, str], int], tuple[int, str]] | None = None,
+) -> dict[str, Any]:
+    """Vérifie via l'API Kex-anHarness que la connexion MCP `myarchitec` est découverte et active."""
+    base = kex_url.rstrip("/")
+    getter = fetch_fn or _default_http_get
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    errors: list[str] = []
+    server_found = False
+    initialized = False
+    tools_count = 0
+    resources_count = 0
+    prompts_count = 0
+    details: dict[str, Any] = {}
+
+    try:
+        status, raw = getter(f"{base}/api/agent/mcp/servers", headers, timeout_sec)
+        if status != 200:
+            errors.append(f"GET /api/agent/mcp/servers a répondu HTTP {status}.")
+        else:
+            servers_payload = json.loads(raw)
+            entries = (
+                servers_payload
+                if isinstance(servers_payload, list)
+                else servers_payload.get("servers", [])
+                if isinstance(servers_payload, dict)
+                else []
+            )
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or item.get("connection") or item.get("id") or "")
+                if name == connection_name:
+                    server_found = True
+                    initialized = bool(item.get("initialized", False))
+                    details["server"] = item
+                    break
+            if not server_found:
+                errors.append(f"Connexion MCP '{connection_name}' absente de /api/agent/mcp/servers.")
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        errors.append(f"Impossible de joindre Kex-anHarness ({base}): {exc}")
+
+    if not errors:
+        try:
+            p_status, p_raw = getter(
+                f"{base}/api/agent/mcp/servers/{connection_name}/preview",
+                headers,
+                timeout_sec,
+            )
+            if p_status == 200:
+                preview = json.loads(p_raw)
+                if isinstance(preview, dict):
+                    tools = preview.get("tools") or []
+                    resources = preview.get("resources") or []
+                    prompts = preview.get("prompts") or []
+                    tools_count = len(tools) if isinstance(tools, list) else int(preview.get("toolsCount") or 0)
+                    resources_count = (
+                        len(resources) if isinstance(resources, list) else int(preview.get("resourcesCount") or 0)
+                    )
+                    prompts_count = (
+                        len(prompts) if isinstance(prompts, list) else int(preview.get("promptsCount") or 0)
+                    )
+                    details["preview_status"] = preview.get("status")
+            else:
+                errors.append(f"GET .../preview a répondu HTTP {p_status}.")
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            errors.append(f"Erreur preview MCP '{connection_name}': {exc}")
+
+    ok = server_found and initialized and tools_count > 0 and not errors
+    return {
+        "ok": ok,
+        "kex_url": base,
+        "connection_name": connection_name,
+        "server_found": server_found,
+        "initialized": initialized,
+        "tools_count": tools_count,
+        "resources_count": resources_count,
+        "prompts_count": prompts_count,
+        "details": details,
+        "errors": errors,
+    }
+
+
+def export_compact_skill_file(output_path: str | Path) -> dict[str, Any]:
+    """Écrit la compétence condensée (Markdown ou JSON selon l'extension) sur disque."""
+    skill = build_kex_compact_skill()
+    dest = Path(output_path).expanduser().resolve()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.suffix.lower() == ".json":
+        dest.write_text(json.dumps(skill, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    else:
+        dest.write_text(skill["procedure_markdown"] + "\n", encoding="utf-8")
+    return {"exported_path": str(dest), "char_count": skill["char_count"], "within_budget": skill["within_budget"]}

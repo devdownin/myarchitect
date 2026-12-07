@@ -16,6 +16,10 @@ services:
       - "8090"
       - --path
       - /mcp
+      - --serve-reports
+      - /audit-output
+    environment:
+      MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${MYARCHITEC_MCP_PORT:-8090}:8090"
     volumes:
@@ -54,6 +58,11 @@ services:
       KEX_MCP_STORAGE_KEY: ${KEX_MCP_STORAGE_KEY:-}
       # Vue Kafka désactivée proprement tant qu'aucun Kafka SQL Explorer n'est raccordé
       KEX_AGENT_KAFKA_CONNECTION: ${KEX_AGENT_KAFKA_CONNECTION:-}
+      SPRING_CONFIG_IMPORT: optional:file:/app/config/kex-myarchitec.yml
+      MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
+      KEX_GOVERN_MYARCHITEC_EXEC: ${KEX_GOVERN_MYARCHITEC_EXEC:-true}
+      KEX_GOVERN_MYARCHITEC_REVIEW: ${KEX_GOVERN_MYARCHITEC_REVIEW:-true}
+      KEX_AGENT_TOOLS_READ_CACHE_ENABLED: ${KEX_AGENT_TOOLS_READ_CACHE_ENABLED:-true}
       SPRING_AI_MCP_CLIENT_REQUEST_TIMEOUT: ${KEX_MCP_REQUEST_TIMEOUT:-120s}
       SPRING_AI_TOOLS_LIMITS_MAX_TOTAL_TOOL_CALLS: ${KEX_MAX_TOOL_CALLS:-30}
       SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL: http://myarchitec-mcp:8090
@@ -64,6 +73,7 @@ services:
     volumes:
       # Persistance mémoire, compétences approuvées, charte et connexions MCP chiffrées
       - kex_agent_state:/var/lib/kex
+      - ./compose/kex-myarchitec.yml:/app/config/kex-myarchitec.yml:ro
       - ./skills/software-architecture-audit:/app/skills/software-architecture-audit:ro
       - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output:ro
     healthcheck:

@@ -96,7 +96,9 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
   - `stdio` (défaut) : JSON-RPC MCP standard pour Claude, IDE ou clients locaux.
   - `streamable-http` (`--transport streamable-http --host 0.0.0.0 --port 8090 --path /mcp`) : recommandé pour Docker Compose et **`Kex-anHarness`** (Spring AI 2 Streamable HTTP MCP Client).
   - `sse` (`--transport sse --host 0.0.0.0 --port 8090`) : compatibilité clients SSE legacy.
-- **Healthcheck HTTP :** lorsqu'un transport HTTP/SSE est actif, tous les serveurs exposent `GET /health` retournant `{"status": "ok", ...}` (utilisé par `docker-compose.kex-anharness.yml`).
+- **Healthcheck HTTP :** lorsqu'un transport HTTP/SSE est actif, tous les serveurs exposent `GET /health` retournant `{"status": "ok", ...}` (toujours public pour les sondes Docker).
+- **Authentification Bearer (`--auth-token` / `MYARCHITEC_MCP_AUTH_TOKEN`) :** si défini, toutes les routes hors `GET /health` (`/mcp`, `/sse`, `/reports/*`) exigent `Authorization: Bearer <token>` (sinon HTTP `401` + `WWW-Authenticate: Bearer`).
+- **Serveur de livrables (`/reports/`, option `--serve-reports <dir>`) :** sert en lecture seule les fichiers `.html`, `.docx`, `.md`, `.json`, `.png`, `.svg`, `.pdf`, `.yml` de `audit-output/` (`audit-dashboard.html`, graphiques, diagrammes) avec protection stricte contre le *path traversal*.
 - Regroupe en un seul serveur les outils de `repo_mcp`, `tools_mcp` (`allow_exec=True` uniquement avec `--profile full` ou `--allow-exec`) et `report_mcp`.
 
 ---

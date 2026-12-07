@@ -1,0 +1,16 @@
+# Surcouche SpectraLLM (0.10.0+) pour docker-compose.kex-anharness.yml :
+# Permet à Kex-anHarness de croiser l'audit de code MyArchitec avec les normes et
+# dossiers d'architecture indexés dans SpectraLLM (`spectra_search`).
+#
+# Usage :
+#   SPECTRALLM_URL=http://host.docker.internal:8089 SPECTRA_API_KEY=... \
+#     docker compose -f docker-compose.kex-anharness.yml -f compose/spectrallm-overlay.yml up --build
+services:
+  kex-anharness:
+    environment:
+      SPECTRALLM_URL: ${SPECTRALLM_URL:?requis, URL de l API SpectraLLM vue depuis le conteneur}
+      SPECTRA_API_KEY: ${SPECTRA_API_KEY:?requis, cle API SpectraLLM}
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_SPECTRALLM_URL: ${SPECTRALLM_URL}
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_SPECTRALLM_ENDPOINT: /mcp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

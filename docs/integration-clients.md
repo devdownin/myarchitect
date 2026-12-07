@@ -62,18 +62,25 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 [`devdownin/Kex-anHarness`](https://github.com/devdownin/Kex-anHarness) (`ghcr.io/devdownin/kex-agent-ai:latest` / `compagnonsdudev/kex-agent-ai:latest`) consomme les serveurs MCP via **Streamable HTTP** (`spring.ai.mcp.client.streamable-http.connections.*`) ou `stdio`, et expose à la fois une **console experte** (`/`) et un **espace utilisateur** (`/app`).
 
 ### Option A — Déploiement clé en main avec Docker Compose (recommandé)
-1. Copier [`.env.kex-anharness.example`](../.env.kex-anharness.example) vers `.env` puis renseigner `KEX_AGENT_API_KEY`, `AUDIT_TARGET` et l'un des 3 modes LLM natifs de `Kex-anHarness` :
+1. Copier [`.env.kex-anharness.example`](../.env.kex-anharness.example) vers `.env` puis renseigner `KEX_AGENT_API_KEY`, `AUDIT_TARGET`, optionnellement `MYARCHITEC_MCP_AUTH_TOKEN` (recommandé hors `127.0.0.1`), et l'un des 3 modes LLM natifs de `Kex-anHarness` :
    - **Anthropic (défaut) :** `KEX_AGENT_LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` ;
    - **OpenRouter :** `KEX_AGENT_LLM_PROVIDER=openai` + `OPENROUTER_API_KEY` (+ `OPENROUTER_MODEL`) ;
    - **Ollama local :** `SPRING_PROFILES_ACTIVE=ollama` (+ `OLLAMA_BASE_URL`, `OLLAMA_MODEL`).
-2. Démarrer la stack :
+2. Démarrer la stack (ou ajouter `-f compose/spectrallm-overlay.yml` pour croiser les résultats avec la base documentaire **SpectraLLM**) :
    ```powershell
    docker compose -f docker-compose.kex-anharness.yml up --build
+   # Avec SpectraLLM (0.10.0+) :
+   docker compose -f docker-compose.kex-anharness.yml -f compose/spectrallm-overlay.yml up --build
    ```
-3. Ouvrir **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur) :
-   - Le service `myarchitec-mcp` sert les 26 outils, 4 Resources et 3 Prompts sur `http://myarchitec-mcp:8090/mcp` (sonde `GET /health`), préconfiguré en protocole `LEGACY` (session MCP 2025-11-25).
-   - Le volume nommé `kex_agent_state:/var/lib/kex` préserve la mémoire, les compétences approuvées et les connexions MCP ; le dépôt cible est monté en lecture seule dans `/target` et les livrables sont écrits dans `/audit-output` (`AUDIT_OUTPUT_DIR`).
-   - Dans **Intégrations → Connexions MCP → Détails**, la connexion `myarchitec` apparaît immédiatement prête pour lancer un audit sur `/target`.
+3. Vérifier la connexion et consulter les interfaces :
+   - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur).
+   - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré.
+   - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules` et `apply_human_review` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule coûteux utilisent le `read-cache` (5–15 min).
+   - **Sonde & compétence condensée (`<= 3 000` car.) :**
+     ```powershell
+     myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
+     myarchitec kex-probe --skill-only --export-skill ./audit-skill-kex.md
+     ```
 
 ### Option B — Configuration locale (`stdio`)
 1. **Enregistrer le skill :** pointer ou copier `skills/software-architecture-audit/` dans le répertoire de skills configuré pour `kex-anharness` (ou utiliser `myarchitec setup --client kex-anharness`).

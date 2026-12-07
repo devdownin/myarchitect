@@ -140,8 +140,12 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 # Exécuter le pré-audit déterministe CI/CD (sans LLM) avec portes qualité
 .\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --out .\audit-output --fail-on-cycles --fail-on-secrets
 
-# Démarrer le serveur MCP unifié en Streamable HTTP (ex. pour Kex-anHarness / Docker)
-.\.venv\Scripts\myarchitec.exe mcp --profile read-only --transport streamable-http --host 0.0.0.0 --port 8090
+# Démarrer le serveur MCP unifié en Streamable HTTP (avec Bearer auth et /reports/)
+.\.venv\Scripts\myarchitec.exe mcp --profile read-only --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports .\audit-output
+
+# Vérifier l'intégration dans Kex-anHarness et exporter la compétence condensée (<= 3000 car.)
+.\.venv\Scripts\myarchitec.exe kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
+.\.venv\Scripts\myarchitec.exe kex-probe --skill-only --export-skill .\kex-skill.md
 ```
 
 ### 5. Prompts & Resources MCP natifs, URLs Git distantes, revue YAML & Docker
@@ -157,7 +161,7 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
     $env:AUDIT_TARGET="C:\repos\order-service"
     docker compose -f docker-compose.audit.yml up --build
     ```
-  - Mode agent interactif complet avec **[`Kex-anHarness`](https://github.com/devdownin/Kex-anHarness)** (`myarchitec-mcp` en Streamable HTTP sur `:8090` + Console `/` & Espace utilisateur `/app` sur `:8081`, compatible Anthropic / OpenRouter / Ollama) via [`docker-compose.kex-anharness.yml`](docker-compose.kex-anharness.yml) et [`.env.kex-anharness.example`](.env.kex-anharness.example) :
+  - Mode agent interactif complet avec **[`Kex-anHarness`](https://github.com/devdownin/Kex-anHarness)** (`myarchitec-mcp` en Streamable HTTP sur `:8090` avec Bearer auth optionnel et `/reports/`, Console `/` & Espace utilisateur `/app` sur `:8081`, règles `governed-only` + `read-cache` dans [`compose/kex-myarchitec.yml`](compose/kex-myarchitec.yml), overlay optionnel [`compose/spectrallm-overlay.yml`](compose/spectrallm-overlay.yml)) :
     ```powershell
     Copy-Item .env.kex-anharness.example .env   # renseigner KEX_AGENT_API_KEY, fournisseur LLM et AUDIT_TARGET
     docker compose -f docker-compose.kex-anharness.yml up --build
@@ -208,6 +212,9 @@ myarchitec/
 │   ├── ci.yml                      # CI multi-OS/multi-Python, schémas, auto-audit & Docker
 │   ├── architecture-pre-audit.yml  # Workflow réutilisable / manuel de pré-audit CI/CD
 │   └── sync-eol-catalog.yml        # Synchronisation mensuelle EOL via endoflife.date
+├── compose/
+│   ├── kex-myarchitec.yml          # Gouvernance governed-only, Bearer tokens & read-cache pour Kex-anHarness
+│   └── spectrallm-overlay.yml      # Surcouche Compose pour raccorder SpectraLLM (0.10.0+)
 ├── docs/
 │   ├── audit.md                    # Processus de référence complet
 │   ├── decisions-alignement.md     # Arbitrages V1 (Java/.NET, schéma v1.2, maturité)
@@ -222,8 +229,8 @@ myarchitec/
 ├── templates/
 │   └── audit-report-template.docx  # Modèle Word versionné
 ├── src/myarchitec/
-│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`)
-│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace, transport HTTP/SSE MCP
+│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`, `kex-probe`)
+│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace, transport HTTP/SSE & Kex-anHarness
 │   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL JSON/sync, AST, graphes, séquences, hotspots/couverture/co-change, context_signals)
 │   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, ArchUnit, NetArchTest)
 │   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, état, revue YAML, SARIF, QA, graphiques, DOCX/MD et dashboard HTML
