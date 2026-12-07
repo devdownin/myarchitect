@@ -1,0 +1,355 @@
+"""Tests de la synthèse exécutive Word (`--audience executive`) et du portail Web local Studio (`myarchitec ui`)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+import json
+from pathlib import Path
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from docx import Document
+from docx.oxml.ns import qn
+import uvicorn
+
+from myarchitec.common.labels import compute_maturity
+from myarchitec.common.models import (
+    AuditMetadata,
+    AuditResults,
+    ComplianceEntry,
+    ComplianceStatus,
+    Confidence,
+    EffortEstimate,
+    Finding,
+    FindingProof,
+    FindingStatus,
+    InfoLevel,
+    InventorySection,
+    Priority,
+    RemediationAction,
+    RiskItem,
+    Severity,
+)
+from myarchitec.report_mcp.dossier import build_project_dossier
+from myarchitec.report_mcp.report_generator import generate_report
+from myarchitec.report_mcp.server import create_server as create_report_server
+from myarchitec.report_mcp.studio_gallery import render_reports_gallery_html, scan_reports_gallery
+from myarchitec.web_ui import create_studio_app
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _start_studio_server(app: object) -> tuple[uvicorn.Server, threading.Thread, int]:
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(50):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
+                if resp.status == 200:
+                    return server, thread, port
+        except (urllib.error.URLError, OSError):
+            time.sleep(0.1)
+    server.should_exit = True
+    thread.join(timeout=5)
+    raise RuntimeError("Le serveur MyArchitec Studio de test n'a pas démarré.")
+
+
+def _http_json(url: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict]:
+    raw = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Content-Type": "application/json"} if body is not None else {}
+    req = urllib.request.Request(url, data=raw, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode("utf-8"))
+
+
+def _make_exec_fixture(tmp_path: Path, *, audit_id: str = "AUD-EXEC-1", compliant: bool = False) -> tuple[Path, Path, Path]:
+    repo = tmp_path / "exec-repo"
+    (repo / "src").mkdir(parents=True, exist_ok=True)
+    (repo / "package.json").write_text('{"dependencies": {"react": "^18.2.0"}}\n', encoding="utf-8")
+    (repo / "src" / "Main.java").write_text("public class Main {}\n", encoding="utf-8")
+
+    out = tmp_path / "reports" / "demo-proj"
+    out.mkdir(parents=True, exist_ok=True)
+
+    f1 = Finding(
+        finding_id="F-001",
+        title="Secret exposé en dur",
+        domain="Sécurité & secrets",
+        severity=Severity.CRITICAL,
+        confidence=Confidence.HIGH,
+        status=FindingStatus.NON_COMPLIANT,
+        related_requirements=["STD-019"],
+        info_level=InfoLevel.FACT,
+        observation="Clé API en clair.",
+        proofs=[FindingProof(path="src/Main.java", start_line=1, end_line=1, excerpt="public class Main {}")],
+        impact="Fuite d'accès.",
+        recommendation="Utiliser Vault.",
+        priority=Priority.P0,
+        acceptance_criteria="Zéro secret en dur.",
+    )
+    findings = [] if compliant else [f1]
+    matrix = [
+        ComplianceEntry(
+            req_id="STD-019",
+            domain="Sécurité & secrets",
+            requirement="Aucun secret en dur",
+            status=ComplianceStatus.COMPLIANT if compliant else ComplianceStatus.NON_COMPLIANT,
+            severity=Severity.CRITICAL,
+            confidence=Confidence.HIGH,
+            justification="Conforme." if compliant else "Constat F-001 ouvert.",
+            finding_ids=[] if compliant else ["F-001"],
+            tags=["security", "cat"],
+            gate="blocking_cat",
+        )
+    ]
+    comp = compute_maturity(matrix, findings)
+    results = AuditResults(
+        audit_id=audit_id,
+        metadata=AuditMetadata(
+            project="Demo Exec",
+            project_slug="demo-exec",
+            repository=str(repo),
+            audit_date=date(2026, 12, 7),
+            referential="Référentiel test",
+            referential_version="1.3",
+        ),
+        summary={
+            "overall_maturity": comp.overall_maturity,
+            "compliance_stats": comp.compliance_stats,
+            "findings_by_severity": comp.findings_by_severity,
+            "not_verifiable_rate": comp.not_verifiable_rate,
+            "strengths": ["Pipeline CI propre."],
+        },
+        inventory=InventorySection(languages=[{"name": "Java", "files": 1}]),
+        compliance_matrix=matrix,
+        findings=findings,
+        risks=[
+            RiskItem(
+                risk_id="R-001",
+                description="Exposition des secrets en production.",
+                likelihood=Severity.HIGH,
+                impact=Severity.CRITICAL,
+                level=Severity.CRITICAL,
+                related_findings=[] if compliant else ["F-001"],
+            )
+        ],
+        remediation_plan=[
+            RemediationAction(
+                action_id="ACT-001",
+                priority=Priority.P0,
+                title="Basculer vers Vault",
+                related_findings=[] if compliant else ["F-001"],
+                effort_estimate=EffortEstimate(min_days=0.5, max_days=1.0),
+                acceptance_criteria="Zéro secret détecté.",
+                is_quick_win=True,
+            )
+        ],
+    )
+    res_path = out / "audit-results.json"
+    res_path.write_text(json.dumps(results.model_dump(mode="json"), indent=2), encoding="utf-8")
+    return repo, out, res_path
+
+
+def test_executive_docx_mode_dossier_and_mcp(tmp_path: Path) -> None:
+    repo, out, res_path = _make_exec_fixture(tmp_path)
+
+    exec_gen = generate_report(
+        audit_results_path=res_path,
+        output_dir=out,
+        source_path=repo,
+        formats=("docx", "html"),
+        audience="executive",
+    )
+    assert exec_gen["qa_valid"] is True
+    assert exec_gen["checks"]["docx"]["audience"] == "executive"
+    assert exec_gen["checks"]["docx"]["heading1_count"] == 4
+    assert exec_gen["checks"]["docx"]["total_sections"] == 5
+
+    exec_docx = Path(exec_gen["generated_files"]["docx"])
+    assert exec_docx.name.startswith("audit-executive-demo-exec-")
+    assert exec_docx.is_file()
+
+    doc = Document(str(exec_docx))
+    full_text = "\n".join(p.text for p in doc.paragraphs)
+    assert "Synthèse exécutive" in full_text
+    assert "NO-GO CAT" in full_text
+    assert "updateFields" in doc.settings.element.xml
+    toc_links = [
+        "".join(hl.itertext())
+        for hl in doc._element.body.findall(f".//{qn('w:hyperlink')}")
+        if (hl.get(qn("w:anchor")) or "").startswith("_Toc")
+    ]
+    assert len(toc_links) >= 4
+    assert any("1. Synthèse exécutive" in t for t in toc_links)
+
+    # Dossier + MCP tool `generate_audit_report(audience="executive")`
+    dos = build_project_dossier(output_dir=out, audience="executive")
+    assert Path(dos["audit"]["generated_files"]["docx"]).name.startswith("audit-executive-")
+
+    srv = create_report_server(allow_exec=False)
+    mcp_res = asyncio.run(
+        srv.call_tool(
+            "generate_audit_report",
+            {
+                "audit_results_path": str(res_path),
+                "output_dir": str(out),
+                "source_path": str(repo),
+                "formats": ["docx"],
+                "audience": "executive",
+            },
+        )
+    )
+    mcp_payload = (
+        mcp_res.structuredContent
+        if getattr(mcp_res, "structuredContent", None)
+        else json.loads(mcp_res.content[0].text)
+    )
+    assert mcp_payload["checks"]["docx"]["audience"] == "executive"
+
+
+def test_studio_gallery_api_wizard_jobs_compare_and_path_security(tmp_path: Path) -> None:
+    repo, out, res_path = _make_exec_fixture(tmp_path, audit_id="AUD-CURR", compliant=False)
+    generate_report(
+        audit_results_path=res_path,
+        output_dir=out,
+        source_path=repo,
+        formats=("docx", "html"),
+        audience="full",
+    )
+    # Ajouter une baseline dans un deuxième sous-dossier pour tester /api/compare
+    base_dir = tmp_path / "reports" / "demo-base"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    _, _, base_src = _make_exec_fixture(tmp_path / "b", audit_id="AUD-BASE", compliant=True)
+    base_res_path = base_dir / "audit-results.json"
+    base_res_path.write_text(base_src.read_text(encoding="utf-8"), encoding="utf-8")
+
+    reports_root = tmp_path / "reports"
+    gallery = scan_reports_gallery(reports_root)
+    assert len(gallery) == 2
+    assert any(p["cat_verdict"] == "NO-GO CAT" for p in gallery)
+    gallery_html = render_reports_gallery_html(reports_root)
+    assert "Demo Exec" in gallery_html
+    assert "NO-GO CAT" in gallery_html
+
+    app = create_studio_app(reports_dir=reports_root, allow_exec=False)
+    server, thread, port = _start_studio_server(app)
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        # 1. Page Studio HTML offline
+        with urllib.request.urlopen(f"{base_url}/", timeout=5) as resp:
+            assert resp.status == 200
+            html_body = resp.read().decode("utf-8")
+        assert "MyArchitec Studio" in html_body
+        assert 'id="panelWizard"' in html_body
+        assert 'id="panelGallery"' in html_body
+        assert "https://cdn" not in html_body
+        assert "<script src=" not in html_body
+
+        # 2. Health, Packs & Projects
+        st_h, health = _http_json(f"{base_url}/api/health")
+        assert st_h == 200 and health["status"] == "ok"
+
+        st_p, packs = _http_json(f"{base_url}/api/packs")
+        assert st_p == 200 and len(packs["packs"]) == 8 and packs["total_requirements"] == 52
+
+        st_pr, projects = _http_json(f"{base_url}/api/projects")
+        assert st_pr == 200 and len(projects["projects"]) == 2
+
+        # 3. Recommandation auto des packs
+        st_rec, rec = _http_json(
+            f"{base_url}/api/packs/recommend",
+            method="POST",
+            body={"source_path": str(repo)},
+        )
+        assert st_rec == 200 and "frontend-rgaa" in rec["recommended_packs"]
+
+        # 4. Comparaison d'audits + blocage path traversal
+        st_cmp, cmp_data = _http_json(
+            f"{base_url}/api/compare",
+            method="POST",
+            body={
+                "baseline_rel_path": "demo-base/audit-results.json",
+                "current_rel_path": "demo-proj/audit-results.json",
+            },
+        )
+        assert st_cmp == 200 and cmp_data["maturity_delta"]["score_delta"] <= 0
+
+        st_esc, _ = _http_json(
+            f"{base_url}/api/compare",
+            method="POST",
+            body={
+                "baseline_rel_path": "../secret.json",
+                "current_rel_path": "demo-proj/audit-results.json",
+            },
+        )
+        assert st_esc == 403
+
+        # 5. Export Jira CSV + téléchargement via /reports/ + blocage ../
+        st_exp, exp_data = _http_json(
+            f"{base_url}/api/export-issues",
+            method="POST",
+            body={"results_rel_path": "demo-proj/audit-results.json", "format": "jira-csv"},
+        )
+        assert st_exp == 200 and exp_data["exported_count"] == 1
+        with urllib.request.urlopen(f"{base_url}{exp_data['download_url']}", timeout=5) as dl:
+            assert dl.status == 200
+            assert "ACT-001" in dl.read().decode("utf-8-sig")
+
+        # Test path traversal sur /reports/ (%2e%2e pour éviter la normalisation client)
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/reports/%2e%2e/secret.txt")
+        resp_esc = conn.getresponse()
+        resp_esc.read()
+        conn.close()
+        assert resp_esc.status == 403
+
+        # 6. Job pre-audit via POST /api/jobs et rejet output_subdir hors périmètre
+        st_bad_job, _ = _http_json(
+            f"{base_url}/api/jobs",
+            method="POST",
+            body={"mode": "pre-audit", "source_path": str(repo), "output_subdir": "../escape"},
+        )
+        assert st_bad_job == 403
+
+        st_job, job_start = _http_json(
+            f"{base_url}/api/jobs",
+            method="POST",
+            body={
+                "mode": "pre-audit",
+                "source_path": str(repo),
+                "output_subdir": "wizard-run",
+                "profiles": ["auto"],
+                "audience": "executive",
+            },
+        )
+        assert st_job == 202
+        job_id = job_start["job_id"]
+        final_job: dict = {}
+        for _ in range(120):
+            _, final_job = _http_json(f"{base_url}/api/jobs/{job_id}")
+            if final_job.get("status") != "running":
+                break
+            time.sleep(0.25)
+        assert final_job.get("status") == "done", final_job
+        labels = {a["label"] for a in final_job.get("artifact_urls", [])}
+        assert "Ouvrir Portail HTML" in labels
+        assert "Synthèse CODIR (.docx)" in labels
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

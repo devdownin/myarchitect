@@ -1,0 +1,315 @@
+"""Découverte multi-projets des livrables d'audit/spécifications et rendu HTML de galerie."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+import html
+import json
+from pathlib import Path
+from typing import Any
+
+from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
+
+
+def _rel_posix(path: Path, root: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def _newest_matching(folder: Path, pattern: str, root: Path) -> str | None:
+    if not folder.is_dir():
+        return None
+    matches = sorted(folder.glob(pattern), key=lambda p: p.name.lower(), reverse=True)
+    for item in matches:
+        rel = _rel_posix(item, root)
+        if rel:
+            return rel
+    return None
+
+
+def _compute_cat_status(matrix: Sequence[dict[str, Any]]) -> tuple[str, int, int]:
+    cat_entries = [e for e in matrix if isinstance(e, dict) and e.get("gate") == "blocking_cat"]
+    nc = sum(1 for e in cat_entries if e.get("status") == "non_compliant")
+    partial = sum(1 for e in cat_entries if e.get("status") == "partially_compliant")
+    nv = sum(1 for e in cat_entries if e.get("status") == "not_verifiable")
+    if nc > 0:
+        verdict = "NO-GO CAT"
+    elif partial > 0 or nv > 0:
+        verdict = "GO SOUS RÉSERVE CAT"
+    else:
+        verdict = "GO CAT"
+    return verdict, len(cat_entries), nc
+
+
+def _iter_results_files(root: Path, max_depth: int = 3) -> list[Path]:
+    if not root.is_dir():
+        return []
+    found: list[Path] = []
+    root_resolved = root.resolve()
+    for path in root.rglob("audit-results.json"):
+        try:
+            rel_parts = path.resolve().relative_to(root_resolved).parts
+        except ValueError:
+            continue
+        # Ignorer work/ ou backup profonds (> max_depth sous-dossiers)
+        if len(rel_parts) - 1 > max_depth or "work" in rel_parts:
+            continue
+        found.append(path)
+    return sorted(found, key=lambda p: p.as_posix().lower())
+
+
+def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
+    """Scanne un répertoire de livrables et retourne la fiche synthétique de chaque projet."""
+    root = Path(reports_root).resolve()
+    if not root.is_dir():
+        return []
+
+    projects: list[dict[str, Any]] = []
+    covered_dirs: set[Path] = set()
+
+    for res_file in _iter_results_files(root):
+        proj_dir = res_file.parent.resolve()
+        covered_dirs.add(proj_dir)
+        try:
+            data = json.loads(res_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+
+        meta = data.get("metadata") or {}
+        summary = data.get("summary") or {}
+        mat = summary.get("overall_maturity") or {}
+        fbs = summary.get("findings_by_severity") or {}
+        matrix = data.get("compliance_matrix") or []
+        cat_verdict, cat_total, cat_nc = _compute_cat_status(matrix)
+
+        raw_level = str(mat.get("level") or "initial")
+        try:
+            level_fr = MATURITY_LEVEL_FR[MaturityLevel(raw_level)]
+        except ValueError:
+            level_fr = raw_level
+
+        rel_dir = "." if proj_dir == root else proj_dir.relative_to(root).as_posix()
+        specs_dir = proj_dir / "specs"
+        if specs_dir.is_dir():
+            covered_dirs.add(specs_dir.resolve())
+
+        projects.append(
+            {
+                "kind": "audit",
+                "project": str(meta.get("project") or proj_dir.name),
+                "slug": str(meta.get("project_slug") or proj_dir.name),
+                "audit_id": str(data.get("audit_id") or ""),
+                "audit_date": str(meta.get("audit_date") or ""),
+                "referential": str(meta.get("referential") or ""),
+                "referential_version": str(meta.get("referential_version") or ""),
+                "rel_dir": rel_dir,
+                "results_rel_path": _rel_posix(res_file, root),
+                "maturity_score": float(mat.get("score_0_100") or 0.0),
+                "maturity_level": raw_level,
+                "maturity_level_fr": level_fr,
+                "not_verifiable_rate": float(summary.get("not_verifiable_rate") or 0.0),
+                "findings_critical": int(fbs.get("critical") or 0),
+                "findings_high": int(fbs.get("high") or 0),
+                "findings_total": len(data.get("findings") or []),
+                "actions_total": len(data.get("remediation_plan") or []),
+                "cat_verdict": cat_verdict,
+                "cat_blocking_count": cat_total,
+                "cat_nc_count": cat_nc,
+                "html_rel": _rel_posix(proj_dir / "audit-dashboard.html", root),
+                "specs_html_rel": _rel_posix(specs_dir / "specs-dashboard.html", root),
+                "docx_rel": _newest_matching(proj_dir, "audit-architecture-*.docx", root),
+                "exec_docx_rel": _newest_matching(proj_dir, "audit-executive-*.docx", root),
+                "specs_docx_rel": _newest_matching(specs_dir, "specifications-*.docx", root),
+                "md_rel": _rel_posix(proj_dir / "architecture-overview.md", root),
+                "index_rel": _rel_posix(proj_dir / "dossier-index.md", root),
+            }
+        )
+
+    # Spécifications autonomes sans audit associé
+    for spec_html in root.rglob("specs-dashboard.html"):
+        spec_dir = spec_html.parent.resolve()
+        if spec_dir in covered_dirs or spec_dir.parent.resolve() in covered_dirs:
+            continue
+        try:
+            rel_parts = spec_dir.relative_to(root).parts
+        except ValueError:
+            continue
+        if len(rel_parts) > 3:
+            continue
+        rel_dir = "." if spec_dir == root else spec_dir.relative_to(root).as_posix()
+        projects.append(
+            {
+                "kind": "specs",
+                "project": spec_dir.parent.name if spec_dir.name == "specs" else spec_dir.name,
+                "slug": spec_dir.parent.name if spec_dir.name == "specs" else spec_dir.name,
+                "audit_id": "",
+                "audit_date": "",
+                "referential": "Spécifications",
+                "referential_version": "",
+                "rel_dir": rel_dir,
+                "results_rel_path": None,
+                "maturity_score": None,
+                "maturity_level": "",
+                "maturity_level_fr": "Spécifications seules",
+                "not_verifiable_rate": 0.0,
+                "findings_critical": 0,
+                "findings_high": 0,
+                "findings_total": 0,
+                "actions_total": 0,
+                "cat_verdict": None,
+                "cat_blocking_count": 0,
+                "cat_nc_count": 0,
+                "html_rel": _rel_posix(spec_html, root),
+                "specs_html_rel": _rel_posix(spec_html, root),
+                "docx_rel": None,
+                "exec_docx_rel": None,
+                "specs_docx_rel": _newest_matching(spec_dir, "specifications-*.docx", root),
+                "md_rel": None,
+                "index_rel": None,
+            }
+        )
+
+    projects.sort(key=lambda p: (p["audit_date"] or "", p["project"].lower()), reverse=True)
+    return projects
+
+
+def _cat_badge(verdict: str | None) -> str:
+    if not verdict:
+        return '<span class="pill pill-muted">Specs uniquement</span>'
+    if verdict == "NO-GO CAT":
+        return '<span class="pill pill-bad">NO-GO CAT</span>'
+    if verdict == "GO SOUS RÉSERVE CAT":
+        return '<span class="pill pill-warn">GO SOUS RÉSERVE CAT</span>'
+    return '<span class="pill pill-ok">GO CAT</span>'
+
+
+def render_reports_gallery_html(
+    reports_root: str | Path,
+    *,
+    url_prefix: str = "/reports",
+    extra_raw_links: Sequence[str] = (),
+    studio_link: bool = False,
+) -> str:
+    """Rend une page HTML 100 % offline listant les projets et livrables disponibles."""
+    root = Path(reports_root).resolve()
+    projects = scan_reports_gallery(root)
+    prefix = url_prefix.rstrip("/")
+
+    cards_html: list[str] = []
+    for p in projects:
+        links: list[str] = []
+        for key, label, primary in (
+            ("html_rel", "Ouvrir portail HTML", True),
+            ("docx_rel", "Rapport Word (.docx)", False),
+            ("exec_docx_rel", "Synthèse CODIR (.docx)", False),
+            ("specs_html_rel", "Portail Specs", False),
+            ("specs_docx_rel", "Specs Word (.docx)", False),
+            ("md_rel", "Synthèse MD", False),
+        ):
+            rel = p.get(key)
+            if rel and not (key == "specs_html_rel" and rel == p.get("html_rel")):
+                cls = "btn btn-primary" if primary else "btn"
+                links.append(
+                    f'<a class="{cls}" href="{html.escape(prefix + "/" + rel)}">{html.escape(label)}</a>'
+                )
+
+        if p["kind"] == "audit":
+            score_txt = f"{p['maturity_score']:.1f}/100 ({p['maturity_level_fr']})"
+            meta_txt = (
+                f"ID : {p['audit_id'] or '-'} · Date : {p['audit_date'] or '-'} · "
+                f"Critiques : {p['findings_critical']} · Élevés : {p['findings_high']}"
+            )
+        else:
+            score_txt = "Dossier Spécifications"
+            meta_txt = f"Dossier : {p['rel_dir']}"
+
+        cards_html.append(
+            '<article class="card">'
+            f'<div class="card-head"><h3>{html.escape(p["project"])}</h3>{_cat_badge(p.get("cat_verdict"))}</div>'
+            f'<div class="score">{html.escape(score_txt)}</div>'
+            f'<div class="meta">{html.escape(meta_txt)}</div>'
+            f'<div class="actions">{"".join(links) or "<span class=muted>Aucun fichier généré</span>"}</div>'
+            "</article>"
+        )
+
+    raw_items = sorted(
+        {
+            *(rel for rel in extra_raw_links if rel),
+            *(
+                p[k]
+                for p in projects
+                for k in ("html_rel", "docx_rel", "exec_docx_rel", "specs_html_rel", "specs_docx_rel", "md_rel", "results_rel_path")
+                if p.get(k)
+            ),
+        }
+    )
+    raw_list_html = (
+        "<ul>"
+        + "".join(
+            f'<li><a href="{html.escape(prefix + "/" + rel)}">{html.escape(rel)}</a></li>'
+            for rel in raw_items
+        )
+        + "</ul>"
+        if raw_items
+        else "<p>Aucun livrable détecté dans ce dossier.</p>"
+    )
+
+    studio_btn = (
+        '<a class="btn btn-studio" href="/">Ouvrir MyArchitec Studio</a>'
+        if studio_link
+        else ""
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MyArchitec — Galerie des livrables</title>
+<style>
+  body {{ margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #F8FAFC; color: #1E293B; }}
+  header {{ background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }}
+  header h1 {{ margin: 0; font-size: 1.4rem; }}
+  main {{ max-width: 1220px; margin: 24px auto; padding: 0 20px; }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; margin-bottom: 24px; }}
+  .card {{ background: #fff; border: 1px solid #E2E8F0; border-left: 4px solid #1B365D; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }}
+  .card-head {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }}
+  .card-head h3 {{ margin: 0; font-size: 1.05rem; color: #1B365D; }}
+  .score {{ font-weight: 700; color: #0F172A; font-size: 0.96rem; }}
+  .meta {{ font-size: 0.82rem; color: #64748B; }}
+  .actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }}
+  .btn {{ display: inline-block; padding: 5px 10px; border-radius: 6px; border: 1px solid #CBD5E1; color: #1B365D; background: #fff; text-decoration: none; font-size: 0.8rem; font-weight: 600; }}
+  .btn-primary {{ background: #1B365D; color: #fff; border-color: #1B365D; }}
+  .btn-studio {{ background: #fff; color: #1B365D; border: none; }}
+  .pill {{ display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.74rem; font-weight: 700; white-space: nowrap; }}
+  .pill-ok {{ background: #DCFCE7; color: #166534; }}
+  .pill-warn {{ background: #FEF3C7; color: #92400E; }}
+  .pill-bad {{ background: #FEE2E2; color: #991B1B; }}
+  .pill-muted {{ background: #F1F5F9; color: #475569; }}
+  details {{ background: #fff; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px 16px; }}
+  summary {{ cursor: pointer; font-weight: 600; color: #1B365D; }}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Livrables d'audit MyArchitec</h1>
+    <div style="font-size:0.85rem;opacity:0.9;">Répertoire : {html.escape(str(root))} · {len(projects)} projet(s)</div>
+  </div>
+  {studio_btn}
+</header>
+<main>
+  <div class="grid">
+    {''.join(cards_html) if cards_html else '<p>Aucun audit ou dossier de spécifications trouvé dans ce répertoire.</p>'}
+  </div>
+  <details open>
+    <summary>Fichiers bruts disponibles ({len(raw_items)})</summary>
+    {raw_list_html}
+  </details>
+</main>
+</body>
+</html>"""

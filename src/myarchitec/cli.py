@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import sys
 from typing import Any, Literal
+import webbrowser
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
@@ -23,12 +24,20 @@ from myarchitec.common.kex_integration import (
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.repo_mcp.heuristics import run_heuristics_scan
+from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.dossier import build_project_dossier
-from myarchitec.report_mcp.requirements import default_referential_path
+from myarchitec.report_mcp.issue_exporter import export_remediation_issues
+from myarchitec.report_mcp.requirements import (
+    default_referential_path,
+    list_requirement_packs,
+    load_requirements_catalog,
+    recommend_packs_for_inventory,
+)
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
 from myarchitec.report_mcp.spec_exporters import export_spec_artifacts
@@ -277,6 +286,13 @@ def run_setup(
     }
 
 
+def _open_in_browser(path: Path) -> bool:
+    """Ouvre un fichier ou dossier local dans le navigateur système."""
+    if not path.exists():
+        return False
+    return bool(webbrowser.open(path.resolve().as_uri()))
+
+
 def run_pre_audit(
     source_path: str,
     output_dir: str = "./audit-output",
@@ -463,6 +479,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Échoue (code 2) si régression par rapport à --baseline.",
     )
+    p_pre.add_argument("--open", action="store_true", help="Ouvre le dossier de sortie après exécution.")
     p_pre.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_mcp = sub.add_parser(
@@ -555,6 +572,7 @@ def main(argv: list[str] | None = None) -> int:
     p_sdocx.add_argument("--project-name", default=None, help="Nom du projet affiché dans le document Word.")
     p_sdocx.add_argument("--audit-results", default=None, help="Chemin optionnel vers audit-results.json.")
     p_sdocx.add_argument("--no-audit-diagrams", action="store_true", help="Ne pas intégrer les diagrammes evidence/diagrams de l'audit lié.")
+    p_sdocx.add_argument("--open", action="store_true", help="Ouvre specs-dashboard.html dans le navigateur.")
     p_sdocx.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_dos = sub.add_parser(
@@ -566,9 +584,157 @@ def main(argv: list[str] | None = None) -> int:
     p_dos.add_argument("--audit-results", default=None, help="Chemin explicite vers audit-results.json.")
     p_dos.add_argument("--project-name", default=None, help="Nom du projet forcé dans tous les livrables.")
     p_dos.add_argument("--convert-pdf", action="store_true", help="Convertit aussi les Word générés en PDF via soffice.")
+    p_dos.add_argument(
+        "--audience",
+        choices=["full", "executive"],
+        default="full",
+        help="Profil Word : full (13 sections, défaut) ou executive (synthèse CODIR/CAT).",
+    )
+    p_dos.add_argument("--open", action="store_true", help="Ouvre audit-dashboard.html (ou specs-dashboard.html) dans le navigateur.")
     p_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_packs = sub.add_parser(
+        "packs",
+        help="Liste les packs YAML du référentiel ou recommande les packs adaptés à un dépôt (`recommend <source>`).",
+    )
+    p_packs.add_argument(
+        "action",
+        nargs="?",
+        choices=["list", "recommend"],
+        default="list",
+        help="Action : list (défaut) ou recommend.",
+    )
+    p_packs.add_argument("source", nargs="?", default=None, help="Chemin local ou URL Git (requis pour `recommend`).")
+    p_packs.add_argument("--ref", default=None, help="Branche, tag ou commit cible (pour `recommend`).")
+    p_packs.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_issues = sub.add_parser(
+        "export-issues",
+        help="Exporte le plan de remédiation P0–P3 vers Jira CSV, CSV ou GitHub Issues Markdown.",
+    )
+    p_issues.add_argument("audit_results", help="Chemin vers audit-results.json.")
+    p_issues.add_argument(
+        "--format",
+        choices=["jira-csv", "csv", "github-md"],
+        default="jira-csv",
+        help="Format cible (défaut : jira-csv).",
+    )
+    p_issues.add_argument("--out", default=None, help="Fichier de sortie (optionnel).")
+    p_issues.add_argument("--priority", default=None, help="Priorités filtrées séparées par virgule (ex: P0,P1).")
+    p_issues.add_argument("--quick-wins", action="store_true", help="Exporte uniquement les Quick Wins.")
+    p_issues.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_ui = sub.add_parser(
+        "ui",
+        help="Lance le portail Web local « MyArchitec Studio » (wizard 3 étapes, galerie multi-projets & comparaison).",
+    )
+    p_ui.add_argument("--reports-dir", default="./audit-output", help="Répertoire racine des livrables (défaut : ./audit-output).")
+    p_ui.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute HTTP (défaut : 127.0.0.1).")
+    p_ui.add_argument("--port", type=int, default=8095, help="Port HTTP local (défaut : 8095).")
+    p_ui.add_argument("--allow-exec", action="store_true", default=False, help="Autorise l'option outils externes depuis l'UI.")
+    p_ui.add_argument("--open", action="store_true", help="Ouvre automatiquement l'interface Studio dans le navigateur.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "ui":
+        from myarchitec.web_ui import run_studio_server
+
+        run_studio_server(
+            reports_dir=args.reports_dir,
+            host=args.host,
+            port=args.port,
+            allow_exec=args.allow_exec,
+            open_browser=args.open,
+        )
+        return 0
+
+    if args.command == "packs":
+        if args.action == "recommend":
+            if not args.source:
+                err_msg = "L'argument <source> est requis pour 'myarchitec packs recommend <source>'."
+                if args.json:
+                    print(json.dumps({"error": err_msg}, indent=2, ensure_ascii=False))
+                else:
+                    print(f"Erreur: {err_msg}", file=sys.stderr)
+                return 1
+            try:
+                inv = collect_repository_inventory(source_path=args.source, ref=args.ref)
+                heur = run_heuristics_scan(source_path=args.source, ref=args.ref, stack="auto")
+                rec_packs = recommend_packs_for_inventory(inventory=inv, heuristics=heur)
+                cat = load_requirements_catalog(profiles=rec_packs)
+            except AuditError as exc:
+                if args.json:
+                    print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+                else:
+                    print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+                return 1
+
+            payload_rec = {
+                "source": str(args.source),
+                "recommended_packs": rec_packs,
+                "requirements_count": cat["count"],
+                "cat_blocking_count": sum(
+                    1 for r in cat["catalog"]["requirements"] if r.get("gate") == "blocking_cat"
+                ),
+                "available_packs": list_requirement_packs(),
+            }
+            if args.json:
+                print(json.dumps(payload_rec, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"Packs recommandés pour {args.source} : {', '.join(rec_packs)}\n"
+                    f"- Total : {payload_rec['requirements_count']} exigences "
+                    f"({payload_rec['cat_blocking_count']} bloquantes CAT)"
+                )
+            return 0
+
+        packs_list = list_requirement_packs()
+        payload_list = {
+            "packs": packs_list,
+            "total_requirements": sum(p["count"] for p in packs_list),
+        }
+        if args.json:
+            print(json.dumps(payload_list, indent=2, ensure_ascii=False))
+        else:
+            print(f"Packs YAML disponibles ({len(packs_list)} packs, {payload_list['total_requirements']} exigences) :")
+            for p in packs_list:
+                tag_s = ", ".join(p["tags"])
+                def_s = " [défaut]" if p["default"] else ""
+                print(
+                    f"- {p['name']}{def_s} : {p['count']} exigence(s), "
+                    f"{p['blocking_cat_count']} CAT · tags: {tag_s}"
+                )
+        return 0
+
+    if args.command == "export-issues":
+        try:
+            prio_list = (
+                [p.strip().upper() for p in str(args.priority).split(",") if p.strip()]
+                if args.priority
+                else None
+            )
+            res_issues = export_remediation_issues(
+                audit_results_path=args.audit_results,
+                output_path=args.out,
+                fmt=args.format,
+                priorities=prio_list,
+                quick_wins_only=args.quick_wins,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_issues, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Export remédiation ({res_issues['format']}) -> {res_issues['output_path']} "
+                f"({res_issues['exported_count']}/{res_issues['total_actions']} action(s))"
+            )
+        return 0
 
     if args.command == "dossier":
         try:
@@ -578,6 +744,7 @@ def main(argv: list[str] | None = None) -> int:
                 audit_results_path=args.audit_results,
                 project_name=args.project_name,
                 convert_pdf=args.convert_pdf,
+                audience=args.audience,
             )
         except AuditError as exc:
             if args.json:
@@ -585,6 +752,14 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
             return 1
+
+        if args.open:
+            html_target = (
+                (res_dos.get("audit") or {}).get("generated_files", {}).get("html")
+                or (res_dos.get("specs") or {}).get("html_path")
+            )
+            if html_target:
+                _open_in_browser(Path(html_target))
 
         if args.json:
             print(json.dumps(res_dos, indent=2, ensure_ascii=False))
@@ -608,6 +783,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
             return 1
+
+        if args.open and res_docx.get("html_path"):
+            _open_in_browser(Path(res_docx["html_path"]))
 
         if args.json:
             print(json.dumps(res_docx, indent=2, ensure_ascii=False))
@@ -807,6 +985,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
             return 1
+
+        if args.open:
+            _open_in_browser(Path(summary["output_dir"]))
 
         if args.json:
             print(json.dumps(summary, indent=2, ensure_ascii=False))

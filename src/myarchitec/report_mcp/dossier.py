@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import contains_unredacted_secret
@@ -43,6 +43,7 @@ def build_project_dossier(
     audit_results_path: str | Path | None = None,
     project_name: str | None = None,
     convert_pdf: bool = False,
+    audience: Literal["full", "executive"] = "full",
 ) -> dict[str, Any]:
     """Synchronise, valide et regénère un dossier unifié Audit + Spécifications + Portail HTML + Index."""
     out = prepare_output_dir(Path(output_dir), create_evidence=False, create_work=False)
@@ -96,6 +97,7 @@ def build_project_dossier(
             formats=("docx", "md", "html"),
             convert_pdf=convert_pdf,
             project_name_override=project_name,
+            audience=audience,
         )
 
     resolved_proj = (
@@ -129,7 +131,8 @@ def build_project_dossier(
                 "",
             ]
         )
-        for key, lbl in (("docx", "Rapport Word (.docx)"), ("pdf", "Rapport PDF"), ("html", "Portail HTML unifié (Audit + Specs)"), ("md", "Synthèse Markdown")):
+        docx_lbl = "Synthèse exécutive Word (.docx)" if audience == "executive" else "Rapport Word (.docx)"
+        for key, lbl in (("docx", docx_lbl), ("pdf", "Rapport PDF"), ("html", "Portail HTML unifié (Audit + Specs)"), ("md", "Synthèse Markdown")):
             if audit_res and key in audit_res.get("generated_files", {}):
                 rel = Path(audit_res["generated_files"][key]).name
                 lines.append(f"- **{lbl} :** [`{rel}`]({rel})")

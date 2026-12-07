@@ -137,18 +137,29 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 # Régénérer le template Word par défaut
 .\.venv\Scripts\python.exe -m myarchitec.report_mcp.template_builder
 
-# Exécuter le pré-audit déterministe CI/CD (sans LLM) avec portes qualité
-.\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --out .\audit-output --fail-on-cycles --fail-on-secrets
+# Lister les packs YAML ou recommander les packs adaptés à un dépôt
+.\.venv\Scripts\myarchitec.exe packs
+.\.venv\Scripts\myarchitec.exe packs recommend C:\repos\order-service
+
+# Exécuter le pré-audit déterministe CI/CD (sans LLM) avec packs auto et portes qualité
+.\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --packs auto --out .\audit-output --fail-on-cycles --fail-on-secrets
 
 # Découvrir topologie (5 modes), surfaces et générer le brouillon + exports OpenAPI/Structurizr
 .\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs --bootstrap-draft --export-openapi --export-structurizr
 .\.venv\Scripts\myarchitec.exe spec-export .\audit-output\specs --formats openapi,structurizr
 
 # Générer le document Word de spécifications + figures PNG haute résolution + specs-dashboard.html
-.\.venv\Scripts\myarchitec.exe spec-docx .\audit-output\specs --audit-results .\audit-output\audit-results.json
+.\.venv\Scripts\myarchitec.exe spec-docx .\audit-output\specs --audit-results .\audit-output\audit-results.json --open
 
-# Consolider en 1 commande le dossier complet Audit + Spécifications (DOCX alignés, portail HTML unifié, dossier-index.md)
-.\.venv\Scripts\myarchitec.exe dossier .\audit-output
+# Consolider en 1 commande le dossier complet Audit + Spécifications et ouvrir le portail HTML (--audience full|executive)
+.\.venv\Scripts\myarchitec.exe dossier .\audit-output --audience full --open
+.\.venv\Scripts\myarchitec.exe dossier .\audit-output --audience executive
+
+# Exporter le plan de remédiation P0-P3 vers Jira CSV, CSV ou GitHub Issues Markdown
+.\.venv\Scripts\myarchitec.exe export-issues .\audit-output\audit-results.json --format jira-csv --priority P0,P1
+
+# Lancer le portail Web local « MyArchitec Studio » (wizard 3 étapes + galerie multi-projets)
+.\.venv\Scripts\myarchitec.exe ui --reports-dir .\audit-output --open
 
 # Démarrer le serveur MCP unifié en Streamable HTTP (avec Bearer auth et /reports/)
 .\.venv\Scripts\myarchitec.exe mcp --profile read-only --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports .\audit-output
@@ -201,8 +212,8 @@ L'orchestrateur suit **9 phases** structurées :
 
 | Fichier / Dossier | Description |
 |---|---|
-| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (cartes KPI, encadré Verdict exécutif & **Go/No-Go CAT**, graphiques analytiques haute résolution, diagrammes PNG, matrice & plan P0–P3 en **Paysage** avec marqueurs `[CAT]`, extraits ≤ 15 lignes, annexes) |
-| `audit-dashboard.html` | Tableau de bord HTML autonome **100 % offline** (bandeau **Go/No-Go CAT**, graphiques base64 + zoom lightbox, filtres interactifs statut/domaine/**tags**/**CAT uniquement**/constats/Quick Wins, impression PDF) |
+| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (cartes KPI, encadré Verdict exécutif & **Go/No-Go CAT**, graphiques analytiques haute résolution, diagrammes PNG, matrice & plan P0–P3 en **Paysage** avec marqueurs `[CAT]`, extraits ≤ 15 lignes, annexes) ; profil `executive` génère `audit-executive-<projet>-<YYYY-MM-DD>.docx` ciblé CODIR/CAT |
+| `audit-dashboard.html` | Tableau de bord HTML autonome **100 % offline** (bandeau **Go/No-Go CAT**, comparaison baseline, mode **Vue Exécutive** / **Mode sombre**, sommaire latéral fixe, graphiques base64 + zoom lightbox, filtres interactifs statut/domaine/**tags**/**CAT uniquement** + réinitialisation/compteurs, revue humaine interactive avec export **`human-review.yml`**, export **CSV** & copie 1-clic, impression PDF) |
 | `audit-results.json` | Source de vérité machine-readable conforme à [`schemas/audit-results.schema.json`](schemas/audit-results.schema.json) (`v1.2`) |
 | `architecture-overview.md` | Synthèse autonome avec indicateurs, points forts, actions P0/P1 et diagrammes Mermaid |
 | `evidence/` | Index des preuves vérifiées (`evidence-index.json`), graphiques analytiques (`evidence/charts/*.png`), diagrammes (`evidence/diagrams/*.mmd|*.png`), sorties d'outils expurgées (`evidence/tools/`) |

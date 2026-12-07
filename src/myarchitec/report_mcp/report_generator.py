@@ -97,6 +97,222 @@ def _friendly_diagram_title(stem: str) -> str:
     return f"Diagramme — {stem}"
 
 
+def _compute_cat_verdict(results: AuditResults) -> tuple[str, list[Any], list[Any], list[Any], list[Any]]:
+    cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
+    cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
+    cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
+    cat_nv = [c for c in cat_entries if c.status.value == "not_verifiable"]
+    if cat_nc:
+        verdict = "NO-GO CAT"
+    elif cat_partial or cat_nv:
+        verdict = "GO SOUS RÉSERVE CAT"
+    else:
+        verdict = "GO CAT"
+    return verdict, cat_entries, cat_nc, cat_partial, cat_nv
+
+
+def _build_executive_docx(
+    results: AuditResults,
+    docx_path: Path,
+    template_file: Path,
+    chart_paths: dict[str, Path],
+    project_name_override: str | None = None,
+) -> dict[str, Any]:
+    """Construit une synthèse exécutive CODIR/CAT concise (4 sections H1 + couverture)."""
+    doc = Document(str(template_file))
+    meta = results.metadata
+    summary = results.summary
+    mat = summary.overall_maturity
+    stats = summary.compliance_stats
+    fbs = summary.findings_by_severity
+    display_project = project_name_override or meta.project
+
+    for section in doc.sections:
+        _ensure_a4_section(section, landscape=(section.orientation == WD_ORIENT.LANDSCAPE))
+        section.header.paragraphs[0].text = f"Synthèse exécutive — {display_project} | {meta.classification}"
+
+    _add_cover_page(
+        doc,
+        doc_title="Synthèse exécutive d'audit d'architecture",
+        project_name=display_project,
+        subtitle_badge="CODIR / CAT",
+        meta_rows=[
+            ["Identifiant d'audit", results.audit_id],
+            ["Projet", f"`{display_project}` (`{meta.project_slug}`)"],
+            ["Date de l'audit", meta.audit_date.isoformat()],
+            ["Référentiel", f"{meta.referential} (v{meta.referential_version})"],
+            ["Audience", "Comité Architecture & Direction (CODIR / CAT)"],
+            ["Classification", meta.classification],
+        ],
+    )
+
+    figure_counter = 1
+    images_embedded = 0
+
+    # Section 1 : Synthèse & Verdict CAT
+    doc.add_heading("1. Synthèse exécutive & Verdict CAT", level=1)
+    level_fr = MATURITY_LEVEL_FR[mat.level]
+    quick_wins_count = sum(
+        1 for a in results.remediation_plan if a.is_quick_win and a.priority.value in ("P0", "P1")
+    )
+    _add_kpi_cards(
+        doc,
+        [
+            (f"{mat.score_0_100:.1f}/100", f"Maturité : {level_fr}", "1B365D"),
+            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
+            (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
+            (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
+        ],
+    )
+
+    cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
+    indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
+    capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
+    is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc)
+    _add_callout_box(
+        doc,
+        f"Verdict exécutif — {cat_verdict}",
+        f"Maturité globale : {level_fr} ({mat.score_0_100}/100){indicative_note}{capped_note}. "
+        f"Exigences bloquantes CAT : {len(cat_entries)} "
+        f"({len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
+        f"Constats ouverts : {len(results.findings)} (Critique: {fbs.critical}, Élevée: {fbs.high}).",
+        border_hex="991B1B" if is_red_verdict else "1B365D",
+        fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
+    )
+
+    for key, cap, alt in (
+        ("maturity_gauge", "Indice de maturité architecturale", "Jauge de maturité 0-100"),
+        ("findings_severity", "Répartition des constats par criticité", "Graphique des constats"),
+    ):
+        if key in chart_paths:
+            added = _embed_picture(doc, chart_paths[key], cap, alt, figure_counter, width_inches=5.0)
+            images_embedded += added
+            figure_counter += added
+
+    if summary.strengths:
+        _add_callout_box(
+            doc,
+            "Atouts architecturaux majeurs",
+            "\n".join(f"• {s}" for s in summary.strengths[:6]),
+            border_hex="16A34A",
+            fill_hex="F0FDF4",
+        )
+
+    # Section 2 : Porte Go/No-Go CAT & Top 5 risques
+    doc.add_heading("2. Porte Go/No-Go CAT & Top 5 risques", level=1)
+    if cat_entries:
+        _add_styled_table(
+            doc,
+            ["ID", "Domaine", "Exigence bloquante CAT", "Statut", "Constats"],
+            [
+                [
+                    c.req_id,
+                    c.domain,
+                    c.requirement,
+                    f"[{COMPLIANCE_STATUS_FR[c.status]}]",
+                    ", ".join(c.finding_ids) or "-",
+                ]
+                for c in cat_entries
+            ],
+            semantic_cols={3},
+        )
+    else:
+        doc.add_paragraph("Aucune exigence marquée `blocking_cat` dans le référentiel actif.")
+
+    if "domain_radar" in chart_paths:
+        added = _embed_picture(
+            doc, chart_paths["domain_radar"], "Couverture et maturité par axe", "Radar par domaine", figure_counter, width_inches=5.2
+        )
+        images_embedded += added
+        figure_counter += added
+
+    if results.risks:
+        _add_styled_table(
+            doc,
+            ["ID", "Risque prioritaire", "Probabilité", "Impact", "Niveau"],
+            [
+                [r.risk_id, r.description, SEVERITY_FR[r.likelihood], SEVERITY_FR[r.impact], f"[{SEVERITY_FR[r.level]}]"]
+                for r in results.risks[:5]
+            ],
+            semantic_cols={4},
+        )
+
+    # Section 3 : Constats Critiques & Élevés (vue décisionnelle)
+    doc.add_heading("3. Constats Critiques & Élevés (décision)", level=1)
+    key_findings = [f for f in results.findings if f.severity in (Severity.CRITICAL, Severity.HIGH)]
+    if key_findings:
+        _add_styled_table(
+            doc,
+            ["ID", "Domaine", "Constat", "Criticité", "Priorité", "Revue humaine"],
+            [
+                [
+                    f.finding_id,
+                    f.domain,
+                    f.title,
+                    f"[{SEVERITY_FR[f.severity]}]",
+                    f.priority.value,
+                    HUMAN_REVIEW_FR[f.human_review.status],
+                ]
+                for f in key_findings
+            ],
+            semantic_cols={3},
+        )
+    else:
+        doc.add_paragraph("Aucun constat Critique ou Élevé ouvert.")
+
+    # Section 4 : Feuille de route P0-P1 & Quick Wins (Paysage)
+    _switch_orientation(doc, landscape=True)
+    doc.add_heading("4. Plan d'action prioritaire P0–P1 & Quick Wins", level=1)
+    if "remediation_roadmap" in chart_paths:
+        added = _embed_picture(
+            doc,
+            chart_paths["remediation_roadmap"],
+            "Feuille de route de remédiation P0–P3",
+            "Feuille de route de remédiation",
+            figure_counter,
+            width_inches=8.0,
+        )
+        images_embedded += added
+        figure_counter += added
+
+    prio_actions = sorted(
+        [a for a in results.remediation_plan if a.priority.value in ("P0", "P1") or a.is_quick_win],
+        key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
+    )
+    if prio_actions:
+        _add_styled_table(
+            doc,
+            ["ID", "Priorité", "Quick Win", "Action", "Effort estimé", "Critère d'acceptation"],
+            [
+                [
+                    a.action_id,
+                    a.priority.value,
+                    "Oui" if a.is_quick_win else "Non",
+                    a.title,
+                    f"{a.effort_estimate.min_days:g}–{a.effort_estimate.max_days:g} j",
+                    a.acceptance_criteria,
+                ]
+                for a in prio_actions
+            ],
+        )
+    else:
+        doc.add_paragraph("Aucune action P0/P1 ou Quick Win définie.")
+
+    _populate_toc(doc)
+    doc.save(str(docx_path))
+
+    reopened = verify_docx_no_secrets(docx_path, label="exécutif")
+    heading1s = [p.text for p in reopened.paragraphs if p.style and p.style.name == "Heading 1"]
+    return {
+        "audience": "executive",
+        "heading1_count": len(heading1s),
+        "total_sections": len(heading1s) + 1,
+        "table_count": len(reopened.tables),
+        "images_embedded": images_embedded,
+        "landscape_sections": sum(1 for s in reopened.sections if s.orientation == WD_ORIENT.LANDSCAPE),
+    }
+
+
 def _build_docx(
     results: AuditResults,
     output_dir: Path,
@@ -635,6 +851,7 @@ def _build_docx(
     heading1s = [p.text for p in reopened.paragraphs if p.style and p.style.name == "Heading 1"]
 
     return {
+        "audience": "full",
         "heading1_count": len(heading1s),
         "total_sections": len(heading1s) + 1,  # 12 Heading 1 + Page de garde = 13 sections
         "table_count": len(reopened.tables),
@@ -721,6 +938,7 @@ def generate_report(
     convert_pdf: bool = False,
     baseline_results_path: str | Path | None = None,
     project_name_override: str | None = None,
+    audience: Literal["full", "executive"] = "full",
 ) -> dict[str, Any]:
     """Valide `audit-results.json`, génère les graphiques puis les livrables DOCX, MD et HTML."""
     out = prepare_output_dir(Path(output_dir))
@@ -764,17 +982,27 @@ def generate_report(
         tpl = Path(template_path) if template_path else default_template_path()
         if not tpl.exists():
             tpl = build_default_template(tpl)
-        docx_name = f"audit-architecture-{results.metadata.project_slug}-{results.metadata.audit_date.isoformat()}.docx"
+        prefix = "audit-executive" if audience == "executive" else "audit-architecture"
+        docx_name = f"{prefix}-{results.metadata.project_slug}-{results.metadata.audit_date.isoformat()}.docx"
         docx_path = out / docx_name
-        checks["docx"] = _build_docx(
-            results,
-            out,
-            docx_path,
-            tpl,
-            qa_report,
-            chart_paths,
-            project_name_override=project_name_override,
-        )
+        if audience == "executive":
+            checks["docx"] = _build_executive_docx(
+                results,
+                docx_path,
+                tpl,
+                chart_paths,
+                project_name_override=project_name_override,
+            )
+        else:
+            checks["docx"] = _build_docx(
+                results,
+                out,
+                docx_path,
+                tpl,
+                qa_report,
+                chart_paths,
+                project_name_override=project_name_override,
+            )
         generated["docx"] = str(docx_path)
 
         if convert_pdf:
@@ -796,6 +1024,7 @@ def generate_report(
             output_dir=out,
             chart_paths=chart_paths,
             diagram_paths=diag_pngs,
+            baseline_results=baseline_results,
         )
         generated["html"] = str(html_path)
 

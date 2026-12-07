@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import hmac
-import html
 import os
 from pathlib import Path
 from typing import Any, Literal
@@ -19,7 +18,7 @@ from .errors import AuditError
 from .exclusions import ensure_within_root
 
 ALLOWED_REPORT_EXTENSIONS = frozenset(
-    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml"}
+    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv"}
 )
 
 
@@ -91,21 +90,13 @@ def register_reports_routes(server: MCPServer, reports_dir: str | Path) -> None:
     root = Path(reports_dir).resolve()
 
     async def reports_index(_request: Request) -> Response:
+        from myarchitec.report_mcp.studio_gallery import render_reports_gallery_html
+
         files = _collect_report_links(root)
-        if not files:
-            list_html = "<p>Aucun livrable généré pour le moment dans <code>audit-output/</code>.</p>"
-        else:
-            li_items = "".join(
-                f'<li><a href="/reports/{html.escape(rel)}">{html.escape(rel)}</a></li>'
-                for rel in files
-            )
-            list_html = f"<ul>{li_items}</ul>"
-        body = (
-            "<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>"
-            "<title>MyArchitec — Livrables d'audit</title>"
-            "<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#111827}"
-            "li{margin:.35rem 0}a{color:#1D4ED8;text-decoration:none}a:hover{text-decoration:underline}</style>"
-            f"</head><body><h1>Livrables d'audit MyArchitec</h1>{list_html}</body></html>"
+        body = render_reports_gallery_html(
+            root,
+            url_prefix="/reports",
+            extra_raw_links=files,
         )
         return HTMLResponse(body, headers={"X-Content-Type-Options": "nosniff"})
 

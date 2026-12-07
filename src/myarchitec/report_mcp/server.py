@@ -433,6 +433,7 @@ def register_tools(
         skip_validation: bool = False,
         convert_pdf: bool = False,
         baseline_results_path: str | None = None,
+        audience: Literal["full", "executive"] = "full",
     ) -> dict[str, Any]:
         try:
             return generate_report(
@@ -445,6 +446,7 @@ def register_tools(
                 skip_validation=skip_validation,
                 convert_pdf=convert_pdf,
                 baseline_results_path=baseline_results_path,
+                audience=audience,
             )
         except AuditError as exc:
             return exc.to_dict()

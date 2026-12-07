@@ -1,0 +1,770 @@
+"""Portail Web local « MyArchitec Studio » (Wizard d'audit, suivi temps réel, galerie multi-projets & comparaison)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import threading
+import uuid
+import webbrowser
+from typing import Any, Literal
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from starlette.routing import Route
+import uvicorn
+
+from myarchitec import __version__
+from myarchitec.common.errors import AuditError
+from myarchitec.common.exclusions import ensure_within_root
+from myarchitec.common.mcp_transport import ALLOWED_REPORT_EXTENSIONS
+from myarchitec.repo_mcp.heuristics import run_heuristics_scan
+from myarchitec.repo_mcp.inventory import collect_repository_inventory
+from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+from myarchitec.report_mcp.compare import compare_audit_results
+from myarchitec.report_mcp.dossier import build_project_dossier
+from myarchitec.report_mcp.issue_exporter import export_remediation_issues
+from myarchitec.report_mcp.report_generator import generate_report
+from myarchitec.report_mcp.requirements import (
+    list_requirement_packs,
+    load_requirements_catalog,
+    recommend_packs_for_inventory,
+)
+from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
+from myarchitec.report_mcp.studio_gallery import (
+    render_reports_gallery_html,
+    scan_reports_gallery,
+)
+
+
+def _slugify_subdir(raw: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw.strip()).strip(".-")
+    return cleaned or "audit-project"
+
+
+def _infer_subdir_from_source(source_path: str) -> str:
+    raw = source_path.strip().rstrip("/\\")
+    if raw.endswith(".git"):
+        raw = raw[:-4]
+    name = raw.split("/")[-1].split("\\")[-1]
+    return _slugify_subdir(name or "audit-project")
+
+
+def _safe_subdir_within_root(root: Path, subdir: str) -> Path:
+    norm = subdir.strip().replace("\\", "/")
+    parts = [p for p in norm.split("/") if p]
+    if not norm or norm.startswith("/") or ".." in parts or ":" in parts[0]:
+        raise PermissionError("Sous-dossier de sortie hors périmètre.")
+    candidate = root / norm
+    try:
+        return ensure_within_root(root, candidate)
+    except AuditError as exc:
+        raise PermissionError(exc.message) from exc
+
+
+def _safe_file_within_root(root: Path, raw_rel: str) -> Path:
+    norm = raw_rel.strip().replace("\\", "/")
+    parts = [p for p in norm.split("/") if p]
+    if not norm or norm.startswith("/") or ".." in parts:
+        raise PermissionError("Chemin hors périmètre.")
+    try:
+        return ensure_within_root(root, root / norm)
+    except AuditError as exc:
+        raise PermissionError(exc.message) from exc
+
+
+_STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MyArchitec Studio — Portail d'Audit & Spécifications</title>
+<style>
+  :root {
+    --primary: #1B365D; --secondary: #2B4C7E; --bg: #F8FAFC; --card: #FFFFFF;
+    --border: #E2E8F0; --text: #1E293B; --muted: #64748B; --even: #F1F5F9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  header { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 20px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+  header h1 { margin: 0; font-size: 1.45rem; }
+  header .sub { font-size: 0.88rem; opacity: 0.9; margin-top: 3px; }
+  .nav-tabs { background: #fff; border-bottom: 1px solid var(--border); padding: 0 30px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn { background: none; border: none; border-bottom: 3px solid transparent; padding: 12px 16px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.92rem; }
+  .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+  main { max-width: 1320px; margin: 22px auto; padding: 0 22px; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+  h2 { margin-top: 0; font-size: 1.15rem; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+  .card { background: #fff; border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .card-head h3 { margin: 0; font-size: 1.05rem; color: var(--primary); }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.74rem; font-weight: 700; white-space: nowrap; }
+  .pill-ok { background: #DCFCE7; color: #166534; }
+  .pill-warn { background: #FEF3C7; color: #92400E; }
+  .pill-bad { background: #FEE2E2; color: #991B1B; }
+  .pill-muted { background: #F1F5F9; color: #475569; }
+  .btn { display: inline-block; padding: 6px 11px; border-radius: 6px; border: 1px solid #CBD5E1; background: #fff; color: var(--primary); text-decoration: none; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+  .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .wizard-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .step-box { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--even); }
+  .step-box h3 { margin: 0 0 10px 0; font-size: 0.96rem; color: var(--primary); }
+  label.fld { display: block; font-size: 0.84rem; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
+  input[type=text], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.88rem; background: #fff; }
+  .pack-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .pack-chip { background: #fff; border: 1px solid #CBD5E1; border-radius: 6px; padding: 4px 8px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; }
+  .progress-wrap { width: 100%; height: 12px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin: 10px 0; }
+  .progress-bar { height: 100%; background: linear-gradient(90deg, #1B365D, #16A34A); width: 0%; transition: width 0.3s ease; }
+  pre.logbox { background: #0F172A; color: #E2E8F0; padding: 12px; border-radius: 8px; font-size: 0.8rem; max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+  th { background: var(--primary); color: #fff; text-align: left; padding: 8px 10px; }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .row-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>MyArchitec Studio</h1>
+    <div class="sub">Lanceur guidé d'audit & spécifications · Galerie multi-projets · Gouvernance CAT</div>
+  </div>
+  <div class="row-inline">
+    <a class="btn" href="/reports/">Index brut /reports/</a>
+  </div>
+</header>
+<nav class="nav-tabs">
+  <button class="tab-btn active" onclick="showTab('panelGallery', this)">Galerie & Comparaison</button>
+  <button class="tab-btn" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
+  <button class="tab-btn" onclick="showTab('panelPacks', this)">Référentiel & Packs (8)</button>
+</nav>
+<main>
+  <div id="panelGallery" class="panel active">
+    <section>
+      <h2>Projets audités & spécifications <button type="button" class="btn" onclick="refreshGallery()">Actualiser</button></h2>
+      <div id="galleryGrid" class="grid"></div>
+    </section>
+    <section>
+      <h2>Comparer deux audits</h2>
+      <div class="row-inline">
+        <div style="flex:1;min-width:220px;">
+          <label class="fld" for="cmpBase">Baseline</label>
+          <select id="cmpBase"></select>
+        </div>
+        <div style="flex:1;min-width:220px;">
+          <label class="fld" for="cmpCurr">Audit courant</label>
+          <select id="cmpCurr"></select>
+        </div>
+        <div style="padding-top:24px;">
+          <button type="button" class="btn btn-primary" onclick="runCompare()">Comparer</button>
+        </div>
+      </div>
+      <div id="cmpResult" style="margin-top:14px;"></div>
+    </section>
+  </div>
+
+  <div id="panelWizard" class="panel">
+    <section>
+      <h2>Assistant d'audit en 3 étapes</h2>
+      <div class="wizard-steps">
+        <div class="step-box">
+          <h3>Étape 1 — Cible & Dossier</h3>
+          <label class="fld" for="wizSource">Chemin local ou URL Git du dépôt</label>
+          <input type="text" id="wizSource" placeholder="C:\\repos\\mon-app ou https://github.com/org/repo" />
+          <label class="fld" for="wizRef">Branche / Tag / Commit (optionnel)</label>
+          <input type="text" id="wizRef" placeholder="main" />
+          <label class="fld" for="wizOutSubdir">Sous-dossier dans audit-output (optionnel)</label>
+          <input type="text" id="wizOutSubdir" placeholder="mon-projet" />
+          <label class="fld" for="wizVapDocs">Dossiers VAP / DAT externes (1 chemin par ligne)</label>
+          <textarea id="wizVapDocs" rows="2" placeholder="C:\\docs\\VAP-projet.docx"></textarea>
+        </div>
+
+        <div class="step-box">
+          <h3>Étape 2 — Profil & Packs YAML</h3>
+          <label class="fld" for="wizMode">Workflow à exécuter</label>
+          <select id="wizMode">
+            <option value="pre-audit+specs">Audit + Spécifications + Dossier complet (recommandé)</option>
+            <option value="pre-audit">Pré-audit d'architecture (Phases 1–3 + DOCX/HTML)</option>
+            <option value="spec-discover">Découverte Spécifications fonctionnelles & techniques</option>
+          </select>
+          <label class="fld" for="wizAudience">Format Word (.docx)</label>
+          <select id="wizAudience">
+            <option value="full">Dossier technique complet (13 sections)</option>
+            <option value="executive">Synthèse exécutive CODIR / CAT (concise)</option>
+          </select>
+          <label class="fld" for="wizPackStrategy">Sélection des packs</label>
+          <select id="wizPackStrategy" onchange="togglePackBoxes()">
+            <option value="auto">Automatique selon le code détecté (--packs auto)</option>
+            <option value="default">Socle standard uniquement (35 exigences STD-001..035)</option>
+            <option value="all">Tous les packs (52 exigences)</option>
+            <option value="custom">Sélection personnalisée</option>
+          </select>
+          <div id="wizPackCustom" class="pack-chips" style="display:none;"></div>
+          <div style="margin-top:10px;" class="row-inline">
+            <button type="button" class="btn" onclick="previewRecommendedPacks()">Prévisualiser packs auto</button>
+            <label id="wizExecWrap" style="font-size:0.82rem;display:none;">
+              <input type="checkbox" id="wizAllowExec" /> Outils externes isolés (--allow-exec)
+            </label>
+          </div>
+          <div id="wizPackPreview" style="margin-top:8px;font-size:0.82rem;color:#475569;"></div>
+        </div>
+
+        <div class="step-box">
+          <h3>Étape 3 — Exécution & Livrables</h3>
+          <button type="button" class="btn btn-primary" id="btnStartJob" onclick="startAuditJob()">Lancer l'analyse</button>
+          <div id="jobStatusTxt" style="margin-top:10px;font-weight:600;font-size:0.9rem;">En attente de lancement.</div>
+          <div class="progress-wrap"><div class="progress-bar" id="jobProgress"></div></div>
+          <pre class="logbox" id="jobLogs">Les journaux d'exécution apparaîtront ici.</pre>
+          <div id="jobLinks" class="row-inline" style="margin-top:10px;"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="panelPacks" class="panel">
+    <section>
+      <h2>Catalogue modulaire des packs YAML</h2>
+      <div id="packsTableWrap"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const STUDIO_BOOT = __STUDIO_BOOT_JSON__;
+
+function escHtml(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function showTab(panelId, btn) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  const target = document.getElementById(panelId);
+  if (target) target.classList.add('active');
+  if (btn) btn.classList.add('active');
+}
+function badgeForCat(v) {
+  if (!v) return '<span class="pill pill-muted">Specs uniquement</span>';
+  if (v === 'NO-GO CAT') return '<span class="pill pill-bad">NO-GO CAT</span>';
+  if (v === 'GO SOUS RÉSERVE CAT') return '<span class="pill pill-warn">GO SOUS RÉSERVE CAT</span>';
+  return '<span class="pill pill-ok">GO CAT</span>';
+}
+function renderGallery(projects) {
+  const grid = document.getElementById('galleryGrid');
+  const baseSel = document.getElementById('cmpBase');
+  const currSel = document.getElementById('cmpCurr');
+  if (!projects || !projects.length) {
+    grid.innerHTML = '<p>Aucun audit trouvé pour le moment. Utilisez l’onglet <strong>Nouvel Audit</strong> pour démarrer.</p>';
+    baseSel.innerHTML = '';
+    currSel.innerHTML = '';
+    return;
+  }
+  grid.innerHTML = projects.map(p => {
+    const links = [];
+    if (p.html_rel) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">Portail HTML</a>');
+    if (p.docx_rel) links.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet</a>');
+    if (p.exec_docx_rel) links.push('<a class="btn" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR</a>');
+    if (p.specs_html_rel && p.specs_html_rel !== p.html_rel) links.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
+    if (p.results_rel_path) {
+      links.push('<button type="button" class="btn" onclick="exportProjectJira(\\'' + escHtml(p.results_rel_path) + '\\')">Export Jira CSV</button>');
+      links.push('<button type="button" class="btn" onclick="buildExecDocx(\\'' + escHtml(p.rel_dir) + '\\')">Générer Synthèse CODIR</button>');
+    }
+    const score = p.kind === 'audit' ? (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')') : 'Dossier Spécifications';
+    const meta = p.kind === 'audit'
+      ? ('ID : ' + p.audit_id + ' · Date : ' + (p.audit_date || '-') + ' · Critiques : ' + p.findings_critical + ' · Élevés : ' + p.findings_high)
+      : ('Dossier : ' + p.rel_dir);
+    return '<article class="card"><div class="card-head"><h3>' + escHtml(p.project) + '</h3>' + badgeForCat(p.cat_verdict) + '</div>'
+      + '<div style="font-weight:700;">' + escHtml(score) + '</div>'
+      + '<div style="font-size:0.82rem;color:#64748B;">' + escHtml(meta) + '</div>'
+      + '<div class="row-inline" style="margin-top:6px;">' + links.join('') + '</div></article>';
+  }).join('');
+
+  const auditItems = projects.filter(p => p.results_rel_path);
+  const opts = auditItems.map(p => '<option value="' + escHtml(p.results_rel_path) + '">' + escHtml(p.project + ' (' + (p.audit_date || p.audit_id) + ')') + '</option>').join('');
+  baseSel.innerHTML = opts;
+  currSel.innerHTML = opts;
+  if (auditItems.length > 1) baseSel.selectedIndex = 1;
+}
+async function refreshGallery() {
+  const resp = await fetch('/api/projects');
+  const data = await resp.json();
+  renderGallery(data.projects || []);
+}
+async function runCompare() {
+  const b = document.getElementById('cmpBase').value;
+  const c = document.getElementById('cmpCurr').value;
+  const outEl = document.getElementById('cmpResult');
+  if (!b || !c) { outEl.innerHTML = '<p>Sélectionnez deux audits à comparer.</p>'; return; }
+  const resp = await fetch('/api/compare', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ baseline_rel_path: b, current_rel_path: c })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { outEl.innerHTML = '<p style="color:#991B1B;">' + escHtml(data.message || data.error) + '</p>'; return; }
+  const md = data.maturity_delta || {};
+  const rd = data.requirements_diff || {};
+  const fd = data.findings_diff || {};
+  const sign = (md.score_delta || 0) > 0 ? '+' : '';
+  outEl.innerHTML = '<div class="step-box"><strong>Delta maturité :</strong> ' + sign + (md.score_delta || 0) + ' pts (' + (md.baseline_score || 0) + ' → ' + (md.current_score || 0) + ') · '
+    + '<strong>Améliorées :</strong> ' + (rd.improved || []).length + ' · <strong>Régressées :</strong> ' + (rd.regressed || []).length
+    + ' · <strong>Constats résolus :</strong> ' + (fd.resolved || []).length + ' · <strong>Nouveaux :</strong> ' + (fd.new || []).length + '</div>';
+}
+async function exportProjectJira(resultsRelPath) {
+  const resp = await fetch('/api/export-issues', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ results_rel_path: resultsRelPath, format: 'jira-csv' })
+  });
+  const data = await resp.json();
+  if (resp.ok && data.download_url) {
+    window.location.href = data.download_url;
+  } else {
+    alert(data.message || 'Échec export Jira CSV');
+  }
+}
+async function buildExecDocx(relDir) {
+  const resp = await fetch('/api/jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'dossier', output_subdir: relDir, audience: 'executive' })
+  });
+  const data = await resp.json();
+  if (resp.ok && data.job_id) {
+    showTab('panelWizard', document.querySelectorAll('.tab-btn')[1]);
+    pollJob(data.job_id);
+  } else {
+    alert(data.message || 'Erreur lancement génération synthèse');
+  }
+}
+function togglePackBoxes() {
+  const v = document.getElementById('wizPackStrategy').value;
+  document.getElementById('wizPackCustom').style.display = (v === 'custom') ? 'flex' : 'none';
+}
+async function previewRecommendedPacks() {
+  const src = document.getElementById('wizSource').value.trim();
+  const ref = document.getElementById('wizRef').value.trim();
+  const box = document.getElementById('wizPackPreview');
+  if (!src) { box.textContent = 'Saisissez un chemin ou URL Git à l’étape 1.'; return; }
+  box.textContent = 'Analyse des packs recommandés en cours...';
+  const resp = await fetch('/api/packs/recommend', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_path: src, ref: ref || null })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { box.textContent = 'Erreur : ' + (data.message || data.error); return; }
+  box.textContent = 'Recommandés : ' + data.recommended_packs.join(', ') + ' (' + data.requirements_count + ' exigences, ' + data.cat_blocking_count + ' CAT)';
+}
+function selectedProfiles() {
+  const s = document.getElementById('wizPackStrategy').value;
+  if (s !== 'custom') return [s];
+  const checked = [];
+  document.querySelectorAll('#wizPackCustom input:checked').forEach(cb => checked.push(cb.value));
+  return checked.length ? checked : ['default'];
+}
+async function startAuditJob() {
+  const src = document.getElementById('wizSource').value.trim();
+  const ref = document.getElementById('wizRef').value.trim();
+  const outSub = document.getElementById('wizOutSubdir').value.trim();
+  const mode = document.getElementById('wizMode').value;
+  const audience = document.getElementById('wizAudience').value;
+  const vapLines = document.getElementById('wizVapDocs').value.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+  const allowExecEl = document.getElementById('wizAllowExec');
+  const runTools = allowExecEl ? allowExecEl.checked : false;
+  if (mode !== 'dossier' && !src) { alert('Indiquez un chemin local ou une URL Git.'); return; }
+  document.getElementById('btnStartJob').disabled = true;
+  document.getElementById('jobLinks').innerHTML = '';
+  const resp = await fetch('/api/jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      source_path: src,
+      ref: ref || null,
+      output_subdir: outSub || null,
+      mode,
+      audience,
+      profiles: selectedProfiles(),
+      arch_doc_paths: vapLines,
+      run_tools: runTools
+    })
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    document.getElementById('btnStartJob').disabled = false;
+    document.getElementById('jobStatusTxt').textContent = 'Erreur : ' + (data.message || data.error);
+    return;
+  }
+  pollJob(data.job_id);
+}
+async function pollJob(jobId) {
+  const resp = await fetch('/api/jobs/' + encodeURIComponent(jobId));
+  const job = await resp.json();
+  document.getElementById('jobStatusTxt').textContent = 'Statut : ' + job.status + ' — ' + (job.phase || '');
+  document.getElementById('jobProgress').style.width = (job.progress || 0) + '%';
+  document.getElementById('jobLogs').textContent = (job.logs || []).join('\\n');
+  if (job.status === 'running') {
+    setTimeout(() => pollJob(jobId), 800);
+    return;
+  }
+  document.getElementById('btnStartJob').disabled = false;
+  if (job.status === 'done') {
+    const links = [];
+    (job.artifact_urls || []).forEach(item => {
+      links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + encodeURI(item.rel_path) + '">' + escHtml(item.label) + '</a>');
+    });
+    document.getElementById('jobLinks').innerHTML = links.join('');
+    refreshGallery();
+  } else if (job.error) {
+    document.getElementById('jobStatusTxt').textContent = 'Échec : ' + job.error;
+  }
+}
+function renderPacksCatalog(packs) {
+  const box = document.getElementById('wizPackCustom');
+  box.innerHTML = packs.map(p => '<label class="pack-chip"><input type="checkbox" value="' + escHtml(p.name) + '"' + (p.default ? ' checked' : '') + ' /> ' + escHtml(p.name + ' (' + p.count + ')') + '</label>').join('');
+  document.getElementById('packsTableWrap').innerHTML = '<table><thead><tr><th>Pack</th><th>Intitulé</th><th>Exigences</th><th>Bloquantes CAT</th><th>Tags</th></tr></thead><tbody>'
+    + packs.map(p => '<tr><td><strong>' + escHtml(p.name) + '</strong>' + (p.default ? ' <span class="pill pill-ok">défaut</span>' : '') + '</td><td>' + escHtml(p.title) + '</td><td>' + p.count + '</td><td>' + p.blocking_cat_count + '</td><td>' + escHtml(p.tags.join(', ')) + '</td></tr>').join('')
+    + '</tbody></table>';
+}
+window.addEventListener('DOMContentLoaded', () => {
+  if (STUDIO_BOOT.allow_exec) document.getElementById('wizExecWrap').style.display = 'flex';
+  renderPacksCatalog(STUDIO_BOOT.packs || []);
+  renderGallery(STUDIO_BOOT.projects || []);
+});
+</script>
+</body>
+</html>"""
+
+
+def create_studio_app(
+    reports_dir: str | Path = "./audit-output",
+    *,
+    allow_exec: bool = False,
+) -> Starlette:
+    """Construit l'application ASGI Starlette pour MyArchitec Studio (`myarchitec ui`)."""
+    root = Path(reports_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+
+    jobs_lock = threading.Lock()
+    jobs: dict[str, dict[str, Any]] = {}
+
+    def _update_job(job_id: str, **updates: Any) -> None:
+        with jobs_lock:
+            job = jobs.get(job_id)
+            if not job:
+                return
+            log_msg = updates.pop("log", None)
+            job.update(updates)
+            if log_msg:
+                job["logs"].append(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {log_msg}")
+
+    def _artifact_links_for_dir(target_dir: Path) -> list[dict[str, str]]:
+        candidates: list[tuple[Path | None, str]] = [
+            (target_dir / "audit-dashboard.html", "Ouvrir Portail HTML"),
+            (next(iter(sorted(target_dir.glob("audit-executive-*.docx"), reverse=True)), None), "Synthèse CODIR (.docx)"),
+            (next(iter(sorted(target_dir.glob("audit-architecture-*.docx"), reverse=True)), None), "Rapport Word (.docx)"),
+            (target_dir / "specs" / "specs-dashboard.html", "Portail Spécifications"),
+            (next(iter(sorted((target_dir / "specs").glob("specifications-*.docx"), reverse=True)), None) if (target_dir / "specs").is_dir() else None, "Specs Word (.docx)"),
+        ]
+        out_links: list[dict[str, str]] = []
+        for path, label in candidates:
+            if path and path.is_file():
+                try:
+                    rel = path.resolve().relative_to(root).as_posix()
+                    out_links.append({"label": label, "rel_path": rel})
+                except ValueError:
+                    pass
+        return out_links
+
+    def _run_job_worker(job_id: str, params: dict[str, Any]) -> None:
+        try:
+            mode = params["mode"]
+            source_path = params.get("source_path") or ""
+            ref = params.get("ref")
+            target_dir = Path(params["output_dir"])
+            audience = params.get("audience") or "full"
+            profiles = params.get("profiles") or ["auto"]
+            arch_docs = params.get("arch_doc_paths") or []
+            run_tools = bool(params.get("run_tools") and allow_exec)
+
+            if mode == "pre-audit":
+                _update_job(job_id, phase="Pré-collecte déterministe (Phases 1–3 + heuristiques)", progress=25, log="Lancement bootstrap_audit...")
+                boot = bootstrap_audit_workspace(
+                    source_path=source_path,
+                    output_dir=target_dir,
+                    ref=ref,
+                    profiles=profiles,
+                    arch_doc_paths=arch_docs,
+                    run_tools=run_tools,
+                    allow_exec=run_tools,
+                )
+                _update_job(job_id, phase="Génération des livrables Word & Portail HTML", progress=75, log=f"Exigences chargées : {boot['overview']['requirements_count']}")
+                generate_report(
+                    audit_results_path=boot["files"]["audit_results"],
+                    output_dir=target_dir,
+                    source_path=source_path,
+                    formats=("docx", "md", "html"),
+                    audience=audience,
+                )
+            elif mode == "spec-discover":
+                _update_job(job_id, phase="Découverte des spécifications & surfaces", progress=40, log="Extraction topologie & surfaces...")
+                specs_dir = target_dir / "specs"
+                bootstrap_spec_workspace(
+                    source_path=source_path,
+                    output_dir=specs_dir,
+                    ref=ref,
+                    render_initial_docs=True,
+                )
+            elif mode == "pre-audit+specs":
+                _update_job(job_id, phase="Phase 1/3 — Pré-audit d'architecture", progress=20, log="Lancement bootstrap_audit...")
+                boot = bootstrap_audit_workspace(
+                    source_path=source_path,
+                    output_dir=target_dir,
+                    ref=ref,
+                    profiles=profiles,
+                    arch_doc_paths=arch_docs,
+                    run_tools=run_tools,
+                    allow_exec=run_tools,
+                )
+                _update_job(job_id, phase="Phase 2/3 — Découverte des spécifications", progress=55, log="Extraction des spécifications...")
+                bootstrap_spec_workspace(
+                    source_path=source_path,
+                    output_dir=target_dir / "specs",
+                    ref=ref,
+                    audit_results_path=boot["files"]["audit_results"],
+                    render_initial_docs=True,
+                )
+                _update_job(job_id, phase="Phase 3/3 — Consolidation du dossier unifié", progress=85, log="Consolidation HTML + DOCX + dossier-index.md...")
+                build_project_dossier(output_dir=target_dir, audience=audience)
+            elif mode == "dossier":
+                _update_job(job_id, phase="Consolidation du dossier", progress=50, log=f"Génération audience={audience}...")
+                build_project_dossier(output_dir=target_dir, audience=audience)
+            else:
+                raise ValueError(f"Mode de job inconnu: {mode}")
+
+            _update_job(
+                job_id,
+                status="done",
+                phase="Terminé",
+                progress=100,
+                artifact_urls=_artifact_links_for_dir(target_dir),
+                log="Génération terminée avec succès.",
+            )
+        except Exception as exc:
+            _update_job(
+                job_id,
+                status="failed",
+                phase="Erreur",
+                error=str(exc),
+                log=f"ERREUR : {exc}",
+            )
+
+    async def studio_index(_request: Request) -> Response:
+        boot_json = json.dumps(
+            {
+                "version": __version__,
+                "reports_dir": str(root),
+                "allow_exec": allow_exec,
+                "packs": list_requirement_packs(),
+                "projects": scan_reports_gallery(root),
+            },
+            ensure_ascii=False,
+        ).replace("</", "<\\/")
+        body = _STUDIO_HTML_TEMPLATE.replace("__STUDIO_BOOT_JSON__", boot_json)
+        return HTMLResponse(body, headers={"X-Content-Type-Options": "nosniff"})
+
+    async def api_health(_request: Request) -> Response:
+        return JSONResponse(
+            {
+                "status": "ok",
+                "app": "myarchitec-studio",
+                "version": __version__,
+                "reports_dir": str(root),
+                "allow_exec": allow_exec,
+            }
+        )
+
+    async def api_projects(_request: Request) -> Response:
+        return JSONResponse({"reports_dir": str(root), "projects": scan_reports_gallery(root)})
+
+    async def api_packs(_request: Request) -> Response:
+        packs = list_requirement_packs()
+        return JSONResponse({"packs": packs, "total_requirements": sum(p["count"] for p in packs)})
+
+    async def api_packs_recommend(request: Request) -> Response:
+        data = await request.json()
+        source_path = str(data.get("source_path") or "").strip()
+        ref = str(data.get("ref") or "").strip() or None
+        if not source_path:
+            return JSONResponse({"error": "invalid_input", "message": "source_path requis."}, status_code=400)
+        try:
+            inv = collect_repository_inventory(source_path=source_path, ref=ref)
+            heur = run_heuristics_scan(source_path=source_path, ref=ref, stack="auto")
+            rec = recommend_packs_for_inventory(inventory=inv, heuristics=heur)
+            cat = load_requirements_catalog(profiles=rec)
+            return JSONResponse(
+                {
+                    "recommended_packs": rec,
+                    "requirements_count": cat["count"],
+                    "cat_blocking_count": sum(
+                        1 for r in cat["catalog"]["requirements"] if r.get("gate") == "blocking_cat"
+                    ),
+                }
+            )
+        except AuditError as exc:
+            return JSONResponse(exc.to_dict(), status_code=400)
+
+    async def api_jobs_list(_request: Request) -> Response:
+        with jobs_lock:
+            items = list(reversed(list(jobs.values())))
+        return JSONResponse({"jobs": items[:30]})
+
+    async def api_job_detail(request: Request) -> Response:
+        jid = str(request.path_params.get("job_id") or "")
+        with jobs_lock:
+            job = jobs.get(jid)
+            if job is None:
+                return JSONResponse({"error": "not_found", "message": "Job introuvable."}, status_code=404)
+            return JSONResponse(dict(job))
+
+    async def api_jobs_create(request: Request) -> Response:
+        data = await request.json()
+        mode = str(data.get("mode") or "pre-audit").strip()
+        source_path = str(data.get("source_path") or "").strip()
+        if mode != "dossier" and not source_path:
+            return JSONResponse({"error": "invalid_input", "message": "source_path requis."}, status_code=400)
+
+        raw_sub = str(data.get("output_subdir") or "").strip()
+        subdir = raw_sub or _infer_subdir_from_source(source_path or "dossier")
+        try:
+            target_dir = root if subdir == "." else _safe_subdir_within_root(root, subdir)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+
+        audience: Literal["full", "executive"] = (
+            "executive" if str(data.get("audience") or "full") == "executive" else "full"
+        )
+        job_id = f"JOB-{uuid.uuid4().hex[:8]}"
+        job_record: dict[str, Any] = {
+            "job_id": job_id,
+            "mode": mode,
+            "status": "running",
+            "phase": "Initialisation",
+            "progress": 5,
+            "logs": [f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Job créé ({mode})."],
+            "artifact_urls": [],
+            "error": None,
+        }
+        with jobs_lock:
+            jobs[job_id] = job_record
+
+        worker_params = {
+            "mode": mode,
+            "source_path": source_path,
+            "ref": str(data.get("ref") or "").strip() or None,
+            "output_dir": str(target_dir),
+            "audience": audience,
+            "profiles": data.get("profiles") or ["auto"],
+            "arch_doc_paths": data.get("arch_doc_paths") or [],
+            "run_tools": bool(data.get("run_tools", False)),
+        }
+        thread = threading.Thread(target=_run_job_worker, args=(job_id, worker_params), daemon=True)
+        thread.start()
+        return JSONResponse(job_record, status_code=202)
+
+    async def api_compare(request: Request) -> Response:
+        data = await request.json()
+        b_rel = str(data.get("baseline_rel_path") or "").strip()
+        c_rel = str(data.get("current_rel_path") or "").strip()
+        try:
+            b_file = _safe_file_within_root(root, b_rel)
+            c_file = _safe_file_within_root(root, c_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        try:
+            return JSONResponse(compare_audit_results(b_file, c_file))
+        except AuditError as exc:
+            return JSONResponse(exc.to_dict(), status_code=400)
+
+    async def api_export_issues(request: Request) -> Response:
+        data = await request.json()
+        r_rel = str(data.get("results_rel_path") or "").strip()
+        fmt = str(data.get("format") or "jira-csv").strip()
+        try:
+            r_file = _safe_file_within_root(root, r_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        try:
+            res = export_remediation_issues(
+                audit_results_path=r_file,
+                fmt=fmt,  # type: ignore[arg-type]
+                priorities=data.get("priorities"),
+                quick_wins_only=bool(data.get("quick_wins_only", False)),
+            )
+            rel_out = Path(res["output_path"]).resolve().relative_to(root).as_posix()
+            res["download_url"] = f"/reports/{rel_out}"
+            return JSONResponse(res)
+        except AuditError as exc:
+            return JSONResponse(exc.to_dict(), status_code=400)
+
+    async def reports_index(_request: Request) -> Response:
+        body = render_reports_gallery_html(root, url_prefix="/reports", studio_link=True)
+        return HTMLResponse(body, headers={"X-Content-Type-Options": "nosniff"})
+
+    async def reports_file(request: Request) -> Response:
+        raw_rel = str(request.path_params.get("file_path") or "").strip()
+        if not raw_rel:
+            return await reports_index(request)
+        try:
+            target = _safe_file_within_root(root, raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+
+        if target.suffix.lower() not in ALLOWED_REPORT_EXTENSIONS:
+            return JSONResponse({"error": "forbidden", "message": "Extension non autorisée."}, status_code=403)
+        if not target.is_file():
+            return JSONResponse({"error": "not_found", "message": "Livrable introuvable."}, status_code=404)
+
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if target.suffix.lower() in (".docx", ".csv"):
+            headers["Content-Disposition"] = f'attachment; filename="{target.name}"'
+        return FileResponse(target, headers=headers)
+
+    routes = [
+        Route("/", studio_index, methods=["GET"]),
+        Route("/api/health", api_health, methods=["GET"]),
+        Route("/api/projects", api_projects, methods=["GET"]),
+        Route("/api/packs", api_packs, methods=["GET"]),
+        Route("/api/packs/recommend", api_packs_recommend, methods=["POST"]),
+        Route("/api/jobs", api_jobs_list, methods=["GET"]),
+        Route("/api/jobs", api_jobs_create, methods=["POST"]),
+        Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),
+        Route("/api/compare", api_compare, methods=["POST"]),
+        Route("/api/export-issues", api_export_issues, methods=["POST"]),
+        Route("/reports", reports_index, methods=["GET"]),
+        Route("/reports/", reports_index, methods=["GET"]),
+        Route("/reports/{file_path:path}", reports_file, methods=["GET"]),
+    ]
+    return Starlette(routes=routes)
+
+
+def run_studio_server(
+    reports_dir: str | Path = "./audit-output",
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8095,
+    allow_exec: bool = False,
+    open_browser: bool = False,
+) -> None:
+    """Démarre le serveur HTTP local MyArchitec Studio via Uvicorn."""
+    app = create_studio_app(reports_dir=reports_dir, allow_exec=allow_exec)
+    if open_browser:
+        url_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+        timer = threading.Timer(1.0, lambda: webbrowser.open(f"http://{url_host}:{port}/"))
+        timer.daemon = True
+        timer.start()
+    uvicorn.run(app, host=host, port=port, log_level="info")

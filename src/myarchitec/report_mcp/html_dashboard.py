@@ -19,11 +19,17 @@ from myarchitec.common.labels import (
     MATURITY_LEVEL_FR,
     SEVERITY_FR,
 )
-from myarchitec.common.models import AuditResults
+from myarchitec.common.models import AuditResults, ComplianceStatus
 from myarchitec.common.redaction import contains_unredacted_secret
 
 from .docx_theme import clean_md_inline
 from .spec_charts import parse_spec_metrics
+
+_DIFF_STATUS_RANK: dict[ComplianceStatus, int] = {
+    ComplianceStatus.NON_COMPLIANT: 0,
+    ComplianceStatus.PARTIALLY_COMPLIANT: 1,
+    ComplianceStatus.COMPLIANT: 2,
+}
 
 _SPEC_FILES = (
     "01-project-overview.md",
@@ -228,58 +234,95 @@ def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
 _BASE_CSS = """
   :root {{
     --primary: #1B365D; --secondary: #2B4C7E; --bg: #F8FAFC; --card: #FFFFFF;
-    --border: #E2E8F0; --text: #1E293B; --muted: #64748B;
+    --border: #E2E8F0; --text: #1E293B; --muted: #64748B; --even: #F8FAFC; --code-bg: #F1F5F9;
   }}
+  body.dark-mode {{
+    --primary: #60A5FA; --secondary: #38BDF8; --bg: #0F172A; --card: #1E293B;
+    --border: #334155; --text: #F1F5F9; --muted: #94A3B8; --even: #162032; --code-bg: #0F172A;
+  }}
+  body.dark-mode header {{ background: linear-gradient(135deg, #0F172A, #1E3A5F); border-bottom: 1px solid var(--border); }}
+  body.dark-mode th {{ background: #1E3A5F; }}
+  body.dark-mode .tab-bar, body.dark-mode .vis-card, body.dark-mode .finding-card {{ background: var(--card); }}
+  body.dark-mode input, body.dark-mode select {{ background: #0F172A; color: var(--text); border-color: var(--border); }}
+  body.dark-mode .cat-banner-go {{ background: #052E16; border-color: #166534; }}
+  body.dark-mode .cat-banner-warn {{ background: #451A03; border-color: #92400E; }}
+  body.dark-mode .cat-banner-nogo {{ background: #450A0A; border-color: #991B1B; }}
   * {{ box-sizing: border-box; }}
+  html {{ scroll-behavior: smooth; }}
   body {{ margin: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }}
-  header {{ background: linear-gradient(135deg, var(--primary), var(--secondary)); color: #fff; padding: 24px 32px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }}
-  header h1 {{ margin: 0; font-size: 1.5rem; }}
+  header {{ background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 20px 32px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }}
+  header h1 {{ margin: 0; font-size: 1.45rem; }}
   header .sub {{ font-size: 0.9rem; opacity: 0.9; margin-top: 4px; }}
-  .btn-print {{ background: #fff; color: var(--primary); border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; }}
-  .tab-bar {{ background: #fff; border-bottom: 1px solid var(--border); padding: 0 32px; display: flex; gap: 8px; flex-wrap: wrap; }}
+  .header-actions {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+  .btn-print, .btn-toolbar {{ background: #fff; color: #1B365D; border: none; padding: 7px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.85rem; }}
+  .btn-toolbar.btn-ghost {{ background: rgba(255, 255, 255, 0.16); color: #fff; border: 1px solid rgba(255, 255, 255, 0.35); }}
+  .btn-toolbar.active {{ background: #FACC15; color: #0F172A; }}
+  .btn-sm {{ background: var(--card); color: var(--primary); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.8rem; }}
+  .btn-sm:hover {{ filter: brightness(0.96); }}
+  .btn-copy {{ margin-left: 8px; padding: 2px 8px; font-size: 0.74rem; border-radius: 4px; border: 1px solid var(--border); background: var(--card); color: var(--primary); cursor: pointer; }}
+  .tab-bar {{ background: var(--card); border-bottom: 1px solid var(--border); padding: 0 32px; display: flex; gap: 8px; flex-wrap: wrap; }}
   .tab-btn {{ background: none; border: none; border-bottom: 3px solid transparent; padding: 12px 16px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.92rem; }}
   .tab-btn.active {{ color: var(--primary); border-bottom-color: var(--primary); }}
   .tab-panel {{ display: none; }}
   .tab-panel.active {{ display: block; }}
-  main {{ max-width: 1360px; margin: 0 auto; padding: 24px; }}
-  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 24px; }}
+  .layout-shell {{ max-width: 1460px; margin: 0 auto; padding: 20px 24px; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; align-items: start; }}
+  .sidebar-nav {{ position: sticky; top: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }}
+  .sidebar-nav .nav-title {{ font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; }}
+  .sidebar-nav a {{ color: var(--text); text-decoration: none; font-size: 0.85rem; padding: 6px 8px; border-radius: 6px; border-left: 3px solid transparent; }}
+  .sidebar-nav a:hover {{ background: var(--even); border-left-color: var(--primary); color: var(--primary); }}
+  main {{ min-width: 0; }}
+  @media (max-width: 1100px) {{
+    .layout-shell {{ grid-template-columns: 1fr; }}
+    .sidebar-nav {{ position: static; flex-direction: row; flex-wrap: wrap; }}
+  }}
+  body.executive-mode .tech-only {{ display: none !important; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 20px; }}
   .kpi {{ background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 8px; padding: 16px; }}
-  .kpi .val {{ font-size: 1.7rem; font-weight: 700; color: var(--primary); }}
+  .kpi .val {{ font-size: 1.7rem; font-weight: 700; color: var(--primary); display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }}
   .kpi .lbl {{ font-size: 0.85rem; color: var(--muted); }}
-  section {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 24px; }}
-  h2 {{ margin-top: 0; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; font-size: 1.15rem; }}
+  .delta-pill {{ font-size: 0.78rem; padding: 2px 8px; border-radius: 10px; font-weight: 700; }}
+  section {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 22px; overflow-x: auto; }}
+  h2 {{ margin-top: 0; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; font-size: 1.15rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
+  .count-pill {{ font-size: 0.78rem; font-weight: 600; background: var(--code-bg); color: var(--muted); border: 1px solid var(--border); padding: 2px 9px; border-radius: 10px; }}
   .vis-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }}
-  .vis-card {{ border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: #fff; text-align: center; }}
+  .vis-card {{ border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--card); text-align: center; }}
   .vis-card h4 {{ margin: 0 0 8px 0; color: var(--secondary); font-size: 0.95rem; }}
-  .vis-card img {{ max-width: 100%; height: auto; cursor: zoom-in; border-radius: 4px; }}
-  .filters {{ display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: center; }}
-  .filters input, .filters select {{ padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.9rem; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 0.88rem; }}
-  th {{ background: var(--primary); color: #fff; text-align: left; padding: 8px 10px; position: sticky; top: 0; }}
+  .vis-card img {{ max-width: 100%; height: auto; cursor: zoom-in; border-radius: 4px; background: #fff; }}
+  .filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }}
+  .filters input, .filters select {{ padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.88rem; }}
+  .review-bar {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 12px; background: var(--even); border: 1px solid var(--border); border-radius: 8px; }}
+  .review-controls {{ margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
+  .review-select, .review-note {{ padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; font-size: 0.78rem; }}
+  .review-note {{ min-width: 160px; flex: 1; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 0.86rem; }}
+  th {{ background: #1B365D; color: #fff; text-align: left; padding: 8px 10px; position: sticky; top: 0; }}
   td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }}
-  tr:nth-child(even) {{ background: #F8FAFC; }}
-  .badge {{ display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }}
+  tr:nth-child(even) {{ background: var(--even); }}
+  .badge {{ display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.76rem; font-weight: 700; white-space: nowrap; }}
   .badge-ok {{ background: #DCFCE7; color: #166534; }}
   .badge-warn {{ background: #FEF3C7; color: #92400E; }}
   .badge-bad {{ background: #FEE2E2; color: #991B1B; }}
   .badge-muted {{ background: #F1F5F9; color: #475569; }}
+  .badge-info {{ background: #DBEAFE; color: #1E40AF; }}
   .badge-cat {{ background: #EDE9FE; color: #5B21B6; border: 1px solid #C4B5FD; margin-left: 4px; }}
   .tag-list {{ margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }}
   .tag-pill {{ display: inline-block; background: #EFF6FF; color: #1E40AF; border: 1px solid #BFDBFE; border-radius: 10px; padding: 1px 7px; font-size: 0.72rem; font-weight: 600; }}
-  .cat-banner {{ border-radius: 8px; padding: 14px 18px; margin-bottom: 20px; border: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }}
+  .cat-banner {{ border-radius: 8px; padding: 14px 18px; margin-bottom: 18px; border: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }}
   .cat-banner-go {{ background: #F0FDF4; border-color: #86EFAC; }}
   .cat-banner-warn {{ background: #FFFBEB; border-color: #FCD34D; }}
   .cat-banner-nogo {{ background: #FEF2F2; border-color: #FCA5A5; }}
-  .finding-card {{ border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; background: #fff; }}
+  .diff-banner {{ border-radius: 8px; padding: 10px 16px; margin-bottom: 18px; background: var(--card); border: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; font-size: 0.88rem; }}
+  .finding-card {{ border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; background: var(--card); }}
   .finding-card summary {{ padding: 12px 14px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   .finding-body {{ padding: 0 16px 14px 16px; border-top: 1px solid var(--border); }}
   .meta-pill {{ font-size: 0.8rem; color: var(--muted); margin-left: auto; }}
-  pre {{ background: #F1F5F9; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 0.82rem; }}
+  pre {{ background: var(--code-bg); padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 0.82rem; }}
   #lightbox {{ display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.85); z-index: 1000; justify-content: center; align-items: center; flex-direction: column; padding: 20px; }}
   #lightbox img {{ max-width: 92vw; max-height: 85vh; border-radius: 8px; background: #fff; }}
   #lightbox p {{ color: #fff; margin-top: 10px; }}
   @media print {{
-    .filters, .btn-print, .tab-bar {{ display: none !important; }}
+    .filters, .btn-print, .btn-toolbar, .btn-sm, .btn-copy, .review-bar, .review-controls, .sidebar-nav, .tab-bar {{ display: none !important; }}
+    .layout-shell {{ display: block; }}
     .tab-panel {{ display: block !important; }}
     section {{ break-inside: avoid; }}
     details {{ open: true; }}
@@ -313,32 +356,318 @@ function filterMatrix() {{
   const tag = tagEl ? tagEl.value.toLowerCase() : '';
   const catEl = document.getElementById('catOnly');
   const catOnly = catEl ? catEl.checked : false;
-  document.querySelectorAll('#matrixTable tbody tr').forEach(tr => {{
+  const rows = document.querySelectorAll('#matrixTable tbody tr');
+  let visible = 0;
+  rows.forEach(tr => {{
     const okQ = !q || tr.textContent.toLowerCase().includes(q);
     const okS = !st || tr.dataset.status === st;
     const okD = !dom || tr.dataset.domain === dom;
     const rowTags = (tr.dataset.tags || '').split(',').filter(Boolean);
     const okT = !tag || rowTags.includes(tag);
     const okC = !catOnly || tr.dataset.gate === 'blocking_cat';
-    tr.style.display = (okQ && okS && okD && okT && okC) ? '' : 'none';
+    const show = (okQ && okS && okD && okT && okC);
+    tr.style.display = show ? '' : 'none';
+    if (show) visible += 1;
   }});
+  const cnt = document.getElementById('matrixCount');
+  if (cnt) cnt.textContent = 'Affichées : ' + visible + ' / ' + rows.length;
+}}
+function resetMatrixFilters() {{
+  ['matrixSearch', 'matrixStatus', 'matrixDomain', 'tagFilter'].forEach(id => {{
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  }});
+  const cat = document.getElementById('catOnly');
+  if (cat) cat.checked = false;
+  filterMatrix();
 }}
 function filterFindings() {{
   const q = document.getElementById('findingSearch').value.toLowerCase();
   const sev = document.getElementById('findingSeverity').value;
-  document.querySelectorAll('#findingsList .finding-card').forEach(card => {{
+  const cards = document.querySelectorAll('#findingsList .finding-card');
+  let visible = 0;
+  cards.forEach(card => {{
     const okQ = !q || card.textContent.toLowerCase().includes(q);
     const okS = !sev || card.dataset.severity === sev;
-    card.style.display = (okQ && okS) ? '' : 'none';
+    const show = (okQ && okS);
+    card.style.display = show ? '' : 'none';
+    if (show) visible += 1;
   }});
+  const cnt = document.getElementById('findingsCount');
+  if (cnt) cnt.textContent = 'Affichés : ' + visible + ' / ' + cards.length;
+}}
+function resetFindingFilters() {{
+  const s = document.getElementById('findingSearch');
+  const v = document.getElementById('findingSeverity');
+  if (s) s.value = '';
+  if (v) v.value = '';
+  filterFindings();
 }}
 function filterRemediation() {{
   const qwOnly = document.getElementById('quickWinOnly').checked;
-  document.querySelectorAll('#remediationTable tbody tr').forEach(tr => {{
-    tr.style.display = (!qwOnly || tr.dataset.quickwin === 'true') ? '' : 'none';
+  const rows = document.querySelectorAll('#remediationTable tbody tr');
+  let visible = 0;
+  let total = 0;
+  rows.forEach(tr => {{
+    if (!tr.dataset.priority) return;
+    total += 1;
+    const show = (!qwOnly || tr.dataset.quickwin === 'true');
+    tr.style.display = show ? '' : 'none';
+    if (show) visible += 1;
   }});
+  const cnt = document.getElementById('remediationCount');
+  if (cnt) cnt.textContent = 'Affichées : ' + visible + ' / ' + total;
 }}
+function toggleDarkMode(btn) {{
+  const active = document.body.classList.toggle('dark-mode');
+  if (btn) btn.textContent = active ? 'Mode clair' : 'Mode sombre';
+  try {{ localStorage.setItem('myarchitec-dark-mode', active ? '1' : '0'); }} catch (e) {{}}
+}}
+function toggleExecutiveMode(btn) {{
+  const active = document.body.classList.toggle('executive-mode');
+  if (btn) {{
+    btn.classList.toggle('active', active);
+    btn.textContent = active ? 'Vue Technique' : 'Vue Exécutive';
+  }}
+}}
+function copyText(text, btn) {{
+  const done = () => {{
+    if (!btn) return;
+    const old = btn.textContent;
+    btn.textContent = 'Copié !';
+    setTimeout(() => {{ btn.textContent = old; }}, 1400);
+  }};
+  if (navigator.clipboard && navigator.clipboard.writeText) {{
+    navigator.clipboard.writeText(text).then(done).catch(() => done());
+  }} else {{
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try {{ document.execCommand('copy'); }} catch (e) {{}}
+    document.body.removeChild(ta);
+    done();
+  }}
+}}
+function copyProof(btn) {{
+  const box = btn.closest('.proof');
+  if (!box) return;
+  const pre = box.querySelector('pre');
+  const loc = box.querySelector('strong');
+  const content = (loc ? loc.textContent + '\\n' : '') + (pre ? pre.textContent : '');
+  copyText(content, btn);
+}}
+function copyFindingIssue(btn) {{
+  const card = btn.closest('.finding-card');
+  if (!card) return;
+  const title = card.dataset.title || '';
+  const id = card.dataset.findingId || '';
+  const sev = card.dataset.severity || '';
+  const dom = card.dataset.domain || '';
+  const body = card.querySelector('.finding-body');
+  const txt = '### [' + id + '] ' + title + '\\n**Criticité :** ' + sev + ' · **Domaine :** ' + dom + '\\n\\n' + (body ? body.innerText : '');
+  copyText(txt, btn);
+}}
+function exportTableCsv(tableId, filename) {{
+  const tbl = document.getElementById(tableId);
+  if (!tbl) return;
+  const lines = [];
+  tbl.querySelectorAll('tr').forEach(tr => {{
+    if (tr.style.display === 'none') return;
+    const cols = [];
+    tr.querySelectorAll('th, td').forEach(cell => {{
+      const clone = cell.cloneNode(true);
+      clone.querySelectorAll('.review-controls, .tag-list').forEach(el => el.remove());
+      const val = (clone.textContent || '').replace(/\\s+/g, ' ').trim().replace(/"/g, '""');
+      cols.push('"' + val + '"');
+    }});
+    if (cols.length) lines.push(cols.join(','));
+  }});
+  const blob = new Blob(['\\uFEFF' + lines.join('\\r\\n')], {{ type: 'text/csv;charset=utf-8;' }});
+  downloadBlob(blob, filename);
+}}
+function downloadBlob(blob, filename) {{
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}}
+function yamlQuote(val) {{
+  const s = String(val || '').replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"').replace(/\r?\n/g, ' ');
+  return '"' + s + '"';
+}}
+function _reviewStorageKey() {{
+  const meta = window.__MYARCHITEC_AUDIT_META__ || {{}};
+  return 'myarchitec-review-' + (meta.audit_id || 'default');
+}}
+function _readReviewState() {{
+  const state = {{ reviewer: '', items: {{}} }};
+  const rEl = document.getElementById('reviewerName');
+  if (rEl) state.reviewer = rEl.value.trim();
+  document.querySelectorAll('.review-select').forEach(sel => {{
+    const key = sel.dataset.targetType + ':' + sel.dataset.targetId;
+    const noteEl = document.querySelector('.review-note[data-target-type="' + sel.dataset.targetType + '"][data-target-id="' + sel.dataset.targetId + '"]');
+    state.items[key] = {{
+      status: sel.value,
+      note: noteEl ? noteEl.value.trim() : ''
+    }};
+  }});
+  return state;
+}}
+function updateReviewCounter() {{
+  let modified = 0;
+  document.querySelectorAll('.review-select').forEach(sel => {{
+    if (sel.value !== sel.dataset.initialStatus) modified += 1;
+  }});
+  const el = document.getElementById('reviewModifiedCount');
+  if (el) el.textContent = modified + ' décision(s) modifiée(s)';
+}}
+function onReviewChange() {{
+  updateReviewCounter();
+  try {{ localStorage.setItem(_reviewStorageKey(), JSON.stringify(_readReviewState())); }} catch (e) {{}}
+}}
+function exportReviewYaml() {{
+  const meta = window.__MYARCHITEC_AUDIT_META__ || {{ audit_id: '', project: '' }};
+  const rEl = document.getElementById('reviewerName');
+  const reviewer = rEl ? rEl.value.trim() : '';
+  const missingWaivers = [];
+  const findings = [];
+  const requirements = [];
+
+  document.querySelectorAll('#findingsList .finding-card').forEach(card => {{
+    const fid = card.dataset.findingId;
+    const sel = card.querySelector('.review-select');
+    const noteEl = card.querySelector('.review-note');
+    if (!fid || !sel) return;
+    const status = sel.value || 'pending';
+    const note = noteEl ? noteEl.value.trim() : '';
+    const isWaived = status === 'waived';
+    if (isWaived && !note) missingWaivers.push(fid);
+    findings.push({{
+      finding_id: fid,
+      title: card.dataset.title || '',
+      domain: card.dataset.domain || '',
+      severity: card.dataset.severity || '',
+      status,
+      reviewer,
+      comment: isWaived ? '' : note,
+      waiver_reason: isWaived ? note : '',
+      waiver_expires_at: ''
+    }});
+  }});
+
+  document.querySelectorAll('#matrixTable tbody tr').forEach(tr => {{
+    const rid = tr.dataset.reqId;
+    const sel = tr.querySelector('.review-select');
+    const noteEl = tr.querySelector('.review-note');
+    if (!rid || !sel) return;
+    const status = sel.value || 'pending';
+    const note = noteEl ? noteEl.value.trim() : '';
+    if (status === tr.dataset.initialReview && !note && tr.dataset.status !== 'not_verifiable') return;
+    const isWaived = status === 'waived';
+    if (isWaived && !note) missingWaivers.push(rid);
+    requirements.push({{
+      req_id: rid,
+      domain: tr.dataset.domain || '',
+      requirement: tr.dataset.reqTitle || '',
+      compliance_status: tr.dataset.status || '',
+      status,
+      reviewer,
+      comment: isWaived ? '' : note,
+      waiver_reason: isWaived ? note : '',
+      waiver_expires_at: ''
+    }});
+  }});
+
+  if (missingWaivers.length) {{
+    alert('Renseignez un motif de dérogation pour : ' + missingWaivers.join(', '));
+    return;
+  }}
+
+  const out = [
+    '# Fiche de revue contradictoire humaine — MyArchitec (export portail HTML)',
+    'audit_id: ' + yamlQuote(meta.audit_id),
+    'project: ' + yamlQuote(meta.project),
+    'instructions: "Importer via myarchitec-report:apply_human_review"',
+    'findings:'
+  ];
+  findings.forEach(f => {{
+    out.push('  - finding_id: ' + yamlQuote(f.finding_id));
+    out.push('    title: ' + yamlQuote(f.title));
+    out.push('    domain: ' + yamlQuote(f.domain));
+    out.push('    severity: ' + yamlQuote(f.severity));
+    out.push('    status: ' + yamlQuote(f.status));
+    out.push('    reviewer: ' + yamlQuote(f.reviewer));
+    out.push('    comment: ' + yamlQuote(f.comment));
+    out.push('    waiver_reason: ' + yamlQuote(f.waiver_reason));
+    out.push('    waiver_expires_at: ' + yamlQuote(f.waiver_expires_at));
+  }});
+  if (!findings.length) out.push('  []');
+  out.push('requirements:');
+  requirements.forEach(r => {{
+    out.push('  - req_id: ' + yamlQuote(r.req_id));
+    out.push('    domain: ' + yamlQuote(r.domain));
+    out.push('    requirement: ' + yamlQuote(r.requirement));
+    out.push('    compliance_status: ' + yamlQuote(r.compliance_status));
+    out.push('    status: ' + yamlQuote(r.status));
+    out.push('    reviewer: ' + yamlQuote(r.reviewer));
+    out.push('    comment: ' + yamlQuote(r.comment));
+    out.push('    waiver_reason: ' + yamlQuote(r.waiver_reason));
+    out.push('    waiver_expires_at: ' + yamlQuote(r.waiver_expires_at));
+  }});
+  if (!requirements.length) out.push('  []');
+
+  downloadBlob(new Blob([out.join('\\n') + '\\n'], {{ type: 'text/yaml;charset=utf-8;' }}), 'human-review.yml');
+}}
+window.addEventListener('DOMContentLoaded', () => {{
+  try {{
+    if (localStorage.getItem('myarchitec-dark-mode') === '1') {{
+      document.body.classList.add('dark-mode');
+      const dBtn = document.getElementById('btnDarkMode');
+      if (dBtn) dBtn.textContent = 'Mode clair';
+    }}
+    const saved = localStorage.getItem(_reviewStorageKey());
+    if (saved) {{
+      const parsed = JSON.parse(saved);
+      const rEl = document.getElementById('reviewerName');
+      if (rEl && parsed.reviewer) rEl.value = parsed.reviewer;
+      if (parsed.items) {{
+        Object.keys(parsed.items).forEach(k => {{
+          const parts = k.split(':');
+          if (parts.length < 2) return;
+          const tType = parts[0];
+          const tId = parts.slice(1).join(':');
+          const sel = document.querySelector('.review-select[data-target-type="' + tType + '"][data-target-id="' + tId + '"]');
+          const noteEl = document.querySelector('.review-note[data-target-type="' + tType + '"][data-target-id="' + tId + '"]');
+          if (sel && parsed.items[k].status) sel.value = parsed.items[k].status;
+          if (noteEl && typeof parsed.items[k].note === 'string') noteEl.value = parsed.items[k].note;
+        }});
+      }}
+    }}
+  }} catch (e) {{}}
+  updateReviewCounter();
+  if (document.getElementById('matrixTable')) filterMatrix();
+  if (document.getElementById('findingsList')) filterFindings();
+  if (document.getElementById('remediationTable')) filterRemediation();
+}});
 """
+
+
+def _review_select_options(current_val: str) -> str:
+    labels = [
+        ("pending", "À valider"),
+        ("validated", "Validé"),
+        ("contested", "Contesté"),
+        ("waived", "Dérogation"),
+    ]
+    return "".join(
+        f'<option value="{val}"' + (" selected" if val == current_val else "") + f">{lbl}</option>"
+        for val, lbl in labels
+    )
 
 
 def build_html_dashboard(
@@ -348,6 +677,7 @@ def build_html_dashboard(
     diagram_paths: list[Path],
     html_path: Path | None = None,
     specs_dir: Path | None = None,
+    baseline_results: AuditResults | None = None,
 ) -> Path:
     """Construit le portail HTML unique offline (Audit d'architecture + onglets Spécifications si présents)."""
     target = html_path or (Path(output_dir) / "audit-dashboard.html")
@@ -396,6 +726,32 @@ def build_html_dashboard(
     all_tags = sorted({t.lower() for c in results.compliance_matrix for t in c.tags if t})
     tag_options = "".join(f'<option value="{_esc(t)}">{_esc(t)}</option>' for t in all_tags)
 
+    # Diff optionnel vs baseline
+    base_reqs = {e.req_id: e for e in baseline_results.compliance_matrix} if baseline_results else {}
+    base_f_keys = (
+        {(f.title.strip().lower(), f.domain.strip().lower()) for f in baseline_results.findings}
+        if baseline_results
+        else set()
+    )
+    curr_f_keys = {(f.title.strip().lower(), f.domain.strip().lower()) for f in results.findings}
+    score_delta_html = ""
+    diff_banner_html = ""
+    if baseline_results is not None:
+        s_delta = round(mat.score_0_100 - baseline_results.summary.overall_maturity.score_0_100, 1)
+        sign = "+" if s_delta > 0 else ""
+        delta_cls = "badge-ok" if s_delta > 0 else ("badge-bad" if s_delta < 0 else "badge-muted")
+        score_delta_html = f'<span class="delta-pill {delta_cls}">{sign}{s_delta:.1f} pts</span>'
+        resolved_count = len(base_f_keys - curr_f_keys)
+        new_count = len(curr_f_keys - base_f_keys)
+        diff_banner_html = (
+            '<div class="diff-banner" id="baselineDiffBanner">'
+            f'<div><strong>Comparaison baseline ({_esc(baseline_results.audit_id)}) :</strong> '
+            f'delta maturité <strong>{sign}{s_delta:.1f} pts</strong></div>'
+            f'<div><span class="badge badge-ok">{resolved_count} résolu(s)</span> '
+            f'<span class="badge badge-info">{new_count} nouveau(x) constat(s)</span></div>'
+            "</div>"
+        )
+
     cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
     cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
     cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
@@ -428,6 +784,16 @@ def build_html_dashboard(
         conf_fr = CONFIDENCE_FR[c.confidence]
         rev_fr = HUMAN_REVIEW_FR[c.human_review.status]
         cat_badge_html = ' <span class="badge badge-cat">CAT</span>' if c.gate == "blocking_cat" else ""
+        diff_badge_html = ""
+        if baseline_results is not None:
+            b_e = base_reqs.get(c.req_id)
+            if b_e is None:
+                diff_badge_html = ' <span class="badge badge-info">NOUVEAU</span>'
+            elif b_e.status in _DIFF_STATUS_RANK and c.status in _DIFF_STATUS_RANK:
+                if _DIFF_STATUS_RANK[c.status] > _DIFF_STATUS_RANK[b_e.status]:
+                    diff_badge_html = ' <span class="badge badge-ok">AMÉLIORÉ</span>'
+                elif _DIFF_STATUS_RANK[c.status] < _DIFF_STATUS_RANK[b_e.status]:
+                    diff_badge_html = ' <span class="badge badge-bad">RÉGRESSION</span>'
         tags_html = (
             '<div class="tag-list">'
             + "".join(f'<span class="tag-pill">{_esc(t)}</span>' for t in c.tags)
@@ -435,18 +801,30 @@ def build_html_dashboard(
             if c.tags
             else ""
         )
+        req_note = _esc(c.human_review.waiver_reason or c.human_review.comment or "")
+        review_ctrl = (
+            '<div class="review-controls tech-only">'
+            f'<select class="review-select" data-target-type="requirement" data-target-id="{_esc(c.req_id)}" '
+            f'data-initial-status="{_esc(c.human_review.status.value)}" onchange="onReviewChange()">'
+            f"{_review_select_options(c.human_review.status.value)}</select>"
+            f'<input type="text" class="review-note" data-target-type="requirement" data-target-id="{_esc(c.req_id)}" '
+            f'value="{req_note}" placeholder="Commentaire / dérogation..." oninput="onReviewChange()" />'
+            "</div>"
+        )
         matrix_rows.append(
-            f'<tr data-status="{_esc(c.status.value)}" data-domain="{_esc(c.domain)}" '
+            f'<tr data-req-id="{_esc(c.req_id)}" data-req-title="{_esc(c.requirement)}" '
+            f'data-status="{_esc(c.status.value)}" data-domain="{_esc(c.domain)}" '
             f'data-review="{_esc(c.human_review.status.value)}" '
+            f'data-initial-review="{_esc(c.human_review.status.value)}" '
             f'data-gate="{_esc(c.gate)}" data-tags="{_esc(",".join(t.lower() for t in c.tags))}">'
-            f"<td><strong>{_esc(c.req_id)}</strong>{cat_badge_html}</td>"
+            f"<td><strong>{_esc(c.req_id)}</strong>{cat_badge_html}{diff_badge_html}</td>"
             f"<td>{_esc(c.domain)}</td>"
             f"<td>{_esc(c.requirement)}{tags_html}</td>"
             f'<td><span class="badge {_badge_class(c.status.value)}">{_esc(st_fr)}</span></td>'
             f'<td><span class="badge {_badge_class(c.severity.value)}">{_esc(sev_fr)}</span></td>'
             f"<td>{_esc(conf_fr)}</td>"
             f"<td>{_esc(', '.join(c.finding_ids) or '-')}</td>"
-            f'<td><span class="badge {_badge_class(c.human_review.status.value)}">{_esc(rev_fr)}</span></td>'
+            f'<td><span class="badge {_badge_class(c.human_review.status.value)}">{_esc(rev_fr)}</span>{review_ctrl}</td>'
             f"<td>{_esc(c.justification)}</td>"
             "</tr>"
         )
@@ -456,6 +834,11 @@ def build_html_dashboard(
         sev_fr = SEVERITY_FR[f.severity]
         st_fr = FINDING_STATUS_FR[f.status]
         rev_fr = HUMAN_REVIEW_FR[f.human_review.status]
+        is_new_f = baseline_results is not None and (
+            f.title.strip().lower(),
+            f.domain.strip().lower(),
+        ) not in base_f_keys
+        new_f_badge = ' <span class="badge badge-info">NOUVEAU</span>' if is_new_f else ""
         proof_blocks = []
         for pr in f.proofs:
             loc = pr.path
@@ -466,15 +849,29 @@ def build_html_dashboard(
             proof_blocks.append(
                 f'<div class="proof"><strong>{_esc(loc)}</strong>'
                 + (f' · <code>{_esc(pr.symbol)}</code>' if pr.symbol else "")
+                + ' <button type="button" class="btn-copy" onclick="copyProof(this)">Copier extrait</button>'
                 + f"<pre><code>{_esc(pr.excerpt)}</code></pre></div>"
             )
+        f_note = _esc(f.human_review.waiver_reason or f.human_review.comment or "")
+        finding_review_ctrl = (
+            '<div class="review-controls">'
+            "<label><strong>Revue :</strong></label>"
+            f'<select class="review-select" data-target-type="finding" data-target-id="{_esc(f.finding_id)}" '
+            f'data-initial-status="{_esc(f.human_review.status.value)}" onchange="onReviewChange()">'
+            f"{_review_select_options(f.human_review.status.value)}</select>"
+            f'<input type="text" class="review-note" data-target-type="finding" data-target-id="{_esc(f.finding_id)}" '
+            f'value="{f_note}" placeholder="Commentaire / motif dérogation..." oninput="onReviewChange()" />'
+            '<button type="button" class="btn-copy" onclick="copyFindingIssue(this)">Copier ticket MD</button>'
+            "</div>"
+        )
 
         finding_cards.append(
-            f'<details class="finding-card" data-severity="{_esc(f.severity.value)}" '
+            f'<details class="finding-card" data-finding-id="{_esc(f.finding_id)}" '
+            f'data-title="{_esc(f.title)}" data-severity="{_esc(f.severity.value)}" '
             f'data-domain="{_esc(f.domain)}" data-review="{_esc(f.human_review.status.value)}">'
             f'<summary>'
             f'<span class="badge {_badge_class(f.severity.value)}">{_esc(sev_fr)}</span> '
-            f'<strong>{_esc(f.finding_id)}</strong> — {_esc(f.title)} '
+            f'<strong>{_esc(f.finding_id)}</strong> — {_esc(f.title)}{new_f_badge} '
             f'<span class="meta-pill">{_esc(f.priority.value)} · {_esc(f.domain)} · {_esc(rev_fr)}</span>'
             f"</summary>"
             f'<div class="finding-body">'
@@ -483,7 +880,8 @@ def build_html_dashboard(
             f"<p><strong>Impact :</strong> {_esc(f.impact)}</p>"
             f"<p><strong>Recommandation :</strong> {_esc(f.recommendation)}</p>"
             f"<p><strong>Critère d'acceptation :</strong> {_esc(f.acceptance_criteria)}</p>"
-            f"{''.join(proof_blocks)}"
+            f"{finding_review_ctrl}"
+            f'<div class="tech-only">{"".join(proof_blocks)}</div>'
             f"</div></details>"
         )
 
@@ -533,6 +931,10 @@ def build_html_dashboard(
 
     css = _BASE_CSS.replace("{{", "{").replace("}}", "}")
     js = _COMMON_JS.replace("{{", "{").replace("}}", "}")
+    audit_meta_json = json.dumps(
+        {"audit_id": results.audit_id, "project": meta.project},
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
 
     page = f"""<!DOCTYPE html>
 <html lang="fr">
@@ -553,14 +955,29 @@ def build_html_dashboard(
       Date : {_esc(meta.audit_date.isoformat())} · Référentiel : {_esc(meta.referential)} v{_esc(meta.referential_version)}
     </div>
   </div>
-  <button class="btn-print" onclick="window.print()">Imprimer / Export PDF</button>
+  <div class="header-actions">
+    <button type="button" class="btn-toolbar btn-ghost" id="btnViewMode" onclick="toggleExecutiveMode(this)">Vue Exécutive</button>
+    <button type="button" class="btn-toolbar btn-ghost" id="btnDarkMode" onclick="toggleDarkMode(this)">Mode sombre</button>
+    <button type="button" class="btn-toolbar" id="btnExportReviewYaml" onclick="exportReviewYaml()">Exporter human-review.yml</button>
+    <button type="button" class="btn-print" onclick="window.print()">Imprimer / Export PDF</button>
+  </div>
 </header>
 {tab_bar_html}
+<div class="layout-shell">
+<aside class="sidebar-nav" aria-label="Navigation rapide">
+  <div class="nav-title">Sommaire rapide</div>
+  <a href="#sec-kpis">Synthèse & CAT</a>
+  <a href="#sec-strengths">Points forts</a>
+  <a href="#sec-visuals">Visualisations</a>
+  <a href="#sec-matrix">Matrice ({stats.total})</a>
+  <a href="#sec-findings" class="tech-only">Constats ({len(results.findings)})</a>
+  <a href="#sec-remediation">Remédiation ({len(results.remediation_plan)})</a>
+</aside>
 <main>
   <div id="tabAudit" class="tab-panel active">
-    <div class="kpi-grid">
+    <div class="kpi-grid" id="sec-kpis">
       <div class="kpi">
-        <div class="val">{mat.score_0_100:.1f}/100</div>
+        <div class="val">{mat.score_0_100:.1f}/100 {score_delta_html}</div>
         <div class="lbl">Maturité : {_esc(MATURITY_LEVEL_FR[mat.level])}{' (indicatif)' if mat.is_indicative else ''}</div>
       </div>
       <div class="kpi">
@@ -577,21 +994,22 @@ def build_html_dashboard(
       </div>
     </div>
     {cat_banner_html}
+    {diff_banner_html}
 
-    <section>
+    <section id="sec-strengths">
       <h2>Points forts relevés</h2>
       <ul>{strengths_html}</ul>
     </section>
 
-    <section>
+    <section id="sec-visuals">
       <h2>Visualisations analytiques et cartographie</h2>
       <div class="vis-grid">
         {''.join(gallery_cards) if gallery_cards else '<p>Aucun graphique disponible.</p>'}
       </div>
     </section>
 
-    <section>
-      <h2>Matrice de conformité ({stats.total} exigences)</h2>
+    <section id="sec-matrix">
+      <h2>Matrice de conformité ({stats.total} exigences) <span class="count-pill" id="matrixCount"></span></h2>
       <div class="filters">
         <input type="search" id="matrixSearch" placeholder="Rechercher exigence, ID, justification..." oninput="filterMatrix()" />
         <select id="matrixStatus" onchange="filterMatrix()">
@@ -611,6 +1029,8 @@ def build_html_dashboard(
           {tag_options}
         </select>
         <label><input type="checkbox" id="catOnly" onchange="filterMatrix()" /> Bloquantes CAT uniquement</label>
+        <button type="button" class="btn-sm" id="btnResetMatrixFilters" onclick="resetMatrixFilters()">Réinitialiser</button>
+        <button type="button" class="btn-sm" id="btnExportMatrixCsv" onclick="exportTableCsv('matrixTable', 'matrice-conformite.csv')">Export CSV</button>
       </div>
       <table id="matrixTable">
         <thead>
@@ -620,8 +1040,14 @@ def build_html_dashboard(
       </table>
     </section>
 
-    <section>
-      <h2>Registre des constats ({len(results.findings)})</h2>
+    <section id="sec-findings" class="tech-only">
+      <h2>Registre des constats ({len(results.findings)}) <span class="count-pill" id="findingsCount"></span></h2>
+      <div class="review-bar">
+        <label for="reviewerName"><strong>Relecteur :</strong></label>
+        <input type="text" id="reviewerName" placeholder="Nom / rôle du relecteur..." oninput="onReviewChange()" />
+        <span class="count-pill" id="reviewModifiedCount">0 décision(s) modifiée(s)</span>
+        <button type="button" class="btn-sm" onclick="exportReviewYaml()">Télécharger human-review.yml</button>
+      </div>
       <div class="filters">
         <input type="search" id="findingSearch" placeholder="Filtrer les constats..." oninput="filterFindings()" />
         <select id="findingSeverity" onchange="filterFindings()">
@@ -632,16 +1058,18 @@ def build_html_dashboard(
           <option value="low">FAIBLE</option>
           <option value="info">INFORMATION</option>
         </select>
+        <button type="button" class="btn-sm" id="btnResetFindingFilters" onclick="resetFindingFilters()">Réinitialiser</button>
       </div>
       <div id="findingsList">
         {''.join(finding_cards) if finding_cards else '<p>Aucun constat ouvert.</p>'}
       </div>
     </section>
 
-    <section>
-      <h2>Plan de remédiation P0–P3</h2>
+    <section id="sec-remediation">
+      <h2>Plan de remédiation P0–P3 <span class="count-pill" id="remediationCount"></span></h2>
       <div class="filters">
         <label><input type="checkbox" id="quickWinOnly" onchange="filterRemediation()" /> Quick Wins uniquement</label>
+        <button type="button" class="btn-sm" id="btnExportRemediationCsv" onclick="exportTableCsv('remediationTable', 'plan-remediation.csv')">Export CSV</button>
       </div>
       <table id="remediationTable">
         <thead>
@@ -653,6 +1081,7 @@ def build_html_dashboard(
   </div>
   {specs_panels_html}
 </main>
+</div>
 
 <div id="lightbox" onclick="this.style.display='none'">
   <img id="lightboxImg" src="" alt="" />
@@ -660,6 +1089,7 @@ def build_html_dashboard(
 </div>
 
 <script>
+window.__MYARCHITEC_AUDIT_META__ = {audit_meta_json};
 {js}
 </script>
 </body>
@@ -717,7 +1147,10 @@ def build_specs_html_dashboard(
     <h1>Spécifications fonctionnelles & techniques — {_esc(m['project_name'])}</h1>
     <div class="sub">Topologie : {_esc(m['topology'])} · Date : {_esc(m['generated_at'])}{_esc(audit_info)}</div>
   </div>
-  <button class="btn-print" onclick="window.print()">Imprimer / Export PDF</button>
+  <div class="header-actions">
+    <button type="button" class="btn-toolbar btn-ghost" id="btnDarkMode" onclick="toggleDarkMode(this)">Mode sombre</button>
+    <button type="button" class="btn-print" onclick="window.print()">Imprimer / Export PDF</button>
+  </div>
 </header>
 <nav class="tab-bar">
   <button class="tab-btn active" onclick="switchTab('tabFunc', this)">Spécifications fonctionnelles</button>
