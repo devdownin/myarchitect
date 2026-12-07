@@ -23,6 +23,8 @@ from .dependencies import extract_dependency_graph
 from .heuristics import run_heuristics_scan
 from .hotspots import compute_debt_hotspots
 from .inventory import collect_repository_inventory
+from .spec_surfaces import extract_specification_surfaces
+from .topology import discover_project_topology
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -40,6 +42,8 @@ IMPLEMENTED_TOOLS = [
     "analyze_ast",
     "analyze_debt_hotspots",
     "analyze_context_signals",
+    "discover_topology",
+    "extract_spec_surfaces",
 ]
 
 
@@ -243,6 +247,52 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 source_path=source_path,
                 ref=ref,
                 extra_excludes=extra_excludes or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="discover_topology",
+        description=(
+            "Détecte automatiquement la topologie du projet (repo distant, repo local, "
+            "dossier brut, monorepo multi-apps, multi-microservices) et recommande les skills adaptés."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_discover_topology(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return discover_project_topology(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="extract_spec_surfaces",
+        description=(
+            "Extrait de façon déterministe (Tree-sitter Java/C# + Python/TS/YAML/SQL) "
+            "endpoints HTTP/MCP, modèles de données, messaging, jobs, sécurité, config et règles métier."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_extract_spec_surfaces(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+        max_items_per_category: int = 200,
+    ) -> dict[str, Any]:
+        try:
+            return extract_specification_surfaces(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+                max_items_per_category=max_items_per_category,
             )
         except AuditError as exc:
             return exc.to_dict()

@@ -1,0 +1,594 @@
+"""Détection de topologie projet et recensement applicatif (5 topologies supportées)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from contextlib import nullcontext
+import json
+from pathlib import Path
+import re
+from typing import Any
+import xml.etree.ElementTree as ET
+
+import yaml
+
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.exclusions import is_excluded, iter_audit_files
+from myarchitec.common.models import SourceKind
+from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
+
+from .inventory import (
+    BROKER_PATTERNS,
+    DATASTORE_PATTERNS,
+    FRAMEWORK_PATTERNS,
+    LANGUAGE_BY_EXT,
+    SOURCE_CODE_EXTENSIONS,
+)
+
+WORKSPACE_MANIFEST_NAMES = ("spec-workspace.yml", "spec-workspace.yaml", "spec-workspace.json")
+ROOT_PROJECT_MARKERS = (
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "package.json",
+    "pyproject.toml",
+    "go.mod",
+)
+SERVICE_CONTAINER_DIRS = ("services", "apps", "packages", "microservices", "modules")
+
+
+def _detect_languages(files: list[Path], root: Path) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {}
+    for f in files:
+        lang = LANGUAGE_BY_EXT.get(f.suffix.lower())
+        if lang and f.suffix.lower() in SOURCE_CODE_EXTENSIONS:
+            counts[lang] = counts.get(lang, 0) + 1
+    return [{"name": k, "files": v} for k, v in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
+
+
+def _detect_frameworks_and_infra(files: list[Path], root: Path) -> tuple[list[str], list[str], list[str], bool, bool]:
+    frameworks: set[str] = set()
+    datastores: set[str] = set()
+    brokers: set[str] = set()
+    has_dockerfile = False
+    has_tests = False
+
+    manifest_names = {
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "package.json",
+        "pyproject.toml",
+        "requirements.txt",
+        "application.yml",
+        "application.yaml",
+        "application.properties",
+    }
+    for f in files:
+        rel = f.relative_to(root).as_posix()
+        low_name = f.name.lower()
+        if "dockerfile" in low_name and not low_name.endswith(".dockerignore"):
+            has_dockerfile = True
+        if (
+            "/src/test/" in f"/{rel}"
+            or ".test." in low_name
+            or ".spec." in low_name
+            or low_name.startswith("test_")
+            or low_name.endswith("test.cs")
+            or low_name.endswith("tests.cs")
+            or "/tests/" in f"/{rel}"
+        ):
+            has_tests = True
+        if f.name in manifest_names or f.suffix.lower() in (".csproj", ".yml", ".yaml", ".toml"):
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")[:150_000]
+            except OSError:
+                continue
+            for fw_name, _, pat in FRAMEWORK_PATTERNS:
+                if pat.search(text):
+                    frameworks.add(fw_name)
+            for ds_name, pat in DATASTORE_PATTERNS:
+                if pat.search(text):
+                    datastores.add(ds_name)
+            for br_name, pat in BROKER_PATTERNS:
+                if pat.search(text):
+                    brokers.add(br_name)
+            if f.name == "pyproject.toml" or f.name == "requirements.txt":
+                if re.search(r"\bfastapi\b", text, re.I):
+                    frameworks.add("FastAPI")
+                if re.search(r"\bflask\b", text, re.I):
+                    frameworks.add("Flask")
+                if re.search(r"\bdjango\b", text, re.I):
+                    frameworks.add("Django")
+            if f.name == "package.json":
+                if re.search(r'"react"', text, re.I):
+                    frameworks.add("React")
+                if re.search(r'"@angular/core"', text, re.I):
+                    frameworks.add("Angular")
+                if re.search(r'"next"', text, re.I):
+                    frameworks.add("Next.js")
+                if re.search(r'"express"|"fastify"|"@nestjs/core"', text, re.I):
+                    frameworks.add("Node Backend")
+
+    return sorted(frameworks), sorted(datastores), sorted(brokers), has_dockerfile, has_tests
+
+
+def _pom_submodules(pom_path: Path) -> list[str]:
+    try:
+        root = ET.fromstring(pom_path.read_text(encoding="utf-8", errors="replace"))
+    except ET.ParseError:
+        return []
+    out: list[str] = []
+    for child in root:
+        tag = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+        if tag == "modules":
+            for m in child:
+                mtag = m.tag.split("}", 1)[-1] if "}" in m.tag else m.tag
+                if mtag == "module" and m.text and m.text.strip():
+                    out.append(m.text.strip())
+    return out
+
+
+def _sln_projects(sln_path: Path) -> list[str]:
+    text = sln_path.read_text(encoding="utf-8", errors="replace")
+    matches = re.findall(r'Project\([^)]+\)\s*=\s*"[^"]+"\s*,\s*"([^"]+\.(?:csproj|fsproj|vbproj))"', text)
+    return [m.replace("\\", "/") for m in matches]
+
+
+def _package_workspaces(pkg_path: Path) -> list[str]:
+    try:
+        data = json.loads(pkg_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    ws = data.get("workspaces")
+    if isinstance(ws, list):
+        return [str(x) for x in ws]
+    if isinstance(ws, dict) and isinstance(ws.get("packages"), list):
+        return [str(x) for x in ws["packages"]]
+    return []
+
+
+def _load_workspace_manifest(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    raw_text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        if path.suffix.lower() == ".json":
+            data = json.loads(raw_text)
+        else:
+            data = yaml.safe_load(raw_text)
+    except Exception as exc:
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"Manifeste multi-services invalide '{path}': {exc}",
+            {"path": str(path)},
+        ) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("services"), list):
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"Le manifeste '{path}' doit contenir une clé 'services' (liste).",
+            {"path": str(path)},
+        )
+    return data
+
+
+def _has_root_manifest(directory: Path) -> bool:
+    if any((directory / m).is_file() for m in ROOT_PROJECT_MARKERS):
+        return True
+    if any(directory.glob("*.sln")) or any(directory.glob("*.csproj")):
+        return True
+    return False
+
+
+def _detect_compose_links(root: Path, files: list[Path]) -> list[dict[str, Any]]:
+    links: list[dict[str, Any]] = []
+    for f in files:
+        if not (f.suffix.lower() in (".yml", ".yaml") and ("compose" in f.name.lower() or "compose" in f.parts)):
+            continue
+        try:
+            data = yaml.safe_load(f.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("services"), dict):
+            continue
+        rel = f.relative_to(root).as_posix()
+        for svc_name, svc_cfg in data["services"].items():
+            if not isinstance(svc_cfg, dict):
+                continue
+            deps = svc_cfg.get("depends_on")
+            dep_list: list[str] = []
+            if isinstance(deps, list):
+                dep_list = [str(d) for d in deps]
+            elif isinstance(deps, dict):
+                dep_list = [str(k) for k in deps.keys()]
+            if dep_list:
+                links.append(
+                    {
+                        "source": str(svc_name),
+                        "depends_on": dep_list,
+                        "evidence_path": rel,
+                    }
+                )
+    return links
+
+
+def _recommend_skills(apps: list[dict[str, Any]]) -> list[str]:
+    skills = [
+        "spec-functional-analyst",
+        "spec-api-events-analyst",
+        "spec-data-analyst",
+    ]
+    lang_names = {
+        lang["name"]
+        for app in apps
+        for lang in app.get("languages", [])
+        if isinstance(lang, dict)
+    }
+    fw_names = {fw for app in apps for fw in app.get("frameworks", [])}
+
+    if "Java" in lang_names or "Kotlin" in lang_names or any("Spring" in fw for fw in fw_names):
+        skills.append("spec-java-spring")
+    if "C#" in lang_names or "VB.NET" in lang_names or "F#" in lang_names or any(
+        fw in fw_names for fw in ("ASP.NET Core", "Entity Framework Core")
+    ):
+        skills.append("spec-dotnet")
+    if {"TypeScript", "JavaScript", "Python"} & lang_names or any(
+        fw in fw_names for fw in ("React", "Angular", "Next.js", "FastAPI", "Flask", "Django")
+    ):
+        skills.append("spec-polyglot-web-python")
+    return skills
+
+
+def _build_app_entry(
+    app_id: str,
+    name: str,
+    app_root: Path,
+    base_root: Path,
+    ecosystem: str,
+    manifest_rel: str | None,
+    role: str = "application",
+    extra_excludes: Sequence[str] = (),
+) -> dict[str, Any]:
+    files = list(iter_audit_files(app_root, extra_excludes=extra_excludes))
+    langs = _detect_languages(files, app_root)
+    fws, datastores, brokers, has_docker, has_tests = _detect_frameworks_and_infra(files, app_root)
+    try:
+        rel_dir = app_root.resolve().relative_to(base_root.resolve()).as_posix()
+        rel_dir = "." if not rel_dir else rel_dir
+    except ValueError:
+        rel_dir = str(app_root)
+    source_count = sum(1 for f in files if f.suffix.lower() in SOURCE_CODE_EXTENSIONS)
+    return {
+        "id": app_id,
+        "name": name,
+        "path": rel_dir,
+        "role": role,
+        "ecosystem": ecosystem,
+        "entry_manifest": manifest_rel,
+        "languages": langs,
+        "frameworks": fws,
+        "datastores": datastores,
+        "brokers": brokers,
+        "has_dockerfile": has_docker,
+        "has_tests": has_tests,
+        "source_files_count": source_count,
+    }
+
+
+def _discover_monorepo_subapps(
+    root: Path,
+    extra_excludes: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    """Détecte les sous-applications distinctes dans un dépôt unique (monorepo ou polyglotte)."""
+    candidates: list[tuple[str, Path, str, str | None, str]] = []
+    seen_dirs: set[Path] = set()
+
+    def _add(name: str, path: Path, eco: str, manifest: str | None, role: str) -> None:
+        resolved = path.resolve()
+        if resolved in seen_dirs or not resolved.is_dir():
+            return
+        seen_dirs.add(resolved)
+        candidates.append((name, resolved, eco, manifest, role))
+
+    # 1. Manifests racine
+    root_pom = root / "pom.xml"
+    if root_pom.is_file():
+        submods = _pom_submodules(root_pom)
+        if submods:
+            for mod in submods:
+                mdir = root / mod
+                if (mdir / "pom.xml").is_file():
+                    _add(mod.strip("/"), mdir, "maven", f"{mod}/pom.xml", "module")
+        else:
+            _add(root.name, root, "maven", "pom.xml", "backend")
+
+    for sln in sorted(root.glob("*.sln")):
+        projs = _sln_projects(sln)
+        if len(projs) >= 2:
+            for proj_rel in projs:
+                pfile = root / proj_rel
+                if pfile.is_file():
+                    role = "test" if "test" in pfile.stem.lower() else "service"
+                    _add(pfile.stem, pfile.parent, "dotnet", proj_rel, role)
+        elif (root / sln.name).is_file() and root.resolve() not in seen_dirs:
+            _add(sln.stem, root, "dotnet", sln.name, "backend")
+
+    root_pkg = root / "package.json"
+    if root_pkg.is_file() and not candidates:
+        ws = _package_workspaces(root_pkg)
+        if not ws:
+            _add(root.name, root, "npm", "package.json", "app")
+
+    if (root / "pyproject.toml").is_file() and not candidates:
+        _add(root.name, root, "python", "pyproject.toml", "app")
+
+    # 2. Frontends embarqués (ex: src/main/webapp/package.json)
+    webapp_pkg = root / "src/main/webapp/package.json"
+    if webapp_pkg.is_file():
+        _add("webapp-ui", webapp_pkg.parent, "npm", "src/main/webapp/package.json", "frontend")
+
+    # 3. Services / apps annexes (services/*, apps/*, packages/*)
+    for container_dir_name in SERVICE_CONTAINER_DIRS:
+        cdir = root / container_dir_name
+        if not cdir.is_dir():
+            continue
+        for child in sorted(cdir.iterdir()):
+            if not child.is_dir():
+                continue
+            rel = child.relative_to(root).as_posix()
+            if is_excluded(rel, extra_excludes):
+                continue
+            if (child / "pom.xml").is_file():
+                _add(child.name, child, "maven", f"{rel}/pom.xml", "service")
+            elif any(child.glob("*.csproj")):
+                cs = sorted(child.glob("*.csproj"))[0]
+                _add(child.name, child, "dotnet", f"{rel}/{cs.name}", "service")
+            elif (child / "pyproject.toml").is_file():
+                _add(child.name, child, "python", f"{rel}/pyproject.toml", "service")
+            elif (child / "package.json").is_file():
+                _add(child.name, child, "npm", f"{rel}/package.json", "service")
+            elif (child / "go.mod").is_file():
+                _add(child.name, child, "go", f"{rel}/go.mod", "service")
+            elif (child / "Dockerfile").is_file():
+                _add(child.name, child, "docker", f"{rel}/Dockerfile", "service")
+
+    apps: list[dict[str, Any]] = []
+    for idx, (name, app_dir, eco, manifest, role) in enumerate(candidates, 1):
+        # Si seul le racine Java a été ajouté avec src/main/webapp, éviter de scanner webapp deux fois pour les comptes globaux
+        apps.append(
+            _build_app_entry(
+                app_id=f"APP-{idx:02d}",
+                name=name,
+                app_root=app_dir,
+                base_root=root,
+                ecosystem=eco,
+                manifest_rel=manifest,
+                role=role,
+                extra_excludes=extra_excludes,
+            )
+        )
+    return apps
+
+
+def _inspect_single_root(
+    descriptor_loc: str,
+    descriptor: Any,
+    root: Path,
+    extra_excludes: Sequence[str],
+) -> dict[str, Any]:
+    all_files = list(iter_audit_files(root, extra_excludes=extra_excludes))
+    source_files_total = sum(1 for f in all_files if f.suffix.lower() in SOURCE_CODE_EXTENSIONS)
+    apps = _discover_monorepo_subapps(root, extra_excludes=extra_excludes)
+
+    if not apps:
+        langs = _detect_languages(all_files, root)
+        fws, ds, br, has_doc, has_tst = _detect_frameworks_and_infra(all_files, root)
+        apps = [
+            {
+                "id": "APP-01",
+                "name": root.name if descriptor.kind != SourceKind.GIT_REMOTE else descriptor_loc.rstrip("/").split("/")[-1].removesuffix(".git"),
+                "path": ".",
+                "role": "application",
+                "ecosystem": "generic",
+                "entry_manifest": None,
+                "languages": langs,
+                "frameworks": fws,
+                "datastores": ds,
+                "brokers": br,
+                "has_dockerfile": has_doc,
+                "has_tests": has_tst,
+                "source_files_count": source_files_total,
+            }
+        ]
+
+    # Déterminer la topologie
+    non_test_apps = [a for a in apps if a.get("role") != "test"]
+    if len(non_test_apps) >= 2:
+        topology = "monorepo"
+    elif descriptor.kind == SourceKind.GIT_REMOTE:
+        topology = "single_repo_remote"
+    elif descriptor.kind == SourceKind.GIT_LOCAL:
+        topology = "single_repo_local"
+    else:
+        topology = "plain_directory"
+
+    compose_links = _detect_compose_links(root, all_files)
+    return {
+        "topology": topology,
+        "source": descriptor.model_dump(mode="json"),
+        "applications": apps,
+        "inter_service_signals": {
+            "compose_dependencies": compose_links,
+            "shared_datastores": sorted({d for a in apps for d in a.get("datastores", [])}),
+            "shared_brokers": sorted({b for a in apps for b in a.get("brokers", [])}),
+        },
+        "recommended_skills": _recommend_skills(apps),
+        "total_source_files": source_files_total,
+        "sampling_recommended": source_files_total > 2000,
+    }
+
+
+def _discover_from_manifest(
+    manifest_path: Path,
+    extra_excludes: Sequence[str],
+) -> dict[str, Any]:
+    manifest = _load_workspace_manifest(manifest_path)
+    assert manifest is not None
+    base_dir = manifest_path.parent.resolve()
+    apps: list[dict[str, Any]] = []
+    service_sources: list[dict[str, Any]] = []
+    total_source_files = 0
+
+    for idx, svc in enumerate(manifest["services"], 1):
+        if not isinstance(svc, dict) or not svc.get("source"):
+            raise AuditError(
+                ErrorCode.INVALID_INPUT,
+                f"Entrée de service invalide dans '{manifest_path}' (clé 'source' requise).",
+            )
+        raw_src = str(svc["source"]).strip()
+        svc_ref = svc.get("ref")
+        svc_name = str(svc.get("name") or f"service-{idx}")
+        svc_role = str(svc.get("role") or "microservice")
+        resolved_target = raw_src if is_git_remote_url(raw_src) else str((base_dir / raw_src).resolve())
+
+        desc = resolve_source(resolved_target, ref=svc_ref, extra_excludes=extra_excludes)
+        cm = (
+            IsolatedWorkspace(desc, extra_excludes=extra_excludes)
+            if desc.kind == SourceKind.GIT_REMOTE
+            else nullcontext(Path(desc.resolved_root))
+        )
+        with cm as svc_root:
+            assert svc_root is not None
+            svc_root = Path(svc_root)
+            entry = _build_app_entry(
+                app_id=f"SVC-{idx:02d}",
+                name=svc_name,
+                app_root=svc_root,
+                base_root=base_dir if desc.kind != SourceKind.GIT_REMOTE else svc_root,
+                ecosystem="microservice",
+                manifest_rel=None,
+                role=svc_role,
+                extra_excludes=extra_excludes,
+            )
+            entry["source"] = desc.model_dump(mode="json")
+            apps.append(entry)
+            service_sources.append({"name": svc_name, "source": desc.model_dump(mode="json")})
+            total_source_files += entry["source_files_count"]
+
+    return {
+        "topology": "multi_microservices",
+        "source": {
+            "kind": "workspace_manifest",
+            "location": str(manifest_path.resolve()),
+            "name": manifest.get("name") or manifest_path.parent.name,
+            "services": service_sources,
+        },
+        "applications": apps,
+        "inter_service_signals": {
+            "compose_dependencies": [],
+            "shared_datastores": sorted({d for a in apps for d in a.get("datastores", [])}),
+            "shared_brokers": sorted({b for a in apps for b in a.get("brokers", [])}),
+        },
+        "recommended_skills": _recommend_skills(apps),
+        "total_source_files": total_source_files,
+        "sampling_recommended": total_source_files > 2000,
+    }
+
+
+def _discover_multi_repo_parent_dir(
+    parent_dir: Path,
+    extra_excludes: Sequence[str],
+) -> dict[str, Any] | None:
+    """Détecte un dossier parent contenant plusieurs services/repos indépendants (sans manifeste racine)."""
+    if (parent_dir / ".git").exists() or _has_root_manifest(parent_dir):
+        return None
+
+    service_dirs: list[Path] = []
+    for child in sorted(parent_dir.iterdir()):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if (child / ".git").exists() or _has_root_manifest(child):
+            service_dirs.append(child)
+
+    if len(service_dirs) < 2:
+        return None
+
+    apps: list[dict[str, Any]] = []
+    service_sources: list[dict[str, Any]] = []
+    total_source_files = 0
+    for idx, svc_dir in enumerate(service_dirs, 1):
+        desc = resolve_source(svc_dir, extra_excludes=extra_excludes)
+        entry = _build_app_entry(
+            app_id=f"SVC-{idx:02d}",
+            name=svc_dir.name,
+            app_root=svc_dir,
+            base_root=parent_dir,
+            ecosystem="microservice",
+            manifest_rel=None,
+            role="microservice",
+            extra_excludes=extra_excludes,
+        )
+        entry["source"] = desc.model_dump(mode="json")
+        apps.append(entry)
+        service_sources.append({"name": svc_dir.name, "source": desc.model_dump(mode="json")})
+        total_source_files += entry["source_files_count"]
+
+    all_files = list(iter_audit_files(parent_dir, extra_excludes=extra_excludes))
+    compose_links = _detect_compose_links(parent_dir, all_files)
+
+    return {
+        "topology": "multi_microservices",
+        "source": {
+            "kind": "multi_repo_directory",
+            "location": str(parent_dir.resolve()),
+            "services": service_sources,
+        },
+        "applications": apps,
+        "inter_service_signals": {
+            "compose_dependencies": compose_links,
+            "shared_datastores": sorted({d for a in apps for d in a.get("datastores", [])}),
+            "shared_brokers": sorted({b for a in apps for b in a.get("brokers", [])}),
+        },
+        "recommended_skills": _recommend_skills(apps),
+        "total_source_files": total_source_files,
+        "sampling_recommended": total_source_files > 2000,
+    }
+
+
+def discover_project_topology(
+    source_path: str | Path,
+    ref: str | None = None,
+    extra_excludes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Identifie la topologie (repo distant/local, dossier, monorepo, microservices) en lecture seule."""
+    raw_str = str(source_path).strip()
+    if not is_git_remote_url(raw_str):
+        local_candidate = Path(raw_str).expanduser()
+        if local_candidate.is_file() and (
+            local_candidate.name in WORKSPACE_MANIFEST_NAMES
+            or local_candidate.suffix.lower() in (".yml", ".yaml", ".json")
+        ):
+            return _discover_from_manifest(local_candidate, extra_excludes=extra_excludes)
+
+        if local_candidate.is_dir():
+            for mf_name in WORKSPACE_MANIFEST_NAMES:
+                mf = local_candidate / mf_name
+                if mf.is_file():
+                    return _discover_from_manifest(mf, extra_excludes=extra_excludes)
+
+            multi_res = _discover_multi_repo_parent_dir(local_candidate.resolve(), extra_excludes=extra_excludes)
+            if multi_res is not None:
+                return multi_res
+
+    descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    cm = (
+        IsolatedWorkspace(descriptor, extra_excludes=extra_excludes)
+        if descriptor.kind == SourceKind.GIT_REMOTE
+        else nullcontext(Path(descriptor.resolved_root))
+    )
+    with cm as root:
+        if root is None:
+            raise AuditError(ErrorCode.REPO_INACCESSIBLE, "Racine source résolue nulle.")
+        return _inspect_single_root(descriptor.location, descriptor, Path(root), extra_excludes=extra_excludes)

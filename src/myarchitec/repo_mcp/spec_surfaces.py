@@ -1,0 +1,649 @@
+"""Extraction déterministe des surfaces fonctionnelles et techniques (Java, .NET, Python, TS)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from contextlib import nullcontext
+from pathlib import Path
+import re
+from typing import Any
+
+from tree_sitter import Language, Node, Parser
+import tree_sitter_c_sharp as ts_csharp
+import tree_sitter_java as ts_java
+import yaml
+
+from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.common.models import SourceKind
+from myarchitec.common.redaction import redact_text
+from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
+
+from .topology import WORKSPACE_MANIFEST_NAMES, _load_workspace_manifest, discover_project_topology
+
+JAVA_LANGUAGE = Language(ts_java.language())
+CSHARP_LANGUAGE = Language(ts_csharp.language())
+
+SPRING_MAPPING_RE = re.compile(
+    r"@(Request|Get|Post|Put|Delete|Patch)Mapping(?:\s*\(([^)]*)\))?"
+)
+MCP_TOOL_RE = re.compile(r"@McpTool\s*\((.*?)\)", re.DOTALL)
+CONFIG_PROPS_RE = re.compile(r'@ConfigurationProperties\s*\(\s*(?:prefix\s*=\s*)?"([^"]+)"')
+VALUE_PROP_RE = re.compile(r'@Value\s*\(\s*"\$\{([^}:]+)')
+
+CS_ATTR_ROUTE_RE = re.compile(
+    r"\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\s*(?:\(\s*\"([^\"]*)\")?"
+)
+CS_MINIMAL_API_RE = re.compile(
+    r"""\bMap(Get|Post|Put|Delete|Patch)\s*\(\s*"([^"]+)\""""
+)
+PY_ROUTE_RE = re.compile(
+    r"""^\s*@(?:app|router)\.(get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']""",
+    re.MULTILINE,
+)
+TS_ROUTE_RE = re.compile(r"""<Route\b[^>]*\bpath\s*=\s*["']([^"']+)["']""")
+TS_OBJ_ROUTE_RE = re.compile(r"""\bpath\s*:\s*["'](/[-a-zA-Z0-9_/:*?.]+)["']""")
+TS_API_CALL_RE = re.compile(
+    r"""\b(?:axios|api)\.(get|post|put|delete|patch)\s*(?:<[^>]+>)?\s*\(\s*[`"']([^`"']+)[`"']"""
+)
+SQL_CREATE_TABLE_RE = re.compile(
+    r"""CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"'\[]?([A-Za-z_][A-Za-z0-9_.]*)[`"'\]]?""",
+    re.IGNORECASE,
+)
+KAFKA_TOPIC_ANN_RE = re.compile(r"""@KafkaListener\s*\(([^)]+)\)""", re.DOTALL)
+SCHEDULED_RE = re.compile(r"""@(Scheduled|Async)\s*(?:\(([^)]*)\))?""")
+CONST_LIMIT_RE = re.compile(
+    r"""\b((?:MAX|MIN|DEFAULT|HARD_MAX|LIMIT|TIMEOUT|RETENTION)_[A-Z0-9_]+)\s*=\s*([^;,\n]{1,40})"""
+)
+
+
+def _node_text(node: Node, raw: bytes) -> str:
+    return raw[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _walk(node: Node):
+    yield node
+    for ch in node.children:
+        yield from _walk(ch)
+
+
+def _first_string_arg(arg_text: str | None) -> str:
+    if not arg_text:
+        return ""
+    m = re.search(r"""(?:value|path)\s*=\s*["']([^"']*)["']""", arg_text)
+    if m:
+        return m.group(1)
+    m2 = re.search(r"""["']([^"']*)["']""", arg_text)
+    return m2.group(1) if m2 else ""
+
+
+def _join_route(prefix: str, sub: str) -> str:
+    p = prefix.strip("/")
+    s = sub.strip("/")
+    if not p and not s:
+        return "/"
+    if not p:
+        return "/" + s
+    if not s:
+        return "/" + p
+    return f"/{p}/{s}"
+
+
+def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, list[dict[str, Any]]]) -> None:
+    raw = path.read_bytes()
+    text = raw.decode("utf-8", errors="replace")
+    tree = parser.parse(raw)
+    is_test = "/src/test/" in f"/{rel}"
+
+    for node in _walk(tree.root_node):
+        if node.type in ("class_declaration", "record_declaration", "interface_declaration", "enum_declaration"):
+            name_node = node.child_by_field_name("name")
+            sym = _node_text(name_node, raw) if name_node else path.stem
+            mods_node = next((c for c in node.children if c.type == "modifiers"), None)
+            mods_txt = _node_text(mods_node, raw) if mods_node else ""
+            s_line = node.start_point[0] + 1
+            e_line = node.end_point[0] + 1
+
+            # ConfigProperties
+            m_cfg = CONFIG_PROPS_RE.search(mods_txt)
+            if m_cfg and not is_test:
+                buckets["config_properties"].append(
+                    {
+                        "kind": "configuration_properties",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": s_line,
+                        "end_line": min(e_line, s_line + 15),
+                        "details": {"prefix": m_cfg.group(1)},
+                    }
+                )
+
+            # Data models (@Entity, @Table, records in domain/dto/model/contract)
+            if not is_test and (
+                re.search(r"@(?:Entity|Table)\b", mods_txt)
+                or (
+                    node.type == "record_declaration"
+                    and (
+                        any(seg in f"/{rel}/" for seg in ("/domain/", "/dto/", "/model/", "/contract/", "/forecast/", "/entity/"))
+                        or sym.endswith(("Dto", "DTO", "Request", "Response", "Event", "Entity", "Model", "Command", "Payload"))
+                    )
+                )
+            ):
+                buckets["data_models"].append(
+                    {
+                        "kind": "jpa_entity" if "@Entity" in mods_txt else "domain_record",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": s_line,
+                        "end_line": min(e_line, s_line + 20),
+                        "details": {"declaration": node.type.replace("_declaration", "")},
+                    }
+                )
+
+            # Security boundaries
+            if not is_test and (
+                "OncePerRequestFilter" in text
+                or "SecurityFilterChain" in text
+                or "@PreAuthorize" in mods_txt
+                or "SecurityConfig" in sym
+                or "AuthFilter" in sym
+            ):
+                if node.type == "class_declaration":
+                    buckets["security_boundaries"].append(
+                        {
+                            "kind": "java_security_component",
+                            "symbol": sym,
+                            "path": rel,
+                            "start_line": s_line,
+                            "end_line": min(e_line, s_line + 20),
+                            "details": {"has_pre_authorize": "@PreAuthorize" in mods_txt},
+                        }
+                    )
+
+            # Business rule hints: enum states & Policy/Validator/Guard/Eligibility classes
+            if not is_test and (
+                node.type == "enum_declaration"
+                and any(k in sym for k in ("Status", "State", "Mode", "Outcome", "Phase", "Level", "Severity", "Direction"))
+            ):
+                buckets["business_rules_hints"].append(
+                    {
+                        "kind": "state_enum",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": s_line,
+                        "end_line": min(e_line, s_line + 15),
+                        "details": {"type": "enum"},
+                    }
+                )
+            elif not is_test and node.type == "class_declaration" and any(
+                k in sym for k in ("Validator", "Policy", "Guard", "Eligibility", "Scrubber", "Limiter", "Switches")
+            ):
+                buckets["business_rules_hints"].append(
+                    {
+                        "kind": "rule_component",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": s_line,
+                        "end_line": min(e_line, s_line + 15),
+                        "details": {"type": "class"},
+                    }
+                )
+
+            # Controller endpoints inside class
+            if node.type == "class_declaration" and not is_test:
+                class_prefix = ""
+                cm = SPRING_MAPPING_RE.search(mods_txt)
+                if cm:
+                    class_prefix = _first_string_arg(cm.group(2))
+                is_ctrl = "@RestController" in mods_txt or "@Controller" in mods_txt
+                body = node.child_by_field_name("body")
+                if body is not None:
+                    for member in body.children:
+                        if member.type != "method_declaration":
+                            continue
+                        m_name_node = member.child_by_field_name("name")
+                        m_sym = f"{sym}.{_node_text(m_name_node, raw)}" if m_name_node else sym
+                        m_mods_node = next((c for c in member.children if c.type == "modifiers"), None)
+                        m_mods = _node_text(m_mods_node, raw) if m_mods_node else ""
+                        ms = member.start_point[0] + 1
+                        me = member.end_point[0] + 1
+
+                        if is_ctrl or "@RequestMapping" in m_mods or "Mapping" in m_mods:
+                            for mm in SPRING_MAPPING_RE.finditer(m_mods):
+                                verb = mm.group(1).upper()
+                                if verb == "REQUEST":
+                                    verb_m = re.search(r"RequestMethod\.(\w+)", mm.group(2) or "")
+                                    verb = verb_m.group(1) if verb_m else "REQUEST"
+                                sub_path = _first_string_arg(mm.group(2))
+                                full_route = _join_route(class_prefix, sub_path)
+                                params_node = member.child_by_field_name("parameters")
+                                params_txt = _node_text(params_node, raw) if params_node else ""
+                                buckets["endpoints"].append(
+                                    {
+                                        "kind": "spring_http",
+                                        "symbol": m_sym,
+                                        "path": rel,
+                                        "start_line": ms,
+                                        "end_line": min(me, ms + 8),
+                                        "details": {
+                                            "method": verb,
+                                            "route": full_route,
+                                            "validated": "@Valid" in params_txt or "@Validated" in params_txt,
+                                        },
+                                    }
+                                )
+
+                        mmcp = MCP_TOOL_RE.search(m_mods)
+                        if mmcp:
+                            tname_m = re.search(r"""name\s*=\s*"([^"]+)\"""", mmcp.group(1))
+                            buckets["endpoints"].append(
+                                {
+                                    "kind": "mcp_tool",
+                                    "symbol": m_sym,
+                                    "path": rel,
+                                    "start_line": ms,
+                                    "end_line": min(me, ms + 8),
+                                    "details": {
+                                        "tool_name": tname_m.group(1) if tname_m else m_sym,
+                                        "read_only": "readOnlyHint = true" in mmcp.group(1),
+                                    },
+                                }
+                            )
+
+                        m_kafka = KAFKA_TOPIC_ANN_RE.search(m_mods)
+                        if m_kafka:
+                            buckets["messaging_and_events"].append(
+                                {
+                                    "kind": "kafka_listener",
+                                    "symbol": m_sym,
+                                    "path": rel,
+                                    "start_line": ms,
+                                    "end_line": min(me, ms + 5),
+                                    "details": {"annotation": redact_text(m_kafka.group(1)).text[:120]},
+                                }
+                            )
+
+                        m_sched = SCHEDULED_RE.search(m_mods)
+                        if m_sched:
+                            buckets["scheduled_and_async_jobs"].append(
+                                {
+                                    "kind": f"spring_{m_sched.group(1).lower()}",
+                                    "symbol": m_sym,
+                                    "path": rel,
+                                    "start_line": ms,
+                                    "end_line": min(me, ms + 5),
+                                    "details": {"config": (m_sched.group(2) or "").strip()[:100]},
+                                }
+                            )
+
+    if not is_test:
+        for m in SQL_CREATE_TABLE_RE.finditer(text):
+            ln = text[: m.start()].count("\n") + 1
+            buckets["data_models"].append(
+                {
+                    "kind": "embedded_sql_table",
+                    "symbol": m.group(1),
+                    "path": rel,
+                    "start_line": ln,
+                    "end_line": ln,
+                    "details": {"table": m.group(1)},
+                }
+            )
+        if any(k in text for k in ("new KafkaProducer<", "new KafkaConsumer<", "KafkaTemplate<")):
+            ln = 1
+            for idx, line_txt in enumerate(text.splitlines(), 1):
+                if any(k in line_txt for k in ("new KafkaProducer<", "new KafkaConsumer<", "KafkaTemplate<")):
+                    ln = idx
+                    break
+            buckets["messaging_and_events"].append(
+                {
+                    "kind": "kafka_client",
+                    "symbol": path.stem,
+                    "path": rel,
+                    "start_line": ln,
+                    "end_line": ln,
+                    "details": {"client": "KafkaProducer/KafkaConsumer/KafkaTemplate"},
+                }
+            )
+        for m_val in VALUE_PROP_RE.finditer(text):
+            ln = text[: m_val.start()].count("\n") + 1
+            buckets["config_properties"].append(
+                {
+                    "kind": "spring_value",
+                    "symbol": m_val.group(1),
+                    "path": rel,
+                    "start_line": ln,
+                    "end_line": ln,
+                    "details": {"property": m_val.group(1)},
+                }
+            )
+        for m_lim in CONST_LIMIT_RE.finditer(text):
+            ln = text[: m_lim.start()].count("\n") + 1
+            buckets["business_rules_hints"].append(
+                {
+                    "kind": "threshold_constant",
+                    "symbol": m_lim.group(1),
+                    "path": rel,
+                    "start_line": ln,
+                    "end_line": ln,
+                    "details": {"value": redact_text(m_lim.group(2).strip()).text},
+                }
+            )
+
+
+def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str, list[dict[str, Any]]]) -> None:
+    raw = path.read_bytes()
+    text = raw.decode("utf-8", errors="replace")
+    tree = parser.parse(raw)
+    is_test = any(k in rel.lower() for k in ("/tests/", ".tests/", "test.cs", "tests.cs"))
+    if is_test:
+        return
+
+    for node in _walk(tree.root_node):
+        if node.type == "class_declaration":
+            name_node = node.child_by_field_name("name")
+            sym = _node_text(name_node, raw) if name_node else path.stem
+            s_line = node.start_point[0] + 1
+            e_line = node.end_point[0] + 1
+            lines_list = text.splitlines()
+            head_txt = "\n".join(lines_list[max(0, s_line - 6) : min(len(lines_list), s_line + 10)])
+
+            if "DbContext" in _node_text(node, raw)[:300] or "DbSet<" in _node_text(node, raw):
+                buckets["data_models"].append(
+                    {
+                        "kind": "ef_dbcontext",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": s_line,
+                        "end_line": min(e_line, s_line + 15),
+                        "details": {"dbsets": re.findall(r"DbSet<(\w+)>", _node_text(node, raw))},
+                    }
+                )
+            if "IHostedService" in head_txt or "BackgroundService" in head_txt:
+                buckets["scheduled_and_async_jobs"].append(
+                    {
+                        "kind": "dotnet_hosted_service",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": s_line,
+                        "end_line": min(e_line, s_line + 10),
+                        "details": {},
+                    }
+                )
+            if "[Authorize" in head_txt or "AddJwtBearer" in text or "AuthorizationPolicy" in text:
+                buckets["security_boundaries"].append(
+                    {
+                        "kind": "dotnet_auth",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": s_line,
+                        "end_line": min(e_line, s_line + 10),
+                        "details": {"authorize": "[Authorize" in head_txt},
+                    }
+                )
+
+            class_prefix = ""
+            m_rt = re.search(r"""\[Route\s*\(\s*"([^"]*)"\s*\)\s*\]""", head_txt)
+            if m_rt:
+                class_prefix = m_rt.group(1).replace("[controller]", sym.removesuffix("Controller").lower())
+
+            for sub in _walk(node):
+                if sub.type == "method_declaration":
+                    m_name = sub.child_by_field_name("name")
+                    msym = f"{sym}.{_node_text(m_name, raw)}" if m_name else sym
+                    ms = sub.start_point[0] + 1
+                    ctx_txt = "\n".join(lines_list[max(0, ms - 4) : min(len(lines_list), ms + 4)])
+                    for hm in CS_ATTR_ROUTE_RE.finditer(ctx_txt):
+                        attr = hm.group(1)
+                        if attr == "Route":
+                            continue
+                        verb = attr.removeprefix("Http").upper()
+                        route = _join_route(class_prefix, hm.group(2) or "")
+                        buckets["endpoints"].append(
+                            {
+                                "kind": "aspnet_controller",
+                                "symbol": msym,
+                                "path": rel,
+                                "start_line": ms,
+                                "end_line": min(sub.end_point[0] + 1, ms + 5),
+                                "details": {"method": verb, "route": route},
+                            }
+                        )
+
+    for m_min in CS_MINIMAL_API_RE.finditer(text):
+        ln = text[: m_min.start()].count("\n") + 1
+        buckets["endpoints"].append(
+            {
+                "kind": "aspnet_minimal_api",
+                "symbol": f"Map{m_min.group(1)}",
+                "path": rel,
+                "start_line": ln,
+                "end_line": ln,
+                "details": {"method": m_min.group(1).upper(), "route": m_min.group(2)},
+            }
+        )
+    if "IConsumer<" in text or "Confluent.Kafka" in text:
+        ln = 1
+        for idx, lt in enumerate(text.splitlines(), 1):
+            if "IConsumer<" in lt or "ConsumerBuilder" in lt or "ProducerBuilder" in lt:
+                ln = idx
+                break
+        buckets["messaging_and_events"].append(
+            {
+                "kind": "dotnet_messaging",
+                "symbol": path.stem,
+                "path": rel,
+                "start_line": ln,
+                "end_line": ln,
+                "details": {"consumers": re.findall(r"IConsumer<(\w+)>", text)},
+            }
+        )
+
+
+def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
+    if "/tests/" in f"/{rel}" or path.name.startswith("test_"):
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for m in PY_ROUTE_RE.finditer(text):
+        ln = text[: m.start()].count("\n") + 1
+        buckets["endpoints"].append(
+            {
+                "kind": "python_http",
+                "symbol": path.stem,
+                "path": rel,
+                "start_line": ln,
+                "end_line": min(ln + 3, len(text.splitlines())),
+                "details": {"method": m.group(1).upper(), "route": m.group(2)},
+            }
+        )
+    for m in re.finditer(r"^\s*class\s+(\w+)\s*\([^)]*BaseModel[^)]*\)\s*:", text, re.MULTILINE):
+        ln = text[: m.start()].count("\n") + 1
+        buckets["data_models"].append(
+            {
+                "kind": "pydantic_model",
+                "symbol": m.group(1),
+                "path": rel,
+                "start_line": ln,
+                "end_line": ln,
+                "details": {},
+            }
+        )
+    for m in re.finditer(r"""os\.environ\.get\(\s*["']([A-Z0-9_]+)["']""", text):
+        ln = text[: m.start()].count("\n") + 1
+        buckets["config_properties"].append(
+            {
+                "kind": "python_env",
+                "symbol": m.group(1),
+                "path": rel,
+                "start_line": ln,
+                "end_line": ln,
+                "details": {"env": m.group(1)},
+            }
+        )
+
+
+def _extract_ts_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
+    if ".test." in path.name or ".spec." in path.name:
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for pat, kind in ((TS_ROUTE_RE, "ui_route"), (TS_OBJ_ROUTE_RE, "ui_route")):
+        for m in pat.finditer(text):
+            ln = text[: m.start()].count("\n") + 1
+            buckets["endpoints"].append(
+                {
+                    "kind": kind,
+                    "symbol": path.stem,
+                    "path": rel,
+                    "start_line": ln,
+                    "end_line": ln,
+                    "details": {"route": m.group(1)},
+                }
+            )
+    for m in TS_API_CALL_RE.finditer(text):
+        ln = text[: m.start()].count("\n") + 1
+        buckets["endpoints"].append(
+            {
+                "kind": "frontend_api_client",
+                "symbol": path.stem,
+                "path": rel,
+                "start_line": ln,
+                "end_line": ln,
+                "details": {"method": m.group(1).upper(), "target": m.group(2)},
+            }
+        )
+
+
+def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
+    low = path.name.lower()
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.suffix.lower() == ".sql":
+        for m in SQL_CREATE_TABLE_RE.finditer(text):
+            ln = text[: m.start()].count("\n") + 1
+            buckets["data_models"].append(
+                {
+                    "kind": "sql_migration_table",
+                    "symbol": m.group(1),
+                    "path": rel,
+                    "start_line": ln,
+                    "end_line": ln,
+                    "details": {"table": m.group(1)},
+                }
+            )
+        return
+
+    if low.startswith("application") and path.suffix.lower() in (".yml", ".yaml"):
+        try:
+            loaded = yaml.safe_load(text)
+        except Exception:
+            return
+        if isinstance(loaded, dict):
+            for top_key in loaded.keys():
+                buckets["config_properties"].append(
+                    {
+                        "kind": "yaml_root_section",
+                        "symbol": str(top_key),
+                        "path": rel,
+                        "start_line": 1,
+                        "end_line": min(10, len(text.splitlines()) or 1),
+                        "details": {"section": str(top_key)},
+                    }
+                )
+
+
+def _scan_root(root: Path, prefix: str, extra_excludes: Sequence[str], buckets: dict[str, list[dict[str, Any]]]) -> int:
+    java_parser = Parser(JAVA_LANGUAGE)
+    cs_parser = Parser(CSHARP_LANGUAGE)
+    files = list(iter_audit_files(root, extra_excludes=extra_excludes))
+    for f in files:
+        rel = f.relative_to(root).as_posix()
+        rel_prefixed = f"{prefix}/{rel}" if prefix else rel
+        ext = f.suffix.lower()
+        if ext == ".java":
+            _extract_java_file(f, rel_prefixed, java_parser, buckets)
+        elif ext == ".cs":
+            _extract_csharp_file(f, rel_prefixed, cs_parser, buckets)
+        elif ext == ".py":
+            _extract_python_file(f, rel_prefixed, buckets)
+        elif ext in (".ts", ".tsx"):
+            _extract_ts_file(f, rel_prefixed, buckets)
+        elif ext in (".yml", ".yaml", ".sql"):
+            _extract_yaml_and_sql(f, rel_prefixed, buckets)
+    return len(files)
+
+
+def extract_specification_surfaces(
+    source_path: str | Path,
+    ref: str | None = None,
+    extra_excludes: Sequence[str] = (),
+    max_items_per_category: int = 200,
+) -> dict[str, Any]:
+    """Extrait endpoints, modèles de données, messaging, jobs, sécurité, config et règles métier."""
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "endpoints": [],
+        "data_models": [],
+        "messaging_and_events": [],
+        "scheduled_and_async_jobs": [],
+        "config_properties": [],
+        "security_boundaries": [],
+        "business_rules_hints": [],
+    }
+
+    topology = discover_project_topology(source_path, ref=ref, extra_excludes=extra_excludes)
+    files_scanned = 0
+
+    if topology["topology"] == "multi_microservices":
+        src_info = topology["source"]
+        raw_str = str(source_path).strip()
+        base_dir = Path(raw_str).expanduser().resolve()
+        if base_dir.is_file():
+            base_dir = base_dir.parent
+        for svc_desc in src_info.get("services", []):
+            s_name = svc_desc["name"]
+            desc = resolve_source(
+                svc_desc["source"]["location"],
+                ref=svc_desc["source"].get("branch") or svc_desc["source"].get("tag") or svc_desc["source"].get("commit"),
+                extra_excludes=extra_excludes,
+            )
+            cm = (
+                IsolatedWorkspace(desc, extra_excludes=extra_excludes)
+                if desc.kind == SourceKind.GIT_REMOTE
+                else nullcontext(Path(desc.resolved_root))
+            )
+            with cm as s_root:
+                assert s_root is not None
+                files_scanned += _scan_root(Path(s_root), s_name, extra_excludes, buckets)
+    else:
+        desc = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+        cm = (
+            IsolatedWorkspace(desc, extra_excludes=extra_excludes)
+            if desc.kind == SourceKind.GIT_REMOTE
+            else nullcontext(Path(desc.resolved_root))
+        )
+        with cm as root:
+            assert root is not None
+            files_scanned += _scan_root(Path(root), "", extra_excludes, buckets)
+
+    cap = max(1, max_items_per_category)
+    counts: dict[str, int] = {}
+    truncated: dict[str, bool] = {}
+    surfaces: dict[str, list[dict[str, Any]]] = {}
+    for k, items in buckets.items():
+        # Dédoublonnage conservant l'ordre
+        seen: set[tuple[Any, ...]] = set()
+        unique: list[dict[str, Any]] = []
+        for it in items:
+            sig = (it.get("kind"), it.get("symbol"), it.get("path"), it.get("start_line"), str(it.get("details")))
+            if sig not in seen:
+                seen.add(sig)
+                unique.append(it)
+        counts[k] = len(unique)
+        truncated[k] = len(unique) > cap
+        surfaces[k] = unique[:cap]
+
+    return {
+        "topology": topology["topology"],
+        "source": topology["source"],
+        "files_scanned": files_scanned,
+        "counts": counts,
+        "truncated": truncated,
+        "surfaces": surfaces,
+    }

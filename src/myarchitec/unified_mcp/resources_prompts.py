@@ -61,6 +61,19 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     def schema_resource() -> str:
         return _read_asset("schemas/audit-results.schema.json")
 
+    @server.resource(
+        "myarchitec://skill/software-specification-discovery",
+        name="software_specification_discovery_skill",
+        title="Skill Software Specification Discovery",
+        description=(
+            "Skill maître multi-topologies pour la découverte et génération standardisée "
+            "des spécifications projet, fonctionnelles et techniques (01/02/03)."
+        ),
+        mime_type="text/markdown",
+    )
+    def spec_discovery_skill_resource() -> str:
+        return _read_asset("skills/software-specification-discovery/SKILL.md")
+
     @server.prompt(
         name="audit-readonly",
         title="Audit d'architecture complet (lecture seule)",
@@ -129,4 +142,36 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             "- les avertissements de comparabilité éventuels ;\n"
             "- l'évolution du score de maturité et du taux de non-vérifiable ;\n"
             "- les exigences améliorées/régressées et les constats résolus/nouveaux/persistants."
+        )
+
+    @server.prompt(
+        name="spec-discovery",
+        title="Découverte des spécifications fonctionnelles et techniques",
+        description="Orchestre Software Specification Discovery sur tout type de source (repo, dossier, monorepo, microservices).",
+    )
+    def prompt_spec_discovery(
+        source_path: str,
+        output_dir: str = "./audit-output/specs",
+        ref: str = "",
+        audit_results_path: str = "",
+    ) -> str:
+        ref_clause = f" sur `{ref}`" if ref else ""
+        audit_clause = (
+            f" Enrichis la section technique avec `{audit_results_path}`."
+            if audit_results_path
+            else ""
+        )
+        return (
+            f"Exécute Software Specification Discovery sur `{source_path}`{ref_clause} "
+            f"avec génération dans `{output_dir}`.{audit_clause}\n\n"
+            "Procédure :\n"
+            "1. Lis `myarchitec://skill/software-specification-discovery`.\n"
+            f"2. Appelle `discover_topology(source_path={source_path!r}, ref={ref or None!r})` "
+            "pour classifier le projet et obtenir les skills spécialisés recommandés.\n"
+            f"3. Appelle `extract_spec_surfaces(source_path={source_path!r}, ref={ref or None!r})` "
+            "pour extraire endpoints, modèles de données, messaging, jobs, sécurité, config et règles métier.\n"
+            "4. Rédige les 3 livrables standardisés (`01-project-overview.md`, "
+            "`02-functional-specifications.md`, `03-technical-specifications.md`).\n"
+            f"5. Appelle `validate_and_render_specs(output_dir={output_dir!r}, source_path={source_path!r}, "
+            f"audit_results_path={audit_results_path or None!r}, verify_references=True)`."
         )
