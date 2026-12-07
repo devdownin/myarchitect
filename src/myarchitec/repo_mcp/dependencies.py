@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 from contextlib import nullcontext
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 from typing import Any, Literal
 import xml.etree.ElementTree as ET
@@ -186,7 +186,6 @@ def _extract_module_graph(root: Path, files: list[Path]) -> dict[str, Any]:
         if path.suffix.lower() not in (".csproj", ".fsproj"):
             continue
         src_name = path.stem
-        rel_dir = PurePosixPath(path.relative_to(root).as_posix()).parent
         try:
             xml_root = ET.fromstring(path.read_text(encoding="utf-8", errors="replace"))
         except ET.ParseError:

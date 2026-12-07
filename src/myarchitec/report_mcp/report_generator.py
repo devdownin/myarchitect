@@ -10,7 +10,6 @@ from typing import Any, Literal
 
 from docx import Document
 from docx.enum.section import WD_ORIENT
-from docx.shared import Pt, RGBColor
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.labels import (
@@ -28,22 +27,13 @@ from myarchitec.common.workspace import prepare_output_dir
 
 from .charts import generate_all_charts
 from .docx_theme import (
-    MAX_EXCERPT_LINES,
     add_callout_box as _add_callout_box,
     add_code_block as _add_code_block,
     add_cover_page as _add_cover_page,
     add_kpi_cards as _add_kpi_cards,
-    add_rich_runs as _add_rich_runs,
-    add_toc_block as _add_toc_block,
     convert_docx_to_pdf,
     embed_picture as _embed_picture,
     is_landscape_active as _is_landscape_active,
-    mark_header_row as _mark_header_row,
-    semantic_fill as _semantic_fill,
-    set_cell_margins as _set_cell_margins,
-    set_cell_shading as _set_cell_shading,
-    set_picture_alt_text as _set_picture_alt_text,
-    set_table_borders as _set_table_borders,
     switch_orientation as _switch_orientation,
     verify_docx_no_secrets,
     add_styled_table as _theme_add_styled_table,

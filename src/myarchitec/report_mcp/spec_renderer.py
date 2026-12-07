@@ -10,7 +10,6 @@ import re
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.models import SourceKind, SpecTraceability
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, prepare_output_dir, resolve_source

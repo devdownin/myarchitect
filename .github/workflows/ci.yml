@@ -39,6 +39,10 @@ jobs:
       - name: Verify JSON Schemas synchronization
         run: python -m myarchitec.common.export_schemas --check
 
+      - name: Lint with ruff
+        if: matrix.python-version == '3.12'
+        run: ruff check src tests
+
       - name: Run MyArchitec Doctor
         run: myarchitec doctor
 
@@ -102,6 +106,10 @@ jobs:
 
       - name: Verify JSON Schemas synchronization
         run: python -m myarchitec.common.export_schemas --check
+
+      - name: Lint with ruff
+        if: matrix.python-version == '3.12'
+        run: ruff check src tests
 
       - name: Run MyArchitec Doctor
         run: myarchitec doctor

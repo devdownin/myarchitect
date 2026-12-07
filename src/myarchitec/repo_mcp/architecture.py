@@ -12,7 +12,7 @@ import subprocess
 from typing import Any
 
 from myarchitec.common.exclusions import iter_audit_files
-from myarchitec.common.models import SourceKind
+from myarchitec.common.models import SourceDescriptor, SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .dependencies import extract_dependency_graph

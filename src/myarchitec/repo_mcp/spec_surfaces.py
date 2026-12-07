@@ -16,9 +16,9 @@ import yaml
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
-from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
+from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
-from .topology import WORKSPACE_MANIFEST_NAMES, _load_workspace_manifest, discover_project_topology
+from .topology import discover_project_topology
 
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())

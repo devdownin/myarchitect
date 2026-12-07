@@ -31,8 +31,6 @@ from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.visual_theme import CHART_DPI, PRIMARY
 from myarchitec.repo_mcp.architecture import _derive_project_label, build_architecture_map
 from myarchitec.report_mcp.charts import render_remediation_roadmap
-from myarchitec.report_mcp.dossier import build_project_dossier
-from myarchitec.report_mcp.html_dashboard import build_html_dashboard, build_specs_html_dashboard
 from myarchitec.report_mcp.spec_renderer import validate_and_render_spec_bundle
 
 
