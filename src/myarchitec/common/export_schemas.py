@@ -10,7 +10,7 @@ from typing import Type
 
 from pydantic import BaseModel
 
-from .models import AuditManifest, AuditResults, EvidenceRecord, RequirementCatalog
+from .models import AuditManifest, AuditResults, EvidenceRecord, RequirementCatalog, SpecTraceability
 from .paths import resolve_project_root
 
 SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
@@ -18,6 +18,7 @@ SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
     "requirements.schema.json": RequirementCatalog,
     "evidence.schema.json": EvidenceRecord,
     "audit-results.schema.json": AuditResults,
+    "spec-traceability.schema.json": SpecTraceability,
 }
 
 

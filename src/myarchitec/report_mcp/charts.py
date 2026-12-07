@@ -20,23 +20,25 @@ from myarchitec.common.models import (  # noqa: E402
     ComplianceStatus,
     Severity,
 )
+from myarchitec.common.visual_theme import (  # noqa: E402
+    AMBER,
+    DARK_RED,
+    GRAY,
+    GREEN,
+    LIGHT_GRAY,
+    PRIMARY,
+    RED,
+    SECONDARY,
+    SLATE,
+    configure_matplotlib,
+    save_figure,
+)
 
-PRIMARY = "#1B365D"
-SECONDARY = "#2B4C7E"
-GREEN = "#16A34A"
-AMBER = "#D97706"
-RED = "#DC2626"
-DARK_RED = "#991B1B"
-GRAY = "#9CA3AF"
-LIGHT_GRAY = "#E5E7EB"
-SLATE = "#475569"
+configure_matplotlib()
 
 
 def _save_fig(fig: plt.Figure, output_path: Path) -> Path:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(str(output_path), dpi=200, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
+    return save_figure(fig, output_path)
 
 
 def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
@@ -346,7 +348,7 @@ def render_remediation_roadmap(results: AuditResults, output_path: Path) -> Path
     labels: list[str] = []
     max_days = 0.0
     for idx, act in enumerate(ordered):
-        qw = " ★" if act.is_quick_win else ""
+        qw = " [QW]" if act.is_quick_win else ""
         short_title = act.title if len(act.title) <= 42 else f"{act.title[:39]}..."
         labels.append(f"[{act.priority.value}] {act.action_id}{qw} — {short_title}")
         lo = float(act.effort_estimate.min_days)
@@ -363,7 +365,7 @@ def render_remediation_roadmap(results: AuditResults, output_path: Path) -> Path
     ax.set_yticklabels(labels, fontsize=8.5, color="#1F2937")
     ax.invert_yaxis()
     ax.set_xlim(0, max(5.0, max_days * 1.25))
-    ax.set_xlabel("Effort estimé (jours-homme · valeur indicative ★ = Quick Win)", fontsize=9, color=SLATE)
+    ax.set_xlabel("Effort estimé (jours-homme · valeur indicative [QW] = Quick Win)", fontsize=9, color=SLATE)
     ax.set_title("Feuille de route de remédiation P0–P3 (efforts estimés)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)

@@ -18,11 +18,14 @@ from myarchitec.common.mcp_transport import (
 
 from .bootstrap import bootstrap_audit_workspace
 from .compare import compare_audit_results
+from .dossier import build_project_dossier
 from .evidence import get_evidence, record_evidence
 from .report_generator import generate_report
 from .requirements import load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
 from .sarif import import_sarif_report
+from .spec_docx_generator import generate_spec_docx
+from .spec_renderer import validate_and_render_spec_bundle
 from .state import (
     set_compliance_entry,
     set_human_review_status,
@@ -63,6 +66,9 @@ IMPLEMENTED_TOOLS = [
     "generate_audit_report",
     "compare_audits",
     "import_sarif",
+    "validate_and_render_specs",
+    "generate_spec_report",
+    "build_project_dossier",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -456,6 +462,88 @@ def register_tools(
                 sarif_path=sarif_path,
                 output_dir=output_dir,
                 audit_id=audit_id,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="validate_and_render_specs",
+        description=(
+            "Génère (si spec_data fourni), valide et rend les 3 spécifications standardisées "
+            "(01-project-overview.md, 02-functional-specifications.md, 03-technical-specifications.md) "
+            "plus le dossier Word (.docx) avec graphiques/diagrammes PNG si QA valide."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def validate_and_render_specs(
+        output_dir: str,
+        source_path: str | None = None,
+        spec_data: dict[str, Any] | None = None,
+        audit_results_path: str | None = None,
+        verify_references: bool = True,
+        generate_docx: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            return validate_and_render_spec_bundle(
+                output_dir=output_dir,
+                source_path=source_path,
+                spec_data=spec_data,
+                audit_results_path=audit_results_path,
+                verify_references=verify_references,
+                generate_docx=generate_docx,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="generate_spec_report",
+        description=(
+            "Génère le document Word (.docx) de spécifications fonctionnelles & techniques "
+            "avec graphiques analytiques et rendu PNG de tous les diagrammes Mermaid à partir "
+            "des fichiers 01-project-overview.md, 02-functional-specifications.md et 03-technical-specifications.md."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def generate_spec_report(
+        output_dir: str,
+        project_name: str | None = None,
+        audit_results_path: str | None = None,
+        template_path: str | None = None,
+        include_audit_diagrams: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            return generate_spec_docx(
+                output_dir=output_dir,
+                project_name=project_name,
+                audit_results_path=audit_results_path,
+                template_path=template_path,
+                include_audit_diagrams=include_audit_diagrams,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="build_project_dossier",
+        description=(
+            "Consolide et harmonise un dossier complet Audit + Spécifications (.docx alignés, "
+            "portail HTML unifié et dossier-index.md)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def build_project_dossier_tool(
+        output_dir: str,
+        specs_dir: str | None = None,
+        audit_results_path: str | None = None,
+        project_name: str | None = None,
+        convert_pdf: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return build_project_dossier(
+                output_dir=output_dir,
+                specs_dir=specs_dir,
+                audit_results_path=audit_results_path,
+                project_name=project_name,
+                convert_pdf=convert_pdf,
             )
         except AuditError as exc:
             return exc.to_dict()

@@ -42,6 +42,8 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `analyze_ast` | Implémenté | `source_path`, `ref?`, `complexity_threshold?` | Analyse AST `tree-sitter` (Java & C#) : complexité cyclomatique, God Classes, `catch` vides multi-lignes, `@Transactional` invalide, entités exposées, `async void`/`.Result` | Zéro faux positif dans commentaires/chaînes |
 | `analyze_debt_hotspots` | Implémenté | `source_path`, `ref?`, `top_n?`, `coverage_paths?` | Classement des fichiers à risque (taille × churn Git × complexité AST × alertes × couplage × sous-couverture JaCoCo/Cobertura) + couplage logique Git (*co-change*) | Alimente `evidence/charts/debt-hotspots.png` |
 | `analyze_context_signals` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | Inventaire des ADR, mécanismes transverses globaux (`@ControllerAdvice`, filtres sécurité, Polly/Resilience4j), contrats OpenAPI/AsyncAPI (`API-001..004`) et migrations Flyway/Liquibase/EF Core (`DB-001..004`) | Réduit les faux positifs et détecte le *Shared Database* |
+| `discover_topology` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | Topologie détectée (`single_repo_remote`, `single_repo_local`, `plain_directory`, `monorepo`, `multi_microservices`), liste `applications`, flux inter-services, `recommended_skills` | Supporte un dossier parent multi-dépôts ou un manifeste `spec-workspace.yml`/`.json` |
+| `extract_spec_surfaces` | Implémenté | `source_path`, `ref?`, `max_items_per_category?` | Surfaces fonctionnelles/techniques géolocalisées (`endpoints`, `data_models`, `messaging_and_events`, `scheduled_and_async_jobs`, `config_properties`, `security_boundaries`, `business_rules_hints`) | Extraction déterministe Tree-sitter Java/C# + Python/TS/SQL/YAML |
 
 ---
 
@@ -86,6 +88,9 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `set_human_review` | Implémenté | `audit_results_path`, `target_type`, `target_id`, `status` | Statut revue humaine (`validated`\|`contested`\|`waived`) + recalcul plafond | Lève le plafond critique si `waived` avec motif |
 | `export_review_sheet` | Implémenté | `audit_results_path`, `output_path?`, `include_all_findings?` | Fiche YAML `human-review.yml` des constats prioritaires & exigences non vérifiables | Simplifie la validation hors LLM |
 | `apply_human_review` | Implémenté | `audit_results_path`, `review_sheet_path`, `regenerate_report?` | Décisions importées, `summary` recalculé, `.docx`/`.md` regénérés | — |
+| `validate_and_render_specs` | Implémenté | `output_dir`, `source_path?`, `spec_data?`, `audit_results_path?`, `verify_references?`, `generate_docx?` | Valide `01`/`02`/`03-*.md`, vérifie chaque citation `fichier:lignes`, produit `spec-traceability.json` et le Word + figures PNG | Bloque sur référence introuvable, section manquante ou secret en clair |
+| `generate_spec_report` | Implémenté | `output_dir`, `project_name?`, `audit_results_path?`, `include_audit_diagrams?` | Document Word `specifications-<slug>-<date>.docx`, `figures/*.png` et `specs-dashboard.html` | Intègre le rendu PNG natif des diagrammes Mermaid et la traçabilité |
+| `build_project_dossier` | Implémenté | `output_dir`, `specs_dir?`, `audit_results_path?`, `project_name?`, `convert_pdf?` | Consolide Audit + Spécifications (`.docx` alignés, `audit-dashboard.html` à onglets, `dossier-index.md`) | Vérifie la cohérence de nommage et commit inter-livrables |
 
 ---
 
@@ -108,9 +113,11 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Type | Identifiant / URI | Rôle |
 |---|---|---|
 | **Resource** | `myarchitec://skill/software-architecture-audit` | Instructions complètes d'orchestration (`SKILL.md`) |
+| **Resource** | `myarchitec://skill/software-specification-discovery` | Instructions maîtresses de découverte & rédaction de spécifications |
 | **Resource** | `myarchitec://referential/standard` | Référentiel par défaut `STD-001` à `STD-027` |
 | **Resource** | `myarchitec://heuristics/detection` | Patterns de détection par stack |
 | **Resource** | `myarchitec://schemas/audit-results` | JSON Schema canonique `v1.2` |
 | **Prompt** | `audit-readonly` | Guide pas-à-pas pour un audit complet en lecture seule |
 | **Prompt** | `audit-full` | Guide pas-à-pas incluant `gitleaks`, `semgrep`, `trivy` et règles d'architecture |
 | **Prompt** | `audit-compare` | Guide de comparaison entre deux audits (`compare_audits`) |
+| **Prompt** | `spec-discovery` | Guide pas-à-pas pour produire les spécifications `01`/`02`/`03` + Word |

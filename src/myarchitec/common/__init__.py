@@ -46,6 +46,9 @@ from .models import (
     Severity,
     SourceDescriptor,
     SourceKind,
+    SpecCitation,
+    SpecLinkedAudit,
+    SpecTraceability,
     ToolExecutionRecord,
 )
 
@@ -94,5 +97,8 @@ __all__ = [
     "Severity",
     "SourceDescriptor",
     "SourceKind",
+    "SpecCitation",
+    "SpecLinkedAudit",
+    "SpecTraceability",
     "ToolExecutionRecord",
 ]

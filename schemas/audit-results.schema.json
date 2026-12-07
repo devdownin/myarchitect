@@ -331,6 +331,13 @@
           "title": "Related Requirements",
           "type": "array"
         },
+        "impacted_features": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Impacted Features",
+          "type": "array"
+        },
         "info_level": {
           "$ref": "#/$defs/InfoLevel",
           "default": "fact"

@@ -13,23 +13,26 @@ matplotlib.use("Agg")
 import matplotlib.patches as patches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 
-PRIMARY = "#1B365D"
-SECONDARY = "#2B4C7E"
-MODULE_BG = "#EFF6FF"
-DATA_BG = "#ECFDF5"
-DATA_BORDER = "#059669"
-BROKER_BG = "#FFFBEB"
-BROKER_BORDER = "#D97706"
-EXT_BG = "#F3F4F6"
-EXT_BORDER = "#6B7280"
-CYCLE_RED = "#DC2626"
+from myarchitec.common.visual_theme import (  # noqa: E402
+    BROKER_BG,
+    BROKER_BORDER,
+    CYCLE_RED,
+    DATA_BG,
+    DATA_BORDER,
+    EXT_BG,
+    EXT_BORDER,
+    MODULE_BG,
+    PRIMARY,
+    SECONDARY,
+    configure_matplotlib,
+    save_figure,
+)
+
+configure_matplotlib()
 
 
 def _save_fig(fig: plt.Figure, output_path: Path) -> Path:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(str(output_path), dpi=200, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
+    return save_figure(fig, output_path)
 
 
 def _draw_box(
@@ -45,6 +48,16 @@ def _draw_box(
     linestyle: str = "-",
     fontsize: float = 9.0,
 ) -> None:
+    shadow = patches.FancyBboxPatch(
+        (cx - w / 2 + 0.03, cy - h / 2 - 0.03),
+        w,
+        h,
+        boxstyle="round,pad=0.02,rounding_size=0.04",
+        facecolor="#E2E8F0",
+        edgecolor="none",
+        zorder=2,
+    )
+    ax.add_patch(shadow)
     box = patches.FancyBboxPatch(
         (cx - w / 2, cy - h / 2),
         w,
