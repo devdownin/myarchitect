@@ -1,8 +1,8 @@
-# Décisions d'alignement — Spécification & Skill d'audit
+# Décisions d'alignement — Spécification, Découverte & Industrialisation
 
-**Version :** 1.0  
-**Date :** 2026-12-06  
-**Références :** [audit.md](./audit.md) · [SKILL.md](../skills/software-architecture-audit/SKILL.md)
+**Version :** 1.2  
+**Date :** 2026-12-07  
+**Références :** [audit.md](./audit.md) · [specification-discovery.md](./specification-discovery.md) · [mcp-contracts.md](./mcp-contracts.md) · [SKILL.md](../skills/software-architecture-audit/SKILL.md) · [Spec SKILL.md](../skills/software-specification-discovery/SKILL.md)
 
 Ce document formalise les arbitrages pris pour résoudre les écarts entre la spécification de gouvernance (`docs/audit.md`) et le skill d'exécution initial (`skills/software-architecture-audit/SKILL.md`).
 
@@ -85,3 +85,19 @@ Ce document formalise les arbitrages pris pour résoudre les écarts entre la sp
   12. Plan de remédiation P0–P3
   13. Annexes (A : manifeste & échantillonnage, B : outils & versions, C : index des preuves, D : contrôle QA & historique revue humaine)
 - **Décision phases :** Les phases combinées intègrent à la fois la **vérification QA automatisée** (avant remise pour revue) et le **jalon de revue contradictoire humaine** (validation/contestation/dérogation avant livraison finale).
+
+---
+
+## 7. Extension `Software Specification Discovery`, Design System unifié & interopérabilité SI
+
+- **Topologies universelles (`topology.py` & `spec_surfaces.py`) :** prise en charge en lecture seule des 5 topologies (`single_repo_remote`, `single_repo_local`, `plain_directory`, `monorepo`, `multi_microservices` via répertoire parent multi-dépôts ou manifeste `spec-workspace.yml`/`.json`) et des 6 skills spécialisés (`spec-functional-analyst`, `spec-api-events-analyst`, `spec-data-analyst`, `spec-java-spring`, `spec-dotnet`, `spec-polyglot-web-python`).
+- **Bootstrap & validation bloquante :** `bootstrap_spec_workspace` pré-remplit `work/spec-data.draft.json` avec des citations `fichier:lignes` réelles ; `validate_and_render_specs` valide `spec-traceability.json` contre `schemas/spec-traceability.schema.json` (`SpecTraceability`) et bloque toute fuite de secret (`SECRET_EXPOSURE_BLOCKED`). `Finding.impacted_features` relie optionnellement les constats d'audit aux fonctionnalités `FEAT-*`.
+- **Design System unique & portail HTML consolidé :** `visual_theme.py` (`240 DPI`, palette unique) et `docx_theme.py` unifient les rapports `.docx` d'audit et de spécifications (`specifications-<slug>-<date>.docx`, rendu PNG natif des diagrammes Mermaid, sections Paysage compactées). `html_dashboard.py` fusionne Audit et Spécifications dans `audit-dashboard.html` par onglets et génère `specs-dashboard.html` en mode autonome. `build_project_dossier` (`myarchitec dossier`) aligne les slugs/commits et produit `dossier-index.md`.
+- **Interopérabilité SI :** `spec_exporters.py` exporte OpenAPI `3.1.0` inféré (`openapi-inferred.yaml`) et Structurizr DSL C4 (`workspace.dsl`).
+
+---
+
+## 8. Isolation stricte des dépendances & licences (sidecar Repowise `AGPL-3.0-or-later`)
+
+- **Décision licence :** le cœur `myarchitec` reste strictement sous licence **Apache-2.0** et n'embarque ni `repowise` (`AGPL-3.0-or-later`, épinglant par ailleurs `mcp<2` incompatible avec `mcp>=2.0.0`) ni `GitNexus`.
+- **Isolation opt-in :** l'intégration Repowise est déportée dans un conteneur Docker sidecar optionnel ([`compose/Dockerfile.repowise-sidecar`](../compose/Dockerfile.repowise-sidecar), [`compose/repowise-sidecar.yml`](../compose/repowise-sidecar.yml)) qui échoue au démarrage sans `REPOWISE_ACCEPT_AGPL_LICENSE=true`, copie la cible montée `:ro` vers `/work/repo` sans jamais la modifier et n'expose par défaut que les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`).

@@ -1,6 +1,6 @@
 # Guide d'intégration — Clients MCP, Claude et `kex-anharness`
 
-Ce guide explique comment brancher le skill `software-architecture-audit` et les trois serveurs MCP `myarchitec` dans différents environnements d'agents.
+Ce guide explique comment brancher les skills [`software-architecture-audit`](../skills/software-architecture-audit/SKILL.md) et [`software-specification-discovery`](../skills/software-specification-discovery/SKILL.md) (avec les 6 skills `spec-*`) ainsi que les serveurs MCP `myarchitec` dans différents environnements d'agents.
 
 ---
 
@@ -21,12 +21,12 @@ Vérifiez d'abord votre environnement puis générez automatiquement le fichier 
 
 ```powershell
 .\.venv\Scripts\myarchitec.exe doctor
-.\.venv\Scripts\myarchitec.exe setup --client claude --mode unified --profile read-only --target-dir C:\mon\projet
+.\.venv\Scripts\myarchitec.exe setup --client claude --mode unified --profile read-only --skills all --target-dir C:\mon\projet
 # ou pour kex-anharness / client générique :
-.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --target-dir C:\mon\projet
+.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --skills all --target-dir C:\mon\projet
 ```
 
-Utilisez `--mode split` pour déclarer les 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`) et `--profile full` pour autoriser l'exécution isolée (`--allow-exec`).
+Utilisez `--mode split` pour déclarer les 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`), `--profile full` pour autoriser l'exécution isolée (`--allow-exec`) et `--skills audit|specs|all` pour filtrer les skills installés (tous par défaut).
 
 ---
 
@@ -52,8 +52,8 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 - **Claude Code (projet) :** copier `mcp_config.example.json` vers `.mcp.json` à la racine de votre espace de travail (en adaptant le chemin vers `.venv/Scripts/python.exe` ou `.venv/bin/python`).
 - **Claude Desktop :** fusionner le bloc `mcpServers` dans `claude_desktop_config.json`.
 
-### Skill
-- Copier ou lier le dossier `skills/software-architecture-audit/` dans le répertoire de skills reconnu par votre projet (ex. `.claude/skills/software-architecture-audit/` ou `.agents/skills/software-architecture-audit/`), en conservant `SKILL.md`, `referentiel-standard.md` et `heuristiques-detection.md` ensemble.
+### Skills
+- Exécuter `myarchitec setup --client claude --skills all --target-dir <projet>` ou copier `skills/software-architecture-audit/`, `skills/software-specification-discovery/` et `skills/spec-*` dans `.claude/skills/` (ou `.agents/skills/`).
 
 ---
 
@@ -91,13 +91,14 @@ $env:REPOWISE_ACCEPT_AGPL_LICENSE = "true"
 docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml up --build
 ```
 3. Vérifier la connexion et consulter les interfaces :
-   - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur).
-   - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré.
-   - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules` et `apply_human_review` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule coûteux utilisent le `read-cache` (5–15 min).
-   - **Sonde & compétence condensée (`<= 3 000` car.) :**
+   - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur, avec l'ensemble `./skills:/app/skills:ro` monté en lecture seule).
+   - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`, `/reports/specs/specs-dashboard.html`, `/reports/dossier-index.md`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré ; dès que `specs/` est présent, `audit-dashboard.html` inclut les onglets Spécifications fonctionnelles & techniques.
+   - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `apply_human_review`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, outils Repowise) utilisent le `read-cache` (5–15 min).
+   - **Sonde & compétences condensées (`<= 3 000` car.) :**
      ```powershell
      myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
      myarchitec kex-probe --skill-only --export-skill ./audit-skill-kex.md
+     myarchitec kex-probe --skill-only --skill-kind specs --export-skill ./specs-skill-kex.md
      ```
 
 ### Option B — Configuration locale (`stdio`)
@@ -109,15 +110,15 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
 
 ## 6. Prompts & Resources MCP natifs
 
-Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides en Resources (`myarchitec://skill/software-architecture-audit`, `myarchitec://referential/standard`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`) ainsi que trois Prompts prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`).
+Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides en **5 Resources** (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`) ainsi que **4 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`).
 
 ---
 
-## 7. Restitution graphique & tableau de bord offline
+## 7. Restitution graphique, Spécifications Word/OpenAPI & Dossier unifié
 
-- **Diagrammes d'architecture & séquences :** `architecture_map(..., render_png=True)` génère `context.png`, `containers.png`, `dependency-graph.png` et `sequence-<flux>.png` directement en Python (`matplotlib`) même sans `mmdc` installé.
-- **Profondeur d'analyse :** `analyze_ast` (`tree-sitter` Java/C#), `analyze_debt_hotspots` (`debt-hotspots.png`, croisé avec la couverture `JaCoCo`/`Cobertura` via `coverage_paths` et le couplage *co-change* Git), `analyze_context_signals` (ADR, mécanismes transverses globaux, contrats OpenAPI/AsyncAPI, migrations BDD), `import_sarif` (CodeQL, Roslyn, SpotBugs, Checkov) et `eol_assessment` (catalogue `eol_catalog.json` synchronisé via `.github/workflows/sync-eol-catalog.yml`) s'exécutent sans modification du dépôt cible.
-- **Rapport Word & HTML :** `generate_audit_report` produit simultanément le rapport `.docx` (graphiques analytiques, cartes KPI, sections Paysage) et `audit-dashboard.html` (100 % offline, filtres interactifs, export PDF navigateur).
+- **Design System unifié (`240 DPI`) :** `visual_theme.py` et `docx_theme.py` garantissent une charte graphique et Word homogène entre l'audit d'architecture et les spécifications (`specifications-<slug>-<date>.docx`, cartes KPI, callouts, rendu inline, sections Paysage, export PDF optionnel `--convert-pdf`).
+- **Diagrammes & profondeur d'audit :** `architecture_map(..., render_png=True)` génère `context.png`, `containers.png`, `dependency-graph.png` et `sequence-<flux>.png` directement en Python (`matplotlib`) ; `analyze_ast` (`tree-sitter` Java/C#), `analyze_debt_hotspots`, `analyze_context_signals`, `import_sarif` et `eol_assessment` complètent l'analyse sans modifier la cible.
+- **Spécifications, OpenAPI 3.1, Structurizr DSL & Portail HTML :** `myarchitec spec-discover --bootstrap-draft --render-docs --export-openapi --export-structurizr` (ou `myarchitec spec-docx` / `myarchitec spec-export`) génère `01`/`02`/`03-*.md`, le `.docx`, `figures/*.png`, `specs-dashboard.html`, `openapi-inferred.yaml` et `workspace.dsl`. `myarchitec dossier` consolide l'ensemble avec `audit-dashboard.html` (onglets Audit + Specs) et `dossier-index.md`. Voir [specification-discovery.md](./specification-discovery.md).
 
 ---
 
