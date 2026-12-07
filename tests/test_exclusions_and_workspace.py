@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import stat
 import subprocess
 
 import pytest
 
+from myarchitec.common import workspace as workspace_mod
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import (
     compute_directory_fingerprint,
@@ -15,8 +17,10 @@ from myarchitec.common.exclusions import (
     iter_audit_files,
 )
 from myarchitec.common.models import SourceKind
+from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.workspace import (
     IsolatedWorkspace,
+    _robust_rmtree,
     prepare_output_dir,
     resolve_source,
 )
@@ -150,3 +154,30 @@ def test_resolve_source_and_workspace_plain_directory_and_errors(tmp_path: Path)
         (workdir / "Program.cs").write_text("modified in isolated copy", encoding="utf-8")
 
     assert (plain / "Program.cs").read_text(encoding="utf-8") == "Console.WriteLine();"
+
+
+def test_robust_rmtree_python311_and_312_compatibility(tmp_path: Path, monkeypatch) -> None:
+    d311 = tmp_path / "ro-311"
+    d311.mkdir()
+    ro_file_311 = d311 / "readonly.txt"
+    ro_file_311.write_text("locked", encoding="utf-8")
+    ro_file_311.chmod(stat.S_IREAD)
+
+    monkeypatch.setattr(workspace_mod.sys, "version_info", (3, 11, 9))
+    _robust_rmtree(d311)
+    assert not d311.exists()
+
+    d312 = tmp_path / "ro-312"
+    d312.mkdir()
+    ro_file_312 = d312 / "readonly.txt"
+    ro_file_312.write_text("locked", encoding="utf-8")
+    ro_file_312.chmod(stat.S_IREAD)
+
+    monkeypatch.setattr(workspace_mod.sys, "version_info", (3, 12, 0))
+    _robust_rmtree(d312)
+    assert not d312.exists()
+
+    custom_home = tmp_path / "custom-home"
+    (custom_home / "skills").mkdir(parents=True)
+    monkeypatch.setenv("MYARCHITEC_HOME", str(custom_home))
+    assert resolve_project_root("/nonexistent/site-packages/myarchitec/cli.py", 1) == custom_home.resolve()

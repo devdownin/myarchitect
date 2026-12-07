@@ -6,9 +6,11 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
+from myarchitec.common.paths import resolve_project_root
+
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[3]
+    return resolve_project_root(__file__, 3)
 
 
 def _read_asset(rel_path: str) -> str:

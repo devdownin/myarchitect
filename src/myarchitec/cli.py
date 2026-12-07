@@ -20,6 +20,7 @@ from myarchitec.common.kex_integration import (
     probe_kex_integration,
 )
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
+from myarchitec.common.paths import resolve_project_root
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.requirements import default_referential_path
@@ -44,7 +45,7 @@ INSTALL_HINTS: dict[str, str] = {
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    return resolve_project_root(__file__, 2)
 
 
 def _skill_source_dir() -> Path:

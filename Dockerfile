@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
 ARG GITLEAKS_VERSION=8.24.2
-ARG TRIVY_VERSION=0.60.0
+ARG TRIVY_VERSION=0.77.0
 ARG SYFT_VERSION=1.20.0
 ARG OSV_SCANNER_VERSION=2.0.0
 ARG HADOLINT_VERSION=2.12.0
@@ -9,7 +9,8 @@ ARG TRUFFLEHOG_VERSION=3.88.14
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONUTF8=1
+    PYTHONUTF8=1 \
+    MYARCHITEC_HOME=/app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
@@ -43,8 +44,12 @@ COPY templates ./templates
 COPY skills ./skills
 COPY src ./src
 
+# Installer semgrep dans un venv isolé car semgrep épingle mcp==1.29.0 alors que myarchitec utilise mcp>=2.0
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir . semgrep
+    && pip install --no-cache-dir . \
+    && python -m venv /opt/semgrep-venv \
+    && /opt/semgrep-venv/bin/pip install --no-cache-dir --upgrade pip semgrep \
+    && ln -s /opt/semgrep-venv/bin/semgrep /usr/local/bin/semgrep
 
 RUN useradd --create-home --shell /bin/bash auditor \
     && mkdir -p /workspace /audit-output \

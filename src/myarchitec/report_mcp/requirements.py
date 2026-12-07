@@ -14,6 +14,7 @@ import yaml
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.models import Requirement, RequirementCatalog, Severity
+from myarchitec.common.paths import resolve_project_root
 
 CRITICAL_STD_IDS = frozenset({"STD-019", "STD-020"})
 MEDIUM_STD_IDS = frozenset({"STD-004", "STD-005", "STD-006", "STD-009", "STD-022", "STD-025", "STD-027"})
@@ -22,7 +23,7 @@ MEDIUM_STD_IDS = frozenset({"STD-004", "STD-005", "STD-006", "STD-009", "STD-022
 def default_referential_path() -> Path:
     """Retourne le chemin vers `referentiel-standard.md` du skill intégré."""
     return (
-        Path(__file__).resolve().parents[3]
+        resolve_project_root(__file__, 3)
         / "skills"
         / "software-architecture-audit"
         / "referentiel-standard.md"

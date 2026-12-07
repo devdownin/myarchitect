@@ -246,6 +246,9 @@ def test_docker_and_github_workflows_are_valid() -> None:
     assert "USER auditor" in dockerfile
     assert "ENTRYPOINT" in dockerfile
     assert "LICENSE" in dockerfile
+    assert "MYARCHITEC_HOME=/app" in dockerfile
+    assert "semgrep-venv" in dockerfile
+    assert "TRIVY_VERSION=0.77.0" in dockerfile
 
     compose = yaml.safe_load((root / "docker-compose.audit.yml").read_text(encoding="utf-8"))
     svc = compose["services"]["myarchitec-pre-audit"]
