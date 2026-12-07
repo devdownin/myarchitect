@@ -127,3 +127,9 @@ jobs:
 
       - name: Smoke-test Docker container
         run: docker run --rm myarchitec:ci doctor
+
+      - name: Validate Docker Compose manifests
+        run: |
+          docker compose -f docker-compose.audit.yml config --quiet
+          docker compose -f docker-compose.kex-anharness.yml config --quiet
+          REPOWISE_ACCEPT_AGPL_LICENSE=true docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml config --quiet

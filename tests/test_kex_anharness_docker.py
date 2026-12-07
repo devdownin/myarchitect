@@ -18,6 +18,7 @@ import yaml
 from myarchitec.common.kex_integration import (
     KEX_SKILL_MAX_CHARS,
     build_kex_compact_skill,
+    build_kex_spec_skill,
     probe_kex_integration,
 )
 from myarchitec.common.mcp_transport import build_http_app, build_transport_security
@@ -258,6 +259,23 @@ def test_kex_compact_skill_and_probe_and_cli(tmp_path: Path, capsys) -> None:
     assert cli_out["skill"]["within_budget"] is True
     assert exported_md.is_file()
 
+    spec_skill = build_kex_spec_skill()
+    assert spec_skill["within_budget"] is True
+    assert spec_skill["char_count"] <= KEX_SKILL_MAX_CHARS
+    assert "discover_topology" in spec_skill["procedure_markdown"]
+    assert "validate_and_render_specs" in spec_skill["procedure_markdown"]
+    assert "build_project_dossier" in spec_skill["procedure_markdown"]
+
+    exported_spec = tmp_path / "kex-spec-skill.md"
+    rc_spec = cli_main(
+        ["kex-probe", "--skill-only", "--skill-kind", "specs", "--export-skill", str(exported_spec), "--json"]
+    )
+    assert rc_spec == 0
+    spec_cli_out = json.loads(capsys.readouterr().out)
+    assert spec_cli_out["skill"]["name"] == "software-specification-discovery"
+    assert spec_cli_out["skill"]["within_budget"] is True
+    assert exported_spec.is_file()
+
 
 def test_transport_security_helper_and_cli_mcp_help(capsys) -> None:
     assert build_transport_security(None) is None
@@ -327,6 +345,7 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert kex_svc["depends_on"]["myarchitec-mcp"]["condition"] == "service_healthy"
     assert "kex_agent_state:/var/lib/kex" in kex_svc["volumes"]
     assert "./compose/kex-myarchitec.yml:/app/config/kex-myarchitec.yml:ro" in kex_svc["volumes"]
+    assert "./skills:/app/skills:ro" in kex_svc["volumes"]
     assert "/dev/tcp/127.0.0.1/8081" in " ".join(kex_svc["healthcheck"]["test"])
     env_map = dict(kex_svc["environment"])
     assert env_map["SPRING_CONFIG_IMPORT"] == "optional:file:/app/config/kex-myarchitec.yml"

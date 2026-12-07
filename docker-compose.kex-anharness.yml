@@ -74,7 +74,7 @@ services:
       # Persistance mémoire, compétences approuvées, charte et connexions MCP chiffrées
       - kex_agent_state:/var/lib/kex
       - ./compose/kex-myarchitec.yml:/app/config/kex-myarchitec.yml:ro
-      - ./skills/software-architecture-audit:/app/skills/software-architecture-audit:ro
+      - ./skills:/app/skills:ro
       - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output:ro
     healthcheck:
       # L'image JRE Kex-anHarness purge curl : sonde TCP native /dev/tcp
