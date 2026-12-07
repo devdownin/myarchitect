@@ -29,7 +29,9 @@ from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.dossier import build_project_dossier
 from myarchitec.report_mcp.requirements import default_referential_path
+from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
+from myarchitec.report_mcp.spec_exporters import export_spec_artifacts
 from myarchitec.report_mcp.template_builder import default_template_path
 from myarchitec.tools_mcp.runner import list_tools_status
 
@@ -506,7 +508,22 @@ def main(argv: list[str] | None = None) -> int:
     p_spec.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_spec.add_argument("--audit-results", default=None, help="Chemin optionnel vers audit-results.json.")
     p_spec.add_argument("--max-items", type=int, default=200, help="Plafond par catégorie de surfaces.")
+    p_spec.add_argument("--bootstrap-draft", action="store_true", help="Génère aussi work/spec-data.draft.json pré-rempli.")
+    p_spec.add_argument("--render-docs", action="store_true", help="Rend immédiatement les 3 spécifications + DOCX depuis le brouillon (--bootstrap-draft).")
+    p_spec.add_argument("--export-openapi", action="store_true", help="Exporte openapi-inferred.yaml (OpenAPI 3.1.0).")
+    p_spec.add_argument("--export-structurizr", action="store_true", help="Exporte workspace.dsl (Structurizr DSL C4).")
     p_spec.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_sexp = sub.add_parser(
+        "spec-export",
+        help="Exporte OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et/ou Structurizr DSL (`workspace.dsl`).",
+    )
+    p_sexp.add_argument("target", help="Dossier specs/ existant (contenant work/) ou source (chemin/URL Git/manifeste).")
+    p_sexp.add_argument("--out", default=None, help="Dossier de sortie (défaut: <target> si specs/, sinon ./audit-output/specs).")
+    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr.")
+    p_sexp.add_argument("--project-name", default=None, help="Nom du projet dans les exports.")
+    p_sexp.add_argument("--ref", default=None, help="Branche, tag ou commit cible si target est une source.")
+    p_sexp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_sdocx = sub.add_parser(
         "spec-docx",
@@ -579,31 +596,98 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
 
+    if args.command == "spec-export":
+        try:
+            raw_formats = [f.strip().lower() for f in str(args.formats).split(",") if f.strip()]
+            valid_formats: list[Literal["openapi", "structurizr"]] = [
+                f for f in raw_formats if f in ("openapi", "structurizr")
+            ]  # type: ignore[assignment]
+            if not valid_formats:
+                valid_formats = ["openapi", "structurizr"]
+            t_path = Path(args.target).expanduser()
+            has_work = (t_path / "work" / "topology.json").is_file() and (t_path / "work" / "spec-surfaces.json").is_file()
+            out_dir = Path(args.out) if args.out else (t_path if has_work else Path("./audit-output/specs"))
+            src_arg = None if has_work and out_dir.resolve() == t_path.resolve() else args.target
+            res_exp = export_spec_artifacts(
+                output_dir=out_dir,
+                source_path=src_arg,
+                formats=valid_formats,
+                project_name=args.project_name,
+                ref=args.ref,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_exp, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Spec Export ({res_exp['project_name']}) -> {', '.join(res_exp['formats'])} dans {res_exp['output_dir']}"
+            )
+        return 0
+
     if args.command == "spec-discover":
         try:
-            topo = discover_project_topology(args.source, ref=args.ref)
-            surf = extract_specification_surfaces(
-                args.source,
-                ref=args.ref,
-                max_items_per_category=args.max_items,
-            )
-            out_dir = prepare_output_dir(Path(args.out), create_evidence=False)
-            work_dir = out_dir / "work"
-            work_dir.mkdir(parents=True, exist_ok=True)
-            topo_file = work_dir / "topology.json"
-            surf_file = work_dir / "spec-surfaces.json"
-            topo_file.write_text(json.dumps(topo, indent=2, ensure_ascii=False), encoding="utf-8")
-            surf_file.write_text(json.dumps(surf, indent=2, ensure_ascii=False), encoding="utf-8")
-            payload: dict[str, Any] = {
-                "topology": topo["topology"],
-                "applications_count": len(topo["applications"]),
-                "applications": [a["name"] for a in topo["applications"]],
-                "recommended_skills": topo["recommended_skills"],
-                "surface_counts": surf["counts"],
-                "topology_file": str(topo_file),
-                "surfaces_file": str(surf_file),
-                "audit_results_linked": args.audit_results,
-            }
+            if args.bootstrap_draft or args.render_docs:
+                boot_res = bootstrap_spec_workspace(
+                    source_path=args.source,
+                    output_dir=args.out,
+                    ref=args.ref,
+                    audit_results_path=args.audit_results,
+                    max_items_per_category=args.max_items,
+                    render_initial_docs=args.render_docs,
+                )
+                out_dir = Path(args.out).expanduser().resolve()
+                payload: dict[str, Any] = {
+                    "topology": boot_res["topology"],
+                    "applications_count": boot_res["applications_count"],
+                    "recommended_skills": boot_res["recommended_skills"],
+                    "surface_counts": boot_res["surface_counts"],
+                    "topology_file": boot_res["files"]["topology"],
+                    "surfaces_file": boot_res["files"]["surfaces"],
+                    "draft_file": boot_res["files"]["draft"],
+                    "rendered": boot_res["rendered"],
+                    "audit_results_linked": args.audit_results,
+                }
+            else:
+                topo = discover_project_topology(args.source, ref=args.ref)
+                surf = extract_specification_surfaces(
+                    args.source,
+                    ref=args.ref,
+                    max_items_per_category=args.max_items,
+                )
+                out_dir = prepare_output_dir(Path(args.out), create_evidence=False)
+                work_dir = out_dir / "work"
+                work_dir.mkdir(parents=True, exist_ok=True)
+                topo_file = work_dir / "topology.json"
+                surf_file = work_dir / "spec-surfaces.json"
+                topo_file.write_text(json.dumps(topo, indent=2, ensure_ascii=False), encoding="utf-8")
+                surf_file.write_text(json.dumps(surf, indent=2, ensure_ascii=False), encoding="utf-8")
+                payload = {
+                    "topology": topo["topology"],
+                    "applications_count": len(topo["applications"]),
+                    "applications": [a["name"] for a in topo["applications"]],
+                    "recommended_skills": topo["recommended_skills"],
+                    "surface_counts": surf["counts"],
+                    "topology_file": str(topo_file),
+                    "surfaces_file": str(surf_file),
+                    "audit_results_linked": args.audit_results,
+                }
+
+            export_formats: list[Literal["openapi", "structurizr"]] = []
+            if args.export_openapi:
+                export_formats.append("openapi")
+            if args.export_structurizr:
+                export_formats.append("structurizr")
+            if export_formats:
+                payload["exports"] = export_spec_artifacts(
+                    output_dir=out_dir,
+                    formats=export_formats,
+                )["artifacts"]
         except AuditError as exc:
             if args.json:
                 print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
@@ -614,9 +698,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
+            apps_txt = ", ".join(payload.get("applications") or [])
             print(
                 f"Specification Discovery -> topologie={payload['topology']} "
-                f"({payload['applications_count']} app(s): {', '.join(payload['applications'])})\n"
+                f"({payload['applications_count']} app(s)" + (f": {apps_txt}" if apps_txt else "") + ")\n"
                 f"- Skills recommandés : {', '.join(payload['recommended_skills'])}\n"
                 f"- Surfaces extraites : {payload['surface_counts']}\n"
                 f"- Fichiers work : {payload['topology_file']}, {payload['surfaces_file']}"

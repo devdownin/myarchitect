@@ -91,6 +91,8 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `validate_and_render_specs` | Implémenté | `output_dir`, `source_path?`, `spec_data?`, `audit_results_path?`, `verify_references?`, `generate_docx?` | Valide `01`/`02`/`03-*.md`, vérifie chaque citation `fichier:lignes`, produit `spec-traceability.json` et le Word + figures PNG | Bloque sur référence introuvable, section manquante ou secret en clair |
 | `generate_spec_report` | Implémenté | `output_dir`, `project_name?`, `audit_results_path?`, `include_audit_diagrams?` | Document Word `specifications-<slug>-<date>.docx`, `figures/*.png` et `specs-dashboard.html` | Intègre le rendu PNG natif des diagrammes Mermaid et la traçabilité |
 | `build_project_dossier` | Implémenté | `output_dir`, `specs_dir?`, `audit_results_path?`, `project_name?`, `convert_pdf?` | Consolide Audit + Spécifications (`.docx` alignés, `audit-dashboard.html` à onglets, `dossier-index.md`) | Vérifie la cohérence de nommage et commit inter-livrables |
+| `bootstrap_spec_workspace` | Implémenté | `source_path`, `output_dir`, `ref?`, `audit_results_path?`, `render_initial_docs?` | Pré-collecte topologie + surfaces et écrit `work/spec-data.draft.json` pré-rempli (preuves `path:lignes` réelles) | Réduit la rédaction LLM à l'enrichissement métier ; `render_initial_docs=True` produit directement les 3 docs + `.docx` |
+| `export_spec_artifacts` | Implémenté | `output_dir`, `source_path?`, `formats[]`, `project_name?`, `ref?` | Exporte `openapi-inferred.yaml` (OpenAPI 3.1.0) et/ou `workspace.dsl` (Structurizr DSL C4) | Exploite `work/` existant ou collecte depuis `source_path`, avec contrôle anti-secrets |
 
 ---
 

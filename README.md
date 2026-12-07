@@ -140,8 +140,9 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 # Exécuter le pré-audit déterministe CI/CD (sans LLM) avec portes qualité
 .\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --out .\audit-output --fail-on-cycles --fail-on-secrets
 
-# Découvrir topologie (5 modes) et surfaces fonctionnelles/techniques (Software Specification Discovery)
-.\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs
+# Découvrir topologie (5 modes), surfaces et générer le brouillon + exports OpenAPI/Structurizr
+.\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs --bootstrap-draft --export-openapi --export-structurizr
+.\.venv\Scripts\myarchitec.exe spec-export .\audit-output\specs --formats openapi,structurizr
 
 # Générer le document Word de spécifications + figures PNG haute résolution + specs-dashboard.html
 .\.venv\Scripts\myarchitec.exe spec-docx .\audit-output\specs --audit-results .\audit-output\audit-results.json

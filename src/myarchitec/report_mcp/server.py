@@ -24,7 +24,9 @@ from .report_generator import generate_report
 from .requirements import load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
 from .sarif import import_sarif_report
+from .spec_bootstrap import bootstrap_spec_workspace
 from .spec_docx_generator import generate_spec_docx
+from .spec_exporters import export_spec_artifacts
 from .spec_renderer import validate_and_render_spec_bundle
 from .state import (
     set_compliance_entry,
@@ -69,6 +71,8 @@ IMPLEMENTED_TOOLS = [
     "validate_and_render_specs",
     "generate_spec_report",
     "build_project_dossier",
+    "bootstrap_spec_workspace",
+    "export_spec_artifacts",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -544,6 +548,63 @@ def register_tools(
                 audit_results_path=audit_results_path,
                 project_name=project_name,
                 convert_pdf=convert_pdf,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="bootstrap_spec_workspace",
+        description=(
+            "Pré-collecte topologie (5 modes) + surfaces fonctionnelles/techniques et génère "
+            "`work/spec-data.draft.json` pré-rempli avec preuves `fichier:lignes` réelles "
+            "(et optionnellement les documents initiaux via render_initial_docs=True)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def bootstrap_spec_workspace_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        audit_results_path: str | None = None,
+        project_name: str | None = None,
+        max_items_per_category: int = 200,
+        render_initial_docs: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return bootstrap_spec_workspace(
+                source_path=source_path,
+                output_dir=output_dir,
+                ref=ref,
+                audit_results_path=audit_results_path,
+                project_name=project_name,
+                max_items_per_category=max_items_per_category,
+                render_initial_docs=render_initial_docs,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="export_spec_artifacts",
+        description=(
+            "Exporte des contrats techniques standardisés depuis `work/` ou `source_path` : "
+            "OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et Structurizr DSL C4 (`workspace.dsl`)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def export_spec_artifacts_tool(
+        output_dir: str,
+        source_path: str | None = None,
+        formats: list[Literal["openapi", "structurizr"]] = ["openapi", "structurizr"],
+        project_name: str | None = None,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return export_spec_artifacts(
+                output_dir=output_dir,
+                source_path=source_path,
+                formats=formats,
+                project_name=project_name,
+                ref=ref,
             )
         except AuditError as exc:
             return exc.to_dict()
