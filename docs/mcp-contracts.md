@@ -1,7 +1,7 @@
 # Contrats des serveurs MCP — `myarchitec`
 
-**Version :** 1.0  
-**Transport :** `stdio` (JSON-RPC MCP standard)  
+**Version :** 1.2  
+**Transports :** `stdio` (JSON-RPC MCP), `streamable-http`, `sse`  
 **Langage :** Python 3.11+ (`mcp>=2.0` / `MCPServer`, Pydantic v2)
 
 L'architecture MCP est découpée en **trois serveurs spécialisés** afin d'isoler strictement les opérations de lecture du code, l'exécution d'outils tiers et la production des livrables dans `audit-output/`.
@@ -35,13 +35,16 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, mode `read_only`, outils disponibles | Permet la découverte de capacités |
-| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor`, modules Maven/Gradle/`.sln`/`.csproj`, langages, frameworks, versions, CI/K8s, hotspots Git et `eol_assessment` (Java/Spring Boot/.NET) | Ne devine jamais une version absente des manifests |
+| `repository_inventory` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | `SourceDescriptor`, modules Maven/Gradle/`.sln`/`.csproj`/Node, langages, frameworks, composants legacy, CI/K8s, hotspots Git et `eol_assessment` (Java/Spring Boot/.NET/Angular/Node.js) | Ne devine jamais une version absente des manifests |
 | `dependency_graph` | Implémenté | `source_path`, `ref?`, `granularity?` | Nœuds, arêtes, cycles détectés (Tarjan), métriques de centralité | Couvre Java (Maven/Gradle + imports) et .NET (`ProjectReference` + namespaces) |
 | `architecture_map` | Implémenté | `source_path`, `ref?`, `output_dir?` | Points d'entrée, couches, intégrations, diagrammes `.mmd`/`.png` (Contexte, Conteneurs, Graphe, **Séquences critiques**) | Chaque élément est tracé à un fichier:ligne ou marqué hypothétique |
 | `scan_heuristics` | Implémenté | `source_path`, `ref?`, `stack?` | Indices géolocalisés (`fichier`, `lignes`, `extrait masqué`, `req_ids`) issus de `heuristiques-detection.md` | Retourne des indices, jamais des constats définitifs sans lecture |
 | `analyze_ast` | Implémenté | `source_path`, `ref?`, `complexity_threshold?` | Analyse AST `tree-sitter` (Java & C#) : complexité cyclomatique, God Classes, `catch` vides multi-lignes, `@Transactional` invalide, entités exposées, `async void`/`.Result` | Zéro faux positif dans commentaires/chaînes |
 | `analyze_debt_hotspots` | Implémenté | `source_path`, `ref?`, `top_n?`, `coverage_paths?` | Classement des fichiers à risque (taille × churn Git × complexité AST × alertes × couplage × sous-couverture JaCoCo/Cobertura) + couplage logique Git (*co-change*) | Alimente `evidence/charts/debt-hotspots.png` |
-| `analyze_context_signals` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | Inventaire des ADR, mécanismes transverses globaux (`@ControllerAdvice`, filtres sécurité, Polly/Resilience4j), contrats OpenAPI/AsyncAPI (`API-001..004`) et migrations Flyway/Liquibase/EF Core (`DB-001..004`) | Réduit les faux positifs et détecte le *Shared Database* |
+| `analyze_context_signals` | Implémenté | `source_path`, `ref?`, `arch_doc_paths?`, `extra_excludes?` | Inventaire des ADR, mécanismes transverses globaux (`@ControllerAdvice`, filtres sécurité, Polly/Resilience4j), contrats OpenAPI/AsyncAPI (`API-001..004`), migrations Flyway/Liquibase/EF Core (`DB-001..004`), signaux RGPD/batch/legacy et synthèse VAP/DAT | Réduit les faux positifs et détecte le *Shared Database* |
+| `analyze_vap_dat` | Implémenté | `source_path`, `ref?`, `arch_doc_paths?`, `cross_check_code?` | Extraction des cases à cocher/tableaux VAP & DAT (`.docx`/`.md`), détection des contradictions internes (`VAP-001..005`), risques obsolescence/legacy (`VAP-007`), écarts déclaratif ↔ code (`VAP-006`) et questions d'audit/CAT | Supporte les cases à cocher OOXML Word (`w14:checkbox`, `w:checkBox`, `w:sym`) |
+| `discover_topology` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | Topologie détectée (`single_repo_remote`, `single_repo_local`, `plain_directory`, `monorepo`, `multi_microservices`), liste `applications`, flux inter-services, `recommended_skills` | Supporte un dossier parent multi-dépôts ou un manifeste `spec-workspace.yml`/`.json` |
+| `extract_spec_surfaces` | Implémenté | `source_path`, `ref?`, `max_items_per_category?` | Surfaces fonctionnelles/techniques géolocalisées (`endpoints`, `data_models`, `messaging_and_events`, `scheduled_and_async_jobs`, `config_properties`, `security_boundaries`, `business_rules_hints`) | Extraction déterministe Tree-sitter Java/C# + Python/TS/SQL/YAML |
 
 ---
 
@@ -72,20 +75,25 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, mode `state_write_output_only`, outils disponibles | — |
-| `load_requirements` | Implémenté | `referential_path?` | `RequirementCatalog` normalisé (`STD-001..STD-027` par défaut ou `REQ-001..`) | Supporte Markdown, JSON, YAML et CSV |
+| `load_requirements` | Implémenté | `referential_path?`, `profiles?`, `tags?`, `gate?` | `RequirementCatalog` normalisé (`STD-001..STD-035` par défaut, jusqu'à 52 exigences avec `profiles=["all"]`) + `available_packs` | Charge les packs YAML modulaires (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`) ou Markdown/JSON/YAML/CSV |
 | `record_audit_evidence` | Implémenté | `output_dir`, `source_path?`, `evidence` | `EvidenceRecord` validé, masqué (`redaction.py`) et persisté | Vérifie que le fichier et les lignes existent réellement |
 | `get_audit_evidence` | Implémenté | `output_dir`, `evidence_id?`, `evidence_type?`, `path_contains?` | Liste ou détail des `EvidenceRecord` archivés | — |
 | `validate_audit_results` | Implémenté | `audit_results_path`, `source_path?`, `output_dir?` | Rapport QA Phase 8 (`valid: bool`, erreurs bloquantes, `recalculated_summary`) | Bloque sur secret en clair, preuve invalide ou invariant violé |
 | `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`, `html`), `baseline_results_path?` | Graphiques analytiques PNG (`evidence/charts/`), `.docx` (13 sections, KPI, Paysage), `architecture-overview.md` et `audit-dashboard.html` offline | Refuse de livrer si `validate_audit_results` échoue |
 | `compare_audits` | Implémenté | `baseline_results_path`, `current_results_path` | Différence exigence par exigence, constats résolus/nouveaux/persistants | Distingue évolution réelle vs changement de référentiel/périmètre |
 | `import_sarif` | Implémenté | `sarif_path`, `output_dir`, `audit_id?` | Normalisation SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Semgrep, Trivy, Checkov), masquage secrets + preuve `EV-SARIF-*` | Consigne les alertes CI existantes sans build local |
-| `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques, `audit-manifest.json`, `audit-results.json` initialisé | Réduit la phase de découverte à 1 seul appel MCP |
+| `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `profiles?`, `tags?`, `gate?`, `arch_doc_paths?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques + VAP/DAT, `audit-manifest.json`, `audit-results.json` initialisé | `profiles="auto"` active les packs thématiques adaptés au dépôt |
 | `upsert_finding` | Implémenté | `audit_results_path`, `finding`, `source_path?` | Constat validé/masqué + `summary` recalculé | Vérifie les preuves verbatim si `source_path` fourni |
 | `set_compliance_status` | Implémenté | `audit_results_path`, `req_id`, `status`, `confidence`, `justification` | Entrée de matrice mise à jour + `summary` recalculé | Applique les invariants v1.2 |
 | `upsert_risk` / `upsert_remediation_action` | Implémenté | `audit_results_path`, `risk` \| `action` | Risque ou action P0–P3 validé et persisté | Auto-numérotation `R-NNN` / `ACT-NNN` |
 | `set_human_review` | Implémenté | `audit_results_path`, `target_type`, `target_id`, `status` | Statut revue humaine (`validated`\|`contested`\|`waived`) + recalcul plafond | Lève le plafond critique si `waived` avec motif |
 | `export_review_sheet` | Implémenté | `audit_results_path`, `output_path?`, `include_all_findings?` | Fiche YAML `human-review.yml` des constats prioritaires & exigences non vérifiables | Simplifie la validation hors LLM |
 | `apply_human_review` | Implémenté | `audit_results_path`, `review_sheet_path`, `regenerate_report?` | Décisions importées, `summary` recalculé, `.docx`/`.md` regénérés | — |
+| `validate_and_render_specs` | Implémenté | `output_dir`, `source_path?`, `spec_data?`, `audit_results_path?`, `verify_references?`, `generate_docx?` | Valide `01`/`02`/`03-*.md`, vérifie chaque citation `fichier:lignes`, produit `spec-traceability.json` (`schemas/spec-traceability.schema.json`) et le Word + figures PNG | Bloque sur référence introuvable, section manquante ou secret en clair |
+| `generate_spec_report` | Implémenté | `output_dir`, `project_name?`, `audit_results_path?`, `include_audit_diagrams?` | Document Word `specifications-<slug>-<date>.docx`, `figures/*.png` et `specs-dashboard.html` | Intègre le rendu PNG natif des diagrammes Mermaid et la traçabilité |
+| `build_project_dossier` | Implémenté | `output_dir`, `specs_dir?`, `audit_results_path?`, `project_name?`, `convert_pdf?` | Consolide Audit + Spécifications (`.docx` alignés, `audit-dashboard.html` à onglets, `dossier-index.md`) | Vérifie la cohérence de nommage et commit inter-livrables |
+| `bootstrap_spec_workspace` | Implémenté | `source_path`, `output_dir`, `ref?`, `audit_results_path?`, `render_initial_docs?` | Pré-collecte topologie + surfaces et écrit `work/spec-data.draft.json` pré-rempli (preuves `path:lignes` réelles) | Réduit la rédaction LLM à l'enrichissement métier ; `render_initial_docs=True` produit directement les 3 docs + `.docx` |
+| `export_spec_artifacts` | Implémenté | `output_dir`, `source_path?`, `formats[]`, `project_name?`, `ref?` | Exporte `openapi-inferred.yaml` (OpenAPI 3.1.0) et/ou `workspace.dsl` (Structurizr DSL C4) | Exploite `work/` existant ou collecte depuis `source_path`, avec contrôle anti-secrets |
 
 ---
 
@@ -108,9 +116,12 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Type | Identifiant / URI | Rôle |
 |---|---|---|
 | **Resource** | `myarchitec://skill/software-architecture-audit` | Instructions complètes d'orchestration (`SKILL.md`) |
-| **Resource** | `myarchitec://referential/standard` | Référentiel par défaut `STD-001` à `STD-027` |
+| **Resource** | `myarchitec://skill/software-specification-discovery` | Instructions maîtresses de découverte & rédaction de spécifications |
+| **Resource** | `myarchitec://referential/standard` | Référentiel par défaut `STD-001` à `STD-035` |
+| **Resource** | `myarchitec://referential/packs` | Métadonnées des 8 packs YAML modulaires (52 exigences, tags, portes CAT) |
 | **Resource** | `myarchitec://heuristics/detection` | Patterns de détection par stack |
 | **Resource** | `myarchitec://schemas/audit-results` | JSON Schema canonique `v1.2` |
 | **Prompt** | `audit-readonly` | Guide pas-à-pas pour un audit complet en lecture seule |
 | **Prompt** | `audit-full` | Guide pas-à-pas incluant `gitleaks`, `semgrep`, `trivy` et règles d'architecture |
 | **Prompt** | `audit-compare` | Guide de comparaison entre deux audits (`compare_audits`) |
+| **Prompt** | `spec-discovery` | Guide pas-à-pas pour produire les spécifications `01`/`02`/`03` + Word |

@@ -12,6 +12,8 @@ kex:
         header: X-API-Key
       - url-prefix: ${AUTOROUTES_MCP_URL:}
         token: ${AUTOROUTES_MCP_TOKEN:}
+      - url-prefix: http://repowise-mcp:7338
+        token: ${REPOWISE_API_KEY:}
 
   agent:
     tools:
@@ -23,6 +25,11 @@ kex:
           governed-only: ${KEX_GOVERN_MYARCHITEC_EXEC:true}
         apply_human_review:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
+        # Outils optionnels du sidecar Repowise modifiant l'index ou appelant un LLM : validation explicite
+        set_finding_status:
+          governed-only: true
+        generate_refactoring_code:
+          governed-only: true
       read-cache:
         enabled: ${KEX_AGENT_TOOLS_READ_CACHE_ENABLED:true}
         ttl:
@@ -31,3 +38,11 @@ kex:
           analyze_ast: 5m
           analyze_context_signals: 5m
           load_requirements: 15m
+          discover_topology: 5m
+          extract_spec_surfaces: 5m
+          get_overview: 5m
+          get_context: 5m
+          get_symbol: 5m
+          get_dead_code: 5m
+          get_execution_flows: 5m
+          get_dependency_path: 5m

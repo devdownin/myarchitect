@@ -184,6 +184,23 @@
           "title": "Finding Ids",
           "type": "array"
         },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "gate": {
+          "default": "recommended",
+          "enum": [
+            "blocking_cat",
+            "recommended",
+            "advisory"
+          ],
+          "title": "Gate",
+          "type": "string"
+        },
         "human_review": {
           "$ref": "#/$defs/HumanReview"
         }
@@ -329,6 +346,13 @@
             "type": "string"
           },
           "title": "Related Requirements",
+          "type": "array"
+        },
+        "impacted_features": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Impacted Features",
           "type": "array"
         },
         "info_level": {

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import nullcontext
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -39,6 +40,17 @@ LANGUAGE_BY_EXT: dict[str, str] = {
     ".md": "Markdown",
     ".sh": "Shell",
     ".ps1": "PowerShell",
+    ".fmb": "Oracle Forms",
+    ".mmb": "Oracle Forms",
+    ".pll": "Oracle Forms",
+    ".rdf": "Oracle Forms",
+    ".fmt": "Oracle Forms",
+    ".pks": "PL/SQL",
+    ".pkb": "PL/SQL",
+    ".pls": "PL/SQL",
+    ".plb": "PL/SQL",
+    ".dsx": "IBM DataStage",
+    ".isx": "IBM DataStage",
 }
 
 SOURCE_CODE_EXTENSIONS = frozenset(
@@ -62,6 +74,13 @@ FRAMEWORK_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("MassTransit", "dotnet", re.compile(r"MassTransit", re.I)),
     ("Polly", "dotnet", re.compile(r"\bPolly\b", re.I)),
     ("Serilog", "dotnet", re.compile(r"\bSerilog\b", re.I)),
+    ("Angular", "frontend", re.compile(r"@angular/core", re.I)),
+    ("React", "frontend", re.compile(r'"react"\s*:', re.I)),
+    ("Vue", "frontend", re.compile(r'"vue"\s*:', re.I)),
+    ("Spring Batch", "java", re.compile(r"spring-boot-starter-batch|spring-batch", re.I)),
+    ("Quartz", "java", re.compile(r"\bquartz\b", re.I)),
+    ("Oracle Forms", "legacy", re.compile(r"oracle\.forms|frmservlet|webutil", re.I)),
+    ("IBM DataStage", "legacy", re.compile(r"\b(?:datastage|dsjob)\b", re.I)),
 ]
 
 DATASTORE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -305,6 +324,36 @@ def _parse_csproj(
     }
 
 
+def _parse_package_json(path: Path, rel_posix: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    deps_raw = payload.get("dependencies") if isinstance(payload.get("dependencies"), dict) else {}
+    dev_deps_raw = payload.get("devDependencies") if isinstance(payload.get("devDependencies"), dict) else {}
+    all_deps: dict[str, str] = {}
+    for k, v in {**deps_raw, **dev_deps_raw}.items():
+        if isinstance(k, str) and isinstance(v, str):
+            all_deps[k] = v
+
+    engines = payload.get("engines") if isinstance(payload.get("engines"), dict) else {}
+    node_engine = str(engines.get("node") or "").strip() or None
+    angular_version = str(all_deps.get("@angular/core") or "").strip() or None
+    dep_list = [{"name": k, "version": v} for k, v in sorted(all_deps.items())]
+
+    return {
+        "path": rel_posix,
+        "type": "node",
+        "name": str(payload.get("name") or path.parent.name or path.stem),
+        "node_engine": node_engine,
+        "angular_version": angular_version,
+        "dependencies": dep_list,
+    }
+
+
 def _collect_git_hotspots(
     git_root: Path,
     extra_excludes: Sequence[str],
@@ -357,7 +406,16 @@ def _inspect_root(
     settings_gradle_modules: list[str] = []
     sln_files: list[tuple[Path, str]] = []
     csproj_files: list[tuple[Path, str]] = []
+    package_json_files: list[tuple[Path, str]] = []
     central_package_versions: dict[str, str] = {}
+    legacy_components: list[dict[str, str]] = []
+    seen_legacy: set[tuple[str, str]] = set()
+
+    def _add_legacy(tech: str, path_rel: str, kind: str) -> None:
+        key = (tech, path_rel)
+        if key not in seen_legacy:
+            seen_legacy.add(key)
+            legacy_components.append({"technology": tech, "path": path_rel, "kind": kind})
 
     detected_frameworks: dict[str, set[str]] = {}
     detected_datastores: dict[str, set[str]] = {}
@@ -409,6 +467,24 @@ def _inspect_root(
             csproj_files.append((path, rel_posix))
         elif name_lower == "directory.packages.props":
             central_package_versions.update(_parse_directory_packages_props(path))
+        elif name_lower == "package.json":
+            package_json_files.append((path, rel_posix))
+
+        # Composants legacy explicites par extension ou descripteur
+        if suffix in (".fmb", ".mmb", ".pll", ".rdf", ".fmt"):
+            _add_legacy("Oracle Forms", rel_posix, "artifact")
+        elif suffix in (".dsx", ".isx"):
+            _add_legacy("IBM DataStage", rel_posix, "etl_export")
+        elif name_lower == "struts-config.xml":
+            _add_legacy("Apache Struts", rel_posix, "descriptor")
+        elif name_lower == "faces-config.xml":
+            _add_legacy("JSF", rel_posix, "descriptor")
+        elif suffix == ".aspx":
+            _add_legacy("ASP.NET WebForms", rel_posix, "webform")
+        elif suffix in (".cbl", ".cob"):
+            _add_legacy("COBOL", rel_posix, "source")
+        elif suffix in (".frm", ".vbp"):
+            _add_legacy("Visual Basic 6", rel_posix, "source")
 
         # Configs
         if re.match(r"^(application|bootstrap|appsettings).*?\.(yml|yaml|properties|json)$", name_lower):
@@ -465,6 +541,16 @@ def _inspect_root(
     gradle_modules = [_parse_gradle_file(p, rel) for p, rel in gradle_files]
     solutions = [_parse_sln(p, rel) for p, rel in sln_files]
     dotnet_projects = [_parse_csproj(p, rel, central_package_versions) for p, rel in csproj_files]
+    node_modules = [
+        parsed
+        for p, rel in package_json_files
+        if (parsed := _parse_package_json(p, rel)) is not None
+    ]
+
+    for rel_hit in detected_frameworks.get("Oracle Forms", ()):
+        _add_legacy("Oracle Forms", rel_hit, "reference")
+    for rel_hit in detected_frameworks.get("IBM DataStage", ()):
+        _add_legacy("IBM DataStage", rel_hit, "reference")
 
     source_file_sizes.sort(key=lambda item: (-item[0], item[1]))
     largest_files = [
@@ -495,6 +581,9 @@ def _inspect_root(
     for proj in dotnet_projects:
         for pkg in proj.get("package_references", []):
             external_deps.append({"ecosystem": "nuget", "module": proj.get("name"), **pkg})
+    for nmod in node_modules:
+        for pkg in nmod.get("dependencies", []):
+            external_deps.append({"ecosystem": "npm", "module": nmod.get("name"), **pkg})
 
     payload = {
         "source": source_dict,
@@ -514,7 +603,9 @@ def _inspect_root(
             "gradle_settings_subprojects": sorted(set(settings_gradle_modules)),
             "dotnet_solutions": solutions,
             "dotnet_projects": dotnet_projects,
+            "node": node_modules,
         },
+        "legacy_components": sorted(legacy_components, key=lambda x: (x["technology"], x["path"])),
         "frameworks": [
             {"name": k, "evidence_files": sorted(v)}
             for k, v in sorted(detected_frameworks.items())

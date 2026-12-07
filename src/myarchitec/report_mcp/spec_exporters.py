@@ -1,0 +1,311 @@
+"""Exports d'interopérabilité SI : OpenAPI 3.1 inféré (`openapi-inferred.yaml`) & Structurizr DSL (`workspace.dsl`)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+import json
+from pathlib import Path
+import re
+from typing import Any, Literal
+
+import yaml
+
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.topology import discover_project_topology
+
+HTTP_KINDS = {"spring_http", "csharp_http", "csharp_minimal_api", "python_http"}
+VALID_HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
+_PATH_PARAM_RE = re.compile(r"\{([A-Za-z0-9_.\-]+)\}")
+
+
+def _safe_dsl_id(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", value)
+    if not cleaned or cleaned[0].isdigit():
+        return f"c_{cleaned}"
+    return cleaned
+
+
+def _dsl_quote(value: str) -> str:
+    return value.replace("\\", "/").replace('"', "'").strip()
+
+
+def export_inferred_openapi(
+    surfaces_res: dict[str, Any],
+    output_path: Path,
+    project_name: str = "Application",
+    version: str = "0.1.0-inferred",
+) -> dict[str, Any]:
+    """Génère une spécification OpenAPI 3.1.0 YAML inférée depuis les surfaces HTTP extraites."""
+    surfaces = surfaces_res.get("surfaces") or {}
+    endpoints = [ep for ep in (surfaces.get("endpoints") or []) if ep.get("kind") in HTTP_KINDS]
+    sec_bounds = surfaces.get("security_boundaries") or []
+    data_models = surfaces.get("data_models") or []
+
+    paths: dict[str, dict[str, Any]] = defaultdict(dict)
+    tags_seen: set[str] = set()
+    ops_count = 0
+
+    for ep in endpoints:
+        det = ep.get("details") or {}
+        raw_route = str(det.get("route") or "/").strip().split("?", 1)[0]
+        if not raw_route.startswith("/"):
+            raw_route = "/" + raw_route
+        raw_method = str(det.get("method") or "GET").strip().lower()
+        method = "get" if raw_method in ("request", "") else raw_method
+        if method not in VALID_HTTP_METHODS:
+            continue
+
+        segs = [s for s in raw_route.strip("/").split("/") if s and not s.startswith("{")]
+        tag = segs[1] if len(segs) >= 2 and segs[0] in ("api", "v1", "v2") else (segs[0] if segs else str(ep.get("symbol") or "api"))
+        tags_seen.add(tag)
+
+        params = [
+            {"name": pname, "in": "path", "required": True, "schema": {"type": "string"}}
+            for pname in _PATH_PARAM_RE.findall(raw_route)
+        ]
+
+        op_slug = re.sub(r"[^A-Za-z0-9_]+", "_", f"{method}_{raw_route}").strip("_")
+        op: dict[str, Any] = {
+            "tags": [tag],
+            "summary": f"{ep.get('symbol') or tag} ({ep.get('kind')})",
+            "operationId": op_slug,
+            "responses": {"200": {"description": "Réponse nominale inférée"}},
+            "x-myarchitec-evidence": f"{ep.get('path')}:{ep.get('start_line')}-{ep.get('end_line')}",
+        }
+        if params:
+            op["parameters"] = params
+        if method in ("post", "put", "patch"):
+            op["requestBody"] = {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object"}}},
+            }
+
+        if method not in paths[raw_route]:
+            paths[raw_route][method] = op
+            ops_count += 1
+
+    schemas: dict[str, Any] = {}
+    for dm in data_models[:50]:
+        sym = re.sub(r"[^A-Za-z0-9_.-]", "_", str(dm.get("symbol") or "")).strip("_")
+        if sym and sym not in schemas:
+            schemas[sym] = {
+                "type": "object",
+                "description": f"Inféré depuis {dm.get('kind')} ({dm.get('path')}:{dm.get('start_line')})",
+            }
+
+    sec_text = " ".join(str(s) for s in sec_bounds).lower()
+    has_auth = any(tok in sec_text for tok in ("bearer", "jwt", "oauth", "authorize", "securityfilterchain"))
+    components: dict[str, Any] = {}
+    if schemas:
+        components["schemas"] = schemas
+    if has_auth:
+        components["securitySchemes"] = {
+            "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}
+        }
+
+    doc: dict[str, Any] = {
+        "openapi": "3.1.0",
+        "info": {
+            "title": f"{project_name} (OpenAPI inféré)",
+            "version": version,
+            "description": "Contrat OpenAPI 3.1.0 inféré statiquement depuis le code source par MyArchitec.",
+        },
+        "tags": [{"name": t} for t in sorted(tags_seen)],
+        "paths": dict(sorted(paths.items())),
+    }
+    if components:
+        doc["components"] = components
+
+    rendered = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=120)
+    leaked = contains_unredacted_secret(rendered)
+    if leaked:
+        raise AuditError(
+            ErrorCode.SECRET_EXPOSURE_BLOCKED,
+            f"Secret non masqué détecté dans OpenAPI exporté: {', '.join(leaked)}.",
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(rendered, encoding="utf-8")
+    return {
+        "path": str(output_path),
+        "openapi_version": "3.1.0",
+        "paths_count": len(paths),
+        "operations_count": ops_count,
+        "schemas_count": len(schemas),
+    }
+
+
+def export_structurizr_dsl(
+    topology: dict[str, Any],
+    output_path: Path,
+    project_name: str | None = None,
+    surfaces_res: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Génère un modèle Structurizr DSL (`workspace.dsl`) pour les vues Contexte & Conteneurs."""
+    apps = topology.get("applications") or []
+    inter = topology.get("inter_service_signals") or {}
+    proj = project_name or (apps[0]["name"] if apps else "Application")
+
+    datastores = sorted({ds for a in apps for ds in a.get("datastores", [])} | set(inter.get("shared_datastores", [])))
+    brokers = sorted({br for a in apps for br in a.get("brokers", [])} | set(inter.get("shared_brokers", [])))
+
+    lines: list[str] = [
+        f'workspace "{_dsl_quote(proj)}" "Cartographie C4 générée statiquement par MyArchitec" {{',
+        "",
+        "    model {",
+        '        user = person "Utilisateur / Client API" "Consomme les interfaces exposées."',
+        f'        system = softwareSystem "{_dsl_quote(proj)}" "Système analysé ({topology.get("topology", "local")})." {{',
+    ]
+
+    container_ids: dict[str, str] = {}
+    for idx, app in enumerate(apps, start=1):
+        cname = str(app.get("name") or f"app-{idx}")
+        cid = _safe_dsl_id(f"c_{cname}")
+        container_ids[cname] = cid
+        tech = _dsl_quote(", ".join(app.get("frameworks") or []) or str(app.get("ecosystem") or "Code"))
+        role = _dsl_quote(str(app.get("role") or "container"))
+        lines.append(f'            {cid} = container "{_dsl_quote(cname)}" "Rôle: {role}" "{tech}"')
+    if not apps:
+        container_ids[proj] = "c_main"
+        lines.append(f'            c_main = container "{_dsl_quote(proj)}" "Application principale" "Code"')
+
+    lines.append("        }")
+    lines.append("")
+
+    ext_ids: list[str] = []
+    for ds in datastores:
+        did = _safe_dsl_id(f"ext_ds_{ds}")
+        ext_ids.append(did)
+        lines.append(f'        {did} = softwareSystem "{_dsl_quote(ds)}" "Stockage de données externe" "External,Database"')
+    for br in brokers:
+        bid = _safe_dsl_id(f"ext_br_{br}")
+        ext_ids.append(bid)
+        lines.append(f'        {bid} = softwareSystem "{_dsl_quote(br)}" "Bus / Broker asynchrone" "External,Broker"')
+
+    lines.append("")
+    first_cid = next(iter(container_ids.values()))
+    lines.append(f'        user -> {first_cid} "Appelle (HTTP / UI / API)"')
+    for app in apps:
+        src_cid = container_ids[str(app.get("name") or proj)]
+        for ds in app.get("datastores", []):
+            lines.append(f'        {src_cid} -> {_safe_dsl_id(f"ext_ds_{ds}")} "Lit / écrit"')
+        for br in app.get("brokers", []):
+            lines.append(f'        {src_cid} -> {_safe_dsl_id(f"ext_br_{br}")} "Publie / consomme"')
+
+    for link in (inter.get("compose_dependencies") or []):
+        f_id = container_ids.get(str(link.get("from")))
+        t_id = container_ids.get(str(link.get("to")))
+        if f_id and t_id and f_id != t_id:
+            lines.append(f'        {f_id} -> {t_id} "Dépend de (Compose)"')
+
+    lines.extend(
+        [
+            "    }",
+            "",
+            "    views {",
+            '        systemContext system "SystemContext" {',
+            "            include *",
+            "            autoLayout",
+            "        }",
+            "",
+            '        container system "Containers" {',
+            "            include *",
+            "            autoLayout",
+            "        }",
+            "",
+            "        styles {",
+            '            element "Software System" {',
+            "                background #1B365D",
+            "                color #FFFFFF",
+            "            }",
+            '            element "Container" {',
+            "                background #2B4C7E",
+            "                color #FFFFFF",
+            "            }",
+            '            element "External" {',
+            "                background #475569",
+            "                color #FFFFFF",
+            "            }",
+            '            element "Database" {',
+            "                shape Cylinder",
+            "                background #059669",
+            "            }",
+            "        }",
+            "    }",
+            "}",
+        ]
+    )
+
+    dsl_text = "\n".join(lines) + "\n"
+    leaked = contains_unredacted_secret(dsl_text)
+    if leaked:
+        raise AuditError(
+            ErrorCode.SECRET_EXPOSURE_BLOCKED,
+            f"Secret non masqué détecté dans workspace.dsl: {', '.join(leaked)}.",
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(dsl_text, encoding="utf-8")
+    return {
+        "path": str(output_path),
+        "containers_count": len(container_ids),
+        "external_systems_count": len(ext_ids),
+    }
+
+
+def export_spec_artifacts(
+    output_dir: str | Path,
+    source_path: str | Path | None = None,
+    formats: Sequence[Literal["openapi", "structurizr"]] = ("openapi", "structurizr"),
+    project_name: str | None = None,
+    ref: str | None = None,
+) -> dict[str, Any]:
+    """Exporte `openapi-inferred.yaml` et/ou `workspace.dsl` depuis `work/` existant ou `source_path`."""
+    out = prepare_output_dir(Path(output_dir), create_evidence=False, create_work=True)
+    work_dir = out / "work"
+    topo_file = work_dir / "topology.json"
+    surf_file = work_dir / "spec-surfaces.json"
+
+    if topo_file.is_file() and surf_file.is_file():
+        topo = json.loads(topo_file.read_text(encoding="utf-8"))
+        surf = json.loads(surf_file.read_text(encoding="utf-8"))
+    elif source_path is not None:
+        topo = discover_project_topology(source_path, ref=ref)
+        surf = extract_specification_surfaces(source_path, ref=ref)
+        topo_file.write_text(json.dumps(topo, indent=2, ensure_ascii=False), encoding="utf-8")
+        surf_file.write_text(json.dumps(surf, indent=2, ensure_ascii=False), encoding="utf-8")
+    else:
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"Fichiers `work/topology.json` et `work/spec-surfaces.json` introuvables dans '{out}' et aucun `source_path` fourni.",
+        )
+
+    resolved_name = project_name or (
+        (topo.get("applications") or [{}])[0].get("name") or out.name
+    )
+
+    exported: dict[str, Any] = {}
+    if "openapi" in formats:
+        exported["openapi"] = export_inferred_openapi(
+            surf,
+            out / "openapi-inferred.yaml",
+            project_name=str(resolved_name),
+        )
+    if "structurizr" in formats:
+        exported["structurizr"] = export_structurizr_dsl(
+            topo,
+            out / "workspace.dsl",
+            project_name=str(resolved_name),
+            surfaces_res=surf,
+        )
+
+    return {
+        "output_dir": str(out),
+        "project_name": str(resolved_name),
+        "formats": list(formats),
+        "artifacts": exported,
+    }

@@ -18,11 +18,16 @@ from myarchitec.common.mcp_transport import (
 
 from .bootstrap import bootstrap_audit_workspace
 from .compare import compare_audit_results
+from .dossier import build_project_dossier
 from .evidence import get_evidence, record_evidence
 from .report_generator import generate_report
-from .requirements import load_requirements_catalog
+from .requirements import list_requirement_packs, load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
 from .sarif import import_sarif_report
+from .spec_bootstrap import bootstrap_spec_workspace
+from .spec_docx_generator import generate_spec_docx
+from .spec_exporters import export_spec_artifacts
+from .spec_renderer import validate_and_render_spec_bundle
 from .state import (
     set_compliance_entry,
     set_human_review_status,
@@ -63,6 +68,11 @@ IMPLEMENTED_TOOLS = [
     "generate_audit_report",
     "compare_audits",
     "import_sarif",
+    "validate_and_render_specs",
+    "generate_spec_report",
+    "build_project_dossier",
+    "bootstrap_spec_workspace",
+    "export_spec_artifacts",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -115,6 +125,10 @@ def register_tools(
         allow_build: bool = False,
         render_png: bool = False,
         extra_excludes: list[str] | None = None,
+        arch_doc_paths: list[str] | None = None,
+        profiles: list[str] | str | None = None,
+        tags: list[str] | None = None,
+        gate: str | None = None,
     ) -> dict[str, Any]:
         try:
             return bootstrap_audit_workspace(
@@ -129,6 +143,10 @@ def register_tools(
                 allow_build=allow_build,
                 render_png=render_png,
                 extra_excludes=extra_excludes or (),
+                arch_doc_paths=arch_doc_paths or (),
+                profiles=profiles,
+                tags=tags,
+                gate=gate,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -136,14 +154,27 @@ def register_tools(
     @server.tool(
         name="load_requirements",
         description=(
-            "Charge et normalise un référentiel d'exigences (Markdown par défaut "
-            "`referentiel-standard.md`, ou JSON/YAML/CSV)."
+            "Charge et normalise le référentiel d'exigences (packs YAML modulaires par défaut "
+            "`core` + `enterprise-vap`, ou fichier custom JSON/YAML/CSV/Markdown) avec filtres optionnels "
+            "`profiles`, `tags` et `gate`."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
-    def load_requirements(referential_path: str | None = None) -> dict[str, Any]:
+    def load_requirements(
+        referential_path: str | None = None,
+        profiles: list[str] | str | None = None,
+        tags: list[str] | None = None,
+        gate: str | None = None,
+    ) -> dict[str, Any]:
         try:
-            return load_requirements_catalog(referential_path=referential_path)
+            result = load_requirements_catalog(
+                referential_path=referential_path,
+                profiles=profiles,
+                tags=tags,
+                gate=gate,
+            )
+            result["available_packs"] = list_requirement_packs()
+            return result
         except AuditError as exc:
             return exc.to_dict()
 
@@ -456,6 +487,145 @@ def register_tools(
                 sarif_path=sarif_path,
                 output_dir=output_dir,
                 audit_id=audit_id,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="validate_and_render_specs",
+        description=(
+            "Génère (si spec_data fourni), valide et rend les 3 spécifications standardisées "
+            "(01-project-overview.md, 02-functional-specifications.md, 03-technical-specifications.md) "
+            "plus le dossier Word (.docx) avec graphiques/diagrammes PNG si QA valide."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def validate_and_render_specs(
+        output_dir: str,
+        source_path: str | None = None,
+        spec_data: dict[str, Any] | None = None,
+        audit_results_path: str | None = None,
+        verify_references: bool = True,
+        generate_docx: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            return validate_and_render_spec_bundle(
+                output_dir=output_dir,
+                source_path=source_path,
+                spec_data=spec_data,
+                audit_results_path=audit_results_path,
+                verify_references=verify_references,
+                generate_docx=generate_docx,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="generate_spec_report",
+        description=(
+            "Génère le document Word (.docx) de spécifications fonctionnelles & techniques "
+            "avec graphiques analytiques et rendu PNG de tous les diagrammes Mermaid à partir "
+            "des fichiers 01-project-overview.md, 02-functional-specifications.md et 03-technical-specifications.md."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def generate_spec_report(
+        output_dir: str,
+        project_name: str | None = None,
+        audit_results_path: str | None = None,
+        template_path: str | None = None,
+        include_audit_diagrams: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            return generate_spec_docx(
+                output_dir=output_dir,
+                project_name=project_name,
+                audit_results_path=audit_results_path,
+                template_path=template_path,
+                include_audit_diagrams=include_audit_diagrams,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="build_project_dossier",
+        description=(
+            "Consolide et harmonise un dossier complet Audit + Spécifications (.docx alignés, "
+            "portail HTML unifié et dossier-index.md)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def build_project_dossier_tool(
+        output_dir: str,
+        specs_dir: str | None = None,
+        audit_results_path: str | None = None,
+        project_name: str | None = None,
+        convert_pdf: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return build_project_dossier(
+                output_dir=output_dir,
+                specs_dir=specs_dir,
+                audit_results_path=audit_results_path,
+                project_name=project_name,
+                convert_pdf=convert_pdf,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="bootstrap_spec_workspace",
+        description=(
+            "Pré-collecte topologie (5 modes) + surfaces fonctionnelles/techniques et génère "
+            "`work/spec-data.draft.json` pré-rempli avec preuves `fichier:lignes` réelles "
+            "(et optionnellement les documents initiaux via render_initial_docs=True)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def bootstrap_spec_workspace_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        audit_results_path: str | None = None,
+        project_name: str | None = None,
+        max_items_per_category: int = 200,
+        render_initial_docs: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return bootstrap_spec_workspace(
+                source_path=source_path,
+                output_dir=output_dir,
+                ref=ref,
+                audit_results_path=audit_results_path,
+                project_name=project_name,
+                max_items_per_category=max_items_per_category,
+                render_initial_docs=render_initial_docs,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="export_spec_artifacts",
+        description=(
+            "Exporte des contrats techniques standardisés depuis `work/` ou `source_path` : "
+            "OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et Structurizr DSL C4 (`workspace.dsl`)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def export_spec_artifacts_tool(
+        output_dir: str,
+        source_path: str | None = None,
+        formats: list[Literal["openapi", "structurizr"]] = ["openapi", "structurizr"],
+        project_name: str | None = None,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return export_spec_artifacts(
+                output_dir=output_dir,
+                source_path=source_path,
+                formats=formats,
+                project_name=project_name,
+                ref=ref,
             )
         except AuditError as exc:
             return exc.to_dict()

@@ -60,6 +60,8 @@ def build_default_template(output_path: Path | None = None) -> Path:
     doc = Document()
 
     for section in doc.sections:
+        section.page_width = Cm(21.0)
+        section.page_height = Cm(29.7)
         section.top_margin = Cm(2.0)
         section.bottom_margin = Cm(2.0)
         section.left_margin = Cm(2.0)

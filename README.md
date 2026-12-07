@@ -1,10 +1,10 @@
 # MyArchitec — Audit d'architecture logicielle assisté par IA & serveurs MCP
 
-**MyArchitec** est un dispositif complet d'audit d'architecture logicielle combinant :
-- un **skill d'orchestration IA** ([`skills/software-architecture-audit/SKILL.md`](skills/software-architecture-audit/SKILL.md)),
+**MyArchitec** est un dispositif complet d'audit d'architecture logicielle et de **découverte de spécifications fonctionnelles & techniques** combinant :
+- un **skill d'audit d'architecture** ([`skills/software-architecture-audit/SKILL.md`](skills/software-architecture-audit/SKILL.md)) et un **skill maître de spécifications** ([`skills/software-specification-discovery/SKILL.md`](skills/software-specification-discovery/SKILL.md)) complété par **6 skills spécialisés** (`spec-*`),
 - **trois serveurs MCP Python** spécialisés et isolés par niveau de privilège (`read_only`, `isolated_exec`, `state_write_output_only`),
-- un **référentiel standard** de 27 exigences (`STD-001` à `STD-027`, extensible par référentiel client),
-- un **moteur de validation QA bloquant** et un **générateur de livrables graphiques** (`.docx` 13 sections avec cartes KPI, graphiques `matplotlib`, sections Paysage, `audit-dashboard.html` offline, `audit-results.json` v1.2, `architecture-overview.md`).
+- un **référentiel standard modulaire** en YAML (`35` exigences par défaut `STD-001` à `STD-035` via `core` + `enterprise-vap`, extensible jusqu'à **52 exigences** avec 6 packs thématiques `--packs auto|all` : `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops` incluant `tags` normatifs, poids et porte **Go/No-Go CAT**),
+- un **Design System unifié (`240 DPI` + Word/HTML)** avec validation QA bloquante (`audit-results.json`, rapport Word `.docx`, `specifications-<slug>.docx`, portail `audit-dashboard.html` à onglets offline, `openapi-inferred.yaml`, `workspace.dsl`, `dossier-index.md`).
 
 Il cible en priorité les applications **Java / Spring Boot** (Maven, Gradle) et **.NET** (ASP.NET Core, `.sln` / `.csproj`), sur un **dépôt Git local ou distant (`https://`, `ssh://`, `git@`)** (identifié par commit) ou un **dossier local sans Git** (identifié par empreinte SHA-256), avec une architecture modulaire extensible.
 
@@ -31,10 +31,10 @@ flowchart LR
 
 | Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
 |---|---|---|---|
-| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals` | Inventaire technique & obsolescence EOL (`Java`/`Spring Boot`/`.NET`), détection de cycles (Tarjan), cartographie + séquences `.mmd`/`.png`, AST `tree-sitter`, hotspots croisés couverture JaCoCo/Cobertura & *co-change*, et signaux contexte (ADR, transverses, OpenAPI/AsyncAPI, migrations BDD) |
+| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `discover_topology`, `extract_spec_surfaces` | Inventaire technique & EOL, cycles Tarjan, cartographie + séquences `.mmd`/`.png`, AST `tree-sitter`, hotspots, signaux contexte, détection de topologie (5 modes) et extraction des surfaces fonctionnelles/techniques |
 | **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint`, règles `ARCH-001..004` et `ArchUnit` / `NetArchTest` (`allow_build=True`) |
-| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif` | Pré-collecte complète en 1 appel (`bootstrap_audit`), ingestion SARIF 2.1.0 (`import_sarif`), chargement de référentiels, édition incrémentale validée de `audit-results.json`, revue humaine YAML, contrôle QA Phase 8, génération Word/Markdown/HTML et comparaison inter-audits |
-| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus + 4 Resources & 3 Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
+| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `validate_and_render_specs`, `generate_spec_report`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts` | Pré-collecte audit & specs (`spec-bootstrap`), ingestion SARIF 2.1.0, édition validée `audit-results.json`, revue YAML, contrôle QA, génération Word/HTML/Markdown unifiée, exports OpenAPI 3.1 / Structurizr DSL et consolidation `dossier` |
+| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`33` outils uniques) + `6` Resources & `4` Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
 
 ---
 
@@ -76,11 +76,11 @@ Après installation du `.venv`, vérifiez l'environnement et configurez votre cl
 # 1. Diagnostiquer Python, les schémas et les outils externes disponibles
 .\.venv\Scripts\myarchitec.exe doctor
 
-# 2. Configurer automatiquement Claude (.mcp.json + skill dans .claude/skills/) en mode unifié
-.\.venv\Scripts\myarchitec.exe setup --client claude --target-dir C:\mon\projet
+# 2. Configurer automatiquement Claude (.mcp.json + tous les skills dans .claude/skills/) en mode unifié
+.\.venv\Scripts\myarchitec.exe setup --client claude --skills all --target-dir C:\mon\projet
 
-# Ou configurer kex-anharness / MCP générique (serveur unifié ou 3 serveurs séparés)
-.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --target-dir C:\mon\projet
+# Ou configurer kex-anharness / MCP générique (filtrable par --skills all|audit|specs)
+.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --skills all --target-dir C:\mon\projet
 ```
 
 Le fichier [`mcp_config.example.json`](mcp_config.example.json) reste également disponible comme modèle manuel :
@@ -140,17 +140,28 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 # Exécuter le pré-audit déterministe CI/CD (sans LLM) avec portes qualité
 .\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --out .\audit-output --fail-on-cycles --fail-on-secrets
 
+# Découvrir topologie (5 modes), surfaces et générer le brouillon + exports OpenAPI/Structurizr
+.\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs --bootstrap-draft --export-openapi --export-structurizr
+.\.venv\Scripts\myarchitec.exe spec-export .\audit-output\specs --formats openapi,structurizr
+
+# Générer le document Word de spécifications + figures PNG haute résolution + specs-dashboard.html
+.\.venv\Scripts\myarchitec.exe spec-docx .\audit-output\specs --audit-results .\audit-output\audit-results.json
+
+# Consolider en 1 commande le dossier complet Audit + Spécifications (DOCX alignés, portail HTML unifié, dossier-index.md)
+.\.venv\Scripts\myarchitec.exe dossier .\audit-output
+
 # Démarrer le serveur MCP unifié en Streamable HTTP (avec Bearer auth et /reports/)
 .\.venv\Scripts\myarchitec.exe mcp --profile read-only --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports .\audit-output
 
-# Vérifier l'intégration dans Kex-anHarness et exporter la compétence condensée (<= 3000 car.)
+# Vérifier l'intégration dans Kex-anHarness et exporter les compétences condensées (<= 3000 car.)
 .\.venv\Scripts\myarchitec.exe kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
 .\.venv\Scripts\myarchitec.exe kex-probe --skill-only --export-skill .\kex-skill.md
+.\.venv\Scripts\myarchitec.exe kex-probe --skill-only --skill-kind specs --export-skill .\kex-specs-skill.md
 ```
 
 ### 5. Prompts & Resources MCP natifs, URLs Git distantes, revue YAML & Docker
 
-- **Prompts & Resources MCP natifs :** `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement `SKILL.md`, `referentiel-standard.md`, `heuristiques-detection.md` et le schéma JSON en **Resources** (`myarchitec://...`), ainsi que les **Prompts** prêts à l'emploi `audit-readonly`, `audit-full` et `audit-compare`.
+- **Prompts & Resources MCP natifs :** `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides en **5 Resources** (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`) ainsi que **4 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`).
 - **URLs Git distantes :** passez directement une URL `https://github.com/org/repo.git` (ou `git@...`) comme `source_path` — `resolve_source` résout le commit exact via `git ls-remote` et travaille dans un clone shallow temporaire isolé.
 - **Revue contradictoire humaine (YAML) :** utilisez `export_review_sheet` pour générer `audit-output/human-review.yml`, éditez les décisions (`validated` / `contested` / `waived`), puis appelez `apply_human_review(..., regenerate_report=True)` pour recalculer la maturité et regénérer le `.docx`.
 - **Analyse AST précise, séquences critiques, hotspots & EOL :** `analyze_ast` (`tree-sitter` Java/C#), `architecture_map` (diagrammes de séquence `sequence-*.mmd`/`.png`), `analyze_debt_hotspots` (graphique à bulles `debt-hotspots.png`) et `eol_assessment` (Java, Spring Boot, .NET) sont intégrés directement dans `bootstrap_audit`.
@@ -161,10 +172,14 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
     $env:AUDIT_TARGET="C:\repos\order-service"
     docker compose -f docker-compose.audit.yml up --build
     ```
-  - Mode agent interactif complet avec **[`Kex-anHarness`](https://github.com/devdownin/Kex-anHarness)** (`myarchitec-mcp` en Streamable HTTP sur `:8090` avec Bearer auth optionnel et `/reports/`, Console `/` & Espace utilisateur `/app` sur `:8081`, règles `governed-only` + `read-cache` dans [`compose/kex-myarchitec.yml`](compose/kex-myarchitec.yml), overlay optionnel [`compose/spectrallm-overlay.yml`](compose/spectrallm-overlay.yml)) :
+  - Mode agent interactif complet avec **[`Kex-anHarness`](https://github.com/devdownin/Kex-anHarness)** (`myarchitec-mcp` en Streamable HTTP sur `:8090` avec Bearer auth optionnel et `/reports/`, Console `/` & Espace utilisateur `/app` sur `:8081`, règles `governed-only` + `read-cache` dans [`compose/kex-myarchitec.yml`](compose/kex-myarchitec.yml), overlays optionnels [`compose/spectrallm-overlay.yml`](compose/spectrallm-overlay.yml) et [`compose/repowise-sidecar.yml`](compose/repowise-sidecar.yml) — ce dernier sous licence **`AGPL-3.0-or-later`** en conteneur isolé opt-in) :
     ```powershell
     Copy-Item .env.kex-anharness.example .env   # renseigner KEX_AGENT_API_KEY, fournisseur LLM et AUDIT_TARGET
     docker compose -f docker-compose.kex-anharness.yml up --build
+
+    # Optionnel : activer le sidecar isolé Repowise (AGPL-3.0-or-later) :
+    $env:REPOWISE_ACCEPT_AGPL_LICENSE = "true"
+    docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml up --build
     ```
 
 ---
@@ -175,7 +190,7 @@ L'orchestrateur suit **9 phases** structurées :
 1. **Cadrage & référentiel** (`load_requirements`, `list_available_tools`)
 2. **Inventaire technique** (`repository_inventory`)
 3. **Reverse engineering** (`dependency_graph`, `architecture_map`)
-4. **Analyse approfondie sur 9 axes** (`scan_heuristics` + lecture contextualisée)
+4. **Analyse approfondie sur 13 axes** (`scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `analyze_vap_dat` + lecture contextualisée)
 5. **Contrôles automatisés** (`run_static_analysis`, `run_architecture_rules` si `--allow-exec`)
 6. **Preuves & évaluation de conformité** (`record_audit_evidence`, matrice complète)
 7. **Risques & plan de remédiation P0–P3** (efforts estimés en jours-homme, quick wins)
@@ -186,12 +201,35 @@ L'orchestrateur suit **9 phases** structurées :
 
 | Fichier / Dossier | Description |
 |---|---|
-| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (cartes KPI, encadrés Callout, graphiques analytiques haute résolution, diagrammes PNG, matrice & plan P0–P3 en **Paysage**, extraits ≤ 15 lignes, annexes) |
-| `audit-dashboard.html` | Tableau de bord HTML autonome **100 % offline** (graphiques base64 + zoom lightbox, filtres interactifs matrice/constats/Quick Wins, impression PDF) |
+| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (cartes KPI, encadré Verdict exécutif & **Go/No-Go CAT**, graphiques analytiques haute résolution, diagrammes PNG, matrice & plan P0–P3 en **Paysage** avec marqueurs `[CAT]`, extraits ≤ 15 lignes, annexes) |
+| `audit-dashboard.html` | Tableau de bord HTML autonome **100 % offline** (bandeau **Go/No-Go CAT**, graphiques base64 + zoom lightbox, filtres interactifs statut/domaine/**tags**/**CAT uniquement**/constats/Quick Wins, impression PDF) |
 | `audit-results.json` | Source de vérité machine-readable conforme à [`schemas/audit-results.schema.json`](schemas/audit-results.schema.json) (`v1.2`) |
 | `architecture-overview.md` | Synthèse autonome avec indicateurs, points forts, actions P0/P1 et diagrammes Mermaid |
 | `evidence/` | Index des preuves vérifiées (`evidence-index.json`), graphiques analytiques (`evidence/charts/*.png`), diagrammes (`evidence/diagrams/*.mmd|*.png`), sorties d'outils expurgées (`evidence/tools/`) |
 | `work/` | Notes de travail intermédiaires (non publiées dans le rapport) |
+
+---
+
+## Software Specification Discovery (Spécifications fonctionnelles & techniques)
+
+En complément de l'audit d'architecture, **MyArchitec** propose un **skill maître réutilisable** ([`skills/software-specification-discovery/SKILL.md`](skills/software-specification-discovery/SKILL.md)) et **6 skills spécialisés** (`spec-functional-analyst`, `spec-api-events-analyst`, `spec-data-analyst`, `spec-java-spring`, `spec-dotnet`, `spec-polyglot-web-python`) capables d'analyser indifféremment **5 topologies** via `discover_topology` et `extract_spec_surfaces` :
+
+1. Un repository GitHub/GitLab distant (`https://`, `ssh://`, `git@...`)
+2. Un repository Git cloné localement
+3. Un simple répertoire contenant du code (sans `.git`)
+4. Un monorepo hébergeant plusieurs applications/modules
+5. Un ensemble de microservices (répertoire parent multi-dépôts ou manifeste `spec-workspace.yml`)
+
+### Livrables standardisés & validation QA (`validate_and_render_specs`) — voir [`docs/specification-discovery.md`](docs/specification-discovery.md)
+
+- `work/spec-data.draft.json` — brouillon déterministe pré-rempli via `bootstrap_spec_workspace` / `myarchitec spec-discover --bootstrap-draft`
+- `01-project-overview.md` — identité, périmètre, finalité produit, acteurs, systèmes externes, cartographie applicative et écarts doc/code
+- `02-functional-specifications.md` — domaines & fonctionnalités (`FEAT-*`), matrice des permissions, cas d'usage (`UC-*`), règles métier (`RG-*`), états et hypothèses à valider
+- `03-technical-specifications.md` — architecture, stack/versions, contrats API/événements, modèle de données, ENF, CI/CD et dettes techniques (reliées à `audit-results.json` si présent)
+- `specifications-<projet>-<YYYY-MM-DD>.docx`, `specs-dashboard.html` & `figures/*.png` — dossier Word exécutif unifié (cartes KPI, callouts, matrices Paysage, cartes fonctionnelles/acteurs, paysage technique et rendu PNG natif des diagrammes Mermaid) et tableau de bord HTML autonome ; lorsqu'un audit d'architecture est présent dans le répertoire parent, `audit-dashboard.html` intègre automatiquement des onglets dédiés aux spécifications et `myarchitec dossier` génère un point d'entrée `dossier-index.md`
+- `openapi-inferred.yaml` & `workspace.dsl` — exports OpenAPI `3.1.0` inféré et Structurizr DSL C4 (`export_spec_artifacts` / `myarchitec spec-export`)
+- `spec-traceability.json` — index de traçabilité conforme à [`schemas/spec-traceability.schema.json`](schemas/spec-traceability.schema.json) vérifiant chaque citation `fichier:lignes` sur le dépôt et bloquant toute fuite de secret (`SECRET_EXPOSURE_BLOCKED`)
+- *(Optionnel, isolé sous licence `AGPL-3.0-or-later`)* [`compose/repowise-sidecar.yml`](compose/repowise-sidecar.yml) — sidecar MCP Repowise (`repowise==0.63.0`) activable sur opt-in explicite (`REPOWISE_ACCEPT_AGPL_LICENSE=true`) pour enrichir le graphe d'appels inter-symboles, les flux d'exécution et le code mort sans modifier la licence Apache-2.0 du cœur `myarchitec`.
 
 ---
 
@@ -209,32 +247,40 @@ L'orchestrateur suit **9 phases** structurées :
 ```text
 myarchitec/
 ├── .github/workflows/
-│   ├── ci.yml                      # CI multi-OS/multi-Python, schémas, auto-audit & Docker
+│   ├── ci.yml                      # CI multi-OS/multi-Python, ruff, schémas, auto-audit & Docker Compose
 │   ├── architecture-pre-audit.yml  # Workflow réutilisable / manuel de pré-audit CI/CD
 │   └── sync-eol-catalog.yml        # Synchronisation mensuelle EOL via endoflife.date
 ├── compose/
-│   ├── kex-myarchitec.yml          # Gouvernance governed-only, Bearer tokens & read-cache pour Kex-anHarness
-│   └── spectrallm-overlay.yml      # Surcouche Compose pour raccorder SpectraLLM (0.10.0+)
+│   ├── Dockerfile.repowise-sidecar      # Image sidecar opt-in Repowise 0.63.0 (AGPL-3.0-or-later, isolée)
+│   ├── kex-myarchitec.yml               # Gouvernance governed-only, Bearer tokens & read-cache pour Kex-anHarness
+│   ├── repowise-sidecar-entrypoint.sh   # Copie /target:ro vers /work/repo, repowise init --no-prose, mcp HTTP
+│   ├── repowise-sidecar.yml             # Surcouche Compose opt-in Repowise (flux, graphe d'appels, code mort)
+│   └── spectrallm-overlay.yml           # Surcouche Compose pour raccorder SpectraLLM (0.10.0+)
 ├── docs/
-│   ├── audit.md                    # Processus de référence complet
-│   ├── decisions-alignement.md     # Arbitrages V1 (Java/.NET, schéma v1.2, maturité)
+│   ├── audit.md                    # Processus de référence complet d'audit
+│   ├── specification-discovery.md  # Guide complet Software Specification Discovery, Word, OpenAPI & Structurizr
+│   ├── decisions-alignement.md     # Arbitrages V1/V1.2 (Java/.NET, schéma v1.2, specs, licence sidecar)
 │   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP + unifié
 │   └── integration-clients.md      # Guide MCP générique, Claude, kex-anharness et Docker
 ├── skills/
-│   └── software-architecture-audit/
-│       ├── SKILL.md                # Skill orchestrateur MCP
-│       ├── referentiel-standard.md # Référentiel par défaut (STD-001 à STD-027)
-│       └── heuristiques-detection.md
-├── schemas/                        # JSON Schemas v1.2 générés depuis Pydantic
+│   ├── software-architecture-audit/
+│   │   ├── SKILL.md                # Skill orchestrateur d'audit MCP
+│   │   ├── referentiel-standard.md # Référentiel par défaut (STD-001 à STD-035)
+│   │   └── heuristiques-detection.md
+│   ├── software-specification-discovery/
+│   │   ├── SKILL.md                # Skill maître de découverte de spécifications (5 topologies)
+│   │   └── templates/              # Modèles 01-project-overview, 02-functional, 03-technical
+│   └── spec-*/                     # 6 skills spécialisés (functional, api-events, data, java-spring, dotnet, polyglot)
+├── schemas/                        # 5 JSON Schemas générés depuis Pydantic (dont spec-traceability.schema.json)
 ├── templates/
 │   └── audit-report-template.docx  # Modèle Word versionné
 ├── src/myarchitec/
-│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`, `kex-probe`)
-│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace, transport HTTP/SSE & Kex-anHarness
-│   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL JSON/sync, AST, graphes, séquences, hotspots/couverture/co-change, context_signals)
+│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`, `kex-probe`, `spec-discover`, `spec-docx`, `spec-export`, `dossier`)
+│   ├── common/                     # Modèles, visual_theme, erreurs, libellés FR, rédaction, exclusions, workspace, transport HTTP/SSE & Kex-anHarness
+│   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL, AST, graphes, séquences, hotspots, context_signals, topology, spec_surfaces)
 │   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, ArchUnit, NetArchTest)
-│   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, état, revue YAML, SARIF, QA, graphiques, DOCX/MD et dashboard HTML
-│   └── unified_mcp/                # Serveur MCP unifié (`myarchitec-mcp`, profils `read-only` / `full`, Prompts & Resources)
+│   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, docx_theme, spec_bootstrap/charts/docx/exporters/renderer, dossier & dashboard HTML unifié
+│   └── unified_mcp/                # Serveur MCP unifié (`myarchitec-mcp`, profils `read-only` / `full`, 5 Resources & 4 Prompts)
 ├── tests/                          # Suite de tests unitaires et E2E (pytest)
 ├── Dockerfile                      # Image sandboxée (Python 3.12 + gitleaks, trufflehog, trivy, osv-scanner, syft, hadolint, semgrep, LibreOffice)
 ├── .dockerignore
@@ -250,15 +296,17 @@ myarchitec/
 
 ## Développement, tests et documentation
 
-Exécuter la suite de tests complète et vérifier la synchronisation des schémas :
+Exécuter la suite de tests complète, le lint `ruff` et vérifier la synchronisation des schémas :
 
 ```powershell
+.\.venv\Scripts\ruff.exe check src tests
 .\.venv\Scripts\python.exe -m myarchitec.common.export_schemas --check
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
 Documentation détaillée :
-- Processus de gouvernance : [`docs/audit.md`](docs/audit.md)
+- Processus de gouvernance d'audit : [`docs/audit.md`](docs/audit.md)
+- Guide `Software Specification Discovery` : [`docs/specification-discovery.md`](docs/specification-discovery.md)
 - Contrats des outils MCP : [`docs/mcp-contracts.md`](docs/mcp-contracts.md)
 - Arbitrages techniques et taxonomie v1.2 : [`docs/decisions-alignement.md`](docs/decisions-alignement.md)
 - Guide d'intégration clients : [`docs/integration-clients.md`](docs/integration-clients.md)

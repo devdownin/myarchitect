@@ -16,14 +16,22 @@ from myarchitec.common.errors import AuditError
 from myarchitec.common.export_schemas import export_all
 from myarchitec.common.kex_integration import (
     build_kex_compact_skill,
+    build_kex_spec_skill,
     export_compact_skill_file,
     probe_kex_integration,
 )
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
 from myarchitec.common.paths import resolve_project_root
+from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
+from myarchitec.report_mcp.dossier import build_project_dossier
 from myarchitec.report_mcp.requirements import default_referential_path
+from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
+from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
+from myarchitec.report_mcp.spec_exporters import export_spec_artifacts
 from myarchitec.report_mcp.template_builder import default_template_path
 from myarchitec.tools_mcp.runner import list_tools_status
 
@@ -73,11 +81,13 @@ def run_doctor() -> dict[str, Any]:
     }
 
     skill_dir = _skill_source_dir()
+    spec_skill_file = _repo_root() / "skills" / "software-specification-discovery" / "SKILL.md"
     assets = {
         "skill_md": (skill_dir / "SKILL.md").is_file(),
         "referentiel_standard": default_referential_path().is_file(),
         "heuristiques_detection": (skill_dir / "heuristiques-detection.md").is_file(),
         "docx_template": default_template_path().is_file(),
+        "spec_discovery_skill": spec_skill_file.is_file(),
     }
 
     schema_drifts = export_all(check=True)
@@ -173,6 +183,23 @@ def build_mcp_servers_config(
     }
 
 
+def _resolve_skill_dirs(skills_mode: Literal["audit", "specs", "all"]) -> list[Path]:
+    skills_root = _skill_source_dir().parent.resolve()
+    selected: list[Path] = []
+    if skills_mode in ("audit", "all"):
+        audit_dir = skills_root / "software-architecture-audit"
+        if audit_dir.is_dir():
+            selected.append(audit_dir)
+    if skills_mode in ("specs", "all"):
+        master_spec = skills_root / "software-specification-discovery"
+        if master_spec.is_dir():
+            selected.append(master_spec)
+        for sub in sorted(skills_root.glob("spec-*")):
+            if sub.is_dir():
+                selected.append(sub)
+    return selected
+
+
 def run_setup(
     client: Literal["generic", "claude", "kex-anharness"] = "generic",
     mode: Literal["unified", "split"] = "unified",
@@ -181,8 +208,9 @@ def run_setup(
     output_config: str | Path | None = None,
     install_skill: bool = True,
     dry_run: bool = False,
+    skills: Literal["audit", "specs", "all"] = "all",
 ) -> dict[str, Any]:
-    """Génère la config MCP fusionnée et installe le skill pour le client demandé."""
+    """Génère la config MCP fusionnée et installe les skills demandés pour le client."""
     target_root = Path(target_dir).expanduser().resolve()
     if output_config is not None:
         config_path = Path(output_config).expanduser().resolve()
@@ -203,21 +231,30 @@ def run_setup(
     final_config = dict(existing_data)
     final_config["mcpServers"] = merged_servers
 
-    skill_src = _skill_source_dir().resolve()
-    if client == "claude":
-        skill_dst = (target_root / ".claude" / "skills" / "software-architecture-audit").resolve()
-    else:
-        skill_dst = (target_root / ".agents" / "skills" / "software-architecture-audit").resolve()
+    skills_root_dst = (
+        target_root / ".claude" / "skills"
+        if client == "claude"
+        else target_root / ".agents" / "skills"
+    ).resolve()
+    skill_sources = _resolve_skill_dirs(skills)
+    primary_name = "software-specification-discovery" if skills == "specs" else "software-architecture-audit"
+    skill_dst = (skills_root_dst / primary_name).resolve()
 
     skill_action = "skipped"
-    if install_skill:
-        if skill_src == skill_dst:
+    installed_skills: list[str] = []
+    if install_skill and skill_sources:
+        all_in_place = all(src.resolve() == (skills_root_dst / src.name).resolve() for src in skill_sources)
+        if all_in_place:
             skill_action = "already_in_place"
         else:
             skill_action = "would_copy" if dry_run else "copied"
             if not dry_run:
-                skill_dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(skill_src, skill_dst, dirs_exist_ok=True)
+                for src in skill_sources:
+                    dst = (skills_root_dst / src.name).resolve()
+                    if src.resolve() != dst:
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copytree(src, dst, dirs_exist_ok=True)
+        installed_skills = [src.name for src in skill_sources]
 
     if not dry_run:
         config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -230,10 +267,12 @@ def run_setup(
         "client": client,
         "mode": mode,
         "profile": profile,
+        "skills": skills,
         "dry_run": dry_run,
         "config_path": str(config_path),
         "skill_destination": str(skill_dst) if install_skill else None,
         "skill_action": skill_action,
+        "installed_skills": installed_skills,
         "config": final_config,
     }
 
@@ -249,6 +288,8 @@ def run_pre_audit(
     fail_on_cycles: bool = False,
     fail_on_secrets: bool = False,
     fail_on_regression: bool = False,
+    arch_doc_paths: list[str] | tuple[str, ...] = (),
+    packs: str | list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Exécute la pré-collecte déterministe CI/CD et évalue les portes qualité."""
     boot = bootstrap_audit_workspace(
@@ -259,6 +300,8 @@ def run_pre_audit(
         run_tools=allow_exec,
         allow_exec=allow_exec,
         allow_build=allow_build,
+        arch_doc_paths=arch_doc_paths,
+        profiles=packs,
     )
     overview = boot["overview"]
     module_cycles = overview.get("module_cycles", [])
@@ -302,6 +345,9 @@ def run_pre_audit(
         "gates_passed": len(gate_failures) == 0,
         "gate_failures": gate_failures,
         "metrics": {
+            "requirements_count": overview.get("requirements_count", 0),
+            "active_packs": overview.get("active_packs", []),
+            "cat_blocking_count": overview.get("cat_blocking_count", 0),
             "module_cycles": len(module_cycles),
             "package_cycles": len(package_cycles),
             "secret_alerts": sec_hits,
@@ -360,9 +406,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Chemin explicite du fichier JSON MCP à créer/mettre à jour.",
     )
     p_set.add_argument(
+        "--skills",
+        choices=["all", "audit", "specs"],
+        default="all",
+        help="Skills à installer : all (défaut : audit + specs), audit ou specs.",
+    )
+    p_set.add_argument(
         "--no-install-skill",
         action="store_true",
-        help="Ne copie pas le dossier du skill.",
+        help="Ne copie pas les dossiers de skills.",
     )
     p_set.add_argument(
         "--dry-run",
@@ -378,6 +430,21 @@ def main(argv: list[str] | None = None) -> int:
     p_pre.add_argument("--out", default="./audit-output", help="Dossier de sortie.")
     p_pre.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_pre.add_argument("--referential", default=None, help="Référentiel personnalisé.")
+    p_pre.add_argument(
+        "--packs",
+        default=None,
+        help=(
+            "Packs YAML à activer (séparés par virgule) : default, auto, all, "
+            "ou noms (core, enterprise-vap, ai-mcp, supply-chain-nis2, frontend-rgaa, "
+            "finops-greenit, multitenant-sovereignty, release-ops)."
+        ),
+    )
+    p_pre.add_argument(
+        "--arch-doc",
+        action="append",
+        default=None,
+        help="Dossier VAP/DAT (.docx/.md) externe à croiser avec le dépôt (répétable).",
+    )
     p_pre.add_argument(
         "--allow-exec",
         action="store_true",
@@ -441,6 +508,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Chemin (.md ou .json) pour exporter la compétence condensée <= 3000 caractères.",
     )
     p_kex.add_argument(
+        "--skill-kind",
+        choices=["audit", "specs"],
+        default="audit",
+        help="Compétence à exporter/afficher : audit (défaut) ou specs.",
+    )
+    p_kex.add_argument(
         "--skill-only",
         action="store_true",
         default=False,
@@ -448,12 +521,224 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_kex.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_spec = sub.add_parser(
+        "spec-discover",
+        help="Détecte la topologie (5 modes) et extrait les surfaces pour Software Specification Discovery.",
+    )
+    p_spec.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_spec.add_argument("--out", default="./audit-output/specs", help="Dossier de sortie.")
+    p_spec.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_spec.add_argument("--audit-results", default=None, help="Chemin optionnel vers audit-results.json.")
+    p_spec.add_argument("--max-items", type=int, default=200, help="Plafond par catégorie de surfaces.")
+    p_spec.add_argument("--bootstrap-draft", action="store_true", help="Génère aussi work/spec-data.draft.json pré-rempli.")
+    p_spec.add_argument("--render-docs", action="store_true", help="Rend immédiatement les 3 spécifications + DOCX depuis le brouillon (--bootstrap-draft).")
+    p_spec.add_argument("--export-openapi", action="store_true", help="Exporte openapi-inferred.yaml (OpenAPI 3.1.0).")
+    p_spec.add_argument("--export-structurizr", action="store_true", help="Exporte workspace.dsl (Structurizr DSL C4).")
+    p_spec.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_sexp = sub.add_parser(
+        "spec-export",
+        help="Exporte OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et/ou Structurizr DSL (`workspace.dsl`).",
+    )
+    p_sexp.add_argument("target", help="Dossier specs/ existant (contenant work/) ou source (chemin/URL Git/manifeste).")
+    p_sexp.add_argument("--out", default=None, help="Dossier de sortie (défaut: <target> si specs/, sinon ./audit-output/specs).")
+    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr.")
+    p_sexp.add_argument("--project-name", default=None, help="Nom du projet dans les exports.")
+    p_sexp.add_argument("--ref", default=None, help="Branche, tag ou commit cible si target est une source.")
+    p_sexp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_sdocx = sub.add_parser(
+        "spec-docx",
+        help="Génère le document Word (.docx) et les figures PNG à partir d'un dossier de spécifications.",
+    )
+    p_sdocx.add_argument("specs_dir", help="Dossier contenant 01-project-overview.md, 02-functional-specifications.md, 03-technical-specifications.md.")
+    p_sdocx.add_argument("--project-name", default=None, help="Nom du projet affiché dans le document Word.")
+    p_sdocx.add_argument("--audit-results", default=None, help="Chemin optionnel vers audit-results.json.")
+    p_sdocx.add_argument("--no-audit-diagrams", action="store_true", help="Ne pas intégrer les diagrammes evidence/diagrams de l'audit lié.")
+    p_sdocx.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_dos = sub.add_parser(
+        "dossier",
+        help="Consolide et harmonise un dossier complet Audit + Spécifications (.docx, HTML unifié, dossier-index.md).",
+    )
+    p_dos.add_argument("output_dir", help="Dossier contenant audit-results.json et/ou specs/.")
+    p_dos.add_argument("--specs-dir", default=None, help="Chemin explicite vers le dossier specs/ (défaut: <output_dir>/specs).")
+    p_dos.add_argument("--audit-results", default=None, help="Chemin explicite vers audit-results.json.")
+    p_dos.add_argument("--project-name", default=None, help="Nom du projet forcé dans tous les livrables.")
+    p_dos.add_argument("--convert-pdf", action="store_true", help="Convertit aussi les Word générés en PDF via soffice.")
+    p_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     args = parser.parse_args(argv)
 
+    if args.command == "dossier":
+        try:
+            res_dos = build_project_dossier(
+                output_dir=args.output_dir,
+                specs_dir=args.specs_dir,
+                audit_results_path=args.audit_results,
+                project_name=args.project_name,
+                convert_pdf=args.convert_pdf,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_dos, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Dossier consolidé ({res_dos['project_slug']}) -> {res_dos['index_path']}"
+            )
+        return 0
+
+    if args.command == "spec-docx":
+        try:
+            res_docx = generate_spec_docx(
+                output_dir=args.specs_dir,
+                project_name=args.project_name,
+                audit_results_path=args.audit_results,
+                include_audit_diagrams=not args.no_audit_diagrams,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_docx, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Specification DOCX -> {res_docx['docx_path']} "
+                f"({res_docx['images_embedded']} figure(s) intégrée(s), dossier figures: {res_docx['figures_dir']})"
+            )
+        return 0
+
+    if args.command == "spec-export":
+        try:
+            raw_formats = [f.strip().lower() for f in str(args.formats).split(",") if f.strip()]
+            valid_formats: list[Literal["openapi", "structurizr"]] = [
+                f for f in raw_formats if f in ("openapi", "structurizr")
+            ]  # type: ignore[assignment]
+            if not valid_formats:
+                valid_formats = ["openapi", "structurizr"]
+            t_path = Path(args.target).expanduser()
+            has_work = (t_path / "work" / "topology.json").is_file() and (t_path / "work" / "spec-surfaces.json").is_file()
+            out_dir = Path(args.out) if args.out else (t_path if has_work else Path("./audit-output/specs"))
+            src_arg = None if has_work and out_dir.resolve() == t_path.resolve() else args.target
+            res_exp = export_spec_artifacts(
+                output_dir=out_dir,
+                source_path=src_arg,
+                formats=valid_formats,
+                project_name=args.project_name,
+                ref=args.ref,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_exp, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Spec Export ({res_exp['project_name']}) -> {', '.join(res_exp['formats'])} dans {res_exp['output_dir']}"
+            )
+        return 0
+
+    if args.command == "spec-discover":
+        try:
+            if args.bootstrap_draft or args.render_docs:
+                boot_res = bootstrap_spec_workspace(
+                    source_path=args.source,
+                    output_dir=args.out,
+                    ref=args.ref,
+                    audit_results_path=args.audit_results,
+                    max_items_per_category=args.max_items,
+                    render_initial_docs=args.render_docs,
+                )
+                out_dir = Path(args.out).expanduser().resolve()
+                payload: dict[str, Any] = {
+                    "topology": boot_res["topology"],
+                    "applications_count": boot_res["applications_count"],
+                    "recommended_skills": boot_res["recommended_skills"],
+                    "surface_counts": boot_res["surface_counts"],
+                    "topology_file": boot_res["files"]["topology"],
+                    "surfaces_file": boot_res["files"]["surfaces"],
+                    "draft_file": boot_res["files"]["draft"],
+                    "rendered": boot_res["rendered"],
+                    "audit_results_linked": args.audit_results,
+                }
+            else:
+                topo = discover_project_topology(args.source, ref=args.ref)
+                surf = extract_specification_surfaces(
+                    args.source,
+                    ref=args.ref,
+                    max_items_per_category=args.max_items,
+                )
+                out_dir = prepare_output_dir(Path(args.out), create_evidence=False)
+                work_dir = out_dir / "work"
+                work_dir.mkdir(parents=True, exist_ok=True)
+                topo_file = work_dir / "topology.json"
+                surf_file = work_dir / "spec-surfaces.json"
+                topo_file.write_text(json.dumps(topo, indent=2, ensure_ascii=False), encoding="utf-8")
+                surf_file.write_text(json.dumps(surf, indent=2, ensure_ascii=False), encoding="utf-8")
+                payload = {
+                    "topology": topo["topology"],
+                    "applications_count": len(topo["applications"]),
+                    "applications": [a["name"] for a in topo["applications"]],
+                    "recommended_skills": topo["recommended_skills"],
+                    "surface_counts": surf["counts"],
+                    "topology_file": str(topo_file),
+                    "surfaces_file": str(surf_file),
+                    "audit_results_linked": args.audit_results,
+                }
+
+            export_formats: list[Literal["openapi", "structurizr"]] = []
+            if args.export_openapi:
+                export_formats.append("openapi")
+            if args.export_structurizr:
+                export_formats.append("structurizr")
+            if export_formats:
+                payload["exports"] = export_spec_artifacts(
+                    output_dir=out_dir,
+                    formats=export_formats,
+                )["artifacts"]
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            apps_txt = ", ".join(payload.get("applications") or [])
+            print(
+                f"Specification Discovery -> topologie={payload['topology']} "
+                f"({payload['applications_count']} app(s)" + (f": {apps_txt}" if apps_txt else "") + ")\n"
+                f"- Skills recommandés : {', '.join(payload['recommended_skills'])}\n"
+                f"- Surfaces extraites : {payload['surface_counts']}\n"
+                f"- Fichiers work : {payload['topology_file']}, {payload['surfaces_file']}"
+            )
+        return 0
+
     if args.command == "kex-probe":
-        exported = export_compact_skill_file(args.export_skill) if args.export_skill else None
+        exported = (
+            export_compact_skill_file(args.export_skill, kind=args.skill_kind)
+            if args.export_skill
+            else None
+        )
         if args.skill_only:
-            payload: dict[str, Any] = {"skill": build_kex_compact_skill()}
+            skill_obj = build_kex_spec_skill() if args.skill_kind == "specs" else build_kex_compact_skill()
+            payload: dict[str, Any] = {"skill": skill_obj}
             if exported:
                 payload["exported"] = exported
             if args.json:
@@ -513,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
                 fail_on_cycles=args.fail_on_cycles,
                 fail_on_secrets=args.fail_on_secrets,
                 fail_on_regression=args.fail_on_regression,
+                arch_doc_paths=args.arch_doc or (),
+                packs=args.packs,
             )
         except AuditError as exc:
             if args.json:
@@ -527,6 +814,7 @@ def main(argv: list[str] | None = None) -> int:
             m = summary["metrics"]
             print(
                 f"Pre-audit {summary['audit_id']} -> {summary['output_dir']}\n"
+                f"- Packs : {', '.join(m.get('active_packs') or ['custom'])} ({m.get('requirements_count', 0)} exigences, {m.get('cat_blocking_count', 0)} bloquantes CAT)\n"
                 f"- Cycles : {m['module_cycles']} module(s), {m['package_cycles']} package(s)\n"
                 f"- Alertes secrets : {m['secret_alerts']}\n"
                 f"- Indices heuristiques : {m['heuristics_total_hits']}\n"
@@ -542,6 +830,7 @@ def main(argv: list[str] | None = None) -> int:
         output_config=args.output_config,
         install_skill=not args.no_install_skill,
         dry_run=args.dry_run,
+        skills=args.skills,
     )
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0

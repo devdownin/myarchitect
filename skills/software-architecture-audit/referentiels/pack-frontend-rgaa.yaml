@@ -1,0 +1,73 @@
+schema_version: "1.2"
+name: Pack Frontend / RGAA / Sécurité client
+version: "1.0"
+active_packs:
+  - frontend-rgaa
+requirements:
+  - id: FE-001
+    title: Accessibilité numérique RGAA / WCAG 2.1 AA structurée
+    description: "Conformité d'accessibilité web (RGAA / WCAG 2.1 AA) intégrée au socle UI : sémantique HTML, navigation clavier complète, attributs ARIA valides, contrastes et libellés explicites."
+    domain: Frontend & Accessibilité RGAA
+    severity: high
+    applicability: Si interface web frontend
+    verification_methods:
+      - analyse statique
+      - inspection composants UI et tests axe-core / eslint-plugin-jsx-a11y
+    expected_evidence:
+      - Règles linter accessibilité ou suite Playwright/axe-core en CI et composants interactifs accessibles au clavier
+    automatable: true
+    acceptance_criteria:
+      - Aucune barrière bloquante clavier/lecteur d'écran ni omission systématique d'attributs `alt`/labels
+    exceptions: []
+    tags:
+      - frontend
+      - rgaa
+      - quality
+    gate: recommended
+    weight: 1.2
+    pack: frontend-rgaa
+
+  - id: FE-002
+    title: Sécurité navigateur (CSP stricte, anti-XSS et protection des tokens)
+    description: "Protection contre les attaques XSS et détournement de session : Content-Security-Policy stricte, interdiction des injections DOM brutes non assainies (`innerHTML`/`dangerouslySetInnerHTML`) et absence de secrets/tokens sensibles persistés en `localStorage` sans justification."
+    domain: Frontend & Accessibilité RGAA
+    severity: critical
+    applicability: Si interface web frontend
+    verification_methods:
+      - analyse statique
+      - inspection en-têtes CSP et gestion des tokens
+    expected_evidence:
+      - En-tête CSP configuré sans `unsafe-inline` non justifié et zéro usage non assaini de `dangerouslySetInnerHTML`/`v-html`
+    automatable: true
+    acceptance_criteria:
+      - Aucune injection HTML brute non sanitizée et tokens d'authentification protégés (cookies HttpOnly ou BFF)
+    exceptions: []
+    tags:
+      - frontend
+      - security
+      - cat
+    gate: blocking_cat
+    weight: 1.6
+    pack: frontend-rgaa
+
+  - id: FE-003
+    title: Performance client, code splitting et maîtrise du budget de bundle
+    description: "Optimisation de la charge initiale et sobriété frontend : découpage par route (`lazy`/`dynamic import`), optimisation des assets/images et suivi de budget de bundle."
+    domain: Frontend & Accessibilité RGAA
+    severity: medium
+    applicability: Si interface web SPA/SSR
+    verification_methods:
+      - inspection configuration bundler (Vite/Webpack/Next) et routes
+    expected_evidence:
+      - Découpage paresseux des routes/modules lourds et budget/taille de build suivi
+    automatable: false
+    acceptance_criteria:
+      - Chargement différé en place sur les écrans secondaires et dépendances lourdes
+    exceptions: []
+    tags:
+      - frontend
+      - performance
+      - finops
+    gate: advisory
+    weight: 0.9
+    pack: frontend-rgaa

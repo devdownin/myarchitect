@@ -1,0 +1,82 @@
+# Guide de référence — `Software Specification Discovery`
+
+**Version :** 1.2  
+**Date :** 2026-12-07  
+**Skill maître :** [`skills/software-specification-discovery/SKILL.md`](../skills/software-specification-discovery/SKILL.md)  
+**Schéma QA associé :** [`schemas/spec-traceability.schema.json`](../schemas/spec-traceability.schema.json)
+
+Ce guide décrit le fonctionnement complet de **Software Specification Discovery** : la découverte et la génération standardisée des spécifications projet, fonctionnelles et techniques (`01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, dossier Word `.docx`, portail HTML offline, exports OpenAPI 3.1 / Structurizr DSL et index `spec-traceability.json`) à partir du code source réel en lecture seule.
+
+---
+
+## 1. Les 5 topologies d'entrée supportées
+
+`discover_topology` (et `myarchitec spec-discover`) détecte automatiquement et analyse indifféremment :
+
+1. **`single_repo_remote`** : URL GitHub/GitLab distante (`https://`, `ssh://`, `git@...`) résolue dans un clone shallow temporaire isolé (`IsolatedWorkspace`).
+2. **`single_repo_local`** : dépôt Git cloné localement.
+3. **`plain_directory`** : simple répertoire contenant du code sans `.git` (identifié par empreinte `directory_sha256`).
+4. **`monorepo`** : dépôt ou dossier hébergeant plusieurs applications/modules (`pom.xml` multi-modules, `*.sln` multi-`.csproj`, `package.json` workspaces, `apps/*`, `services/*`, `src/main/webapp/`).
+5. **`multi_microservices`** : répertoire parent contenant plusieurs dépôts Git/services indépendants **ou** manifeste `spec-workspace.yml`/`.yaml`/`.json` :
+
+```yaml
+name: ecommerce-platform
+services:
+  - name: orders
+    source: https://github.com/org/orders-service.git
+    ref: main
+  - name: billing
+    source: ../billing-service
+```
+
+Les preuves citées dans les livrables de type `multi_microservices` portent automatiquement le préfixe `<service>/chemin/relatif:debut-fin`.
+
+---
+
+## 2. Pipeline complet en 5 phases
+
+| Phase | Outils MCP / CLI | Livrables produits |
+|---|---|---|
+| **1. Topologie & cadrage** | `discover_topology` (`myarchitec spec-discover`) | `work/topology.json`, liste `applications`, signaux inter-services, `recommended_skills`, `sampling_recommended` |
+| **2. Collecte & brouillon** | `bootstrap_spec_workspace` (`--bootstrap-draft`) ou `extract_spec_surfaces` | `work/spec-surfaces.json`, `work/spec-data.draft.json` pré-rempli avec citations `path:lignes` réelles |
+| **3. Analyse spécialisée** | Collection de 6 skills [`spec-*`](../skills/spec-functional-analyst/SKILL.md) + lecture directe du code | Qualification `fact` / `deduction` / `hypothesis`, `FEAT-*`, `UC-*`, `RG-*`, interfaces et ENF |
+| **4. Validation QA & Word/HTML** | `validate_and_render_specs(..., verify_references=True, generate_docx=True)` / `myarchitec spec-docx` | `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `specifications-<slug>-<date>.docx`, `figures/*.png`, `specs-dashboard.html`, `spec-traceability.json` |
+| **5. Exports SI & Dossier unifié** | `export_spec_artifacts` (`myarchitec spec-export`), `build_project_dossier` (`myarchitec dossier`) | `openapi-inferred.yaml`, `workspace.dsl`, `audit-dashboard.html` à onglets, `dossier-index.md` |
+
+---
+
+## 3. Collection des 6 skills spécialisés
+
+- [`skills/spec-functional-analyst/SKILL.md`](../skills/spec-functional-analyst/SKILL.md) — extraction des domaines `FEAT-*`, cas d'usage `UC-*`, règles métier `RG-*` et états *(toujours activé)*.
+- [`skills/spec-api-events-analyst/SKILL.md`](../skills/spec-api-events-analyst/SKILL.md) — contrats HTTP/REST, MCP, Kafka/RabbitMQ et jobs planifiés *(toujours activé)*.
+- [`skills/spec-data-analyst/SKILL.md`](../skills/spec-data-analyst/SKILL.md) — entités, migrations Flyway/Liquibase/EF Core, rétention et caches *(toujours activé)*.
+- [`skills/spec-java-spring/SKILL.md`](../skills/spec-java-spring/SKILL.md) — écosystème Java / Kotlin / Spring Boot / Flink.
+- [`skills/spec-dotnet/SKILL.md`](../skills/spec-dotnet/SKILL.md) — écosystème .NET / C# / VB.NET / ASP.NET Core / Minimal APIs.
+- [`skills/spec-polyglot-web-python/SKILL.md`](../skills/spec-polyglot-web-python/SKILL.md) — TypeScript / React / Angular et Python FastAPI / Django / Flask.
+
+---
+
+## 4. Restitution Word, HTML, OpenAPI 3.1 & Structurizr DSL
+
+- **Document Word exécutif (`specifications-<project_slug>-<YYYY-MM-DD>.docx`)** : généré via [`docx_theme.py`](../src/myarchitec/report_mcp/docx_theme.py) et [`spec_charts.py`](../src/myarchitec/report_mcp/spec_charts.py) à `240 DPI` (`spec-coverage-dashboard.png`, `functional-map.png`, `actor-surface-matrix.png`, `tech-landscape.png` et rendu PNG natif de tous les diagrammes Mermaid). Si un `audit-results.json` est lié, les diagrammes `dependency-graph.png` / `sequence-*.png` sont intégrés et le `<project_slug>` de l'audit est conservé.
+- **Portail HTML unifié (`audit-dashboard.html` & `specs-dashboard.html`)** : 100 % offline, onglets interactifs, recherche temps réel, Lightbox unifiée, échappement anti-XSS et blocage `SECRET_EXPOSURE_BLOCKED`.
+- **Exports d'interopérabilité SI :**
+  - `openapi-inferred.yaml` (OpenAPI `3.1.0` YAML avec paramètres `{id}`, `requestBody`, `bearerAuth` et `x-myarchitec-evidence`).
+  - `workspace.dsl` (Structurizr DSL C4 `SystemContext` et `Containers`).
+
+```powershell
+# Pipeline CLI complet de bout en bout
+.\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs --bootstrap-draft --render-docs --export-openapi --export-structurizr
+.\.venv\Scripts\myarchitec.exe dossier .\audit-output
+```
+
+---
+
+## 5. Sidecar optionnel Repowise MCP (`AGPL-3.0-or-later`)
+
+Pour obtenir un graphe d'appels inter-symboles, des flux d'exécution bout en bout (`get_execution_flows`) et la détection de code mort (`get_dead_code`) sur 30 langages (dont **VB.NET** `.vb`, C#, Java, Kotlin, TypeScript, Python), le sidecar Docker isolé [`compose/repowise-sidecar.yml`](../compose/repowise-sidecar.yml) peut être activé en complément :
+
+- Le cœur `myarchitec` reste strictement **Apache-2.0** sans dépendance à `repowise`.
+- Le démarrage du sidecar échoue tant que `REPOWISE_ACCEPT_AGPL_LICENSE=true` n'est pas défini (*fail-closed*).
+- Le code cible reste monté en lecture seule (`:/target:ro`) et seuls les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`) sont exposés par défaut.
+- Toute information issue de Repowise reste soumise à vérification `fichier:lignes` par `validate_and_render_specs(..., verify_references=True)`.

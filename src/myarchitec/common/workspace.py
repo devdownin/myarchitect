@@ -344,12 +344,20 @@ class IsolatedWorkspace:
             self._used_worktree = False
 
 
-def prepare_output_dir(output_dir: Path, source_root: Path | None = None) -> Path:
+def prepare_output_dir(
+    output_dir: Path,
+    source_root: Path | None = None,
+    *,
+    create_evidence: bool = True,
+    create_work: bool = True,
+) -> Path:
     """Crée l'arborescence `./audit-output/` et protège `.git/info/exclude` si interne au repo."""
     resolved_out = output_dir.expanduser().resolve()
     resolved_out.mkdir(parents=True, exist_ok=True)
-    (resolved_out / "evidence").mkdir(parents=True, exist_ok=True)
-    (resolved_out / "work").mkdir(parents=True, exist_ok=True)
+    if create_evidence:
+        (resolved_out / "evidence").mkdir(parents=True, exist_ok=True)
+    if create_work:
+        (resolved_out / "work").mkdir(parents=True, exist_ok=True)
 
     if source_root is not None:
         resolved_src = source_root.resolve()

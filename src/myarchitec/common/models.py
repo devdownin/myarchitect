@@ -188,6 +188,10 @@ class Requirement(StrictModel):
     automatable: bool = False
     acceptance_criteria: list[str] = Field(default_factory=list)
     exceptions: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    gate: Literal["blocking_cat", "recommended", "advisory"] = "recommended"
+    weight: float = Field(default=1.0, gt=0.0)
+    pack: str = Field(default="core", min_length=1)
 
 
 class RequirementCatalog(StrictModel):
@@ -195,6 +199,7 @@ class RequirementCatalog(StrictModel):
     name: str = Field(min_length=1)
     version: str = Field(min_length=1)
     source_path: str | None = None
+    active_packs: list[str] = Field(default_factory=list)
     requirements: list[Requirement] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -365,6 +370,7 @@ class Finding(StrictModel):
     confidence: Confidence
     status: FindingStatus
     related_requirements: list[str] = Field(default_factory=list)
+    impacted_features: list[str] = Field(default_factory=list)
     info_level: InfoLevel = InfoLevel.FACT
     observation: str = Field(min_length=1)
     proofs: list[FindingProof] = Field(min_length=1)
@@ -396,6 +402,8 @@ class ComplianceEntry(StrictModel):
     justification: str = Field(default="")
     evidence_refs: list[str] = Field(default_factory=list)
     finding_ids: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    gate: Literal["blocking_cat", "recommended", "advisory"] = "recommended"
     human_review: HumanReview = Field(default_factory=HumanReview)
 
     @model_validator(mode="after")
@@ -455,3 +463,41 @@ class AuditResults(StrictModel):
     findings: list[Finding] = Field(default_factory=list)
     risks: list[RiskItem] = Field(default_factory=list)
     remediation_plan: list[RemediationAction] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 5. Traçabilité des spécifications (spec-traceability.schema.json)
+# ---------------------------------------------------------------------------
+
+
+class SpecCitation(StrictModel):
+    document: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    verified: bool = False
+
+
+class SpecLinkedAudit(StrictModel):
+    audit_id: str | None = None
+    commit: str | None = None
+    maturity_score: float | None = None
+    maturity_level: str | None = None
+    findings_count: int = Field(default=0, ge=0)
+
+
+class SpecTraceability(StrictModel):
+    schema_version: str = Field(default="1.0")
+    generated_at: str = Field(min_length=1)
+    valid: bool
+    linked_audit: SpecLinkedAudit | None = None
+    files: dict[str, str | None] = Field(default_factory=dict)
+    docx_path: str | None = None
+    html_path: str | None = None
+    figures: dict[str, str] = Field(default_factory=dict)
+    spec_ids: dict[str, list[str]] = Field(default_factory=dict)
+    citations_total: int = Field(default=0, ge=0)
+    citations_verified: int = Field(default=0, ge=0)
+    citations: list[SpecCitation] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)

@@ -1,0 +1,54 @@
+# Surcouche optionnelle Repowise MCP (0.63.0) pour docker-compose.kex-anharness.yml :
+# Enrichit Kex-anHarness et `software-specification-discovery` avec le graphe
+# d'appels inter-symboles, les flux d'exécution et la détection de code mort
+# (30 langages dont Java, Kotlin, C#, VB.NET, TypeScript, Python).
+#
+# AVERTISSEMENT LICENCE (AGPL-3.0-or-later) :
+#   `repowise` est distribué sous licence AGPL-3.0-or-later (copyleft réseau).
+#   Ce sidecar est strictement optionnel et isolé du cœur `myarchitec` (Apache-2.0).
+#   La cible `${AUDIT_TARGET:-.}` reste montée en lecture seule (`:/target:ro`).
+#
+# Usage :
+#   REPOWISE_ACCEPT_AGPL_LICENSE=true \
+#     docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml up --build
+
+services:
+  repowise-mcp:
+    build:
+      context: .
+      dockerfile: compose/Dockerfile.repowise-sidecar
+    image: myarchitec-repowise-sidecar:0.63.0
+    environment:
+      REPOWISE_ACCEPT_AGPL_LICENSE: ${REPOWISE_ACCEPT_AGPL_LICENSE:?requis (true) — confirmer la licence AGPL-3.0-or-later de Repowise}
+      REPOWISE_HOST: 0.0.0.0
+      REPOWISE_PORT: "7338"
+      REPOWISE_MCP_TOOLS: ${REPOWISE_MCP_TOOLS:-standard,+get_dependency_path,+get_execution_flows}
+      REPOWISE_API_KEY: ${REPOWISE_API_KEY:-}
+      REPOWISE_SKIP_EDITOR_SETUP: "1"
+      DO_NOT_TRACK: "1"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${REPOWISE_MCP_PORT:-7338}:7338"
+    volumes:
+      - ${AUDIT_TARGET:-.}:/target:ro
+    tmpfs:
+      - /work:size=2g,uid=10001,gid=10001
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 7338), 2); s.close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    networks:
+      - myarchitec-net
+    restart: unless-stopped
+
+  kex-anharness:
+    depends_on:
+      repowise-mcp:
+        condition: service_healthy
+    environment:
+      REPOWISE_API_KEY: ${REPOWISE_API_KEY:-}
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_REPOWISE_URL: http://repowise-mcp:7338
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_REPOWISE_ENDPOINT: /mcp
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_REPOWISE_PROTOCOL: LEGACY

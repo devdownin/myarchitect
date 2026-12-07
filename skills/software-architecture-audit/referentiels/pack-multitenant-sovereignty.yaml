@@ -1,0 +1,73 @@
+schema_version: "1.2"
+name: Pack Multi-tenant & Souveraineté Cloud
+version: "1.0"
+active_packs:
+  - multitenant-sovereignty
+requirements:
+  - id: MT-001
+    title: Isolation logique/physique stricte multi-tenant sur données et cache
+    description: Cloisonnement systématique par identifiant de locataire (`tenant_id`) sur toutes les requêtes BDD (RLS PostgreSQL, filtres Hibernate/ORM vérifiés), caches distribués, files de messages et stockages objet.
+    domain: Multi-tenant & Souveraineté
+    severity: critical
+    applicability: Si architecture multi-tenant
+    verification_methods:
+      - inspection couche données, filtres multi-tenant et tests d'isolation
+    expected_evidence:
+      - Propagation vérifiée du `tenant_id`, clés de cache préfixées et tests anti-fuite inter-locataires
+    automatable: false
+    acceptance_criteria:
+      - Aucun accès croisé possible entre deux locataires même sur endpoints d'export ou tâches asynchrones
+    exceptions: []
+    tags:
+      - multitenant
+      - security
+      - data
+      - cat
+    gate: blocking_cat
+    weight: 1.8
+    pack: multitenant-sovereignty
+
+  - id: MT-002
+    title: Souveraineté des données, résidence UE et maîtrise des sous-traitants
+    description: Localisation contractuelle et technique des données/sauvegardes en région conforme (UE / SecNumCloud le cas échéant) et encadrement des transferts vers services tiers/SaaS hors juridiction autorisée.
+    domain: Multi-tenant & Souveraineté
+    severity: high
+    applicability: Si données sensibles, secteur public ou exigence de souveraineté
+    verification_methods:
+      - inspection Terraform/IaC régions cloud, configuration services managés et VAP/DAT
+    expected_evidence:
+      - Régions cloud contraintes dans l'IaC et inventaire vérifié des sous-traitants techniques
+    automatable: false
+    acceptance_criteria:
+      - Aucune ressource de stockage ou flux de données provisionné hors des régions autorisées
+    exceptions: []
+    tags:
+      - sovereignty
+      - rgpd
+      - governance
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: multitenant-sovereignty
+
+  - id: MT-003
+    title: Gestion des clés par compartiment et réversibilité des données
+    description: Compartimentation cryptographique (KMS/BYOK si requis) et capacité d'export complet et réversible des données et schémas dans un format standard documenté.
+    domain: Multi-tenant & Souveraineté
+    severity: high
+    applicability: Si architecture multi-tenant ou exigence de réversibilité
+    verification_methods:
+      - inspection configuration KMS et procédures/scripts d'export de données
+    expected_evidence:
+      - Procédure outillée d'extraction complète par locataire et stratégie de gestion des clés documentée
+    automatable: false
+    acceptance_criteria:
+      - Réversibilité des données démontrable sans dépendance propriétaire bloquante
+    exceptions: []
+    tags:
+      - sovereignty
+      - multitenant
+      - security
+    gate: recommended
+    weight: 1.2
+    pack: multitenant-sovereignty

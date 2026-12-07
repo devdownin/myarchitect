@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import csv
 import hashlib
 import json
@@ -17,7 +18,23 @@ from myarchitec.common.models import Requirement, RequirementCatalog, Severity
 from myarchitec.common.paths import resolve_project_root
 
 CRITICAL_STD_IDS = frozenset({"STD-019", "STD-020"})
-MEDIUM_STD_IDS = frozenset({"STD-004", "STD-005", "STD-006", "STD-009", "STD-022", "STD-025", "STD-027"})
+MEDIUM_STD_IDS = frozenset(
+    {"STD-004", "STD-005", "STD-006", "STD-009", "STD-022", "STD-025", "STD-027", "STD-029", "STD-031", "STD-035"}
+)
+
+
+PACK_FILES: dict[str, str] = {
+    "core": "core.yaml",
+    "enterprise-vap": "pack-enterprise-vap.yaml",
+    "ai-mcp": "pack-ai-mcp.yaml",
+    "supply-chain-nis2": "pack-supply-chain-nis2.yaml",
+    "frontend-rgaa": "pack-frontend-rgaa.yaml",
+    "finops-greenit": "pack-finops-greenit.yaml",
+    "multitenant-sovereignty": "pack-multitenant-sovereignty.yaml",
+    "release-ops": "pack-release-ops.yaml",
+}
+DEFAULT_PACKS: tuple[str, ...] = ("core", "enterprise-vap")
+VALID_GATES: frozenset[str] = frozenset({"blocking_cat", "recommended", "advisory"})
 
 
 def default_referential_path() -> Path:
@@ -27,6 +44,16 @@ def default_referential_path() -> Path:
         / "skills"
         / "software-architecture-audit"
         / "referentiel-standard.md"
+    )
+
+
+def default_referentials_dir() -> Path:
+    """Retourne le répertoire des packs YAML canoniques du référentiel."""
+    return (
+        resolve_project_root(__file__, 3)
+        / "skills"
+        / "software-architecture-audit"
+        / "referentiels"
     )
 
 
@@ -103,7 +130,22 @@ def _parse_markdown_referential(path: Path) -> RequirementCatalog:
                 severity=_normalize_severity(None, req_id),
                 applicability=applicability or "Toujours",
                 verification_methods=["analyse statique", "inspection de configuration"],
-                automatable=req_id in {"STD-001", "STD-005", "STD-010", "STD-019", "STD-021", "STD-027"},
+                automatable=req_id
+                in {
+                    "STD-001",
+                    "STD-005",
+                    "STD-010",
+                    "STD-019",
+                    "STD-021",
+                    "STD-027",
+                    "STD-028",
+                    "STD-029",
+                    "STD-030",
+                    "STD-032",
+                    "STD-033",
+                    "STD-034",
+                    "STD-035",
+                },
             )
         )
 
@@ -150,6 +192,10 @@ def _normalize_structured_payload(payload: Any, path: Path) -> RequirementCatalo
                 automatable=bool(raw.get("automatable", False)),
                 acceptance_criteria=list(raw.get("acceptance_criteria") or []),
                 exceptions=list(raw.get("exceptions") or []),
+                tags=[str(t).strip() for t in (raw.get("tags") or []) if str(t).strip()],
+                gate=str(raw.get("gate") or "recommended"),
+                weight=float(raw.get("weight") or 1.0),
+                pack=str(raw.get("pack") or path.stem),
             )
         )
 
@@ -202,16 +248,203 @@ def _parse_csv_referential(path: Path) -> RequirementCatalog:
     )
 
 
-def load_requirements_catalog(referential_path: str | Path | None = None) -> dict[str, Any]:
-    """Charge et normalise un référentiel d'exigences (par défaut `referentiel-standard.md`)."""
-    target = Path(referential_path).expanduser() if referential_path else default_referential_path()
-    if not target.exists() or not target.is_file():
+def _resolve_pack_selection(profiles: Sequence[str] | str | None) -> list[str]:
+    if profiles is None:
+        raw_items = ["default"]
+    elif isinstance(profiles, str):
+        raw_items = [p.strip() for p in profiles.split(",") if p.strip()] or ["default"]
+    else:
+        raw_items = [str(p).strip() for p in profiles if str(p).strip()] or ["default"]
+
+    resolved: list[str] = []
+    seen: set[str] = set()
+
+    def _add(pack_name: str) -> None:
+        if pack_name not in seen:
+            seen.add(pack_name)
+            resolved.append(pack_name)
+
+    for item in raw_items:
+        norm = item.lower()
+        if norm.startswith("pack-") and norm[5:] in PACK_FILES:
+            norm = norm[5:]
+        if norm == "default":
+            for p in DEFAULT_PACKS:
+                _add(p)
+        elif norm == "all":
+            for p in PACK_FILES:
+                _add(p)
+        elif norm in PACK_FILES:
+            _add(norm)
+        else:
+            raise AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Pack d'exigences inconnu: '{item}'. Packs disponibles: {', '.join(PACK_FILES)}.",
+                {"unknown_pack": item, "available_packs": list(PACK_FILES.keys())},
+            )
+    return resolved
+
+
+def _requirement_sort_key(req: Requirement, pack_order: dict[str, int]) -> tuple[int, int, str]:
+    std_m = re.match(r"^STD-(\d+)$", req.id)
+    if std_m:
+        return (0, int(std_m.group(1)), req.id)
+    return (1 + pack_order.get(req.pack, 999), 0, req.id)
+
+
+def list_requirement_packs() -> list[dict[str, Any]]:
+    """Retourne les métadonnées des packs YAML disponibles."""
+    ref_dir = default_referentials_dir()
+    packs: list[dict[str, Any]] = []
+    for pack_name, filename in PACK_FILES.items():
+        path = ref_dir / filename
+        if not path.is_file():
+            continue
+        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+        cat = _normalize_structured_payload(payload, path)
+        all_tags = sorted({tag for req in cat.requirements for tag in req.tags})
+        blocking_count = sum(1 for req in cat.requirements if req.gate == "blocking_cat")
+        packs.append(
+            {
+                "name": pack_name,
+                "file": str(path),
+                "title": cat.name,
+                "version": cat.version,
+                "count": len(cat.requirements),
+                "blocking_cat_count": blocking_count,
+                "tags": all_tags,
+                "default": pack_name in DEFAULT_PACKS,
+            }
+        )
+    return packs
+
+
+def recommend_packs_for_inventory(
+    inventory: dict[str, Any],
+    heuristics: dict[str, Any] | None = None,
+    vap_dat: dict[str, Any] | None = None,
+    context_signals: dict[str, Any] | None = None,
+) -> list[str]:
+    """Recommande automatiquement les packs thématiques pertinents d'après l'inventaire et les heuristiques."""
+    packs: list[str] = list(DEFAULT_PACKS)
+    heur_data = heuristics or {}
+    ctx = context_signals or {}
+    vap = vap_dat or {}
+
+    langs = {str(x).lower() for x in inventory.get("languages", [])}
+    frameworks = {str(f.get("name", "")).lower() for f in inventory.get("frameworks", []) if isinstance(f, dict)}
+    deps = {str(d.get("name", "")).lower() for d in inventory.get("dependencies", []) if isinstance(d, dict)}
+    deployments = {str(x).lower() for x in inventory.get("deployment", [])}
+    ci_files = list(inventory.get("ci_files", []) or [])
+    heur_reqs = set((heur_data.get("by_requirement") or {}).keys())
+    heur_stacks = {str(s).lower() for s in (heur_data.get("active_stacks") or [])}
+
+    # 1. IA & MCP
+    ai_keywords = {
+        "mcp", "fastmcp", "openai", "anthropic", "langchain", "langchain4j",
+        "llamaindex", "spring-ai", "google-genai", "ollama", "transformers",
+        "vllm", "chromadb", "qdrant-client", "pgvector",
+    }
+    if (
+        deps & ai_keywords
+        or any(k in d for d in deps for k in ("openai", "anthropic", "langchain", "mcp", "spring-ai", "ollama"))
+        or "ai_mcp" in heur_stacks
+        or any(r.startswith("AI-") for r in heur_reqs)
+    ):
+        packs.append("ai-mcp")
+
+    # 2. Supply Chain & NIS2
+    if (
+        ci_files
+        or "supply_chain" in heur_stacks
+        or any(r.startswith("SC-") for r in heur_reqs)
+        or bool(deployments & {"docker", "kubernetes", "helm", "github-actions", "gitlab-ci"})
+        or any("workflow" in str(c).lower() or "ci" in str(c).lower() for c in deployments)
+    ):
+        packs.append("supply-chain-nis2")
+
+    # 3. Frontend & RGAA
+    frontend_markers = {"react", "angular", "vue", "vue.js", "next.js", "nuxt", "svelte", "vite"}
+    if (
+        frameworks & frontend_markers
+        or bool(langs & {"typescript", "javascript"}) and any(
+            k in d for d in deps for k in ("react", "vue", "@angular", "next", "svelte", "vite")
+        )
+        or "frontend" in heur_stacks
+        or any(r.startswith("FE-") for r in heur_reqs)
+    ):
+        packs.append("frontend-rgaa")
+
+    # 4. FinOps & Green IT
+    if (
+        deployments
+        or "finops" in heur_stacks
+        or any(r.startswith("ECO-") for r in heur_reqs)
+    ):
+        packs.append("finops-greenit")
+
+    # 5. Multi-tenant & Souveraineté
+    ctx_summary = ctx.get("summary", {}) if isinstance(ctx, dict) else {}
+    multi_tenant_flag = bool(ctx_summary.get("multi_tenant")) or any(
+        "tenant" in d for d in deps
+    )
+    sovereignty_docs = bool(vap.get("summary", {}).get("documents_count", 0) > 0)
+    if multi_tenant_flag or sovereignty_docs or bool(ctx_summary.get("sovereignty_signals")):
+        packs.append("multitenant-sovereignty")
+
+    # 6. Release & SRE Ops
+    if (
+        deployments
+        or ci_files
+        or any(x in d for d in deployments for x in ("docker", "kubernetes", "helm", "terraform", "argocd"))
+    ):
+        packs.append("release-ops")
+
+    dedup: list[str] = []
+    seen: set[str] = set()
+    for p in packs:
+        if p in PACK_FILES and p not in seen:
+            seen.add(p)
+            dedup.append(p)
+    return dedup
+
+
+def _filter_catalog(
+    catalog: RequirementCatalog,
+    tags: Sequence[str] | None = None,
+    gate: str | None = None,
+) -> RequirementCatalog:
+    filtered = list(catalog.requirements)
+    if tags:
+        wanted = {str(t).strip().lower() for t in tags if str(t).strip()}
+        if wanted:
+            filtered = [r for r in filtered if wanted & {rt.lower() for rt in r.tags}]
+    if gate:
+        gate_norm = gate.strip().lower()
+        if gate_norm not in VALID_GATES:
+            raise AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Valeur gate invalide: '{gate}' (attendues: {', '.join(sorted(VALID_GATES))}).",
+            )
+        filtered = [r for r in filtered if r.gate == gate_norm]
+
+    if not filtered:
         raise AuditError(
             ErrorCode.VALIDATION_FAILED,
-            f"Fichier référentiel introuvable: '{target}'.",
-            {"referential_path": str(target)},
+            "Aucune exigence ne correspond aux filtres demandés (profiles/tags/gate).",
+            {"tags": list(tags or ()), "gate": gate},
         )
+    return RequirementCatalog(
+        schema_version=catalog.schema_version,
+        name=catalog.name,
+        version=catalog.version,
+        source_path=catalog.source_path,
+        active_packs=list(catalog.active_packs),
+        requirements=filtered,
+    )
 
+
+def _load_single_referential_file(target: Path) -> tuple[RequirementCatalog, str]:
     suffix = target.suffix.lower()
     try:
         if suffix == ".md":
@@ -234,9 +467,106 @@ def load_requirements_catalog(referential_path: str | Path | None = None) -> dic
             ErrorCode.VALIDATION_FAILED,
             f"Référentiel invalide '{target}': {exc}",
         ) from exc
+    return catalog, _sha256_file(target)
 
+
+def load_requirements_catalog(
+    referential_path: str | Path | None = None,
+    profiles: Sequence[str] | str | None = None,
+    tags: Sequence[str] | None = None,
+    gate: str | None = None,
+) -> dict[str, Any]:
+    """Charge et normalise le référentiel (packs YAML par défaut ou fichier custom .md/.json/.yaml/.csv)."""
+    if referential_path is not None:
+        target = Path(referential_path).expanduser()
+        if not target.exists() or not target.is_file():
+            raise AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Fichier référentiel introuvable: '{target}'.",
+                {"referential_path": str(target)},
+            )
+        catalog, sha = _load_single_referential_file(target)
+        if not catalog.active_packs:
+            catalog.active_packs = ["custom"]
+        catalog = _filter_catalog(catalog, tags=tags, gate=gate)
+        return {
+            "catalog": catalog.model_dump(mode="json"),
+            "count": len(catalog.requirements),
+            "source_sha256": sha,
+        }
+
+    ref_dir = default_referentials_dir()
+    core_yaml = ref_dir / PACK_FILES["core"]
+    if not core_yaml.is_file():
+        # Repli legacy sur referentiel-standard.md si les packs YAML sont absents
+        target = default_referential_path()
+        if not target.exists() or not target.is_file():
+            raise AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Fichier référentiel introuvable: '{target}'.",
+                {"referential_path": str(target)},
+            )
+        catalog, sha = _load_single_referential_file(target)
+        catalog = _filter_catalog(catalog, tags=tags, gate=gate)
+        return {
+            "catalog": catalog.model_dump(mode="json"),
+            "count": len(catalog.requirements),
+            "source_sha256": sha,
+        }
+
+    selected_packs = _resolve_pack_selection(profiles)
+    merged: list[Requirement] = []
+    seen_ids: set[str] = set()
+    hasher = hashlib.sha256()
+    pack_order = {name: idx for idx, name in enumerate(selected_packs)}
+
+    try:
+        for pack_name in selected_packs:
+            pack_path = ref_dir / PACK_FILES[pack_name]
+            if not pack_path.is_file():
+                raise AuditError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"Fichier pack introuvable: '{pack_path}'.",
+                    {"pack": pack_name},
+                )
+            raw_bytes = pack_path.read_bytes()
+            hasher.update(pack_name.encode("utf-8"))
+            hasher.update(raw_bytes)
+            payload = yaml.safe_load(raw_bytes.decode("utf-8"))
+            pack_cat = _normalize_structured_payload(payload, pack_path)
+            for req in pack_cat.requirements:
+                if req.id in seen_ids:
+                    raise AuditError(
+                        ErrorCode.VALIDATION_FAILED,
+                        f"Identifiant d'exigence dupliqué '{req.id}' lors de la fusion des packs.",
+                    )
+                seen_ids.add(req.id)
+                if not req.pack or req.pack == pack_path.stem:
+                    req.pack = pack_name
+                merged.append(req)
+    except ValidationError as exc:
+        raise AuditError(
+            ErrorCode.VALIDATION_FAILED,
+            f"Pack YAML invalide: {exc}",
+        ) from exc
+
+    merged.sort(key=lambda r: _requirement_sort_key(r, pack_order))
+    catalog_name = (
+        "Référentiel standard d'architecture logicielle"
+        if tuple(selected_packs) == DEFAULT_PACKS
+        else f"Référentiel architecture ({', '.join(selected_packs)})"
+    )
+    catalog = RequirementCatalog(
+        schema_version="1.2",
+        name=catalog_name,
+        version="1.2" if set(selected_packs) <= set(DEFAULT_PACKS) else "1.3",
+        source_path=str(ref_dir),
+        active_packs=selected_packs,
+        requirements=merged,
+    )
+    catalog = _filter_catalog(catalog, tags=tags, gate=gate)
     return {
         "catalog": catalog.model_dump(mode="json"),
         "count": len(catalog.requirements),
-        "source_sha256": _sha256_file(target),
+        "source_sha256": hasher.hexdigest(),
     }

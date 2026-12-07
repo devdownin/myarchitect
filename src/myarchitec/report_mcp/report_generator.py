@@ -6,17 +6,10 @@ from collections import defaultdict
 from collections.abc import Sequence
 import json
 from pathlib import Path
-import shutil
-import subprocess
 from typing import Any, Literal
 
 from docx import Document
-from docx.enum.section import WD_ORIENT, WD_SECTION
-from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Cm, Inches, Pt, RGBColor
+from docx.enum.section import WD_ORIENT
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.labels import (
@@ -33,65 +26,26 @@ from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
 from .charts import generate_all_charts
+from .docx_theme import (
+    add_callout_box as _add_callout_box,
+    add_code_block as _add_code_block,
+    add_cover_page as _add_cover_page,
+    add_kpi_cards as _add_kpi_cards,
+    add_rich_runs as _add_rich_runs,
+    clean_md_inline as _clean_md_inline,
+    convert_docx_to_pdf,
+    embed_picture as _embed_picture,
+    ensure_a4_section as _ensure_a4_section,
+    is_landscape_active as _is_landscape_active,
+    populate_toc as _populate_toc,
+    switch_orientation as _switch_orientation,
+    verify_docx_no_secrets,
+    add_styled_table as _theme_add_styled_table,
+)
 from .evidence import get_evidence
 from .html_dashboard import build_html_dashboard
-from .template_builder import PRIMARY_HEX, build_default_template, default_template_path
+from .template_builder import build_default_template, default_template_path
 from .validator import validate_results
-
-MAX_EXCERPT_LINES = 15
-
-
-def _set_cell_shading(cell, fill_hex: str) -> None:
-    tc_pr = cell._tc.get_or_add_tcPr()
-    for existing in tc_pr.findall(qn("w:shd")):
-        tc_pr.remove(existing)
-    shd = OxmlElement("w:shd")
-    shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto")
-    shd.set(qn("w:fill"), fill_hex)
-    tc_pr.append(shd)
-
-
-def _set_cell_margins(cell, top: int = 80, bottom: int = 80, left: int = 120, right: int = 120) -> None:
-    tc_pr = cell._tc.get_or_add_tcPr()
-    tc_mar = OxmlElement("w:tcMar")
-    for side, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
-        node = OxmlElement(f"w:{side}")
-        node.set(qn("w:w"), str(val))
-        node.set(qn("w:type"), "dxa")
-        tc_mar.append(node)
-    tc_pr.append(tc_mar)
-
-
-def _set_table_borders(table) -> None:
-    tbl_pr = table._tbl.tblPr
-    borders = OxmlElement("w:tblBorders")
-    for name in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        b = OxmlElement(f"w:{name}")
-        b.set(qn("w:val"), "single")
-        b.set(qn("w:sz"), "4")
-        b.set(qn("w:space"), "0")
-        b.set(qn("w:color"), "D1D5DB")
-        borders.append(b)
-    tbl_pr.append(borders)
-
-
-def _mark_header_row(row) -> None:
-    tr_pr = row._tr.get_or_add_trPr()
-    tr_pr.append(OxmlElement("w:tblHeader"))
-
-
-def _semantic_fill(text: str) -> tuple[str, RGBColor | None] | None:
-    upper = text.upper()
-    if "[CONFORME]" in upper or upper.strip() == "CONFORME" or upper.strip() == "OUI":
-        return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
-    if "[PARTIELLEMENT CONFORME]" in upper or "PARTIELLEMENT CONFORME" in upper or "MOYENNE" in upper:
-        return "FEF3C7", RGBColor(0x92, 0x40, 0x0E)
-    if "NON CONFORME" in upper or "CRITIQUE" in upper or "ÉLEVÉE" in upper or "CONTESTÉ" in upper:
-        return "FEE2E2", RGBColor(0x99, 0x1B, 0x1B)
-    if "NON VÉRIFIABLE" in upper or "NON APPLICABLE" in upper:
-        return "F3F4F6", RGBColor(0x47, 0x55, 0x69)
-    return None
 
 
 def _add_styled_table(
@@ -100,184 +54,14 @@ def _add_styled_table(
     rows: Sequence[Sequence[str]],
     semantic_cols: set[int] | None = None,
 ) -> None:
-    table = doc.add_table(rows=1 + len(rows), cols=len(headers))
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _set_table_borders(table)
-
-    hdr_row = table.rows[0]
-    _mark_header_row(hdr_row)
-    for col_idx, header_text in enumerate(headers):
-        cell = hdr_row.cells[col_idx]
-        _set_cell_shading(cell, PRIMARY_HEX)
-        _set_cell_margins(cell)
-        p = cell.paragraphs[0]
-        p.paragraph_format.space_after = Pt(0)
-        run = p.add_run(header_text)
-        run.bold = True
-        run.font.size = Pt(9)
-        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
-
-    for row_idx, row_vals in enumerate(rows):
-        row = table.rows[1 + row_idx]
-        default_bg = "F8FAFC" if row_idx % 2 == 1 else "FFFFFF"
-        for col_idx, val in enumerate(row_vals):
-            cell = row.cells[col_idx]
-            text_val = str(val)
-            sem = _semantic_fill(text_val) if (semantic_cols and col_idx in semantic_cols) else None
-            _set_cell_shading(cell, sem[0] if sem else default_bg)
-            _set_cell_margins(cell)
-            p = cell.paragraphs[0]
-            p.paragraph_format.space_after = Pt(0)
-            run = p.add_run(text_val)
-            run.font.size = Pt(8.5)
-            if sem and sem[1] is not None:
-                run.bold = True
-                run.font.color.rgb = sem[1]
-
-    doc.add_paragraph()
-
-
-def _add_kpi_cards(doc: Document, cards: Sequence[tuple[str, str, str]]) -> None:
-    """Ajoute une rangée de 4 cartes KPI stylisées en Synthèse exécutive."""
-    table = doc.add_table(rows=1, cols=len(cards))
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _set_table_borders(table)
-    row = table.rows[0]
-    for idx, (value, label, accent_hex) in enumerate(cards):
-        cell = row.cells[idx]
-        _set_cell_shading(cell, "F8FAFC")
-        _set_cell_margins(cell, top=110, bottom=110, left=140, right=140)
-        tc_pr = cell._tc.get_or_add_tcPr()
-        borders = OxmlElement("w:tcBorders")
-        top_b = OxmlElement("w:top")
-        top_b.set(qn("w:val"), "single")
-        top_b.set(qn("w:sz"), "24")
-        top_b.set(qn("w:space"), "0")
-        top_b.set(qn("w:color"), accent_hex)
-        borders.append(top_b)
-        tc_pr.append(borders)
-
-        p = cell.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_after = Pt(2)
-        r_val = p.add_run(value)
-        r_val.bold = True
-        r_val.font.size = Pt(15)
-        r_val.font.color.rgb = RGBColor.from_string(accent_hex)
-
-        p2 = cell.add_paragraph()
-        p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p2.paragraph_format.space_after = Pt(0)
-        r_lbl = p2.add_run(label)
-        r_lbl.font.size = Pt(8.5)
-        r_lbl.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
-
-    doc.add_paragraph()
-
-
-def _add_callout_box(
-    doc: Document,
-    title: str,
-    body: str,
-    border_hex: str = "1B365D",
-    fill_hex: str = "EFF6FF",
-) -> None:
-    """Ajoute un encadré Callout à bordure gauche épaisse et fond doux."""
-    p = doc.add_paragraph()
-    p.paragraph_format.left_indent = Cm(0.35)
-    p.paragraph_format.right_indent = Cm(0.25)
-    p.paragraph_format.space_before = Pt(4)
-    p.paragraph_format.space_after = Pt(6)
-    p_pr = p._element.get_or_add_pPr()
-
-    shd = OxmlElement("w:shd")
-    shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto")
-    shd.set(qn("w:fill"), fill_hex)
-    p_pr.append(shd)
-
-    p_bdr = OxmlElement("w:pBdr")
-    left_b = OxmlElement("w:left")
-    left_b.set(qn("w:val"), "single")
-    left_b.set(qn("w:sz"), "24")
-    left_b.set(qn("w:space"), "10")
-    left_b.set(qn("w:color"), border_hex)
-    p_bdr.append(left_b)
-    p_pr.append(p_bdr)
-
-    r_title = p.add_run(f"{title}\n")
-    r_title.bold = True
-    r_title.font.size = Pt(9.5)
-    r_title.font.color.rgb = RGBColor.from_string(border_hex)
-    r_body = p.add_run(body)
-    r_body.font.size = Pt(9.5)
-
-
-def _switch_orientation(doc: Document, landscape: bool) -> None:
-    new_sec = doc.add_section(WD_SECTION.NEW_PAGE)
-    target_orient = WD_ORIENT.LANDSCAPE if landscape else WD_ORIENT.PORTRAIT
-    if new_sec.orientation != target_orient:
-        new_sec.orientation = target_orient
-        new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
-    new_sec.top_margin = Cm(1.8)
-    new_sec.bottom_margin = Cm(1.8)
-    new_sec.left_margin = Cm(1.8)
-    new_sec.right_margin = Cm(1.8)
-
-
-def _add_code_block(doc: Document, code_text: str) -> tuple[str, bool]:
-    lines = redact_text(code_text).text.splitlines()
-    truncated = len(lines) > MAX_EXCERPT_LINES
-    shown = lines[:MAX_EXCERPT_LINES]
-    body = "\n".join(shown)
-    if truncated:
-        body += f"\n... [extrait tronqué à {MAX_EXCERPT_LINES} lignes — voir dossier evidence/]"
-    doc.add_paragraph(body, style="CodeBlock")
-    return body, truncated
-
-
-def _add_toc_block(doc: Document) -> None:
-    p = doc.add_paragraph()
-    run = p.add_run()
-    fld_begin = OxmlElement("w:fldChar")
-    fld_begin.set(qn("w:fldCharType"), "begin")
-    instr = OxmlElement("w:instrText")
-    instr.set(qn("xml:space"), "preserve")
-    instr.text = ' TOC \\o "1-3" \\h \\z \\u '
-    fld_sep = OxmlElement("w:fldChar")
-    fld_sep.set(qn("w:fldCharType"), "separate")
-    fld_end = OxmlElement("w:fldChar")
-    fld_end.set(qn("w:fldCharType"), "end")
-    run._r.append(fld_begin)
-    run._r.append(instr)
-    run._r.append(fld_sep)
-    run._r.append(fld_end)
-
-
-def _set_picture_alt_text(inline_shape, alt_text: str) -> None:
-    doc_pr = inline_shape._inline.docPr
-    doc_pr.set("descr", alt_text)
-
-
-def _embed_picture(
-    doc: Document,
-    image_path: Path,
-    caption: str,
-    alt_text: str,
-    figure_num: int,
-    width_inches: float = 5.9,
-) -> int:
-    if not image_path.exists() or not image_path.is_file():
-        return 0
-    pic_p = doc.add_paragraph()
-    pic_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = pic_p.add_run()
-    inline = run.add_picture(str(image_path), width=Inches(width_inches))
-    _set_picture_alt_text(inline, alt_text)
-    cap = doc.add_paragraph(f"Figure {figure_num} — {caption}")
-    cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    cap.italic = True
-    return 1
+    _theme_add_styled_table(
+        doc,
+        headers,
+        rows,
+        semantic_cols=semantic_cols,
+        landscape=_is_landscape_active(doc),
+        rich_inline=True,
+    )
 
 
 def _load_diagrams(output_dir: Path) -> tuple[list[Path], list[Path]]:
@@ -289,6 +73,30 @@ def _load_diagrams(output_dir: Path) -> tuple[list[Path], list[Path]]:
     return pngs, mmds
 
 
+def _add_rich_paragraph(
+    doc: Document,
+    text: str,
+    *,
+    style: str | None = None,
+    font_size: float = 9.6,
+) -> None:
+    p = doc.add_paragraph(style=style) if style else doc.add_paragraph()
+    _add_rich_runs(p, text, font_size=font_size)
+
+
+def _friendly_diagram_title(stem: str) -> str:
+    low = stem.lower()
+    if low == "context":
+        return "Diagramme de contexte (C4)"
+    if low == "containers":
+        return "Vue conteneurs & modules (C4)"
+    if low == "dependency-graph":
+        return "Graphe des dépendances internes"
+    if low.startswith("sequence-"):
+        return f"Diagramme de séquence — {stem[len('sequence-'):]}"
+    return f"Diagramme — {stem}"
+
+
 def _build_docx(
     results: AuditResults,
     output_dir: Path,
@@ -296,6 +104,7 @@ def _build_docx(
     template_file: Path,
     qa_report: dict[str, Any],
     chart_paths: dict[str, Path],
+    project_name_override: str | None = None,
 ) -> dict[str, Any]:
     doc = Document(str(template_file))
     meta = results.metadata
@@ -303,42 +112,29 @@ def _build_docx(
     mat = summary.overall_maturity
     stats = summary.compliance_stats
     fbs = summary.findings_by_severity
+    display_project = project_name_override or meta.project
 
     for section in doc.sections:
+        _ensure_a4_section(section, landscape=(section.orientation == WD_ORIENT.LANDSCAPE))
         header_p = section.header.paragraphs[0]
-        header_p.text = f"Audit d'architecture — {meta.project} | {meta.classification}"
+        header_p.text = f"Audit d'architecture — {display_project} | {meta.classification}"
 
-    # 1. Page de garde
-    title_p = doc.add_paragraph()
-    title_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    title_p.paragraph_format.space_before = Pt(36)
-    trun = title_p.add_run("Rapport d'audit d'architecture logicielle")
-    trun.font.size = Pt(24)
-    trun.font.bold = True
-    trun.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
-
-    sub_p = doc.add_paragraph()
-    srun = sub_p.add_run(meta.project)
-    srun.font.size = Pt(16)
-    srun.font.color.rgb = RGBColor(0x2B, 0x4C, 0x7E)
-
-    _add_styled_table(
+    # 1. Page de garde unifiée
+    _add_cover_page(
         doc,
-        ["Propriété", "Valeur"],
-        [
+        doc_title="Rapport d'audit d'architecture logicielle",
+        project_name=display_project,
+        meta_rows=[
             ["Identifiant d'audit", results.audit_id],
-            ["Projet", f"{meta.project} ({meta.project_slug})"],
-            ["Repository", meta.repository],
-            ["Branche / Commit", f"{meta.branch or '-'} / {meta.commit or meta.directory_sha256 or '-'}"],
+            ["Projet", f"`{display_project}` (`{meta.project_slug}`)"],
+            ["Repository", f"`{meta.repository}`"],
+            ["Branche / Commit", f"`{meta.branch or '-'}` / `{meta.commit or meta.directory_sha256 or '-'}`"],
             ["Date de l'audit", meta.audit_date.isoformat()],
             ["Référentiel", f"{meta.referential} (v{meta.referential_version})"],
             ["Classification", meta.classification],
             ["Version du schéma", results.schema_version],
         ],
     )
-    doc.add_heading("Table des matières", level=2)
-    _add_toc_block(doc)
-    doc.add_page_break()
 
     figure_counter = 1
     images_embedded = 0
@@ -355,21 +151,35 @@ def _build_docx(
             (f"{mat.score_0_100:.1f}/100", f"Maturité : {level_fr}", "1B365D"),
             (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
             (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
-            (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
+            (f"{quick_wins_count}", "Quick Win P0/P1" if quick_wins_count <= 1 else "Quick Wins P0/P1", "16A34A"),
         ],
     )
 
+    cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
+    cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
+    cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
+    cat_nv = [c for c in cat_entries if c.status.value == "not_verifiable"]
+    if cat_nc:
+        cat_verdict = "NO-GO CAT"
+    elif cat_partial or cat_nv:
+        cat_verdict = "GO SOUS RÉSERVE CAT"
+    else:
+        cat_verdict = "GO CAT"
+
     indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
     capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
+    is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc)
     _add_callout_box(
         doc,
         "Verdict exécutif",
         f"Maturité globale : {level_fr} ({mat.score_0_100}/100){indicative_note}{capped_note}. "
+        f"Verdict CAT (Go/No-Go) : {cat_verdict} ({len(cat_entries)} bloquante(s) CAT : "
+        f"{len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
         f"Taux d'exigences non vérifiables : {summary.not_verifiable_rate * 100:.1f} %. "
         f"Constats recensés : {len(results.findings)} "
         f"(Critique: {fbs.critical}, Élevée: {fbs.high}, Moyenne: {fbs.medium}, Faible: {fbs.low}).",
-        border_hex="991B1B" if mat.capped_by_critical_finding else "1B365D",
-        fill_hex="FEF2F2" if mat.capped_by_critical_finding else "EFF6FF",
+        border_hex="991B1B" if is_red_verdict else "1B365D",
+        fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
     )
 
     if "maturity_gauge" in chart_paths:
@@ -502,11 +312,12 @@ def _build_docx(
     pngs, mmds = _load_diagrams(output_dir)
     if pngs:
         for png in pngs:
-            doc.add_heading(f"Diagramme : {png.stem}", level=2)
+            friendly = _friendly_diagram_title(png.stem)
+            doc.add_heading(friendly, level=2)
             added = _embed_picture(
                 doc,
                 png,
-                f"{png.stem} (source : {png.name})",
+                f"{friendly} (source : {png.name})",
                 f"Diagramme d'architecture {png.stem}",
                 figure_counter,
                 width_inches=6.0,
@@ -518,7 +329,7 @@ def _build_docx(
             "Aucun rendu PNG disponible ; les sources Mermaid générées depuis les éléments observés figurent ci-dessous."
         )
         for mmd in mmds:
-            doc.add_heading(f"Diagramme Mermaid : {mmd.stem}", level=2)
+            doc.add_heading(_friendly_diagram_title(mmd.stem), level=2)
             _add_code_block(doc, mmd.read_text(encoding="utf-8"))
     else:
         doc.add_paragraph("Aucun diagramme généré dans `evidence/diagrams/` pour cet audit.")
@@ -549,8 +360,10 @@ def _build_docx(
         doc.add_heading(domain, level=2)
         for entry in entries:
             status_fr = COMPLIANCE_STATUS_FR[entry.status]
-            doc.add_paragraph(
-                f"[{status_fr}] {entry.req_id} — {entry.requirement} : {entry.justification or 'Voir matrice.'}"
+            _add_rich_paragraph(
+                doc,
+                f"**[{status_fr}] {entry.req_id}** — {entry.requirement} : {entry.justification or 'Voir matrice.'}",
+                font_size=9.3,
             )
 
     # 7. Sécurité, résilience, exploitabilité
@@ -560,10 +373,14 @@ def _build_docx(
         for f in results.findings
         if any(
             kw in f.domain.lower()
-            for kw in ("sécurité", "securite", "résilience", "resilience", "observabilité", "observabilite")
+            for kw in ("sécurité", "securite", "résilience", "resilience", "observabilité", "observabilite", "rgpd", "batch", "legacy")
         )
     ]
     if sec_res_findings:
+        doc.add_paragraph(
+            f"Synthèse transversale des {len(sec_res_findings)} constat(s) touchant la sécurité applicative, "
+            "la conformité RGPD, la résilience d'exécution et l'observabilité opérationnelle :"
+        )
         _add_styled_table(
             doc,
             ["ID", "Domaine", "Titre", "Criticité", "Priorité"],
@@ -590,7 +407,7 @@ def _build_docx(
         ["ID", "Domaine", "Exigence", "Statut", "Criticité", "Confiance", "Constats", "Revue humaine"],
         [
             [
-                c.req_id,
+                f"{c.req_id} [CAT]" if c.gate == "blocking_cat" else c.req_id,
                 c.domain,
                 c.requirement,
                 f"[{COMPLIANCE_STATUS_FR[c.status]}]",
@@ -611,7 +428,7 @@ def _build_docx(
         doc.add_paragraph("Aucun constat ouvert.")
     for f in results.findings:
         doc.add_heading(
-            f"{f.finding_id} — {f.title} [{SEVERITY_FR[f.severity]}]",
+            _clean_md_inline(f"{f.finding_id} — {f.title} [{SEVERITY_FR[f.severity]}]"),
             level=2,
         )
         _add_styled_table(
@@ -686,14 +503,27 @@ def _build_docx(
     # 11. Architecture cible et recommandations
     doc.add_heading("10. Architecture cible et recommandations", level=1)
     doc.add_paragraph(
-        "Les propositions ci-dessous constituent une trajectoire d'évolution incrémentale "
-        "et doivent être validées lors de la revue d'architecture."
+        "La trajectoire cible est structurée par vague de priorité afin de traiter d'abord "
+        "l'exposition sécurité (P0), puis le découplage modulaire (P1) et l'industrialisation des contrats et logs (P2–P3)."
     )
-    for f in results.findings:
-        doc.add_paragraph(
-            f"[{f.priority.value}] {f.finding_id} ({f.domain}) : {f.recommendation}",
-            style="List Bullet",
-        )
+    prio_labels = {
+        "P0": "Priorité P0 — Sécurisation critique immédiate",
+        "P1": "Priorité P1 — Découplage architectural & garde-fous CI",
+        "P2": "Priorité P2 — Contrats, migrations, RGPD & observabilité",
+        "P3": "Priorité P3 — Hygiène & alignement opérationnel",
+    }
+    for prio_code, prio_title in prio_labels.items():
+        group_f = [f for f in results.findings if f.priority.value == prio_code and f.status.value != "observation"]
+        if not group_f:
+            continue
+        doc.add_heading(prio_title, level=2)
+        for f in group_f:
+            _add_rich_paragraph(
+                doc,
+                f"**{f.finding_id}** ({f.domain}) : {f.recommendation}",
+                style="List Bullet",
+                font_size=9.3,
+            )
 
     # 12. Plan de remédiation P0-P3 (Section PAYSAGE)
     _switch_orientation(doc, landscape=True)
@@ -783,30 +613,26 @@ def _build_docx(
         doc.add_paragraph("Index des preuves vide.")
 
     doc.add_heading("Annexe D — Vérification QA (Phase 8)", level=2)
+    checked_counts = qa_report.get("checked_counts", {})
+    proofs_indexed = len(ev["items"])
+    proofs_verified = int(checked_counts.get("proofs_verified") or 0)
+    proofs_label = (
+        f"Preuves indexées : {proofs_indexed} (vérifiées verbatim : {proofs_verified})"
+        if proofs_verified > 0
+        else f"Preuves indexées et vérifiées à la collecte : {proofs_indexed}"
+    )
     doc.add_paragraph(
         f"Statut QA : {'VALIDE' if qa_report.get('valid') else 'NON VALIDE'} · "
-        f"Exigences vérifiées : {qa_report.get('checked_counts', {}).get('requirements', 0)} · "
-        f"Preuves vérifiées : {qa_report.get('checked_counts', {}).get('proofs_verified', 0)}."
+        f"Exigences évaluées : {checked_counts.get('requirements', 0)} · "
+        f"{proofs_label}."
     )
 
+    _populate_toc(doc)
     doc.save(str(docx_path))
 
     # Contrôle post-génération (réouverture du DOCX + absence de secrets en clair)
-    reopened = Document(str(docx_path))
+    reopened = verify_docx_no_secrets(docx_path, label="d'audit")
     heading1s = [p.text for p in reopened.paragraphs if p.style and p.style.name == "Heading 1"]
-    all_text = "\n".join(p.text for p in reopened.paragraphs)
-    for tbl in reopened.tables:
-        for row in tbl.rows:
-            for cell in row.cells:
-                all_text += "\n" + cell.text
-
-    leaked = contains_unredacted_secret(all_text)
-    if leaked:
-        docx_path.unlink(missing_ok=True)
-        raise AuditError(
-            ErrorCode.SECRET_EXPOSURE_BLOCKED,
-            f"Secret non masqué détecté dans le rapport DOCX généré: {', '.join(leaked)}.",
-        )
 
     return {
         "heading1_count": len(heading1s),
@@ -894,6 +720,7 @@ def generate_report(
     skip_validation: bool = False,
     convert_pdf: bool = False,
     baseline_results_path: str | Path | None = None,
+    project_name_override: str | None = None,
 ) -> dict[str, Any]:
     """Valide `audit-results.json`, génère les graphiques puis les livrables DOCX, MD et HTML."""
     out = prepare_output_dir(Path(output_dir))
@@ -939,27 +766,23 @@ def generate_report(
             tpl = build_default_template(tpl)
         docx_name = f"audit-architecture-{results.metadata.project_slug}-{results.metadata.audit_date.isoformat()}.docx"
         docx_path = out / docx_name
-        checks["docx"] = _build_docx(results, out, docx_path, tpl, qa_report, chart_paths)
+        checks["docx"] = _build_docx(
+            results,
+            out,
+            docx_path,
+            tpl,
+            qa_report,
+            chart_paths,
+            project_name_override=project_name_override,
+        )
         generated["docx"] = str(docx_path)
 
         if convert_pdf:
-            soffice = shutil.which("soffice")
-            if soffice:
-                proc = subprocess.run(
-                    [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out), str(docx_path)],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    check=False,
-                )
-                pdf_path = docx_path.with_suffix(".pdf")
-                if proc.returncode == 0 and pdf_path.exists():
-                    generated["pdf"] = str(pdf_path)
-                else:
-                    limitations.append(f"Conversion PDF échouée: {proc.stderr.strip()}")
-            else:
-                limitations.append("Conversion PDF ignorée : `soffice` absent du PATH.")
+            pdf_path, pdf_err = convert_docx_to_pdf(docx_path, out)
+            if pdf_path is not None:
+                generated["pdf"] = str(pdf_path)
+            elif pdf_err:
+                limitations.append(pdf_err)
 
     if "md" in formats:
         md_path = out / "architecture-overview.md"

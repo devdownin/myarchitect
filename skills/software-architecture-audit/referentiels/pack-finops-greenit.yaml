@@ -1,0 +1,51 @@
+schema_version: "1.2"
+name: Pack FinOps & Écoconception numérique (Green IT)
+version: "1.0"
+active_packs:
+  - finops-greenit
+requirements:
+  - id: ECO-001
+    title: Dimensionnement borné des conteneurs, runtimes JVM/Node et requêtes
+    description: Limites mémoire/CPU explicites sur les workloads conteneurisés, bornes mémoire explicites des runtimes (`MaxRAMPercentage`/`-Xmx` en JVM, `max-old-space-size`), et politiques d'autoscaling ou pools dimensionnés pour éviter le sur-provisionnement.
+    domain: FinOps & Écoconception
+    severity: high
+    applicability: Si conteneurs ou orchestrateur cloud
+    verification_methods:
+      - analyse statique
+      - inspection Dockerfile, Helm, Kubernetes manifests et JVM flags
+    expected_evidence:
+      - "`resources.requests/limits` dans Kubernetes/Helm et flags mémoire conteneur-aware sur les runtimes JVM"
+    automatable: true
+    acceptance_criteria:
+      - Aucun service conteneurisé critique exécuté sans limites de ressources ou dimensionnement mémoire explicite
+    exceptions: []
+    tags:
+      - finops
+      - green-it
+      - containers
+      - performance
+    gate: recommended
+    weight: 1.2
+    pack: finops-greenit
+
+  - id: ECO-002
+    title: Sobriété des transferts, mise en cache et rétention logs/artefacts
+    description: "Maîtrise de l'empreinte stockage et réseau : compression HTTP, mise en cache HTTP/applicative des lectures stables, politique de rétention/TTL sur les logs et artefacts de build."
+    domain: FinOps & Écoconception
+    severity: medium
+    applicability: Toujours
+    verification_methods:
+      - inspection configuration HTTP, cache, rétention logs et cycle de vie stockage
+    expected_evidence:
+      - Compression/caching activés sur les API publiques et TTL définis sur les logs, snapshots et images temporaires
+    automatable: false
+    acceptance_criteria:
+      - Rétention des logs et artefacts bornée et mécanismes de cache documentés sur les flux à fort volume
+    exceptions: []
+    tags:
+      - finops
+      - green-it
+      - observability
+    gate: advisory
+    weight: 0.9
+    pack: finops-greenit

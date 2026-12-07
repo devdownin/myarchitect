@@ -1,4 +1,6 @@
-# Référentiel standard d'architecture logicielle — v1.1
+# Référentiel standard d'architecture logicielle — v1.2
+
+> **Source YAML canonique & packs modulaires :** le socle ci-dessous (`STD-001` à `STD-035`) est maintenu avec métadonnées enrichies (`tags`, `gate` Go/No-Go CAT, `weight`, critères d'acceptation) sous [`referentiels/`](referentiels/core.yaml) : packs par défaut (`core` + `enterprise-vap`) et 6 packs thématiques activables via `profiles` (`auto`, `all`, ou `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`).
 
 Évaluer chaque exigence individuellement. Adapter l'applicabilité au contexte (`NON APPLICABLE` justifié, jamais par commodité).
 
@@ -31,3 +33,11 @@
 | STD-025 | Tests & qualité | Tests unitaires sur la logique métier, assertions pertinentes (pas de tests sans assertion). | Toujours |
 | STD-026 | Tests & qualité | Tests d'intégration sur dépendances réelles (Testcontainers ou équivalent) pour persistance et messaging. | Si BDD ou broker |
 | STD-027 | Tests & qualité | Règles d'architecture automatisées (ArchUnit/NetArchTest) et portes qualité en CI. | Si > 1 module |
+| STD-028 | Conformité croisée VAP / DAT | Cohérence entre les dossiers d'architecture (VAP/DAT/ADR) et le code/configuration réels : stack, flux externes, exposition, multi-tenant, chiffrement et usine logicielle conformes au déclaratif. | Si VAP, DAT ou dossier d'architecture fourni ou présent dans le dépôt |
+| STD-029 | Conformité croisée VAP / DAT | Complétude et non-contradiction du dossier d'architecture : exigences critiques tranchées (RGPD, sécurité flux, PRA/HD, fréquences de traitement, versions cibles, réversibilité) sans zones d'ombre bloquantes. | Si VAP, DAT ou dossier d'architecture fourni ou présent dans le dépôt |
+| STD-030 | Conformité RGPD | Classification des données personnelles (PII), minimisation et masquage systématique dans les logs, exports et traces ; chiffrement des données sensibles au repos et en transit sur les flux externes. | Si données personnelles ou flux externes |
+| STD-031 | Conformité RGPD | Politique de rétention, purge automatisée et capacité d'extraction/cloisonnement par locataire (réversibilité et droits RGPD) implémentées et vérifiables. | Si données personnelles, multi-tenant ou obligation contractuelle |
+| STD-032 | Supervision d'exploitation batch & Risque legacy | Supervision active des batchs et échanges fichiers/MFT : alertes sur absence de fichier, échec ou rejet, réconciliation des acquittements (AR), métriques fonctionnelles et idempotence de rejeu sans double traitement. | Si traitements batch, ETL ou échanges fichiers/MFT |
+| STD-033 | Supervision d'exploitation batch & Risque legacy | Maîtrise du risque legacy et continuité d'activité : composants historiques (Oracle Forms, ETL propriétaires, batchs stateful) cartographiés, PRA/reprise alignés aux engagements contractuels et plan de décommissionnement/remédiation défini. | Si composants legacy ou engagements contractuels/PRA |
+| STD-034 | Obsolescence & dette technologique | Runtimes, frameworks front/back, SGBD et middlewares sur versions supportées (hors EOL) et versions explicitement déclarées et épinglées. | Toujours |
+| STD-035 | Obsolescence & dette technologique | Maîtrise de la dette technologique critique : zones à forte complexité/instabilité (hotspots, God Classes, composants non testés) suivies avec trajectoire de remédiation chiffrée. | Toujours |

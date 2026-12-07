@@ -12,7 +12,7 @@ import subprocess
 from typing import Any
 
 from myarchitec.common.exclusions import iter_audit_files
-from myarchitec.common.models import SourceKind
+from myarchitec.common.models import SourceDescriptor, SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .dependencies import extract_dependency_graph
@@ -73,6 +73,27 @@ def _infer_layer(rel_posix: str) -> str | None:
         if any(kw in parts for kw in keywords):
             return layer
     return None
+
+
+def _derive_project_label(descriptor: SourceDescriptor, inventory: dict[str, Any]) -> str:
+    """Déduit un nom lisible de projet sans jamais exposer le nom d'un dossier temporaire."""
+    if descriptor.kind == SourceKind.GIT_REMOTE:
+        raw = str(descriptor.location).strip().rstrip("/")
+        tail = raw.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        if tail.endswith(".git"):
+            tail = tail[:-4]
+        if tail:
+            return tail
+
+    loc_name = Path(descriptor.resolved_root or descriptor.location).name
+    if loc_name.endswith("-audit-src") or loc_name.startswith(("tmp", "myarchitec-")):
+        loc_base = Path(str(descriptor.location).rstrip("/\\")).name
+        if loc_base and not loc_base.endswith("-audit-src") and not loc_base.startswith(("tmp", "myarchitec-")):
+            return loc_base
+        modules = inventory.get("modules") or []
+        if modules and modules[0].get("name"):
+            return str(modules[0]["name"])
+    return loc_name or "Projet"
 
 
 def _find_symbol_near(lines: list[str], idx: int) -> str | None:
@@ -192,7 +213,7 @@ def build_architecture_map(
         style_hypothesis = "Application logicielle (style à confirmer par lecture métier)"
 
     # Génération context.mmd
-    project_label = Path(descriptor.resolved_root or descriptor.location).name
+    project_label = _derive_project_label(descriptor, inventory)
     ctx_lines = [
         "flowchart LR",
         '    Clients["Clients / Consommateurs API"] -.-> System',

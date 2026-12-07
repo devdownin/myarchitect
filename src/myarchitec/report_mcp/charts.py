@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 import math
 from pathlib import Path
+import textwrap
 from typing import Any
 
 import matplotlib
@@ -12,6 +13,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.patches as patches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 import numpy as np  # noqa: E402
 
 from myarchitec.common.labels import MATURITY_LEVEL_FR, SEVERITY_FR  # noqa: E402
@@ -20,23 +22,27 @@ from myarchitec.common.models import (  # noqa: E402
     ComplianceStatus,
     Severity,
 )
+from myarchitec.common.visual_theme import (  # noqa: E402
+    AMBER,
+    DARK_RED,
+    GRAY,
+    GREEN,
+    LIGHT_GRAY,
+    PRIMARY,
+    RED,
+    SECONDARY,
+    SLATE,
+    configure_matplotlib,
+    save_figure,
+)
 
-PRIMARY = "#1B365D"
-SECONDARY = "#2B4C7E"
-GREEN = "#16A34A"
-AMBER = "#D97706"
-RED = "#DC2626"
-DARK_RED = "#991B1B"
-GRAY = "#9CA3AF"
-LIGHT_GRAY = "#E5E7EB"
-SLATE = "#475569"
+from .docx_theme import clean_md_inline  # noqa: E402
+
+configure_matplotlib()
 
 
 def _save_fig(fig: plt.Figure, output_path: Path) -> Path:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(str(output_path), dpi=200, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
+    return save_figure(fig, output_path)
 
 
 def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
@@ -70,22 +76,37 @@ def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
         )
         ax.add_patch(wedge)
 
-    # Aiguille
+    # Marqueur radial sur la bande de jauge (n'écrase jamais le score central)
     angle_rad = math.radians(180.0 - (score / 100.0) * 180.0)
-    nx = 0.82 * math.cos(angle_rad)
-    ny = 0.82 * math.sin(angle_rad)
-    ax.plot([0, nx], [0, ny], color=PRIMARY, linewidth=3.2, solid_capstyle="round", zorder=5)
-    ax.add_patch(patches.Circle((0, 0), 0.06, facecolor=PRIMARY, edgecolor="white", linewidth=1.5, zorder=6))
+    r_inner, r_outer, r_dot = 0.66, 1.02, 0.86
+    ax.plot(
+        [r_inner * math.cos(angle_rad), r_outer * math.cos(angle_rad)],
+        [r_inner * math.sin(angle_rad), r_outer * math.sin(angle_rad)],
+        color=PRIMARY,
+        linewidth=3.4,
+        solid_capstyle="round",
+        zorder=5,
+    )
+    ax.add_patch(
+        patches.Circle(
+            (r_dot * math.cos(angle_rad), r_dot * math.sin(angle_rad)),
+            0.052,
+            facecolor="white",
+            edgecolor=PRIMARY,
+            linewidth=2.6,
+            zorder=6,
+        )
+    )
 
     # Labels extrêmes et repères
     for val in (0, 40, 70, 90, 100):
         ang = math.radians(180.0 - (val / 100.0) * 180.0)
-        tx = 1.12 * math.cos(ang)
-        ty = 1.12 * math.sin(ang)
+        tx = 1.13 * math.cos(ang)
+        ty = 1.13 * math.sin(ang)
         ax.text(tx, ty, str(val), ha="center", va="center", fontsize=8.5, color=SLATE, fontweight="bold")
 
     level_fr = MATURITY_LEVEL_FR[mat.level]
-    ax.text(0, 0.30, f"{score:.1f}/100", ha="center", va="center", fontsize=22, fontweight="bold", color=PRIMARY)
+    ax.text(0, 0.34, f"{score:.1f}/100", ha="center", va="center", fontsize=23, fontweight="bold", color=PRIMARY)
     ax.text(0, 0.12, f"Maturité : {level_fr}", ha="center", va="center", fontsize=11.5, fontweight="bold", color=SECONDARY)
 
     sub_parts = [f"Non vérifiable : {nv_rate:.1f} %"]
@@ -150,6 +171,7 @@ def render_compliance_by_domain(results: AuditResults, output_path: Path) -> Pat
     ax.set_title("Répartition des statuts de conformité par domaine", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.grid(axis="x", linestyle="--", alpha=0.35)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=False, fontsize=8)
 
@@ -203,14 +225,16 @@ def render_domain_radar(
     curr_vals = [scores.get(d, 0.0) for d in domains]
     curr_vals += curr_vals[:1]
 
-    fig, ax = plt.subplots(figsize=(6.6, 5.6), subplot_kw={"polar": True})
+    fig_w, fig_h = (9.2, 7.6) if n >= 9 else (7.4, 6.2)
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h), subplot_kw={"polar": True})
     ax.set_theta_offset(np.pi / 2)
     ax.set_theta_direction(-1)
     ax.set_ylim(0, 100)
     ax.set_yticks([25, 50, 75, 100])
     ax.set_yticklabels(["25%", "50%", "75%", "100%"], fontsize=7.5, color=SLATE)
+    ax.set_rlabel_position(180.0 / max(n, 3))
     ax.set_xticks(angles[:-1])
-    ax.set_xticklabels(domains, fontsize=8.5, color="#1F2937")
+    ax.set_xticklabels([])
 
     ax.plot(angles, curr_vals, color=PRIMARY, linewidth=2.2, label=f"Audit courant ({results.metadata.audit_date})")
     ax.fill(angles, curr_vals, color=SECONDARY, alpha=0.22)
@@ -228,8 +252,28 @@ def render_domain_radar(
         )
         ax.fill(angles, b_vals, color=AMBER, alpha=0.08)
 
-    ax.set_title("Profil de conformité par domaine (%)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=18)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2, frameon=False, fontsize=8.5)
+    # Placement radial extérieur sans chevauchement pour 9..15+ domaines
+    for ang, dom in zip(angles[:-1], domains):
+        wrapped = "\n".join(textwrap.wrap(dom, width=18))
+        x_dir = math.sin(ang)
+        y_dir = math.cos(ang)
+        ha = "left" if x_dir > 0.16 else ("right" if x_dir < -0.16 else "center")
+        va = "bottom" if y_dir > 0.72 else ("top" if y_dir < -0.72 else "center")
+        ax.text(
+            ang,
+            110,
+            wrapped,
+            ha=ha,
+            va=va,
+            fontsize=8.2 if n >= 9 else 8.8,
+            fontweight="bold",
+            color="#1F2937",
+            clip_on=False,
+        )
+
+    ax.set_title("Profil de conformité par domaine (%)", fontsize=12.0, fontweight="bold", color=PRIMARY, pad=36)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, frameon=False, fontsize=8.5)
+    fig.subplots_adjust(top=0.84, bottom=0.14, left=0.18, right=0.82)
     return _save_fig(fig, output_path)
 
 
@@ -320,6 +364,7 @@ def render_findings_by_severity(results: AuditResults, output_path: Path) -> Pat
     ax.set_title("Répartition des constats par criticité", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=8)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.grid(axis="x", linestyle="--", alpha=0.35)
 
     for idx, bar in enumerate(bars):
@@ -339,15 +384,16 @@ def render_remediation_roadmap(results: AuditResults, output_path: Path) -> Path
     )[:15]
 
     prio_colors = {"P0": DARK_RED, "P1": RED, "P2": AMBER, "P3": SECONDARY}
-    fig_h = max(3.2, 0.44 * len(ordered) + 1.4)
-    fig, ax = plt.subplots(figsize=(8.2, fig_h))
+    fig_h = max(3.4, 0.48 * len(ordered) + 1.5)
+    fig, ax = plt.subplots(figsize=(9.2, fig_h))
 
     y = np.arange(len(ordered))
     labels: list[str] = []
     max_days = 0.0
     for idx, act in enumerate(ordered):
-        qw = " ★" if act.is_quick_win else ""
-        short_title = act.title if len(act.title) <= 42 else f"{act.title[:39]}..."
+        qw = " [QW]" if act.is_quick_win else ""
+        cleaned_t = clean_md_inline(act.title)
+        short_title = textwrap.shorten(cleaned_t, width=52, placeholder="…")
         labels.append(f"[{act.priority.value}] {act.action_id}{qw} — {short_title}")
         lo = float(act.effort_estimate.min_days)
         hi = float(act.effort_estimate.max_days)
@@ -363,10 +409,11 @@ def render_remediation_roadmap(results: AuditResults, output_path: Path) -> Path
     ax.set_yticklabels(labels, fontsize=8.5, color="#1F2937")
     ax.invert_yaxis()
     ax.set_xlim(0, max(5.0, max_days * 1.25))
-    ax.set_xlabel("Effort estimé (jours-homme · valeur indicative ★ = Quick Win)", fontsize=9, color=SLATE)
+    ax.set_xlabel("Effort estimé (jours-homme · valeur indicative [QW] = Quick Win)", fontsize=9, color=SLATE)
     ax.set_title("Feuille de route de remédiation P0–P3 (efforts estimés)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.grid(axis="x", linestyle="--", alpha=0.35)
 
     return _save_fig(fig, output_path)

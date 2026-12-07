@@ -161,7 +161,7 @@ def test_bootstrap_and_incremental_state_workflow(tmp_path: Path) -> None:
     assert Path(boot["files"]["manifest"]).is_file()
     assert Path(boot["files"]["discovery_bundle"]).is_file()
     assert results_path.is_file()
-    assert boot["overview"]["requirements_count"] == 27
+    assert boot["overview"]["requirements_count"] == 35
 
     # Le draft issu du bootstrap doit déjà passer validate_results
     qa_initial = validate_results(results_path, source_path=repo, output_dir=out)

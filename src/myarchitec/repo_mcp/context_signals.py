@@ -17,6 +17,8 @@ from myarchitec.common.models import Confidence, Severity, SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
+from .vap_dat import analyze_vap_dat_documents
+
 ADR_DIR_NAMES = frozenset({"adr", "adrs", "decisions"})
 ADR_STATUS_RE = re.compile(
     r"(?im)^(?:#{1,3}\s*(?:status|statut)\s*[:\-]?\s*|(?:\*\*|\*)?(?:status|statut)(?:\*\*|\*)?\s*[:\-]\s*)(accepted|accept[ée]|proposed|propos[ée]|deprecated|d[ée]pr[ée]ci[ée]|superseded|remplac[ée]|rejected|rejet[ée]|draft)\b"
@@ -524,12 +526,132 @@ def _analyze_database_migrations(root_path: Path, files: list[Path]) -> dict[str
     return {"migrations": migrations, "issues": issues}
 
 
+def _analyze_rgpd_and_batch_signals(root_path: Path, files: list[Path]) -> dict[str, Any]:
+    """Détecte les signaux transverses RGPD (PII, purge, cloisonnement) et batch/MFT/legacy."""
+    pii_re = re.compile(
+        r"\b(?:email|iban|bic|nir|ssn|immatriculation|plaque|badge|obu|telephone|phone|adresse|dateNaissance|birthDate)\b",
+        re.I,
+    )
+    retention_re = re.compile(r"\b(?:retention|purge|anonymiz|anonymis|pseudonym|gdpr|rgpd)\b", re.I)
+    tenant_re = re.compile(r"\b(?:tenant_id|tenantId|sca_id|scaId|concession_id|concessionId|code_sca|locataire)\b", re.I)
+    batch_re = re.compile(
+        r"\b(?:JobBuilder|StepBuilder|FlatFileItemReader|JobExecutionContext|IHostedService|Hangfire|ChannelSftp|SftpClient|JSch)\b|@EnableBatchProcessing\b"
+    )
+    batch_resilience_re = re.compile(
+        r"\b(?:idempoten|checksum|sha256|md5|acquittement|reconcili|quarantaine|dlq|dead[-_]?letter|alert|micrometer|prometheus)\b",
+        re.I,
+    )
+    legacy_re = re.compile(
+        r"\b(?:oracle\.forms|frmservlet|webutil|datastage|dsjob|org\.apache\.struts|weblogic|websphere)\b",
+        re.I,
+    )
+
+    pii_files: list[str] = []
+    retention_files: list[str] = []
+    tenant_files: list[str] = []
+    batch_files: list[str] = []
+    batch_resilience_files: list[str] = []
+    legacy_hits: list[dict[str, str]] = []
+
+    code_exts = frozenset({".java", ".kt", ".cs", ".py", ".ts", ".js", ".sql", ".yml", ".yaml", ".properties", ".xml", ".sh"})
+    legacy_exts = frozenset({".fmb", ".mmb", ".pll", ".rdf", ".fmt", ".dsx", ".isx", ".aspx", ".cbl", ".cob", ".frm", ".vbp"})
+
+    for path in files:
+        rel = path.relative_to(root_path).as_posix()
+        parts_low = [p.lower() for p in Path(rel).parts]
+        if "test" in parts_low or "tests" in parts_low:
+            continue
+        suffix = path.suffix.lower()
+        if suffix in legacy_exts:
+            legacy_hits.append({"path": rel, "kind": suffix.lstrip(".")})
+            continue
+        if suffix not in code_exts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if pii_re.search(text):
+            pii_files.append(rel)
+        if retention_re.search(text):
+            retention_files.append(rel)
+        if tenant_re.search(text):
+            tenant_files.append(rel)
+        if batch_re.search(text):
+            batch_files.append(rel)
+        if batch_resilience_re.search(text):
+            batch_resilience_files.append(rel)
+        if legacy_re.search(text):
+            legacy_hits.append({"path": rel, "kind": "reference"})
+
+    rgpd_issues: list[dict[str, Any]] = []
+    if pii_files and not retention_files:
+        rgpd_issues.append(
+            {
+                "rule_id": "RGPD-CTX-001",
+                "req_id": "STD-031",
+                "severity": Severity.MEDIUM.value,
+                "confidence": Confidence.MEDIUM.value,
+                "path": pii_files[0],
+                "message": (
+                    f"Champs potentiellement PII détectés dans {len(pii_files)} fichier(s) "
+                    "sans mécanisme explicite de purge, rétention ou anonymisation détecté."
+                ),
+            }
+        )
+
+    batch_legacy_issues: list[dict[str, Any]] = []
+    if batch_files and not batch_resilience_files:
+        batch_legacy_issues.append(
+            {
+                "rule_id": "BATCH-CTX-001",
+                "req_id": "STD-032",
+                "severity": Severity.HIGH.value,
+                "confidence": Confidence.MEDIUM.value,
+                "path": batch_files[0],
+                "message": (
+                    f"Traitements batch/MFT détectés dans {len(batch_files)} fichier(s) sans indice "
+                    "d'idempotence, de contrôle d'intégrité, de réconciliation d'AR ou de supervision."
+                ),
+            }
+        )
+    if legacy_hits:
+        batch_legacy_issues.append(
+            {
+                "rule_id": "LEGACY-CTX-001",
+                "req_id": "STD-033",
+                "severity": Severity.HIGH.value,
+                "confidence": Confidence.HIGH.value,
+                "path": legacy_hits[0]["path"],
+                "message": (
+                    f"{len(legacy_hits)} composant(s) ou référence(s) legacy détecté(s) : "
+                    "vérifier la maintenabilité, le PRA et la trajectoire de décommissionnement."
+                ),
+            }
+        )
+
+    return {
+        "rgpd": {
+            "pii_files_count": len(pii_files),
+            "pii_files": pii_files[:20],
+            "retention_mechanisms_count": len(retention_files),
+            "tenant_isolation_markers_count": len(tenant_files),
+            "issues": rgpd_issues,
+        },
+        "batch_legacy": {
+            "batch_files_count": len(batch_files),
+            "batch_files": batch_files[:20],
+            "resilience_markers_count": len(batch_resilience_files),
+            "legacy_hits": legacy_hits[:20],
+            "issues": batch_legacy_issues,
+        },
+    }
+
+
 def analyze_context_signals(
     source_path: str | Path,
     ref: str | None = None,
     extra_excludes: Sequence[str] = (),
+    arch_doc_paths: Sequence[str | Path] = (),
 ) -> dict[str, Any]:
-    """Collecte en lecture seule ADR, mécanismes transverses globaux, contrats API et migrations BDD."""
+    """Collecte en lecture seule ADR, mécanismes transverses globaux, contrats API, migrations BDD, VAP/DAT, RGPD et batch/legacy."""
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     use_isolated = descriptor.kind == SourceKind.GIT_REMOTE or (
         ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
@@ -547,6 +669,15 @@ def analyze_context_signals(
         cross_cutting = _extract_cross_cutting(root_path, files)
         api_contracts = _analyze_api_contracts(root_path, files)
         db_migrations = _analyze_database_migrations(root_path, files)
+        extra_signals = _analyze_rgpd_and_batch_signals(root_path, files)
+
+    vap_dat = analyze_vap_dat_documents(
+        source_path=source_path,
+        ref=ref,
+        arch_doc_paths=arch_doc_paths,
+        cross_check_code=False,
+        extra_excludes=extra_excludes,
+    )
 
     return {
         "source": descriptor.model_dump(mode="json"),
@@ -554,6 +685,9 @@ def analyze_context_signals(
         "cross_cutting": cross_cutting,
         "api_contracts": api_contracts,
         "database_migrations": db_migrations,
+        "vap_dat": vap_dat,
+        "rgpd_signals": extra_signals["rgpd"],
+        "batch_legacy_signals": extra_signals["batch_legacy"],
         "summary": {
             "adrs_count": len(adrs),
             "cross_cutting_count": len(cross_cutting["mechanisms"]),
@@ -561,5 +695,9 @@ def analyze_context_signals(
             "api_issues_count": len(api_contracts["issues"]),
             "migrations_count": len(db_migrations["migrations"]),
             "db_issues_count": len(db_migrations["issues"]),
+            "vap_dat_docs_count": vap_dat["summary"]["documents_count"],
+            "vap_dat_issues_count": vap_dat["summary"]["issues_count"],
+            "rgpd_issues_count": len(extra_signals["rgpd"]["issues"]),
+            "batch_legacy_issues_count": len(extra_signals["batch_legacy"]["issues"]),
         },
     }

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
 from myarchitec.common.paths import resolve_project_root
+from myarchitec.report_mcp.requirements import list_requirement_packs
 
 
 def _repo_root() -> Path:
@@ -19,7 +21,7 @@ def _read_asset(rel_path: str) -> str:
 
 
 def register_resources_and_prompts(server: MCPServer) -> None:
-    """Enregistre les 4 Resources et 3 Prompts MCP guidés sur `server`."""
+    """Enregistre les Resources et Prompts MCP guidés sur `server`."""
 
     @server.resource(
         "myarchitec://skill/software-architecture-audit",
@@ -34,18 +36,28 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "myarchitec://referential/standard",
         name="referentiel_standard",
-        title="Référentiel standard d'architecture (STD-001 à STD-027)",
-        description="Catalogue par défaut des 27 exigences d'architecture.",
+        title="Référentiel standard d'architecture (STD-001 à STD-035)",
+        description="Catalogue par défaut des 35 exigences d'architecture (incluant VAP/DAT, RGPD, batch/legacy et obsolescence).",
         mime_type="text/markdown",
     )
     def referential_resource() -> str:
         return _read_asset("skills/software-architecture-audit/referentiel-standard.md")
 
     @server.resource(
+        "myarchitec://referential/packs",
+        name="referential_packs",
+        title="Packs YAML modulaires du référentiel d'architecture (52 exigences)",
+        description="Catalogue JSON des 8 packs YAML disponibles (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`) avec tags et portes CAT.",
+        mime_type="application/json",
+    )
+    def referential_packs_resource() -> str:
+        return json.dumps({"packs": list_requirement_packs()}, indent=2, ensure_ascii=False)
+
+    @server.resource(
         "myarchitec://heuristics/detection",
         name="heuristiques_detection",
-        title="Heuristiques de détection par stack",
-        description="Patterns de détection pour Java/Spring Boot, Kafka, .NET et Conteneurs/K8s.",
+        title="Heuristiques de détection par stack et axes transverses",
+        description="Patterns de détection par stack et axe (Java/Spring Boot, Kafka, .NET, Conteneurs/K8s, VAP/DAT, RGPD, Batch/Legacy, Obsolescence).",
         mime_type="text/markdown",
     )
     def heuristics_resource() -> str:
@@ -60,6 +72,19 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     )
     def schema_resource() -> str:
         return _read_asset("schemas/audit-results.schema.json")
+
+    @server.resource(
+        "myarchitec://skill/software-specification-discovery",
+        name="software_specification_discovery_skill",
+        title="Skill Software Specification Discovery",
+        description=(
+            "Skill maître multi-topologies pour la découverte et génération standardisée "
+            "des spécifications projet, fonctionnelles et techniques (01/02/03)."
+        ),
+        mime_type="text/markdown",
+    )
+    def spec_discovery_skill_resource() -> str:
+        return _read_asset("skills/software-specification-discovery/SKILL.md")
 
     @server.prompt(
         name="audit-readonly",
@@ -129,4 +154,36 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             "- les avertissements de comparabilité éventuels ;\n"
             "- l'évolution du score de maturité et du taux de non-vérifiable ;\n"
             "- les exigences améliorées/régressées et les constats résolus/nouveaux/persistants."
+        )
+
+    @server.prompt(
+        name="spec-discovery",
+        title="Découverte des spécifications fonctionnelles et techniques",
+        description="Orchestre Software Specification Discovery sur tout type de source (repo, dossier, monorepo, microservices).",
+    )
+    def prompt_spec_discovery(
+        source_path: str,
+        output_dir: str = "./audit-output/specs",
+        ref: str = "",
+        audit_results_path: str = "",
+    ) -> str:
+        ref_clause = f" sur `{ref}`" if ref else ""
+        audit_clause = (
+            f" Enrichis la section technique avec `{audit_results_path}`."
+            if audit_results_path
+            else ""
+        )
+        return (
+            f"Exécute Software Specification Discovery sur `{source_path}`{ref_clause} "
+            f"avec génération dans `{output_dir}`.{audit_clause}\n\n"
+            "Procédure :\n"
+            "1. Lis `myarchitec://skill/software-specification-discovery`.\n"
+            f"2. Appelle `discover_topology(source_path={source_path!r}, ref={ref or None!r})` "
+            "pour classifier le projet et obtenir les skills spécialisés recommandés.\n"
+            f"3. Appelle `extract_spec_surfaces(source_path={source_path!r}, ref={ref or None!r})` "
+            "pour extraire endpoints, modèles de données, messaging, jobs, sécurité, config et règles métier.\n"
+            "4. Rédige les 3 livrables standardisés (`01-project-overview.md`, "
+            "`02-functional-specifications.md`, `03-technical-specifications.md`).\n"
+            f"5. Appelle `validate_and_render_specs(output_dir={output_dir!r}, source_path={source_path!r}, "
+            f"audit_results_path={audit_results_path or None!r}, verify_references=True)`."
         )

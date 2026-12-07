@@ -39,6 +39,10 @@ jobs:
       - name: Verify JSON Schemas synchronization
         run: python -m myarchitec.common.export_schemas --check
 
+      - name: Lint with ruff
+        if: matrix.python-version == '3.12'
+        run: ruff check src tests
+
       - name: Run MyArchitec Doctor
         run: myarchitec doctor
 
@@ -103,6 +107,10 @@ jobs:
       - name: Verify JSON Schemas synchronization
         run: python -m myarchitec.common.export_schemas --check
 
+      - name: Lint with ruff
+        if: matrix.python-version == '3.12'
+        run: ruff check src tests
+
       - name: Run MyArchitec Doctor
         run: myarchitec doctor
 
@@ -127,3 +135,9 @@ jobs:
 
       - name: Smoke-test Docker container
         run: docker run --rm myarchitec:ci doctor
+
+      - name: Validate Docker Compose manifests
+        run: |
+          docker compose -f docker-compose.audit.yml config --quiet
+          docker compose -f docker-compose.kex-anharness.yml config --quiet
+          REPOWISE_ACCEPT_AGPL_LICENSE=true docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml config --quiet

@@ -239,6 +239,40 @@ def test_enriched_docx_landscape_kpis_and_offline_html_dashboard(tmp_path: Path,
 
     doc = Document(gen["generated_files"]["docx"])
     assert any(s.orientation == WD_ORIENT.LANDSCAPE for s in doc.sections)
+    # Vérifier le format A4 et les en-têtes sur les sections >= 2
+    assert round(doc.sections[0].page_width.cm, 1) == 21.0
+    assert round(doc.sections[0].page_height.cm, 1) == 29.7
+    for sec in doc.sections[1:]:
+        assert sec.different_first_page_header_footer is False
+
+    from docx.oxml.ns import qn
+
+    assert "updateFields" in doc.settings.element.xml
+    assert 'w:dirty="true"' in doc._element.body.xml
+    toc_links = [
+        "".join(hl.itertext())
+        for hl in doc._element.body.findall(f".//{qn('w:hyperlink')}")
+        if (hl.get(qn("w:anchor")) or "").startswith("_Toc")
+    ]
+    assert len(toc_links) >= 12
+    assert any("1. Synthèse exécutive" in t for t in toc_links)
+    assert any("12. Annexes" in t for t in toc_links)
+    bm_names = {
+        bm.get(qn("w:name"))
+        for bm in doc._element.body.findall(f".//{qn('w:bookmarkStart')}")
+    }
+    assert any((name or "").startswith("_Toc") for name in bm_names)
+    assert not any(
+        p.text.strip() == "Table des matières" and p.style and p.style.name == "Heading 2"
+        for p in doc.paragraphs
+    )
+
+    from myarchitec.report_mcp.docx_theme import clean_md_inline, translate_spec_token_fr
+
+    assert clean_md_inline("Surface `/api/**` et [guide](docs/guide.md)") == "Surface /api/** et guide"
+    assert clean_md_inline("Hors /api/mcp/** et **important**") == "Hors /api/mcp/** et important"
+    assert translate_spec_token_fr("high") == "ÉLEVÉE"
+    assert translate_spec_token_fr("fact") == "Fait"
 
     html_path = Path(gen["generated_files"]["html"])
     assert html_path.is_file()

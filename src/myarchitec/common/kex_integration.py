@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 import urllib.error
 import urllib.request
 
@@ -48,6 +48,45 @@ def build_kex_compact_skill() -> dict[str, Any]:
         "verification_criteria": [
             "`validate_audit_results` retourne `valid == true` sans secret en clair.",
             "Livrables présents dans `/audit-output` (`audit-results.json`, `.docx`, `audit-dashboard.html`, `architecture-overview.md`).",
+        ],
+    }
+
+
+def build_kex_spec_skill() -> dict[str, Any]:
+    """Génère la compétence Software Specification Discovery calibrée <= 3 000 car. pour Kex-anHarness."""
+    procedure = """# Software Specification Discovery (MyArchitec MCP)
+
+## Règles impératives
+- Lecture seule stricte sur `/target` ; écrire exclusivement dans `/audit-output/specs`.
+- Vérité terrain (code/config/tests) > documentation existante. Qualifier `fact` / `deduction` / `hypothesis`.
+- Chaque `FEAT-*`, `UC-*`, `RG-*` et contrat cite au moins une preuve `chemin/relatif:debut-fin`.
+
+## Procédure MCP en 5 phases
+1. **Topologie :** appeler `discover_topology(source_path="/target")` (5 modes : distant, local, dossier brut, monorepo, multi-microservices).
+2. **Collecte :** appeler `extract_spec_surfaces` + `repository_inventory` + `architecture_map` (et les outils lecture seule Repowise si connectés : `get_overview`, `get_execution_flows`, `get_dead_code`).
+3. **Analyse :** appliquer les skills `spec-*` recommandés et lire les contrôleurs, services, modèles/migrations, sécurité et tests réels.
+4. **Rédaction :** rédiger `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md` (ou passer `spec_data`).
+5. **QA & Livraison :** exécuter `validate_and_render_specs(..., verify_references=True, generate_docx=True)` pour produire le Word `.docx`, `specs-dashboard.html` et `spec-traceability.json`, puis `build_project_dossier` si un audit existe.""".strip()
+
+    return {
+        "name": "software-specification-discovery",
+        "title": "Découverte de spécifications fonctionnelles & techniques",
+        "description": (
+            "Découvre la topologie (5 modes) et génère les spécifications `01`/`02`/`03`, "
+            "le dossier Word `.docx`, `specs-dashboard.html` et la traçabilité QA vérifiée."
+        ),
+        "max_chars": KEX_SKILL_MAX_CHARS,
+        "char_count": len(procedure),
+        "within_budget": len(procedure) <= KEX_SKILL_MAX_CHARS,
+        "preconditions": [
+            "Connexion MCP `myarchitec` initialisée et saine (`/health` HTTP 200).",
+            "Cible montée en lecture seule dans `/target` (dépôt, dossier brut, monorepo ou workspace).",
+            "Dossier `/audit-output/specs` accessible en écriture.",
+        ],
+        "procedure_markdown": procedure,
+        "verification_criteria": [
+            "`validate_and_render_specs` retourne `valid == true` avec 100 % des citations vérifiées.",
+            "Livrables présents : `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `.docx`, `specs-dashboard.html` et `spec-traceability.json`.",
         ],
     }
 
@@ -152,13 +191,16 @@ def probe_kex_integration(
     }
 
 
-def export_compact_skill_file(output_path: str | Path) -> dict[str, Any]:
-    """Écrit la compétence condensée (Markdown ou JSON selon l'extension) sur disque."""
-    skill = build_kex_compact_skill()
+def export_compact_skill_file(
+    output_path: str | Path,
+    kind: Literal["audit", "specs"] = "audit",
+) -> dict[str, Any]:
+    """Écrit la compétence condensée (`audit` ou `specs`) sur disque."""
+    skill = build_kex_spec_skill() if kind == "specs" else build_kex_compact_skill()
     dest = Path(output_path).expanduser().resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.suffix.lower() == ".json":
         dest.write_text(json.dumps(skill, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     else:
         dest.write_text(skill["procedure_markdown"] + "\n", encoding="utf-8")
-    return {"exported_path": str(dest), "char_count": skill["char_count"], "within_budget": skill["within_budget"]}
+    return {"exported_path": str(dest), "kind": kind, "char_count": skill["char_count"], "within_budget": skill["within_budget"]}

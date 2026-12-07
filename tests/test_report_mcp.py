@@ -195,10 +195,10 @@ def _build_valid_results(repo: Path, results_path: Path) -> AuditResults:
 
 def test_load_requirements_formats(tmp_path: Path) -> None:
     std = load_requirements_catalog()
-    assert std["count"] == 27
+    assert std["count"] == 35
     ids = [r["id"] for r in std["catalog"]["requirements"]]
     assert ids[0] == "STD-001"
-    assert ids[-1] == "STD-027"
+    assert ids[-1] == "STD-035"
 
     json_ref = tmp_path / "req.json"
     json_ref.write_text(
@@ -358,4 +358,4 @@ def test_validator_catches_bad_summary_secrets_and_mcp_calls(tmp_path: Path) -> 
     srv = create_server()
     res = asyncio.run(srv.call_tool("load_requirements", {}))
     assert res.is_error is False
-    assert res.structured_content["count"] == 27
+    assert res.structured_content["count"] == 35

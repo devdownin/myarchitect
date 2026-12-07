@@ -1,0 +1,72 @@
+schema_version: "1.2"
+name: Pack Release & Fiabilité d'Exploitation (SRE)
+version: "1.0"
+active_packs:
+  - release-ops
+requirements:
+  - id: OPS-001
+    title: Déploiement sans coupure (Blue-Green/Canary) et rollback automatisé
+    description: Stratégie de mise en production zéro-downtime (rolling update avec probes strictes, blue-green ou canary), migrations BDD rétrocompatibles (expand/contract) et procédure de rollback testée.
+    domain: Release & Exploitation SRE
+    severity: high
+    applicability: Si service déployé en production continue
+    verification_methods:
+      - inspection pipelines CD, stratégies Helm/ArgoCD/Kubernetes et migrations BDD
+    expected_evidence:
+      - Configuration de déploiement progressif, migrations compatibles N/N-1 et mécanisme de rollback rapide
+    automatable: false
+    acceptance_criteria:
+      - Une livraison échouée peut être annulée sans perte de données ni coupure de service prolongée
+    exceptions: []
+    tags:
+      - ops
+      - ci-cd
+      - reliability
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: release-ops
+
+  - id: OPS-002
+    title: SLO/SLI définis, alerting actionnable et runbooks d'exploitation
+    description: Définition d'indicateurs de service (SLI) et objectifs (SLO/error budget) reliés à des alertes non bruyantes et à des runbooks d'intervention documentés pour les incidents récurrents.
+    domain: Release & Exploitation SRE
+    severity: medium
+    applicability: Si service exploité en production
+    verification_methods:
+      - inspection règles Prometheus/Alertmanager et documentation d'exploitation
+    expected_evidence:
+      - Seuils SLO documentés, alertes reliées à un runbook et dashboards d'exploitation
+    automatable: false
+    acceptance_criteria:
+      - Toute alerte critique pointe vers une procédure de diagnostic et de remédiation exploitable
+    exceptions: []
+    tags:
+      - ops
+      - observability
+      - reliability
+    gate: recommended
+    weight: 1.0
+    pack: release-ops
+
+  - id: OPS-003
+    title: Sauvegardes vérifiées par tests de restauration et exercices PRA
+    description: Sauvegardes chiffrées et automatisées des données persistantes accompagnées de tests de restauration périodiques et d'exercices de bascule PRA démontrant le respect des RPO/RTO.
+    domain: Release & Exploitation SRE
+    severity: high
+    applicability: Si persistance critique ou engagement PRA
+    verification_methods:
+      - inspection configuration backup/restore, IaC DR et comptes rendus d'exercices
+    expected_evidence:
+      - Planning de backup automatisé, procédure de restauration testée et preuves d'exercice RPO/RTO
+    automatable: false
+    acceptance_criteria:
+      - RPO et RTO contractuels vérifiés par au moins un test de restauration documenté
+    exceptions: []
+    tags:
+      - ops
+      - reliability
+      - data
+    gate: recommended
+    weight: 1.3
+    pack: release-ops

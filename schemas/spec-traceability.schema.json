@@ -1,0 +1,227 @@
+{
+  "$defs": {
+    "SpecCitation": {
+      "additionalProperties": false,
+      "properties": {
+        "document": {
+          "minLength": 1,
+          "title": "Document",
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "start_line": {
+          "minimum": 1,
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "end_line": {
+          "minimum": 1,
+          "title": "End Line",
+          "type": "integer"
+        },
+        "verified": {
+          "default": false,
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "document",
+        "path",
+        "start_line",
+        "end_line"
+      ],
+      "title": "SpecCitation",
+      "type": "object"
+    },
+    "SpecLinkedAudit": {
+      "additionalProperties": false,
+      "properties": {
+        "audit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Audit Id"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "maturity_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maturity Score"
+        },
+        "maturity_level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maturity Level"
+        },
+        "findings_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Findings Count",
+          "type": "integer"
+        }
+      },
+      "title": "SpecLinkedAudit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "generated_at": {
+      "minLength": 1,
+      "title": "Generated At",
+      "type": "string"
+    },
+    "valid": {
+      "title": "Valid",
+      "type": "boolean"
+    },
+    "linked_audit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SpecLinkedAudit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "files": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "title": "Files",
+      "type": "object"
+    },
+    "docx_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Docx Path"
+    },
+    "html_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Html Path"
+    },
+    "figures": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Figures",
+      "type": "object"
+    },
+    "spec_ids": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Spec Ids",
+      "type": "object"
+    },
+    "citations_total": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Citations Total",
+      "type": "integer"
+    },
+    "citations_verified": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Citations Verified",
+      "type": "integer"
+    },
+    "citations": {
+      "items": {
+        "$ref": "#/$defs/SpecCitation"
+      },
+      "title": "Citations",
+      "type": "array"
+    },
+    "errors": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Errors",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "valid"
+  ],
+  "title": "SpecTraceability",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
