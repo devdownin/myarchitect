@@ -11,6 +11,7 @@ from typing import Type
 from pydantic import BaseModel
 
 from .models import AuditManifest, AuditResults, EvidenceRecord, RequirementCatalog
+from .paths import resolve_project_root
 
 SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
     "audit-manifest.schema.json": AuditManifest,
@@ -22,7 +23,7 @@ SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
 
 def default_schemas_dir() -> Path:
     """Retourne le répertoire `schemas/` à la racine du projet."""
-    return Path(__file__).resolve().parents[3] / "schemas"
+    return resolve_project_root(__file__, 3) / "schemas"
 
 
 def render_schema(model: Type[BaseModel]) -> str:

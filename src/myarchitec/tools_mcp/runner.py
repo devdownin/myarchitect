@@ -16,8 +16,12 @@ from myarchitec.common.workspace import prepare_output_dir
 KNOWN_TOOLS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("git", ("--version",), "Résolution des dépôts Git et création de worktrees"),
     ("gitleaks", ("version",), "Détection de secrets"),
+    ("trufflehog", ("--version",), "Détection étendue de secrets (incluant historique Git)"),
     ("semgrep", ("--version",), "Analyse statique SAST multi-langages"),
     ("trivy", ("--version",), "Scan vulnérabilités CVE, dépendances et misconfigs"),
+    ("osv-scanner", ("--version",), "Scan vulnérabilités transitives OSV (Maven/NuGet/lockfiles)"),
+    ("syft", ("version",), "Génération SBOM CycloneDX / SPDX"),
+    ("hadolint", ("--version",), "Linter sécurité et bonnes pratiques Dockerfile"),
     ("mvn", ("--version",), "Build / tests ArchUnit Java Maven"),
     ("gradle", ("--version",), "Build / tests ArchUnit Java Gradle"),
     ("dotnet", ("--version",), "Build / tests NetArchTest .NET"),

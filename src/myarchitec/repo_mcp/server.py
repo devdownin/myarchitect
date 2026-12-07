@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -9,9 +10,15 @@ from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
+from myarchitec.common.mcp_transport import (
+    add_transport_args,
+    register_health_route,
+    run_mcp_server,
+)
 
 from .architecture import build_architecture_map
 from .ast_analyzer import analyze_code_ast
+from .context_signals import analyze_context_signals
 from .dependencies import extract_dependency_graph
 from .heuristics import run_heuristics_scan
 from .hotspots import compute_debt_hotspots
@@ -32,6 +39,7 @@ IMPLEMENTED_TOOLS = [
     "scan_heuristics",
     "analyze_ast",
     "analyze_debt_hotspots",
+    "analyze_context_signals",
 ]
 
 
@@ -193,7 +201,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         name="analyze_debt_hotspots",
         description=(
             "Calcule la matrice des hotspots de dette technique (taille × churn Git × "
-            "complexité AST × alertes heuristiques × couplage package)."
+            "complexité AST × alertes heuristiques × couplage package × couverture JaCoCo/Cobertura) "
+            "et détecte le couplage logique Git (co-change)."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -202,6 +211,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         ref: str | None = None,
         extra_excludes: list[str] | None = None,
         top_n: int = 15,
+        coverage_paths: list[str] | None = None,
     ) -> dict[str, Any]:
         try:
             return compute_debt_hotspots(
@@ -209,6 +219,30 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 ref=ref,
                 extra_excludes=extra_excludes or (),
                 top_n=top_n,
+                coverage_paths=coverage_paths or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="analyze_context_signals",
+        description=(
+            "Analyse en lecture seule les ADR, les mécanismes transverses globaux "
+            "(gestion d'erreurs, sécurité, résilience), les contrats OpenAPI/AsyncAPI "
+            "et les migrations BDD (Flyway, Liquibase, EF Core)."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_analyze_context_signals(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return analyze_context_signals(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -225,13 +259,17 @@ def create_server() -> MCPServer:
         ),
     )
     register_tools(server, include_server_info=True)
+    register_health_route(server, get_server_info)
     return server
 
 
-def main() -> None:
-    """Lance le serveur MCP sur stdio."""
+def main(argv: list[str] | None = None) -> None:
+    """Lance le serveur MCP (`stdio`, `streamable-http` ou `sse`)."""
+    parser = argparse.ArgumentParser(description="Serveur MCP myarchitec-repo-mcp")
+    add_transport_args(parser)
+    args = parser.parse_args(argv)
     server = create_server()
-    server.run(transport="stdio")
+    run_mcp_server(server, args)
 
 
 if __name__ == "__main__":

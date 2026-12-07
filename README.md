@@ -31,9 +31,9 @@ flowchart LR
 
 | Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
 |---|---|---|---|
-| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots` | Inventaire technique & obsolescence EOL (`Java`/`Spring Boot`/`.NET`), détection de cycles (Tarjan), cartographie + diagrammes de séquence `.mmd`/`.png` natifs, analyse AST `tree-sitter` sans faux positifs et matrice hotspots de dette |
-| **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `semgrep`, `trivy`, règles statiques `ARCH-001..004` et exécution optionnelle `ArchUnit` / `NetArchTest` (`allow_build=True`) |
-| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits` | Pré-collecte complète en 1 appel (`bootstrap_audit`), chargement de référentiels, édition incrémentale validée de `audit-results.json`, fiche de revue humaine YAML, contrôle QA Phase 8, génération Word/Markdown et comparaison inter-audits |
+| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals` | Inventaire technique & obsolescence EOL (`Java`/`Spring Boot`/`.NET`), détection de cycles (Tarjan), cartographie + séquences `.mmd`/`.png`, AST `tree-sitter`, hotspots croisés couverture JaCoCo/Cobertura & *co-change*, et signaux contexte (ADR, transverses, OpenAPI/AsyncAPI, migrations BDD) |
+| **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint`, règles `ARCH-001..004` et `ArchUnit` / `NetArchTest` (`allow_build=True`) |
+| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif` | Pré-collecte complète en 1 appel (`bootstrap_audit`), ingestion SARIF 2.1.0 (`import_sarif`), chargement de référentiels, édition incrémentale validée de `audit-results.json`, revue humaine YAML, contrôle QA Phase 8, génération Word/Markdown/HTML et comparaison inter-audits |
 | **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus + 4 Resources & 3 Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
 
 ---
@@ -44,7 +44,7 @@ flowchart LR
 - **Python 3.11+**
 - **Git** (recommandé pour la résolution de commit et les `git worktree` isolés)
 - **Outils externes optionnels** (si absents, l'audit bascule proprement en mode statique lecture seule et consigne les limites) :
-  - Sécurité / SAST / CVE : `gitleaks` (fallback Python intégré si absent), `semgrep`, `trivy`
+  - Sécurité / SAST / Supply Chain / CVE : `gitleaks` (fallback Python intégré), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM), `hadolint` (Dockerfile)
   - Build / Architecture : `mvn` ou `gradle` (`ArchUnit`), `dotnet` (`NetArchTest`)
   - Rendu visuel : `mmdc` (Mermaid CLI pour `.png`), `soffice` (LibreOffice pour export `.pdf`)
 
@@ -99,7 +99,7 @@ Par sécurité, **`myarchitec-tools-mcp` refuse toute exécution par défaut** (
 
 ```json
 "myarchitec-tools": {
-  "command": "C:/app/GitHub/myarchitec/.venv/Scripts/python.exe",
+  "command": "python",
   "args": ["-m", "myarchitec.tools_mcp", "--allow-exec"],
   "env": { "PYTHONUTF8": "1" }
 }
@@ -139,6 +139,13 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 
 # Exécuter le pré-audit déterministe CI/CD (sans LLM) avec portes qualité
 .\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --out .\audit-output --fail-on-cycles --fail-on-secrets
+
+# Démarrer le serveur MCP unifié en Streamable HTTP (avec Bearer auth et /reports/)
+.\.venv\Scripts\myarchitec.exe mcp --profile read-only --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports .\audit-output
+
+# Vérifier l'intégration dans Kex-anHarness et exporter la compétence condensée (<= 3000 car.)
+.\.venv\Scripts\myarchitec.exe kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
+.\.venv\Scripts\myarchitec.exe kex-probe --skill-only --export-skill .\kex-skill.md
 ```
 
 ### 5. Prompts & Resources MCP natifs, URLs Git distantes, revue YAML & Docker
@@ -148,12 +155,17 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 - **Revue contradictoire humaine (YAML) :** utilisez `export_review_sheet` pour générer `audit-output/human-review.yml`, éditez les décisions (`validated` / `contested` / `waived`), puis appelez `apply_human_review(..., regenerate_report=True)` pour recalculer la maturité et regénérer le `.docx`.
 - **Analyse AST précise, séquences critiques, hotspots & EOL :** `analyze_ast` (`tree-sitter` Java/C#), `architecture_map` (diagrammes de séquence `sequence-*.mmd`/`.png`), `analyze_debt_hotspots` (graphique à bulles `debt-hotspots.png`) et `eol_assessment` (Java, Spring Boot, .NET) sont intégrés directement dans `bootstrap_audit`.
 - **Mode CI/CD sans LLM :** `myarchitec pre-audit` (et les workflows [`.github/workflows/ci.yml`](.github/workflows/ci.yml) & [`.github/workflows/architecture-pre-audit.yml`](.github/workflows/architecture-pre-audit.yml)) permet de bloquer une PR en cas de cycles, secrets ou régression (`--baseline`).
-- **Exécution conteneurisée (Docker) :** l'image [`Dockerfile`](Dockerfile) embarque `git`, `gitleaks`, `semgrep`, `trivy` et `libreoffice-writer` sous utilisateur non-root `auditor` ; lancez un pré-audit isolé (cible `:ro`, réseau coupé) via [`docker-compose.audit.yml`](docker-compose.audit.yml) :
-
-```powershell
-$env:AUDIT_TARGET="C:\repos\order-service"
-docker compose -f docker-compose.audit.yml up --build
-```
+- **Exécution conteneurisée (Docker) & intégration `Kex-anHarness` :**
+  - Mode pré-audit isolé **air-gapped** (sans LLM, cible `:ro`, réseau coupé) via [`docker-compose.audit.yml`](docker-compose.audit.yml) :
+    ```powershell
+    $env:AUDIT_TARGET="C:\repos\order-service"
+    docker compose -f docker-compose.audit.yml up --build
+    ```
+  - Mode agent interactif complet avec **[`Kex-anHarness`](https://github.com/devdownin/Kex-anHarness)** (`myarchitec-mcp` en Streamable HTTP sur `:8090` avec Bearer auth optionnel et `/reports/`, Console `/` & Espace utilisateur `/app` sur `:8081`, règles `governed-only` + `read-cache` dans [`compose/kex-myarchitec.yml`](compose/kex-myarchitec.yml), overlay optionnel [`compose/spectrallm-overlay.yml`](compose/spectrallm-overlay.yml)) :
+    ```powershell
+    Copy-Item .env.kex-anharness.example .env   # renseigner KEX_AGENT_API_KEY, fournisseur LLM et AUDIT_TARGET
+    docker compose -f docker-compose.kex-anharness.yml up --build
+    ```
 
 ---
 
@@ -196,11 +208,18 @@ L'orchestrateur suit **9 phases** structurées :
 
 ```text
 myarchitec/
+├── .github/workflows/
+│   ├── ci.yml                      # CI multi-OS/multi-Python, schémas, auto-audit & Docker
+│   ├── architecture-pre-audit.yml  # Workflow réutilisable / manuel de pré-audit CI/CD
+│   └── sync-eol-catalog.yml        # Synchronisation mensuelle EOL via endoflife.date
+├── compose/
+│   ├── kex-myarchitec.yml          # Gouvernance governed-only, Bearer tokens & read-cache pour Kex-anHarness
+│   └── spectrallm-overlay.yml      # Surcouche Compose pour raccorder SpectraLLM (0.10.0+)
 ├── docs/
 │   ├── audit.md                    # Processus de référence complet
 │   ├── decisions-alignement.md     # Arbitrages V1 (Java/.NET, schéma v1.2, maturité)
-│   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP
-│   └── integration-clients.md      # Guide MCP générique, Claude et kex-anharness
+│   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP + unifié
+│   └── integration-clients.md      # Guide MCP générique, Claude, kex-anharness et Docker
 ├── skills/
 │   └── software-architecture-audit/
 │       ├── SKILL.md                # Skill orchestrateur MCP
@@ -210,11 +229,18 @@ myarchitec/
 ├── templates/
 │   └── audit-report-template.docx  # Modèle Word versionné
 ├── src/myarchitec/
-│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace
-│   ├── repo_mcp/                   # Serveur MCP lecture seule
-│   ├── tools_mcp/                  # Serveur MCP exécution isolée
-│   └── report_mcp/                 # Serveur MCP conformité, QA, DOCX/MD et comparaison
+│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`, `kex-probe`)
+│   ├── common/                     # Modèles, erreurs, libellés FR, rédaction, exclusions, workspace, transport HTTP/SSE & Kex-anHarness
+│   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL JSON/sync, AST, graphes, séquences, hotspots/couverture/co-change, context_signals)
+│   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, ArchUnit, NetArchTest)
+│   ├── report_mcp/                 # Serveur MCP conformité, bootstrap, état, revue YAML, SARIF, QA, graphiques, DOCX/MD et dashboard HTML
+│   └── unified_mcp/                # Serveur MCP unifié (`myarchitec-mcp`, profils `read-only` / `full`, Prompts & Resources)
 ├── tests/                          # Suite de tests unitaires et E2E (pytest)
+├── Dockerfile                      # Image sandboxée (Python 3.12 + gitleaks, trufflehog, trivy, osv-scanner, syft, hadolint, semgrep, LibreOffice)
+├── .dockerignore
+├── docker-compose.audit.yml        # Exécution pré-audit réseau coupé / lecture seule
+├── docker-compose.kex-anharness.yml # Stack Docker Compose complète MyArchitec MCP + Kex-anHarness
+├── .env.kex-anharness.example      # Variables d'environnement exemple pour la stack Kex-anHarness
 ├── mcp_config.example.json         # Exemple de déclaration mcpServers
 ├── pyproject.toml
 └── LICENSE                         # Licence Apache 2.0

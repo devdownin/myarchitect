@@ -40,7 +40,8 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `architecture_map` | Implémenté | `source_path`, `ref?`, `output_dir?` | Points d'entrée, couches, intégrations, diagrammes `.mmd`/`.png` (Contexte, Conteneurs, Graphe, **Séquences critiques**) | Chaque élément est tracé à un fichier:ligne ou marqué hypothétique |
 | `scan_heuristics` | Implémenté | `source_path`, `ref?`, `stack?` | Indices géolocalisés (`fichier`, `lignes`, `extrait masqué`, `req_ids`) issus de `heuristiques-detection.md` | Retourne des indices, jamais des constats définitifs sans lecture |
 | `analyze_ast` | Implémenté | `source_path`, `ref?`, `complexity_threshold?` | Analyse AST `tree-sitter` (Java & C#) : complexité cyclomatique, God Classes, `catch` vides multi-lignes, `@Transactional` invalide, entités exposées, `async void`/`.Result` | Zéro faux positif dans commentaires/chaînes |
-| `analyze_debt_hotspots` | Implémenté | `source_path`, `ref?`, `top_n?` | Classement des fichiers à risque (taille × churn Git × complexité AST × alertes × couplage) + score 0–100 | Alimente `evidence/charts/debt-hotspots.png` |
+| `analyze_debt_hotspots` | Implémenté | `source_path`, `ref?`, `top_n?`, `coverage_paths?` | Classement des fichiers à risque (taille × churn Git × complexité AST × alertes × couplage × sous-couverture JaCoCo/Cobertura) + couplage logique Git (*co-change*) | Alimente `evidence/charts/debt-hotspots.png` |
+| `analyze_context_signals` | Implémenté | `source_path`, `ref?`, `extra_excludes?` | Inventaire des ADR, mécanismes transverses globaux (`@ControllerAdvice`, filtres sécurité, Polly/Resilience4j), contrats OpenAPI/AsyncAPI (`API-001..004`) et migrations Flyway/Liquibase/EF Core (`DB-001..004`) | Réduit les faux positifs et détecte le *Shared Database* |
 
 ---
 
@@ -54,9 +55,9 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
-| `server_info` | Implémenté | Aucune | Nom, version, `allow_exec`, adaptateurs V1 (`gitleaks`, `semgrep`, `trivy`, `ArchUnit`, `NetArchTest`) | Indique si l'exécution est autorisée |
-| `list_available_tools` | Implémenté | Aucune | Liste des binaires détectés (`git`, `gitleaks`, `semgrep`, `trivy`, `mvn`, `gradle`, `dotnet`, `mmdc`, `soffice`) + versions et disponibilité | Lecture seule sur l'environnement hôte |
-| `run_static_analysis` | Implémenté | `source_path`, `ref?`, `output_dir`, `tools[]`, `timeout_sec?` | Liste d'alertes normalisées + artefacts expurgés dans `evidence/tools/` | Outils V1 : `gitleaks`, `semgrep`, `trivy` (+ fallback secrets Python) |
+| `server_info` | Implémenté | Aucune | Nom, version, `allow_exec`, adaptateurs (`gitleaks`, `semgrep`, `trivy`, `ArchUnit`, `NetArchTest`, `syft`, `osv-scanner`, `hadolint`, `trufflehog`) | Indique si l'exécution est autorisée |
+| `list_available_tools` | Implémenté | Aucune | Liste des binaires détectés (`git`, `gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `mvn`, `gradle`, `dotnet`, `mmdc`, `soffice`) + versions et disponibilité | Lecture seule sur l'environnement hôte |
+| `run_static_analysis` | Implémenté | `source_path`, `ref?`, `output_dir`, `tools[]`, `timeout_sec?` | Alertes normalisées + SBOM CycloneDX (`syft`) + artefacts expurgés dans `evidence/tools/` | Adaptateurs : `gitleaks` (+ fallback Python), `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `trufflehog` (ou `"all"`) |
 | `run_architecture_rules` | Implémenté | `source_path`, `ref?`, `output_dir`, `stack`, `allow_build?` | Règles statiques `ARCH-001..004` + exécution `ArchUnit` / `NetArchTest`, journal commande/exit_code | L'exécution Maven/`dotnet test` exige `allow_exec` + `allow_build` |
 
 ---
@@ -77,6 +78,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `validate_audit_results` | Implémenté | `audit_results_path`, `source_path?`, `output_dir?` | Rapport QA Phase 8 (`valid: bool`, erreurs bloquantes, `recalculated_summary`) | Bloque sur secret en clair, preuve invalide ou invariant violé |
 | `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`, `html`), `baseline_results_path?` | Graphiques analytiques PNG (`evidence/charts/`), `.docx` (13 sections, KPI, Paysage), `architecture-overview.md` et `audit-dashboard.html` offline | Refuse de livrer si `validate_audit_results` échoue |
 | `compare_audits` | Implémenté | `baseline_results_path`, `current_results_path` | Différence exigence par exigence, constats résolus/nouveaux/persistants | Distingue évolution réelle vs changement de référentiel/périmètre |
+| `import_sarif` | Implémenté | `sarif_path`, `output_dir`, `audit_id?` | Normalisation SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Semgrep, Trivy, Checkov), masquage secrets + preuve `EV-SARIF-*` | Consigne les alertes CI existantes sans build local |
 | `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques, `audit-manifest.json`, `audit-results.json` initialisé | Réduit la phase de découverte à 1 seul appel MCP |
 | `upsert_finding` | Implémenté | `audit_results_path`, `finding`, `source_path?` | Constat validé/masqué + `summary` recalculé | Vérifie les preuves verbatim si `source_path` fourni |
 | `set_compliance_status` | Implémenté | `audit_results_path`, `req_id`, `status`, `confidence`, `justification` | Entrée de matrice mise à jour + `summary` recalculé | Applique les invariants v1.2 |
@@ -87,9 +89,16 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 
 ---
 
-## 5. Serveur unifié : `myarchitec-mcp`
+## 5. Serveur unifié : `myarchitec-mcp` & Transports réseau
 
-- **Entrypoint :** `myarchitec-mcp [--profile read-only|full]` (`python -m myarchitec.unified_mcp`).
+- **Entrypoint :** `myarchitec-mcp [--profile read-only|full]` (`python -m myarchitec.unified_mcp`) ou `myarchitec mcp [--profile read-only|full]`.
+- **Transports supportés :**
+  - `stdio` (défaut) : JSON-RPC MCP standard pour Claude, IDE ou clients locaux.
+  - `streamable-http` (`--transport streamable-http --host 0.0.0.0 --port 8090 --path /mcp`) : recommandé pour Docker Compose et **`Kex-anHarness`** (Spring AI 2 Streamable HTTP MCP Client).
+  - `sse` (`--transport sse --host 0.0.0.0 --port 8090`) : compatibilité clients SSE legacy.
+- **Healthcheck HTTP :** lorsqu'un transport HTTP/SSE est actif, tous les serveurs exposent `GET /health` retournant `{"status": "ok", ...}` (toujours public pour les sondes Docker).
+- **Authentification Bearer (`--auth-token` / `MYARCHITEC_MCP_AUTH_TOKEN`) :** si défini, toutes les routes hors `GET /health` (`/mcp`, `/sse`, `/reports/*`) exigent `Authorization: Bearer <token>` (sinon HTTP `401` + `WWW-Authenticate: Bearer`).
+- **Serveur de livrables (`/reports/`, option `--serve-reports <dir>`) :** sert en lecture seule les fichiers `.html`, `.docx`, `.md`, `.json`, `.png`, `.svg`, `.pdf`, `.yml` de `audit-output/` (`audit-dashboard.html`, graphiques, diagrammes) avec protection stricte contre le *path traversal*.
 - Regroupe en un seul serveur les outils de `repo_mcp`, `tools_mcp` (`allow_exec=True` uniquement avec `--profile full` ou `--allow-exec`) et `report_mcp`.
 
 ---

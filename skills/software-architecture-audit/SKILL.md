@@ -111,9 +111,9 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 | **Phase 1 — Cadrage & référentiel** | `myarchitec-report:load_requirements` · `myarchitec-tools:list_available_tools` | Lire `referentiel-standard.md` localement ; vérifier les binaires via `command -v` / `Get-Command` |
 | **Phase 2 — Inventaire technique** | `myarchitec-repo:repository_inventory` | Inspection directe des `pom.xml`, `build.gradle*`, `*.sln`, `*.csproj`, `Dockerfile`, CI |
 | **Phase 3 — Reverse engineering** | `myarchitec-repo:dependency_graph` · `myarchitec-repo:architecture_map` (inclut `sequence-*.mmd`/`.png`) | Graphe d'imports Python + génération manuelle des `.mmd` dans `evidence/diagrams/` |
-| **Phase 4 — Analyse approfondie (9 axes)** | `myarchitec-repo:scan_heuristics` · `analyze_ast` (`tree-sitter`) · `analyze_debt_hotspots` + lecture ciblée | `grep -rn` ciblé selon `heuristiques-detection.md` puis lecture du contexte |
-| **Phase 5 — Contrôles automatisés** | `myarchitec-tools:run_static_analysis` (`gitleaks`, `semgrep`, `trivy`) · `myarchitec-tools:run_architecture_rules` (`ArchUnit`, `NetArchTest`) | Si `allow_exec=False` : rester en lecture seule (`scan_heuristics`, `dependency_graph`) et consigner la limite |
-| **Phase 6 — Preuves & conformité** | `myarchitec-report:record_audit_evidence` · `upsert_finding` · `set_compliance_status` | Rédaction directe dans `audit-output/evidence/` et `audit-results.json` avec masquage |
+| **Phase 4 — Analyse approfondie (9 axes)** | `myarchitec-repo:scan_heuristics` · `analyze_ast` (`tree-sitter`) · `analyze_debt_hotspots` (`coverage_paths`, co-change) · `analyze_context_signals` (ADR, transverses, API, BDD) | `grep -rn` ciblé selon `heuristiques-detection.md` puis lecture du contexte |
+| **Phase 5 — Contrôles automatisés** | `myarchitec-tools:run_static_analysis` (`gitleaks`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `trufflehog` / `"all"`) · `run_architecture_rules` · `import_sarif` | Si `allow_exec=False` : rester en lecture seule (`scan_heuristics`, `analyze_context_signals`, `import_sarif`) et consigner la limite |
+| **Phase 6 — Preuves & conformité** | `myarchitec-report:record_audit_evidence` · `get_audit_evidence` · `upsert_finding` · `set_compliance_status` | Rédaction directe dans `audit-output/evidence/` et `audit-results.json` avec masquage |
 | **Phase 7 — Risques & remédiation** | `upsert_risk` · `upsert_remediation_action` (recalcul automatique de `summary`) | Édition structurée + `validate_audit_results(rewrite_summary=True)` |
 | **Phase 8 — Vérification QA bloquante** | `myarchitec-report:validate_audit_results` | Script Python exécutant `validate_results()` |
 | **Phase 9 — Revue humaine & livraison** | `export_review_sheet` / `set_human_review` / `apply_human_review` → `myarchitec-report:generate_audit_report` (+ `compare_audits`) | `python-docx` + export `architecture-overview.md` |
@@ -136,17 +136,18 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 #### Phase 4 — Analyse approfondie (9 axes)
 Adapter au contexte (pas de règles microservices sur un CRUD simple) :
 1. Structure & modularité · 2. Conception & dette · 3. API & contrats · 4. Données & persistance · 5. Messaging & événements (si applicable) · 6. Résilience & scalabilité · 7. Sécurité · 8. Observabilité & exploitation · 9. Tests & qualité.
-- Lancer `scan_heuristics`, `analyze_ast` (détection multi-lignes Java/C# sans faux positifs commentaires : complexité cyclomatique, God Classes, `catch` vides, `@Transactional` invalide, entités exposées, `async void`/`.Result`) et `analyze_debt_hotspots`, puis **lire le code réel autour de chaque indice** avant d'émettre un constat.
+- Lancer `scan_heuristics`, `analyze_ast` (détection multi-lignes Java/C# sans faux positifs commentaires : complexité cyclomatique, God Classes, `catch` vides, `@Transactional` invalide, entités exposées, `async void`/`.Result`), `analyze_debt_hotspots` (croisant couverture JaCoCo/Cobertura et couplage logique Git *co-change*) et `analyze_context_signals` (ADR, mécanismes transverses globaux, contrats OpenAPI/AsyncAPI, migrations Flyway/Liquibase/EF Core), puis **lire le code réel autour de chaque indice** avant d'émettre un constat.
 - **Regroupement** : un défaut répété = **un** constat avec `occurrences` et 3 à 5 preuves représentatives.
 
 #### Phase 5 — Contrôles automatisés
-- Appeler `list_available_tools` d'abord.
-- Si `allow_exec=True`, lancer `run_static_analysis(tools=["gitleaks", "semgrep", "trivy"])` et `run_architecture_rules(allow_build=...)`.
+- Appeler `list_available_tools` d'abord ; si le dépôt ou la CI fournit déjà des rapports SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Checkov), les importer via `import_sarif`.
+- Si `allow_exec=True`, lancer `run_static_analysis(tools=["gitleaks", "semgrep", "trivy", "osv-scanner", "syft", "hadolint", "trufflehog"])` (ou `tools=["all"]`) et `run_architecture_rules(allow_build=...)`.
 - Ne jamais transformer automatiquement un résultat brut d'outil en constat sans vérification du contexte et des faux positifs.
-- Ne jamais citer une CVE sans sortie `trivy` (ou outil daté) archivée dans `evidence/tools/`.
+- Ne jamais citer une CVE sans sortie `trivy` / `osv-scanner` / SARIF archivée dans `evidence/tools/`.
 
 #### Phase 6 — Conformité et preuves
 - Enregistrer les preuves via `record_audit_evidence` (vérification réelle des lignes et masquage automatique).
+- **Passe de contre-vérification (« avocat du diable »)** : avant de figer un constat `critical` ou `high`, croiser systématiquement avec `analyze_context_signals` pour vérifier qu'aucun mécanisme transverse global (`@ControllerAdvice`, `SecurityFilterChain`, middleware ASP.NET, Polly/Resilience4j) ni aucune ADR acceptée ne couvre ou ne justifie le choix observé.
 - Utiliser de préférence les outils incrémentaux `upsert_finding` et `set_compliance_status` (qui valident les invariants et recalculent `summary` automatiquement) afin d'évaluer **chaque** exigence du référentiel dans `compliance_matrix`.
 
 #### Phase 7 — Risques et remédiation

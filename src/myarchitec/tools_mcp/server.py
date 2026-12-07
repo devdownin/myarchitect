@@ -10,6 +10,11 @@ from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
+from myarchitec.common.mcp_transport import (
+    add_transport_args,
+    register_health_route,
+    run_mcp_server,
+)
 
 from .arch_rules import execute_architecture_rules
 from .runner import list_tools_status
@@ -29,7 +34,17 @@ ISOLATED_EXEC_ANNOTATIONS = ToolAnnotations(
     open_world_hint=True,
 )
 
-V1_ADAPTERS = ["gitleaks", "semgrep", "trivy", "ArchUnit", "NetArchTest"]
+V1_ADAPTERS = [
+    "gitleaks",
+    "semgrep",
+    "trivy",
+    "ArchUnit",
+    "NetArchTest",
+    "syft",
+    "osv-scanner",
+    "hadolint",
+    "trufflehog",
+]
 IMPLEMENTED_TOOLS = [
     "server_info",
     "list_available_tools",
@@ -70,7 +85,7 @@ def register_tools(
         name="list_available_tools",
         description=(
             "Détecte en lecture seule les binaires externes disponibles sur l'hôte "
-            "(git, gitleaks, semgrep, trivy, mvn, gradle, dotnet, mmdc, soffice)."
+            "(git, gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, mvn, gradle, dotnet, mmdc, soffice)."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -80,8 +95,9 @@ def register_tools(
     @server.tool(
         name="run_static_analysis",
         description=(
-            "Exécute en workspace isolé les analyseurs V1 (gitleaks, semgrep, trivy + "
-            "fallback secrets Python) et archive les sorties expurgées dans evidence/tools/."
+            "Exécute en workspace isolé les analyseurs statiques et supply-chain "
+            "(gitleaks, semgrep, trivy, osv-scanner, syft, hadolint, trufflehog ou 'all') "
+            "et archive les sorties expurgées dans evidence/tools/."
         ),
         annotations=ISOLATED_EXEC_ANNOTATIONS,
     )
@@ -149,11 +165,12 @@ def create_server(allow_exec: bool = False) -> MCPServer:
         ),
     )
     register_tools(server, allow_exec=allow_exec, include_server_info=True)
+    register_health_route(server, lambda: get_server_info(allow_exec=allow_exec))
     return server
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Parse `--allow-exec` (défaut False) et lance le serveur MCP sur stdio."""
+    """Parse `--allow-exec` (défaut False) et démarre le serveur MCP."""
     parser = argparse.ArgumentParser(description="Serveur MCP myarchitec-tools-mcp")
     parser.add_argument(
         "--allow-exec",
@@ -161,9 +178,10 @@ def main(argv: list[str] | None = None) -> None:
         default=False,
         help="Autorise l'exécution isolée des outils externes approuvés.",
     )
+    add_transport_args(parser)
     args = parser.parse_args(argv)
     server = create_server(allow_exec=args.allow_exec)
-    server.run(transport="stdio")
+    run_mcp_server(server, args)
 
 
 if __name__ == "__main__":

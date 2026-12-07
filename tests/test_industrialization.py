@@ -245,6 +245,10 @@ def test_docker_and_github_workflows_are_valid() -> None:
     dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
     assert "USER auditor" in dockerfile
     assert "ENTRYPOINT" in dockerfile
+    assert "LICENSE" in dockerfile
+    assert "MYARCHITEC_HOME=/app" in dockerfile
+    assert "semgrep-venv" in dockerfile
+    assert "TRIVY_VERSION=0.77.0" in dockerfile
 
     compose = yaml.safe_load((root / "docker-compose.audit.yml").read_text(encoding="utf-8"))
     svc = compose["services"]["myarchitec-pre-audit"]
@@ -252,8 +256,14 @@ def test_docker_and_github_workflows_are_valid() -> None:
     assert svc["read_only"] is True
 
     ci_yml = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-    assert "jobs" in ci_yml
+    assert "permissions" in ci_yml
+    assert "concurrency" in ci_yml
+    assert {"test-linux", "test-windows", "docker-validate"} <= set(ci_yml["jobs"].keys())
+
     pre_yml = yaml.safe_load(
         (root / ".github" / "workflows" / "architecture-pre-audit.yml").read_text(encoding="utf-8")
     )
+    assert "permissions" in pre_yml
     assert "jobs" in pre_yml
+    triggers = pre_yml.get("on") or pre_yml.get(True) or {}
+    assert {"workflow_dispatch", "workflow_call"} <= set(triggers.keys())

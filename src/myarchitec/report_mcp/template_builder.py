@@ -12,6 +12,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+from myarchitec.common.paths import resolve_project_root
+
 PRIMARY_HEX = "1B365D"
 SECONDARY_HEX = "2B4C7E"
 ACCENT_HEX = "4A6572"
@@ -20,7 +22,7 @@ CODE_BG_HEX = "F2F4F7"
 
 def default_template_path() -> Path:
     """Retourne le chemin par défaut du template Word versionné."""
-    return Path(__file__).resolve().parents[3] / "templates" / "audit-report-template.docx"
+    return resolve_project_root(__file__, 3) / "templates" / "audit-report-template.docx"
 
 
 def _add_field(run, field_text: str) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -9,6 +10,11 @@ from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
+from myarchitec.common.mcp_transport import (
+    add_transport_args,
+    register_health_route,
+    run_mcp_server,
+)
 
 from .bootstrap import bootstrap_audit_workspace
 from .compare import compare_audit_results
@@ -16,6 +22,7 @@ from .evidence import get_evidence, record_evidence
 from .report_generator import generate_report
 from .requirements import load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
+from .sarif import import_sarif_report
 from .state import (
     set_compliance_entry,
     set_human_review_status,
@@ -55,6 +62,7 @@ IMPLEMENTED_TOOLS = [
     "validate_audit_results",
     "generate_audit_report",
     "compare_audits",
+    "import_sarif",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -430,6 +438,28 @@ def register_tools(
         except AuditError as exc:
             return exc.to_dict()
 
+    @server.tool(
+        name="import_sarif",
+        description=(
+            "Ingère un rapport SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Semgrep, Trivy, Checkov), "
+            "normalise les résultats, masque tout secret et archive la preuve dans audit-output/."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def import_sarif(
+        sarif_path: str,
+        output_dir: str,
+        audit_id: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return import_sarif_report(
+                sarif_path=sarif_path,
+                output_dir=output_dir,
+                audit_id=audit_id,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
 
 def create_server(allow_exec: bool = False) -> MCPServer:
     """Construit l'instance `MCPServer` pour le référentiel, les preuves et les rapports."""
@@ -445,13 +475,17 @@ def create_server(allow_exec: bool = False) -> MCPServer:
     )
     register_tools(server, allow_exec=allow_exec, include_server_info=True)
     register_resources_and_prompts(server)
+    register_health_route(server, get_server_info)
     return server
 
 
-def main() -> None:
-    """Lance le serveur MCP sur stdio."""
+def main(argv: list[str] | None = None) -> None:
+    """Lance le serveur MCP (`stdio`, `streamable-http` ou `sse`)."""
+    parser = argparse.ArgumentParser(description="Serveur MCP myarchitec-report-mcp")
+    add_transport_args(parser)
+    args = parser.parse_args(argv)
     server = create_server()
-    server.run(transport="stdio")
+    run_mcp_server(server, args)
 
 
 if __name__ == "__main__":

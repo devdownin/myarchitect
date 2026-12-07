@@ -1,0 +1,33 @@
+# Surcouche Spring Boot pour Kex-anHarness (importée via SPRING_CONFIG_IMPORT)
+# Configure le Bearer token MyArchitec, les règles governed-only et le cache lecture seule.
+kex:
+  mcp:
+    bearer-tokens:
+      - url-prefix: http://myarchitec-mcp:8090
+        token: ${MYARCHITEC_MCP_AUTH_TOKEN:}
+      - url-prefix: ${KAFKA_EXPLORER_URL:}
+        token: ${EXPLORER_MCP_AUTH_TOKEN:}
+      - url-prefix: ${SPECTRALLM_URL:}
+        token: ${SPECTRA_API_KEY:}
+        header: X-API-Key
+      - url-prefix: ${AUTOROUTES_MCP_URL:}
+        token: ${AUTOROUTES_MCP_TOKEN:}
+
+  agent:
+    tools:
+      rules:
+        # Exécution isolée d'outils externes & écriture de revue humaine : validation explicite requise
+        run_static_analysis:
+          governed-only: ${KEX_GOVERN_MYARCHITEC_EXEC:true}
+        run_architecture_rules:
+          governed-only: ${KEX_GOVERN_MYARCHITEC_EXEC:true}
+        apply_human_review:
+          governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
+      read-cache:
+        enabled: ${KEX_AGENT_TOOLS_READ_CACHE_ENABLED:true}
+        ttl:
+          repository_inventory: 5m
+          dependency_graph: 5m
+          analyze_ast: 5m
+          analyze_context_signals: 5m
+          load_requirements: 15m

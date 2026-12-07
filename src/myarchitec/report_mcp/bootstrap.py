@@ -30,13 +30,11 @@ from myarchitec.common.redaction import redact_structure
 from myarchitec.common.workspace import prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.ast_analyzer import analyze_code_ast
+from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.hotspots import compute_debt_hotspots
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
-from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
-from myarchitec.tools_mcp.runner import list_tools_status
-from myarchitec.tools_mcp.static_analysis import execute_static_analysis
 
 from .charts import render_debt_hotspots_chart
 from .requirements import load_requirements_catalog
@@ -61,6 +59,10 @@ def bootstrap_audit_workspace(
     extra_excludes: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""
+    from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
+    from myarchitec.tools_mcp.runner import list_tools_status
+    from myarchitec.tools_mcp.static_analysis import execute_static_analysis
+
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     resolved_src = Path(descriptor.resolved_root) if descriptor.resolved_root else None
     out = prepare_output_dir(Path(output_dir), source_root=resolved_src)
@@ -104,6 +106,11 @@ def bootstrap_audit_workspace(
         extra_excludes=extra_excludes,
     )
     debt_hotspots = compute_debt_hotspots(
+        source_path=source_path,
+        ref=ref,
+        extra_excludes=extra_excludes,
+    )
+    context_signals = analyze_context_signals(
         source_path=source_path,
         ref=ref,
         extra_excludes=extra_excludes,
@@ -215,6 +222,7 @@ def bootstrap_audit_workspace(
         "heuristics": heuristics,
         "ast_analysis": ast_analysis,
         "debt_hotspots": debt_hotspots,
+        "context_signals": context_signals,
         "static_analysis": static_results,
         "architecture_rules": arch_rules_results,
     }
@@ -318,6 +326,7 @@ def bootstrap_audit_workspace(
             "ast_total_issues": ast_analysis.get("total_issues", 0),
             "ast_issues_by_rule": ast_analysis.get("issues_by_rule", {}),
             "top_debt_hotspots": debt_hotspots.get("hotspots", [])[:5],
+            "context_signals_summary": context_signals.get("summary", {}),
             "eol_counts": inventory.get("eol_assessment", {}).get("counts", {}),
             "available_tools": tools_status.get("available_tools", []),
             "limitations": limitations,

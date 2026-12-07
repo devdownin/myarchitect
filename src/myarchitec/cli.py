@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -13,6 +14,13 @@ from typing import Any, Literal
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError
 from myarchitec.common.export_schemas import export_all
+from myarchitec.common.kex_integration import (
+    build_kex_compact_skill,
+    export_compact_skill_file,
+    probe_kex_integration,
+)
+from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
+from myarchitec.common.paths import resolve_project_root
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.requirements import default_referential_path
@@ -22,8 +30,12 @@ from myarchitec.tools_mcp.runner import list_tools_status
 INSTALL_HINTS: dict[str, str] = {
     "git": "Installer Git : https://git-scm.com/downloads",
     "gitleaks": "winget install Gitleaks.Gitleaks  |  brew install gitleaks (fallback Python actif si absent)",
+    "trufflehog": "brew install trufflehog  |  https://github.com/trufflesecurity/trufflehog/releases",
     "semgrep": "pip install semgrep  |  brew install semgrep",
     "trivy": "winget install AquaSecurity.Trivy  |  brew install trivy",
+    "osv-scanner": "winget install Google.OSVScanner  |  brew install osv-scanner",
+    "syft": "winget install Anchore.Syft  |  brew install syft",
+    "hadolint": "winget install Hadolint.Hadolint  |  brew install hadolint",
     "mvn": "Installer Apache Maven (requis seulement pour exécuter ArchUnit)",
     "gradle": "Installer Gradle (optionnel)",
     "dotnet": "Installer .NET SDK (requis seulement pour exécuter NetArchTest)",
@@ -33,7 +45,7 @@ INSTALL_HINTS: dict[str, str] = {
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    return resolve_project_root(__file__, 2)
 
 
 def _skill_source_dir() -> Path:
@@ -386,7 +398,99 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_pre.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_mcp = sub.add_parser(
+        "mcp",
+        help="Lance le serveur MCP unifié (`stdio`, `streamable-http` ou `sse`).",
+    )
+    p_mcp.add_argument(
+        "--profile",
+        choices=["read-only", "full"],
+        default="read-only",
+        help="Profil d'autorisation : read-only (défaut) ou full (active --allow-exec).",
+    )
+    p_mcp.add_argument(
+        "--allow-exec",
+        action="store_true",
+        default=False,
+        help="Alias pour --profile full.",
+    )
+    add_transport_args(p_mcp)
+
+    p_kex = sub.add_parser(
+        "kex-probe",
+        help="Vérifie la connexion MCP dans Kex-anHarness et exporte la compétence condensée (<= 3000 car.).",
+    )
+    p_kex.add_argument(
+        "--kex-url",
+        default=os.getenv("KEX_AGENT_URL", "http://127.0.0.1:8081"),
+        help="URL de base de Kex-anHarness (défaut : http://127.0.0.1:8081).",
+    )
+    p_kex.add_argument(
+        "--api-key",
+        default=os.getenv("KEX_AGENT_API_KEY", ""),
+        help="Clé API Bearer Kex-anHarness (défaut : $KEX_AGENT_API_KEY).",
+    )
+    p_kex.add_argument(
+        "--connection",
+        default="myarchitec",
+        help="Nom de la connexion MCP côté Kex-anHarness (défaut : myarchitec).",
+    )
+    p_kex.add_argument(
+        "--export-skill",
+        default=None,
+        help="Chemin (.md ou .json) pour exporter la compétence condensée <= 3000 caractères.",
+    )
+    p_kex.add_argument(
+        "--skill-only",
+        action="store_true",
+        default=False,
+        help="Exporte/affiche uniquement la compétence condensée sans interroger Kex-anHarness.",
+    )
+    p_kex.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "kex-probe":
+        exported = export_compact_skill_file(args.export_skill) if args.export_skill else None
+        if args.skill_only:
+            payload: dict[str, Any] = {"skill": build_kex_compact_skill()}
+            if exported:
+                payload["exported"] = exported
+            if args.json:
+                print(json.dumps(payload, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"Compétence Kex-anHarness : {payload['skill']['char_count']}/{payload['skill']['max_chars']} car."
+                    + (f" -> {exported['exported_path']}" if exported else "")
+                )
+            return 0
+
+        res_probe = probe_kex_integration(
+            args.kex_url,
+            args.api_key,
+            connection_name=args.connection,
+        )
+        if exported:
+            res_probe["exported"] = exported
+        if args.json:
+            print(json.dumps(res_probe, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Kex-anHarness ({res_probe['kex_url']}) -> connexion '{res_probe['connection_name']}': "
+                f"trouvée={res_probe['server_found']}, initialisée={res_probe['initialized']}, "
+                f"outils={res_probe['tools_count']}"
+            )
+            for err in res_probe["errors"]:
+                print(f"  - {err}", file=sys.stderr)
+        return 0 if res_probe["ok"] else 1
+
+    if args.command == "mcp":
+        from myarchitec.unified_mcp.server import create_unified_server
+
+        profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
+        server = create_unified_server(profile=profile)
+        run_mcp_server(server, args)
+        return 0
 
     if args.command == "doctor":
         report = run_doctor()

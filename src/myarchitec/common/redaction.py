@@ -49,6 +49,7 @@ SECRET_ASSIGNMENT_RE = re.compile(
     r"""([^\s"',;}{)\]]+)"""
     r"""(["']?)"""
 )
+CODE_CALL_EXPR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*\(")
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,8 @@ def redact_text(text: str) -> RedactionResult:
 
     def _replace_assignment(match: re.Match[str]) -> str:
         prefix, value, suffix = match.group(1), match.group(2), match.group(3)
+        if not prefix.endswith(('"', "'")) and CODE_CALL_EXPR_RE.match(value):
+            return match.group(0)
         if _is_placeholder(value) or len(value) < 4:
             return match.group(0)
         _record("secret_assignment")

@@ -1,0 +1,117 @@
+services:
+  myarchitec-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: myarchitec:latest
+    command:
+      - mcp
+      - --profile
+      - ${MYARCHITEC_PROFILE:-read-only}
+      - --transport
+      - streamable-http
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8090"
+      - --path
+      - /mcp
+      - --serve-reports
+      - /audit-output
+    environment:
+      MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${MYARCHITEC_MCP_PORT:-8090}:8090"
+    volumes:
+      - ${AUDIT_TARGET:-.}:/target:ro
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - myarchitec-net
+    restart: unless-stopped
+
+  kex-anharness:
+    # Miroir Docker Hub possible : compagnonsdudev/kex-agent-ai:latest
+    image: ${KEX_ANHARNESS_IMAGE:-ghcr.io/devdownin/kex-agent-ai:latest}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${KEX_AGENT_PORT:-8081}:8081"
+    depends_on:
+      myarchitec-mcp:
+        condition: service_healthy
+    environment:
+      KEX_AGENT_LLM_PROVIDER: ${KEX_AGENT_LLM_PROVIDER:-anthropic}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-oss-120b:free}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      KEX_AGENT_API_KEY: ${KEX_AGENT_API_KEY:-changeme}
+      KEX_MCP_STORAGE_KEY: ${KEX_MCP_STORAGE_KEY:-}
+      # Vue Kafka désactivée proprement tant qu'aucun Kafka SQL Explorer n'est raccordé
+      KEX_AGENT_KAFKA_CONNECTION: ${KEX_AGENT_KAFKA_CONNECTION:-}
+      SPRING_CONFIG_IMPORT: optional:file:/app/config/kex-myarchitec.yml
+      MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
+      KEX_GOVERN_MYARCHITEC_EXEC: ${KEX_GOVERN_MYARCHITEC_EXEC:-true}
+      KEX_GOVERN_MYARCHITEC_REVIEW: ${KEX_GOVERN_MYARCHITEC_REVIEW:-true}
+      KEX_AGENT_TOOLS_READ_CACHE_ENABLED: ${KEX_AGENT_TOOLS_READ_CACHE_ENABLED:-true}
+      SPRING_AI_MCP_CLIENT_REQUEST_TIMEOUT: ${KEX_MCP_REQUEST_TIMEOUT:-120s}
+      SPRING_AI_TOOLS_LIMITS_MAX_TOTAL_TOOL_CALLS: ${KEX_MAX_TOOL_CALLS:-30}
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL: http://myarchitec-mcp:8090
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT: /mcp
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_PROTOCOL: LEGACY
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Persistance mémoire, compétences approuvées, charte et connexions MCP chiffrées
+      - kex_agent_state:/var/lib/kex
+      - ./compose/kex-myarchitec.yml:/app/config/kex-myarchitec.yml:ro
+      - ./skills/software-architecture-audit:/app/skills/software-architecture-audit:ro
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output:ro
+    healthcheck:
+      # L'image JRE Kex-anHarness purge curl : sonde TCP native /dev/tcp
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8081'"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    stop_grace_period: 35s
+    networks:
+      - myarchitec-net
+    restart: unless-stopped
+
+  myarchitec-pre-audit:
+    profiles:
+      - pre-audit
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: myarchitec:latest
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${AUDIT_TARGET:-.}:/target:ro
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output
+    command:
+      - pre-audit
+      - /target
+      - --out
+      - /audit-output
+      - --allow-exec
+
+volumes:
+  kex_agent_state:
+
+networks:
+  myarchitec-net:
+    driver: bridge

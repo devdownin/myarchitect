@@ -1,0 +1,335 @@
+"""Tests d'intégration HTTP (Streamable HTTP, Bearer auth, /reports/, /health) et Kex-anHarness."""
+
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+import uvicorn
+import yaml
+
+from myarchitec.common.kex_integration import (
+    KEX_SKILL_MAX_CHARS,
+    build_kex_compact_skill,
+    probe_kex_integration,
+)
+from myarchitec.common.mcp_transport import build_http_app, build_transport_security
+from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.unified_mcp.server import create_unified_server
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _start_test_server(app: object) -> tuple[uvicorn.Server, threading.Thread, int]:
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    health_url = f"http://127.0.0.1:{port}/health"
+    for _ in range(50):
+        try:
+            with urllib.request.urlopen(health_url, timeout=2) as resp:
+                if resp.status == 200:
+                    return server, thread, port
+        except (urllib.error.URLError, OSError):
+            time.sleep(0.1)
+    server.should_exit = True
+    thread.join(timeout=5)
+    raise RuntimeError("Le serveur HTTP MCP de test n'a pas démarré à temps.")
+
+
+def test_unified_mcp_streamable_http_health_and_initialize() -> None:
+    mcp_srv = create_unified_server(profile="read-only")
+    app = mcp_srv.streamable_http_app(host="0.0.0.0", streamable_http_path="/mcp")
+    server, thread, port = _start_test_server(app)
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as resp:
+            assert resp.status == 200
+            health_data = json.loads(resp.read().decode("utf-8"))
+        assert health_data["status"] == "ok"
+        assert health_data["name"] == "myarchitec-mcp"
+        assert health_data["profile"] == "read-only"
+        assert len(health_data["implemented_tools"]) >= 26
+
+        init_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "kex-anharness-test", "version": "1.0.0"},
+                },
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/mcp",
+            data=init_body,
+            headers={
+                "Host": "myarchitec-mcp:8090",
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            assert "myarchitec-mcp" in resp.read().decode("utf-8")
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_bearer_auth_and_reports_server_routes(tmp_path: Path) -> None:
+    reports_dir = tmp_path / "audit-output"
+    (reports_dir / "evidence" / "charts").mkdir(parents=True)
+    (reports_dir / "audit-dashboard.html").write_text("<html><body><h1>Dashboard</h1></body></html>", encoding="utf-8")
+    (reports_dir / "rapport.docx").write_bytes(b"PK\x03\x04dummy-docx")
+    (reports_dir / "secret.py").write_text("print('nope')", encoding="utf-8")
+    (reports_dir / "evidence" / "charts" / "maturity-gauge.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    token = "test-bearer-secret-token"
+    mcp_srv = create_unified_server(profile="read-only")
+    app = build_http_app(
+        mcp_srv,
+        transport="streamable-http",
+        host="0.0.0.0",
+        path="/mcp",
+        auth_token=token,
+        serve_reports=reports_dir,
+    )
+    server, thread, port = _start_test_server(app)
+
+    try:
+        # 1) /health reste public sans jeton pour les sondes Docker
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as resp:
+            assert resp.status == 200
+
+        # 2) /mcp et /reports/ refusés sans Bearer valide
+        for path in ("/mcp", "/reports/"):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}",
+                data=(b"{}" if path == "/mcp" else None),
+                headers={"Content-Type": "application/json"} if path == "/mcp" else {},
+                method=("POST" if path == "/mcp" else "GET"),
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                urllib.request.urlopen(req, timeout=3)
+            assert exc_info.value.code == 401
+            assert "Bearer" in str(exc_info.value.headers.get("WWW-Authenticate"))
+
+        # Mauvais jeton -> 401
+        bad_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/reports/",
+            headers={"Authorization": "Bearer wrong-token"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as bad_exc:
+            urllib.request.urlopen(bad_req, timeout=3)
+        assert bad_exc.value.code == 401
+
+        # 3) Avec bon Bearer : /mcp répond 200 et /reports/ liste et sert les livrables
+        init_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "kex-bearer", "version": "1.0.0"},
+                },
+            }
+        ).encode("utf-8")
+        mcp_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/mcp",
+            data=init_body,
+            headers={
+                "Host": "myarchitec-mcp:8090",
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(mcp_req, timeout=5) as resp:
+            assert resp.status == 200
+            assert "myarchitec-mcp" in resp.read().decode("utf-8")
+
+        idx_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/reports/",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(idx_req, timeout=3) as resp:
+            assert resp.status == 200
+            idx_html = resp.read().decode("utf-8")
+        assert "audit-dashboard.html" in idx_html
+        assert "rapport.docx" in idx_html
+        assert "evidence/charts/maturity-gauge.png" in idx_html
+        assert "secret.py" not in idx_html
+
+        dash_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/reports/audit-dashboard.html",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(dash_req, timeout=3) as resp:
+            assert resp.status == 200
+            assert "<h1>Dashboard</h1>" in resp.read().decode("utf-8")
+
+        # 4) Extension interdite (.py) et traversal bloqués en 403
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
+            conn.request("GET", "/reports/secret.py", headers={"Authorization": f"Bearer {token}"})
+            r_ext = conn.getresponse()
+            r_ext.read()
+            assert r_ext.status == 403
+
+            conn.request("GET", "/reports/../../pyproject.toml", headers={"Authorization": f"Bearer {token}"})
+            r_trav = conn.getresponse()
+            r_trav.read()
+            assert r_trav.status in (403, 404)
+        finally:
+            conn.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_kex_compact_skill_and_probe_and_cli(tmp_path: Path, capsys) -> None:
+    skill = build_kex_compact_skill()
+    assert skill["within_budget"] is True
+    assert skill["char_count"] <= KEX_SKILL_MAX_CHARS
+    assert "bootstrap_audit" in skill["procedure_markdown"]
+    assert "validate_audit_results" in skill["procedure_markdown"]
+    assert "generate_audit_report" in skill["procedure_markdown"]
+
+    secret_api_key = "probe-api-secret-xyz"
+
+    def fake_fetch(url: str, headers: dict[str, str], timeout: int) -> tuple[int, str]:
+        assert headers.get("Authorization") == f"Bearer {secret_api_key}"
+        if url.endswith("/api/agent/mcp/servers"):
+            return 200, json.dumps([{"name": "myarchitec", "initialized": True}])
+        if url.endswith("/api/agent/mcp/servers/myarchitec/preview"):
+            return 200, json.dumps(
+                {
+                    "status": "ready",
+                    "tools": [{"name": f"t{i}"} for i in range(26)],
+                    "resources": [{"uri": f"r{i}"} for i in range(4)],
+                    "prompts": [{"name": f"p{i}"} for i in range(3)],
+                }
+            )
+        return 404, "{}"
+
+    probe_res = probe_kex_integration(
+        kex_url="http://localhost:8081",
+        api_key=secret_api_key,
+        fetch_fn=fake_fetch,
+    )
+    assert probe_res["ok"] is True
+    assert probe_res["server_found"] is True
+    assert probe_res["initialized"] is True
+    assert probe_res["tools_count"] == 26
+    assert probe_res["resources_count"] == 4
+    assert probe_res["prompts_count"] == 3
+    assert secret_api_key not in json.dumps(probe_res)
+
+    from myarchitec.cli import main as cli_main
+
+    exported_md = tmp_path / "kex-skill.md"
+    exit_code = cli_main(
+        ["kex-probe", "--skill-only", "--export-skill", str(exported_md), "--json"]
+    )
+    assert exit_code == 0
+    cli_out = json.loads(capsys.readouterr().out)
+    assert cli_out["skill"]["within_budget"] is True
+    assert exported_md.is_file()
+
+
+def test_transport_security_helper_and_cli_mcp_help(capsys) -> None:
+    assert build_transport_security(None) is None
+    sec = build_transport_security("myarchitec-mcp:8090, localhost:8090")
+    assert sec is not None
+    assert sec.enable_dns_rebinding_protection is True
+    assert sec.allowed_hosts == ["myarchitec-mcp:8090", "localhost:8090"]
+
+    from myarchitec.cli import main as cli_main
+
+    try:
+        cli_main(["mcp", "--help"])
+    except SystemExit as exc:
+        assert exc.code == 0
+    help_out = capsys.readouterr().out
+    assert "--transport" in help_out
+    assert "--auth-token" in help_out
+    assert "--serve-reports" in help_out
+
+
+def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
+    root = Path(__file__).resolve().parents[1]
+
+    dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+    assert "EXPOSE 8090" in dockerfile
+
+    env_example = (root / ".env.kex-anharness.example").read_text(encoding="utf-8")
+    assert "KEX_ANHARNESS_IMAGE" in env_example
+    assert "MYARCHITEC_MCP_AUTH_TOKEN" in env_example
+    assert "KEX_AGENT_LLM_PROVIDER" in env_example
+    assert "OPENROUTER_API_KEY" in env_example
+    assert contains_unredacted_secret(env_example) == []
+
+    gov_raw = (root / "compose" / "kex-myarchitec.yml").read_text(encoding="utf-8")
+    assert contains_unredacted_secret(gov_raw) == []
+    gov = yaml.safe_load(gov_raw)
+    rules = gov["kex"]["agent"]["tools"]["rules"]
+    assert "governed-only" in rules["run_static_analysis"]
+    assert "governed-only" in rules["run_architecture_rules"]
+    assert "governed-only" in rules["apply_human_review"]
+    ttl = gov["kex"]["agent"]["tools"]["read-cache"]["ttl"]
+    assert {"repository_inventory", "dependency_graph", "analyze_ast", "analyze_context_signals"} <= set(
+        ttl.keys()
+    )
+
+    overlay_raw = (root / "compose" / "spectrallm-overlay.yml").read_text(encoding="utf-8")
+    assert contains_unredacted_secret(overlay_raw) == []
+    overlay = yaml.safe_load(overlay_raw)
+    assert "SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_SPECTRALLM_URL" in overlay["services"]["kex-anharness"]["environment"]
+
+    compose_raw = (root / "docker-compose.kex-anharness.yml").read_text(encoding="utf-8")
+    assert contains_unredacted_secret(compose_raw) == []
+    compose = yaml.safe_load(compose_raw)
+    services = compose["services"]
+    assert {"myarchitec-mcp", "kex-anharness", "myarchitec-pre-audit"} <= set(services.keys())
+    assert "kex_agent_state" in compose["volumes"]
+
+    mcp_svc = services["myarchitec-mcp"]
+    assert mcp_svc["command"][0] == "mcp"
+    assert "--serve-reports" in mcp_svc["command"]
+    assert "MYARCHITEC_MCP_AUTH_TOKEN" in mcp_svc["environment"]
+    assert any(":/target:ro" in v for v in mcp_svc["volumes"])
+    assert any(":/audit-output" in v for v in mcp_svc["volumes"])
+    assert "/health" in " ".join(mcp_svc["healthcheck"]["test"])
+
+    kex_svc = services["kex-anharness"]
+    assert kex_svc["depends_on"]["myarchitec-mcp"]["condition"] == "service_healthy"
+    assert "kex_agent_state:/var/lib/kex" in kex_svc["volumes"]
+    assert "./compose/kex-myarchitec.yml:/app/config/kex-myarchitec.yml:ro" in kex_svc["volumes"]
+    assert "/dev/tcp/127.0.0.1/8081" in " ".join(kex_svc["healthcheck"]["test"])
+    env_map = dict(kex_svc["environment"])
+    assert env_map["SPRING_CONFIG_IMPORT"] == "optional:file:/app/config/kex-myarchitec.yml"
+    assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL"] == "http://myarchitec-mcp:8090"
+    assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT"] == "/mcp"
+    assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_PROTOCOL"] == "LEGACY"

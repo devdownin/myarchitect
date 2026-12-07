@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 
 from .errors import AuditError, ErrorCode
@@ -59,9 +60,19 @@ def _handle_remove_readonly(func, path: str, exc: BaseException) -> None:
         raise exc
 
 
+def _handle_remove_readonly_onerror(func, path: str, exc_info) -> None:
+    """Compatibilité Python 3.11 (`shutil.rmtree(..., onerror=...)`)."""
+    exc = exc_info[1] if isinstance(exc_info, tuple) and len(exc_info) >= 2 else exc_info
+    _handle_remove_readonly(func, path, exc)
+
+
 def _robust_rmtree(path: Path) -> None:
-    if path.exists():
+    if not path.exists():
+        return
+    if sys.version_info >= (3, 12):
         shutil.rmtree(path, onexc=_handle_remove_readonly)
+    else:
+        shutil.rmtree(path, onerror=_handle_remove_readonly_onerror)
 
 
 def _is_git_repo(path: Path) -> bool:

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import stat
 import subprocess
 
 import pytest
 
+from myarchitec.common import workspace as workspace_mod
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import (
     compute_directory_fingerprint,
@@ -15,8 +17,11 @@ from myarchitec.common.exclusions import (
     iter_audit_files,
 )
 from myarchitec.common.models import SourceKind
+from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.workspace import (
     IsolatedWorkspace,
+    _handle_remove_readonly_onerror,
+    _robust_rmtree,
     prepare_output_dir,
     resolve_source,
 )
@@ -150,3 +155,49 @@ def test_resolve_source_and_workspace_plain_directory_and_errors(tmp_path: Path)
         (workdir / "Program.cs").write_text("modified in isolated copy", encoding="utf-8")
 
     assert (plain / "Program.cs").read_text(encoding="utf-8") == "Console.WriteLine();"
+
+
+def test_robust_rmtree_python311_and_312_compatibility(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    # 1) Suppression réelle d'un fichier lecture seule avec l'interpréteur courant
+    d_real = tmp_path / "ro-real"
+    d_real.mkdir()
+    ro_real = d_real / "readonly.txt"
+    ro_real.write_text("locked", encoding="utf-8")
+    ro_real.chmod(stat.S_IREAD)
+    _robust_rmtree(d_real)
+    assert not d_real.exists()
+
+    # 2) Vérification directe du handler Python 3.11 (`onerror` avec triplet exc_info)
+    d_handler = tmp_path / "ro-handler"
+    d_handler.mkdir()
+    ro_handler = d_handler / "readonly.txt"
+    ro_handler.write_text("locked", encoding="utf-8")
+    ro_handler.chmod(stat.S_IREAD)
+    err = PermissionError("locked")
+    _handle_remove_readonly_onerror(os.unlink, str(ro_handler), (PermissionError, err, None))
+    assert not ro_handler.exists()
+
+    # 3) Spy sur shutil.rmtree vérifiant le routage `onerror` (3.11) vs `onexc` (3.12+)
+    recorded_kwargs: list[dict[str, object]] = []
+    target_spy = tmp_path / "spy-dir"
+    target_spy.mkdir()
+
+    def fake_rmtree(path: Path, **kwargs: object) -> None:
+        recorded_kwargs.append(kwargs)
+
+    monkeypatch.setattr(workspace_mod.shutil, "rmtree", fake_rmtree)
+    monkeypatch.setattr(workspace_mod.sys, "version_info", (3, 11, 9))
+    _robust_rmtree(target_spy)
+    assert "onerror" in recorded_kwargs[-1] and "onexc" not in recorded_kwargs[-1]
+
+    monkeypatch.setattr(workspace_mod.sys, "version_info", (3, 12, 0))
+    _robust_rmtree(target_spy)
+    assert "onexc" in recorded_kwargs[-1] and "onerror" not in recorded_kwargs[-1]
+
+    # 4) Résolution portable des ressources via MYARCHITEC_HOME
+    custom_home = tmp_path / "custom-home"
+    (custom_home / "skills").mkdir(parents=True)
+    monkeypatch.setenv("MYARCHITEC_HOME", str(custom_home))
+    assert resolve_project_root("/nonexistent/site-packages/myarchitec/cli.py", 1) == custom_home.resolve()

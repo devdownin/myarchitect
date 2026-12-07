@@ -36,6 +36,9 @@ myarchitec-report-mcp = "myarchitec.report_mcp.server:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+myarchitec = ["repo_mcp/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
