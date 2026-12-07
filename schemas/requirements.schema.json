@@ -63,6 +63,35 @@
           },
           "title": "Exceptions",
           "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "gate": {
+          "default": "recommended",
+          "enum": [
+            "blocking_cat",
+            "recommended",
+            "advisory"
+          ],
+          "title": "Gate",
+          "type": "string"
+        },
+        "weight": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "pack": {
+          "default": "core",
+          "minLength": 1,
+          "title": "Pack",
+          "type": "string"
         }
       },
       "required": [
@@ -116,6 +145,13 @@
       ],
       "default": null,
       "title": "Source Path"
+    },
+    "active_packs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Active Packs",
+      "type": "array"
     },
     "requirements": {
       "items": {

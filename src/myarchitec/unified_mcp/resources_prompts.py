@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
 from myarchitec.common.paths import resolve_project_root
+from myarchitec.report_mcp.requirements import list_requirement_packs
 
 
 def _repo_root() -> Path:
@@ -19,7 +21,7 @@ def _read_asset(rel_path: str) -> str:
 
 
 def register_resources_and_prompts(server: MCPServer) -> None:
-    """Enregistre les 4 Resources et 3 Prompts MCP guidés sur `server`."""
+    """Enregistre les Resources et Prompts MCP guidés sur `server`."""
 
     @server.resource(
         "myarchitec://skill/software-architecture-audit",
@@ -40,6 +42,16 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     )
     def referential_resource() -> str:
         return _read_asset("skills/software-architecture-audit/referentiel-standard.md")
+
+    @server.resource(
+        "myarchitec://referential/packs",
+        name="referential_packs",
+        title="Packs YAML modulaires du référentiel d'architecture (52 exigences)",
+        description="Catalogue JSON des 8 packs YAML disponibles (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`) avec tags et portes CAT.",
+        mime_type="application/json",
+    )
+    def referential_packs_resource() -> str:
+        return json.dumps({"packs": list_requirement_packs()}, indent=2, ensure_ascii=False)
 
     @server.resource(
         "myarchitec://heuristics/detection",

@@ -95,3 +95,15 @@ Chaque pattern est un **indice**, pas une preuve : lire le contexte avant tout c
 | Runtimes/frameworks en fin de support ou proches EOL (`Java`, `Spring Boot`, `.NET`, `Angular`, `Node.js`, `Oracle Forms`) via `eol_assessment` | STD-034, STD-021 |
 | `OBS-001` : versions non épinglées (`-SNAPSHOT`, `LATEST`, `RELEASE`, wildcard `*`) ou stack déclarée sans version dans le VAP/DAT | STD-034, STD-021 |
 | Hotspots de dette technique (`analyze_debt_hotspots`) : complexité élevée × churn Git × faible couverture sans plan de remédiation | STD-035 |
+
+## Packs thématiques (`ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`)
+
+| Indice | Exigences |
+|---|---|
+| `AI-H01` : `subprocess(..., shell=True)` ou `eval`/`exec` dans un service IA/MCP (hors tests) | AI-001 |
+| `AI-H02` : instanciation directe de client LLM (`OpenAI`, `Anthropic`, `ChatOpenAI`, `GenerativeModel`) sans revue budget/timeout/PII | AI-002, AI-003 |
+| `SC-H01` : téléchargement exécuté directement en shell (`curl ... \| sh` / `wget ... \| bash`) dans CI, shell ou Dockerfile | SC-001, SC-002 |
+| `SC-H02` : action GitHub dans `.github/workflows/*.yml` référencée par tag flottant au lieu d'un commit SHA 40 caractères | SC-002 |
+| `FE-H01` : injection DOM brute (`dangerouslySetInnerHTML`, `v-html`, `.innerHTML =`) | FE-002 |
+| `FE-H02` : balise `<img ...>` sans attribut `alt` dans les templates frontend | FE-001 |
+| `ECO-H01` : Dockerfile Java dépourvu de borne mémoire conteneur (`MaxRAMPercentage`, `InitialRAMPercentage` ou `-Xmx`) | ECO-001 |

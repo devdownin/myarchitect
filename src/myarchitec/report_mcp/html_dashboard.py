@@ -263,6 +263,13 @@ _BASE_CSS = """
   .badge-warn {{ background: #FEF3C7; color: #92400E; }}
   .badge-bad {{ background: #FEE2E2; color: #991B1B; }}
   .badge-muted {{ background: #F1F5F9; color: #475569; }}
+  .badge-cat {{ background: #EDE9FE; color: #5B21B6; border: 1px solid #C4B5FD; margin-left: 4px; }}
+  .tag-list {{ margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }}
+  .tag-pill {{ display: inline-block; background: #EFF6FF; color: #1E40AF; border: 1px solid #BFDBFE; border-radius: 10px; padding: 1px 7px; font-size: 0.72rem; font-weight: 600; }}
+  .cat-banner {{ border-radius: 8px; padding: 14px 18px; margin-bottom: 20px; border: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }}
+  .cat-banner-go {{ background: #F0FDF4; border-color: #86EFAC; }}
+  .cat-banner-warn {{ background: #FFFBEB; border-color: #FCD34D; }}
+  .cat-banner-nogo {{ background: #FEF2F2; border-color: #FCA5A5; }}
   .finding-card {{ border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; background: #fff; }}
   .finding-card summary {{ padding: 12px 14px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   .finding-body {{ padding: 0 16px 14px 16px; border-top: 1px solid var(--border); }}
@@ -302,11 +309,18 @@ function filterMatrix() {{
   const q = document.getElementById('matrixSearch').value.toLowerCase();
   const st = document.getElementById('matrixStatus').value;
   const dom = document.getElementById('matrixDomain').value;
+  const tagEl = document.getElementById('tagFilter');
+  const tag = tagEl ? tagEl.value.toLowerCase() : '';
+  const catEl = document.getElementById('catOnly');
+  const catOnly = catEl ? catEl.checked : false;
   document.querySelectorAll('#matrixTable tbody tr').forEach(tr => {{
     const okQ = !q || tr.textContent.toLowerCase().includes(q);
     const okS = !st || tr.dataset.status === st;
     const okD = !dom || tr.dataset.domain === dom;
-    tr.style.display = (okQ && okS && okD) ? '' : 'none';
+    const rowTags = (tr.dataset.tags || '').split(',').filter(Boolean);
+    const okT = !tag || rowTags.includes(tag);
+    const okC = !catOnly || tr.dataset.gate === 'blocking_cat';
+    tr.style.display = (okQ && okS && okD && okT && okC) ? '' : 'none';
   }});
 }}
 function filterFindings() {{
@@ -379,6 +393,33 @@ def build_html_dashboard(
 
     domains = sorted({c.domain for c in results.compliance_matrix})
     domain_options = "".join(f'<option value="{_esc(d)}">{_esc(d)}</option>' for d in domains)
+    all_tags = sorted({t.lower() for c in results.compliance_matrix for t in c.tags if t})
+    tag_options = "".join(f'<option value="{_esc(t)}">{_esc(t)}</option>' for t in all_tags)
+
+    cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
+    cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
+    cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
+    cat_nv = [c for c in cat_entries if c.status.value == "not_verifiable"]
+    if cat_nc:
+        cat_verdict = "NO-GO CAT"
+        cat_banner_cls = "cat-banner-nogo"
+        cat_badge_cls = "badge-bad"
+    elif cat_partial or cat_nv:
+        cat_verdict = "GO SOUS RÉSERVE CAT"
+        cat_banner_cls = "cat-banner-warn"
+        cat_badge_cls = "badge-warn"
+    else:
+        cat_verdict = "GO CAT"
+        cat_banner_cls = "cat-banner-go"
+        cat_badge_cls = "badge-ok"
+    cat_banner_html = (
+        f'<div class="cat-banner {cat_banner_cls}" id="catGovernanceBanner">'
+        f'<div><strong>Porte Go/No-Go CAT :</strong> '
+        f'<span class="badge {cat_badge_cls}">{_esc(cat_verdict)}</span></div>'
+        f'<div>{len(cat_entries)} exigence(s) bloquante(s) CAT — '
+        f'{len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)</div>'
+        f"</div>"
+    )
 
     matrix_rows: list[str] = []
     for c in results.compliance_matrix:
@@ -386,12 +427,21 @@ def build_html_dashboard(
         sev_fr = SEVERITY_FR[c.severity]
         conf_fr = CONFIDENCE_FR[c.confidence]
         rev_fr = HUMAN_REVIEW_FR[c.human_review.status]
+        cat_badge_html = ' <span class="badge badge-cat">CAT</span>' if c.gate == "blocking_cat" else ""
+        tags_html = (
+            '<div class="tag-list">'
+            + "".join(f'<span class="tag-pill">{_esc(t)}</span>' for t in c.tags)
+            + "</div>"
+            if c.tags
+            else ""
+        )
         matrix_rows.append(
             f'<tr data-status="{_esc(c.status.value)}" data-domain="{_esc(c.domain)}" '
-            f'data-review="{_esc(c.human_review.status.value)}">'
-            f"<td><strong>{_esc(c.req_id)}</strong></td>"
+            f'data-review="{_esc(c.human_review.status.value)}" '
+            f'data-gate="{_esc(c.gate)}" data-tags="{_esc(",".join(t.lower() for t in c.tags))}">'
+            f"<td><strong>{_esc(c.req_id)}</strong>{cat_badge_html}</td>"
             f"<td>{_esc(c.domain)}</td>"
-            f"<td>{_esc(c.requirement)}</td>"
+            f"<td>{_esc(c.requirement)}{tags_html}</td>"
             f'<td><span class="badge {_badge_class(c.status.value)}">{_esc(st_fr)}</span></td>'
             f'<td><span class="badge {_badge_class(c.severity.value)}">{_esc(sev_fr)}</span></td>'
             f"<td>{_esc(conf_fr)}</td>"
@@ -526,6 +576,7 @@ def build_html_dashboard(
         <div class="lbl">Quick Wins prioritaires (P0/P1)</div>
       </div>
     </div>
+    {cat_banner_html}
 
     <section>
       <h2>Points forts relevés</h2>
@@ -555,6 +606,11 @@ def build_html_dashboard(
           <option value="">Tous domaines</option>
           {domain_options}
         </select>
+        <select id="tagFilter" onchange="filterMatrix()">
+          <option value="">Tous les tags</option>
+          {tag_options}
+        </select>
+        <label><input type="checkbox" id="catOnly" onchange="filterMatrix()" /> Bloquantes CAT uniquement</label>
       </div>
       <table id="matrixTable">
         <thead>

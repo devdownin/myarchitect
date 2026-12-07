@@ -1,0 +1,74 @@
+schema_version: "1.2"
+name: Pack IA Générative & Serveurs MCP
+version: "1.0"
+active_packs:
+  - ai-mcp
+requirements:
+  - id: AI-001
+    title: Sécurisation des outils MCP/agents contre l'injection de prompt et sur-privilèges
+    description: Validation stricte des paramètres d'outils LLM/MCP, principe du moindre privilège sur les écritures/commandes et séparation nette entre instructions système et données externes non fiables.
+    domain: IA Générative & MCP
+    severity: critical
+    applicability: Si intégration LLM, RAG ou serveur MCP
+    verification_methods:
+      - analyse statique
+      - inspection des outils MCP et schémas d'entrée
+    expected_evidence:
+      - Schémas d'entrée stricts (Pydantic/JSON Schema), confinement des chemins/commandes et garde-fous d'action destructive
+    automatable: true
+    acceptance_criteria:
+      - Aucune exécution de commande ou écriture non bornée pilotée directement par sortie LLM brute
+    exceptions: []
+    tags:
+      - ai
+      - mcp
+      - security
+      - cat
+    gate: blocking_cat
+    weight: 1.8
+    pack: ai-mcp
+
+  - id: AI-002
+    title: Traçabilité des appels LLM/RAG, versionnement prompts et garde-fous PII
+    description: Journalisation corrélée des appels modèles (latence, tokens, modèle, coût) sans exposition de PII/secrets dans les prompts, et versionnement explicite des prompts système et bases vectorielles.
+    domain: IA Générative & MCP
+    severity: high
+    applicability: Si intégration LLM, RAG ou serveur MCP
+    verification_methods:
+      - analyse statique
+      - revue des clients LLM et templates de prompt
+    expected_evidence:
+      - Versionnement des prompts, filtrage PII pré-envoi et métriques de consommation par requête
+    automatable: false
+    acceptance_criteria:
+      - Chaque invocation LLM est tracée sans fuite de données confidentielles vers des tiers non autorisés
+    exceptions: []
+    tags:
+      - ai
+      - observability
+      - rgpd
+    gate: recommended
+    weight: 1.2
+    pack: ai-mcp
+
+  - id: AI-003
+    title: Résilience, budgets de tokens/timeouts et évaluations automatisées LLM
+    description: Timeouts, retries bornés, plafonds de coût/tokens et fallback dégradé sur les fournisseurs LLM ; jeu d'évaluation non-régression sur les comportements critiques.
+    domain: IA Générative & MCP
+    severity: medium
+    applicability: Si intégration LLM ou agent en production
+    verification_methods:
+      - inspection clients LLM et pipelines d'évaluation
+    expected_evidence:
+      - Plafonds `max_tokens`/timeout configurés, fallback documenté et tests d'évaluation reproductibles
+    automatable: false
+    acceptance_criteria:
+      - Aucun appel LLM sans timeout ni garde-fou de coût en production
+    exceptions: []
+    tags:
+      - ai
+      - resilience
+      - finops
+    gate: recommended
+    weight: 1.0
+    pack: ai-mcp

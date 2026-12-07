@@ -1,5 +1,7 @@
 # Référentiel standard d'architecture logicielle — v1.2
 
+> **Source YAML canonique & packs modulaires :** le socle ci-dessous (`STD-001` à `STD-035`) est maintenu avec métadonnées enrichies (`tags`, `gate` Go/No-Go CAT, `weight`, critères d'acceptation) sous [`referentiels/`](referentiels/core.yaml) : packs par défaut (`core` + `enterprise-vap`) et 6 packs thématiques activables via `profiles` (`auto`, `all`, ou `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`).
+
 Évaluer chaque exigence individuellement. Adapter l'applicabilité au contexte (`NON APPLICABLE` justifié, jamais par commodité).
 
 | ID | Axe | Exigence | Applicabilité |

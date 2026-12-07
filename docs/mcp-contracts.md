@@ -75,14 +75,14 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, mode `state_write_output_only`, outils disponibles | — |
-| `load_requirements` | Implémenté | `referential_path?` | `RequirementCatalog` normalisé (`STD-001..STD-035` par défaut ou `REQ-001..`) | Supporte Markdown, JSON, YAML et CSV |
+| `load_requirements` | Implémenté | `referential_path?`, `profiles?`, `tags?`, `gate?` | `RequirementCatalog` normalisé (`STD-001..STD-035` par défaut, jusqu'à 52 exigences avec `profiles=["all"]`) + `available_packs` | Charge les packs YAML modulaires (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`) ou Markdown/JSON/YAML/CSV |
 | `record_audit_evidence` | Implémenté | `output_dir`, `source_path?`, `evidence` | `EvidenceRecord` validé, masqué (`redaction.py`) et persisté | Vérifie que le fichier et les lignes existent réellement |
 | `get_audit_evidence` | Implémenté | `output_dir`, `evidence_id?`, `evidence_type?`, `path_contains?` | Liste ou détail des `EvidenceRecord` archivés | — |
 | `validate_audit_results` | Implémenté | `audit_results_path`, `source_path?`, `output_dir?` | Rapport QA Phase 8 (`valid: bool`, erreurs bloquantes, `recalculated_summary`) | Bloque sur secret en clair, preuve invalide ou invariant violé |
 | `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`, `html`), `baseline_results_path?` | Graphiques analytiques PNG (`evidence/charts/`), `.docx` (13 sections, KPI, Paysage), `architecture-overview.md` et `audit-dashboard.html` offline | Refuse de livrer si `validate_audit_results` échoue |
 | `compare_audits` | Implémenté | `baseline_results_path`, `current_results_path` | Différence exigence par exigence, constats résolus/nouveaux/persistants | Distingue évolution réelle vs changement de référentiel/périmètre |
 | `import_sarif` | Implémenté | `sarif_path`, `output_dir`, `audit_id?` | Normalisation SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Semgrep, Trivy, Checkov), masquage secrets + preuve `EV-SARIF-*` | Consigne les alertes CI existantes sans build local |
-| `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `arch_doc_paths?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques + VAP/DAT, `audit-manifest.json`, `audit-results.json` initialisé | Réduit la phase de découverte à 1 seul appel MCP |
+| `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `profiles?`, `tags?`, `gate?`, `arch_doc_paths?`, `run_tools?` | Pré-collecte Phases 1–3 + heuristiques + VAP/DAT, `audit-manifest.json`, `audit-results.json` initialisé | `profiles="auto"` active les packs thématiques adaptés au dépôt |
 | `upsert_finding` | Implémenté | `audit_results_path`, `finding`, `source_path?` | Constat validé/masqué + `summary` recalculé | Vérifie les preuves verbatim si `source_path` fourni |
 | `set_compliance_status` | Implémenté | `audit_results_path`, `req_id`, `status`, `confidence`, `justification` | Entrée de matrice mise à jour + `summary` recalculé | Applique les invariants v1.2 |
 | `upsert_risk` / `upsert_remediation_action` | Implémenté | `audit_results_path`, `risk` \| `action` | Risque ou action P0–P3 validé et persisté | Auto-numérotation `R-NNN` / `ACT-NNN` |
@@ -118,6 +118,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | **Resource** | `myarchitec://skill/software-architecture-audit` | Instructions complètes d'orchestration (`SKILL.md`) |
 | **Resource** | `myarchitec://skill/software-specification-discovery` | Instructions maîtresses de découverte & rédaction de spécifications |
 | **Resource** | `myarchitec://referential/standard` | Référentiel par défaut `STD-001` à `STD-035` |
+| **Resource** | `myarchitec://referential/packs` | Métadonnées des 8 packs YAML modulaires (52 exigences, tags, portes CAT) |
 | **Resource** | `myarchitec://heuristics/detection` | Patterns de détection par stack |
 | **Resource** | `myarchitec://schemas/audit-results` | JSON Schema canonique `v1.2` |
 | **Prompt** | `audit-readonly` | Guide pas-à-pas pour un audit complet en lecture seule |

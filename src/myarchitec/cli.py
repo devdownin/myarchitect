@@ -289,6 +289,7 @@ def run_pre_audit(
     fail_on_secrets: bool = False,
     fail_on_regression: bool = False,
     arch_doc_paths: list[str] | tuple[str, ...] = (),
+    packs: str | list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Exécute la pré-collecte déterministe CI/CD et évalue les portes qualité."""
     boot = bootstrap_audit_workspace(
@@ -300,6 +301,7 @@ def run_pre_audit(
         allow_exec=allow_exec,
         allow_build=allow_build,
         arch_doc_paths=arch_doc_paths,
+        profiles=packs,
     )
     overview = boot["overview"]
     module_cycles = overview.get("module_cycles", [])
@@ -343,6 +345,9 @@ def run_pre_audit(
         "gates_passed": len(gate_failures) == 0,
         "gate_failures": gate_failures,
         "metrics": {
+            "requirements_count": overview.get("requirements_count", 0),
+            "active_packs": overview.get("active_packs", []),
+            "cat_blocking_count": overview.get("cat_blocking_count", 0),
             "module_cycles": len(module_cycles),
             "package_cycles": len(package_cycles),
             "secret_alerts": sec_hits,
@@ -425,6 +430,15 @@ def main(argv: list[str] | None = None) -> int:
     p_pre.add_argument("--out", default="./audit-output", help="Dossier de sortie.")
     p_pre.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_pre.add_argument("--referential", default=None, help="Référentiel personnalisé.")
+    p_pre.add_argument(
+        "--packs",
+        default=None,
+        help=(
+            "Packs YAML à activer (séparés par virgule) : default, auto, all, "
+            "ou noms (core, enterprise-vap, ai-mcp, supply-chain-nis2, frontend-rgaa, "
+            "finops-greenit, multitenant-sovereignty, release-ops)."
+        ),
+    )
     p_pre.add_argument(
         "--arch-doc",
         action="append",
@@ -785,6 +799,7 @@ def main(argv: list[str] | None = None) -> int:
                 fail_on_secrets=args.fail_on_secrets,
                 fail_on_regression=args.fail_on_regression,
                 arch_doc_paths=args.arch_doc or (),
+                packs=args.packs,
             )
         except AuditError as exc:
             if args.json:
@@ -799,6 +814,7 @@ def main(argv: list[str] | None = None) -> int:
             m = summary["metrics"]
             print(
                 f"Pre-audit {summary['audit_id']} -> {summary['output_dir']}\n"
+                f"- Packs : {', '.join(m.get('active_packs') or ['custom'])} ({m.get('requirements_count', 0)} exigences, {m.get('cat_blocking_count', 0)} bloquantes CAT)\n"
                 f"- Cycles : {m['module_cycles']} module(s), {m['package_cycles']} package(s)\n"
                 f"- Alertes secrets : {m['secret_alerts']}\n"
                 f"- Indices heuristiques : {m['heuristics_total_hits']}\n"

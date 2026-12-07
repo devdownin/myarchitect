@@ -267,6 +267,55 @@ RULES: tuple[HeuristicRule, ...] = (
             r"-SNAPSHOT\b|<version>\s*(?:LATEST|RELEASE)\s*</version>|Version\s*=\s*\"[^\"]*\*[^\"]*\""
         ),
     ),
+    # Packs thématiques (IA/MCP, Supply Chain/NIS2, Frontend/RGAA)
+    HeuristicRule(
+        rule_id="AI-H01",
+        stack="ai_mcp",
+        title="Exécution dynamique ou shell non sécurisée (risque injection de prompt / RCE outil MCP)",
+        requirements=("AI-001",),
+        file_extensions=(".py", ".ts", ".js"),
+        pattern=re.compile(
+            r"subprocess\.(?:run|Popen|call)\s*\([^)]*shell\s*=\s*True|\b(?:eval|exec)\s*\("
+        ),
+        exclude_test_paths=True,
+    ),
+    HeuristicRule(
+        rule_id="AI-H02",
+        stack="ai_mcp",
+        title="Instanciation directe de client LLM (vérifier timeouts, budget tokens, PII et traçabilité)",
+        requirements=("AI-002", "AI-003"),
+        file_extensions=(".py", ".ts", ".js", ".java"),
+        pattern=re.compile(
+            r"\b(?:openai|anthropic|ChatOpenAI|OpenAI|Anthropic|GenerativeModel)\s*\("
+        ),
+        exclude_test_paths=True,
+    ),
+    HeuristicRule(
+        rule_id="SC-H01",
+        stack="supply_chain",
+        title="Exécution distante via pipe shell (`curl|sh` / `wget|sh`) sans vérification d'intégrité",
+        requirements=("SC-001", "SC-002"),
+        file_extensions=(".sh", ".yml", ".yaml", "dockerfile"),
+        pattern=re.compile(r"(?:curl|wget)\s+[^|\n]*\|\s*(?:sh|bash)\b"),
+    ),
+    HeuristicRule(
+        rule_id="FE-H01",
+        stack="frontend",
+        title="Injection DOM brute potentielle (risque XSS : dangerouslySetInnerHTML / v-html / innerHTML)",
+        requirements=("FE-002",),
+        file_extensions=(".js", ".jsx", ".ts", ".tsx", ".vue", ".html"),
+        pattern=re.compile(r"dangerouslySetInnerHTML|\bv-html\b|\.innerHTML\s*="),
+        exclude_test_paths=True,
+    ),
+    HeuristicRule(
+        rule_id="FE-H02",
+        stack="frontend",
+        title="Balise `<img>` sans attribut `alt` détectée (accessibilité RGAA / WCAG)",
+        requirements=("FE-001",),
+        file_extensions=(".jsx", ".tsx", ".vue", ".html"),
+        pattern=re.compile(r"<img\b(?![^>]*\balt\s*=)[^>]*>", re.I),
+        exclude_test_paths=True,
+    ),
 )
 
 
@@ -306,10 +355,21 @@ def run_heuristics_scan(
         root_path = Path(root)
         files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
 
+        common_stacks = {
+            "kafka",
+            "container",
+            "rgpd",
+            "batch_legacy",
+            "obsolescence",
+            "ai_mcp",
+            "supply_chain",
+            "frontend",
+            "finops",
+        }
         if stack == "auto":
             has_java = any(p.suffix.lower() in (".java", ".kt") or p.name.lower() == "pom.xml" for p in files)
             has_dotnet = any(p.suffix.lower() in (".cs", ".csproj", ".sln") for p in files)
-            active_stacks = {"kafka", "container", "rgpd", "batch_legacy", "obsolescence"}
+            active_stacks = set(common_stacks)
             if has_java:
                 active_stacks.add("java")
             if has_dotnet:
@@ -317,13 +377,19 @@ def run_heuristics_scan(
             if not has_java and not has_dotnet:
                 active_stacks.update({"java", "dotnet"})
         elif stack == "all":
-            active_stacks = {"java", "dotnet", "kafka", "container", "rgpd", "batch_legacy", "obsolescence"}
+            active_stacks = {"java", "dotnet"} | common_stacks
         else:
-            active_stacks = {stack, "kafka", "container", "rgpd", "batch_legacy", "obsolescence"}
+            active_stacks = {stack} | common_stacks
 
         rule_matches: dict[str, list[dict[str, Any]]] = {}
         rule_totals: Counter[str] = Counter()
-        extra_findings: dict[str, list[dict[str, Any]]] = {"CONTAINER-002": [], "K8S-001": [], "SEC-001": []}
+        extra_findings: dict[str, list[dict[str, Any]]] = {
+            "CONTAINER-002": [],
+            "K8S-001": [],
+            "SEC-001": [],
+            "SC-H02": [],
+            "ECO-H01": [],
+        }
         extra_totals: Counter[str] = Counter()
 
         for path in files:
@@ -355,7 +421,7 @@ def run_heuristics_scan(
                                 }
                             )
 
-            # Dockerfile sans USER
+            # Dockerfile sans USER & FinOps Java sans borne mémoire conteneur
             name_lower = path.name.lower()
             if name_lower == "dockerfile" or name_lower.startswith("dockerfile."):
                 if not re.search(r"^\s*USER\s+\S+", text, re.M):
@@ -364,6 +430,47 @@ def run_heuristics_scan(
                         extra_findings["CONTAINER-002"].append(
                             {"path": rel_posix, "line": 1, "excerpt": "Aucune directive USER détectée."}
                         )
+                if re.search(
+                    r"(?:\bjava\b|FROM\s+[^\n]*(?:jdk|jre|temurin|corretto|openjdk))", text, re.I
+                ) and not re.search(r"(?:MaxRAMPercentage|InitialRAMPercentage|-Xmx)", text):
+                    extra_totals["ECO-H01"] += 1
+                    if len(extra_findings["ECO-H01"]) < max_matches_per_rule:
+                        extra_findings["ECO-H01"].append(
+                            {
+                                "path": rel_posix,
+                                "line": 1,
+                                "excerpt": "Dockerfile Java sans option mémoire explicite (`MaxRAMPercentage` ou `-Xmx`).",
+                            }
+                        )
+
+            # GitHub Actions : actions tierces non épinglées par commit SHA (40 hex)
+            rel_lower = rel_posix.lower()
+            if (rel_lower.startswith(".github/workflows/") or "/.github/workflows/" in rel_lower) and path.suffix.lower() in (
+                ".yml",
+                ".yaml",
+            ):
+                for idx, line in enumerate(lines, start=1):
+                    m_uses = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
+                    if not m_uses:
+                        continue
+                    action_ref = m_uses.group(1).strip().strip("\"'")
+                    if action_ref.startswith("./"):
+                        continue
+                    if "@" not in action_ref:
+                        unpinned = True
+                    else:
+                        _, ref_part = action_ref.rsplit("@", 1)
+                        unpinned = not bool(re.fullmatch(r"[0-9a-fA-F]{40}", ref_part))
+                    if unpinned:
+                        extra_totals["SC-H02"] += 1
+                        if len(extra_findings["SC-H02"]) < max_matches_per_rule:
+                            extra_findings["SC-H02"].append(
+                                {
+                                    "path": rel_posix,
+                                    "line": idx,
+                                    "excerpt": f"Action GitHub non épinglée au SHA complet : `{action_ref}`.",
+                                }
+                            )
 
             # Manifests K8s sans resources / probes / runAsNonRoot
             if path.suffix.lower() in (".yml", ".yaml") and "apiVersion:" in text and re.search(
@@ -430,6 +537,8 @@ def run_heuristics_scan(
         "CONTAINER-002": ("container", "Dockerfile sans directive USER non-root", ["STD-021"]),
         "K8S-001": ("container", "Manifeste Kubernetes incomplet (probes/resources/non-root)", ["STD-018", "STD-021", "STD-024"]),
         "SEC-001": ("security", "Secret potentiel détecté (extrait masqué)", ["STD-019"]),
+        "SC-H02": ("supply_chain", "Action GitHub Actions non épinglée par commit SHA complet", ["SC-002"]),
+        "ECO-H01": ("finops", "Dockerfile Java sans borne mémoire conteneur (`MaxRAMPercentage` / `-Xmx`)", ["ECO-001"]),
     }
     for rid, (rstack, rtitle, rreqs) in extra_meta.items():
         total = extra_totals.get(rid, 0)

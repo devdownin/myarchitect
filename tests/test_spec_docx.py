@@ -171,6 +171,27 @@ def test_validate_and_render_specs_creates_docx_and_figures(tmp_path: Path, caps
     assert "flowchart LR" not in all_text
     assert "**" not in all_text
     assert "TOC" in doc._element.xml
+    from docx.oxml.ns import qn
+
+    assert "updateFields" in doc.settings.element.xml
+    assert 'w:dirty="true"' in doc._element.body.xml
+    toc_links = [
+        "".join(hl.itertext())
+        for hl in doc._element.body.findall(f".//{qn('w:hyperlink')}")
+        if (hl.get(qn("w:anchor")) or "").startswith("_Toc")
+    ]
+    assert len(toc_links) >= 5
+    assert any("1. Synthèse exécutive" in t for t in toc_links)
+    assert any("2. Vue d'ensemble du projet" in t for t in toc_links)
+    bm_names = {
+        bm.get(qn("w:name"))
+        for bm in doc._element.body.findall(f".//{qn('w:bookmarkStart')}")
+    }
+    assert any((name or "").startswith("_Toc") for name in bm_names)
+    assert not any(
+        p.text.strip() == "Table des matières" and p.style and p.style.name == "Heading 2"
+        for p in doc.paragraphs
+    )
 
     # Test CLI `spec-docx` & MCP tool `generate_spec_report`
     docx_file.unlink()

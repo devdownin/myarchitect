@@ -38,7 +38,17 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.vap_dat import analyze_vap_dat_documents
 
 from .charts import render_debt_hotspots_chart
-from .requirements import load_requirements_catalog
+from .requirements import load_requirements_catalog, recommend_packs_for_inventory
+
+
+def _is_auto_profile(profiles: Sequence[str] | str | None) -> bool:
+    if profiles is None:
+        return False
+    if isinstance(profiles, str):
+        items = [p.strip().lower() for p in profiles.split(",") if p.strip()]
+    else:
+        items = [str(p).strip().lower() for p in profiles if str(p).strip()]
+    return "auto" in items
 
 
 def _slugify(raw: str) -> str:
@@ -59,6 +69,9 @@ def bootstrap_audit_workspace(
     render_png: bool = True,
     extra_excludes: Sequence[str] = (),
     arch_doc_paths: Sequence[str | Path] = (),
+    profiles: Sequence[str] | str | None = None,
+    tags: Sequence[str] | None = None,
+    gate: str | None = None,
 ) -> dict[str, Any]:
     """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""
     from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
@@ -74,8 +87,15 @@ def bootstrap_audit_workspace(
     now = datetime.now(timezone.utc)
     audit_id = f"AUD-{now.strftime('%Y%m%d-%H%M%S')}"
 
-    cat_payload = load_requirements_catalog(referential_path)
-    catalog = cat_payload["catalog"]
+    auto_mode = referential_path is None and _is_auto_profile(profiles)
+    cat_payload: dict[str, Any] | None = None
+    if not auto_mode:
+        cat_payload = load_requirements_catalog(
+            referential_path=referential_path,
+            profiles=profiles,
+            tags=tags,
+            gate=gate,
+        )
     tools_status = list_tools_status()
 
     inventory = collect_repository_inventory(
@@ -127,6 +147,19 @@ def bootstrap_audit_workspace(
         cross_check_code=True,
         extra_excludes=extra_excludes,
     )
+    if cat_payload is None:
+        recommended = recommend_packs_for_inventory(
+            inventory=inventory,
+            heuristics=heuristics,
+            vap_dat=vap_dat,
+            context_signals=context_signals,
+        )
+        cat_payload = load_requirements_catalog(
+            profiles=recommended,
+            tags=tags,
+            gate=gate,
+        )
+    catalog = cat_payload["catalog"]
     if debt_hotspots.get("hotspots"):
         render_debt_hotspots_chart(
             debt_hotspots["hotspots"],
@@ -256,6 +289,8 @@ def bootstrap_audit_workspace(
             severity=Severity(req["severity"]),
             confidence=Confidence.LOW,
             justification="Initialisé par bootstrap_audit : en attente d'évaluation par l'auditeur.",
+            tags=list(req.get("tags") or []),
+            gate=req.get("gate", "recommended"),
         )
         for req in catalog["requirements"]
     ]
@@ -330,6 +365,10 @@ def bootstrap_audit_workspace(
             "commit": descriptor.commit,
             "directory_sha256": descriptor.directory_sha256,
             "requirements_count": len(initial_matrix),
+            "active_packs": catalog.get("active_packs", []),
+            "cat_blocking_count": sum(
+                1 for req in catalog["requirements"] if req.get("gate") == "blocking_cat"
+            ),
             "languages": inventory.get("languages", []),
             "frameworks": [f["name"] for f in inventory.get("frameworks", [])],
             "module_cycles": dep_graph.get("module_graph", {}).get("cycles", []),

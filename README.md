@@ -3,7 +3,7 @@
 **MyArchitec** est un dispositif complet d'audit d'architecture logicielle et de **découverte de spécifications fonctionnelles & techniques** combinant :
 - un **skill d'audit d'architecture** ([`skills/software-architecture-audit/SKILL.md`](skills/software-architecture-audit/SKILL.md)) et un **skill maître de spécifications** ([`skills/software-specification-discovery/SKILL.md`](skills/software-specification-discovery/SKILL.md)) complété par **6 skills spécialisés** (`spec-*`),
 - **trois serveurs MCP Python** spécialisés et isolés par niveau de privilège (`read_only`, `isolated_exec`, `state_write_output_only`),
-- un **référentiel standard** de 35 exigences (`STD-001` à `STD-035`, extensible par référentiel client ; inclut conformité croisée VAP/DAT, RGPD, supervision batch/risque legacy et obsolescence/dette),
+- un **référentiel standard modulaire** en YAML (`35` exigences par défaut `STD-001` à `STD-035` via `core` + `enterprise-vap`, extensible jusqu'à **52 exigences** avec 6 packs thématiques `--packs auto|all` : `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops` incluant `tags` normatifs, poids et porte **Go/No-Go CAT**),
 - un **Design System unifié (`240 DPI` + Word/HTML)** avec validation QA bloquante (`audit-results.json`, rapport Word `.docx`, `specifications-<slug>.docx`, portail `audit-dashboard.html` à onglets offline, `openapi-inferred.yaml`, `workspace.dsl`, `dossier-index.md`).
 
 Il cible en priorité les applications **Java / Spring Boot** (Maven, Gradle) et **.NET** (ASP.NET Core, `.sln` / `.csproj`), sur un **dépôt Git local ou distant (`https://`, `ssh://`, `git@`)** (identifié par commit) ou un **dossier local sans Git** (identifié par empreinte SHA-256), avec une architecture modulaire extensible.
@@ -34,7 +34,7 @@ flowchart LR
 | **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `discover_topology`, `extract_spec_surfaces` | Inventaire technique & EOL, cycles Tarjan, cartographie + séquences `.mmd`/`.png`, AST `tree-sitter`, hotspots, signaux contexte, détection de topologie (5 modes) et extraction des surfaces fonctionnelles/techniques |
 | **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint`, règles `ARCH-001..004` et `ArchUnit` / `NetArchTest` (`allow_build=True`) |
 | **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `validate_and_render_specs`, `generate_spec_report`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts` | Pré-collecte audit & specs (`spec-bootstrap`), ingestion SARIF 2.1.0, édition validée `audit-results.json`, revue YAML, contrôle QA, génération Word/HTML/Markdown unifiée, exports OpenAPI 3.1 / Structurizr DSL et consolidation `dossier` |
-| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`33` outils uniques) + `5` Resources & `4` Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
+| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`33` outils uniques) + `6` Resources & `4` Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
 
 ---
 
@@ -201,8 +201,8 @@ L'orchestrateur suit **9 phases** structurées :
 
 | Fichier / Dossier | Description |
 |---|---|
-| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (cartes KPI, encadrés Callout, graphiques analytiques haute résolution, diagrammes PNG, matrice & plan P0–P3 en **Paysage**, extraits ≤ 15 lignes, annexes) |
-| `audit-dashboard.html` | Tableau de bord HTML autonome **100 % offline** (graphiques base64 + zoom lightbox, filtres interactifs matrice/constats/Quick Wins, impression PDF) |
+| `audit-architecture-<projet>-<YYYY-MM-DD>.docx` | Rapport Word structuré en **13 sections** (cartes KPI, encadré Verdict exécutif & **Go/No-Go CAT**, graphiques analytiques haute résolution, diagrammes PNG, matrice & plan P0–P3 en **Paysage** avec marqueurs `[CAT]`, extraits ≤ 15 lignes, annexes) |
+| `audit-dashboard.html` | Tableau de bord HTML autonome **100 % offline** (bandeau **Go/No-Go CAT**, graphiques base64 + zoom lightbox, filtres interactifs statut/domaine/**tags**/**CAT uniquement**/constats/Quick Wins, impression PDF) |
 | `audit-results.json` | Source de vérité machine-readable conforme à [`schemas/audit-results.schema.json`](schemas/audit-results.schema.json) (`v1.2`) |
 | `architecture-overview.md` | Synthèse autonome avec indicateurs, points forts, actions P0/P1 et diagrammes Mermaid |
 | `evidence/` | Index des preuves vérifiées (`evidence-index.json`), graphiques analytiques (`evidence/charts/*.png`), diagrammes (`evidence/diagrams/*.mmd|*.png`), sorties d'outils expurgées (`evidence/tools/`) |

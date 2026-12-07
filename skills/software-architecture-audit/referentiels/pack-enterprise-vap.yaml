@@ -1,0 +1,143 @@
+schema_version: "1.2"
+name: Pack Entreprise VAP / DAT / RGPD / Legacy
+version: "1.2"
+active_packs:
+  - enterprise-vap
+requirements:
+  - id: STD-028
+    title: Cohérence croisée entre dossiers d'architecture (VAP/DAT) et code réel
+    description: "Cohérence entre les dossiers d'architecture (VAP/DAT/ADR) et le code/configuration réels : stack, flux externes, exposition, multi-tenant, chiffrement et usine logicielle conformes au déclaratif."
+    domain: Conformité croisée VAP / DAT
+    severity: high
+    applicability: Si VAP, DAT ou dossier d'architecture fourni ou présent dans le dépôt
+    verification_methods:
+      - analyse statique
+      - confrontation dossier d'architecture vs code/config
+    expected_evidence:
+      - Matrice d'écarts entre le VAP/DAT et les flux, ports, dépendances, CI et versions observés dans le dépôt
+    automatable: true
+    acceptance_criteria:
+      - Aucune divergence critique non justifiée entre le déclaratif VAP/DAT et l'implémentation réelle
+    exceptions: []
+    tags:
+      - governance
+      - vap-dat
+      - cat
+    gate: blocking_cat
+    weight: 1.8
+    pack: enterprise-vap
+
+  - id: STD-029
+    title: Complétude et non-contradiction du dossier d'architecture (VAP/DAT)
+    description: "Complétude et non-contradiction du dossier d'architecture : exigences critiques tranchées (RGPD, sécurité flux, PRA/HD, fréquences de traitement, versions cibles, réversibilité) sans zones d'ombre bloquantes."
+    domain: Conformité croisée VAP / DAT
+    severity: medium
+    applicability: Si VAP, DAT ou dossier d'architecture fourni ou présent dans le dépôt
+    verification_methods:
+      - analyse statique
+      - revue documentaire VAP/DAT/ADR
+    expected_evidence:
+      - Décisions d'architecture explicites sur RGPD, chiffrement, PRA/RPO/RTO, versions cibles et réversibilité
+    automatable: true
+    acceptance_criteria:
+      - Aucune exigence structurante laissée en contradiction interne ou "à définir" avant CAT
+    exceptions: []
+    tags:
+      - governance
+      - vap-dat
+    gate: recommended
+    weight: 1.2
+    pack: enterprise-vap
+
+  - id: STD-030
+    title: Classification PII, minimisation, masquage logs et chiffrement flux
+    description: Classification des données personnelles (PII), minimisation et masquage systématique dans les logs, exports et traces ; chiffrement des données sensibles au repos et en transit sur les flux externes.
+    domain: Conformité RGPD
+    severity: high
+    applicability: Si données personnelles ou flux externes
+    verification_methods:
+      - analyse statique
+      - inspection modèles de données, logs et flux externes
+    expected_evidence:
+      - Inventaire PII, filtres de masquage logs/exports et chiffrement TLS/repos démontré
+    automatable: true
+    acceptance_criteria:
+      - Zéro PII exposée en clair dans les logs applicatifs ou échangée sans chiffrement
+    exceptions: []
+    tags:
+      - rgpd
+      - security
+      - data
+      - cat
+    gate: blocking_cat
+    weight: 1.8
+    pack: enterprise-vap
+
+  - id: STD-031
+    title: Rétention, purge automatisée et extraction/réversibilité multi-tenant
+    description: Politique de rétention, purge automatisée et capacité d'extraction/cloisonnement par locataire (réversibilité et droits RGPD) implémentées et vérifiables.
+    domain: Conformité RGPD
+    severity: medium
+    applicability: Si données personnelles, multi-tenant ou obligation contractuelle
+    verification_methods:
+      - inspection jobs de purge / TTL et endpoints d'export
+    expected_evidence:
+      - Tâches de purge/anonymisation planifiées, durée de conservation tracée et export par locataire
+    automatable: false
+    acceptance_criteria:
+      - Durées de conservation applicatives outillées et procédure de réversibilité testée
+    exceptions: []
+    tags:
+      - rgpd
+      - data
+      - sovereignty
+    gate: recommended
+    weight: 1.2
+    pack: enterprise-vap
+
+  - id: STD-032
+    title: Supervision active des batchs/MFT, réconciliation et idempotence
+    description: "Supervision active des batchs et échanges fichiers/MFT : alertes sur absence de fichier, échec ou rejet, réconciliation des acquittements (AR), métriques fonctionnelles et idempotence de rejeu sans double traitement."
+    domain: Supervision d'exploitation batch & Risque legacy
+    severity: high
+    applicability: Si traitements batch, ETL ou échanges fichiers/MFT
+    verification_methods:
+      - analyse statique
+      - inspection jobs batch, alertes et scripts MFT
+    expected_evidence:
+      - Alertes d'absence/rejet de fichier, rapprochement d'AR et contrôle d'idempotence de rejeu
+    automatable: true
+    acceptance_criteria:
+      - Chaque flux batch/MFT critique est supervisé de bout en bout avec reprise idempotente
+    exceptions: []
+    tags:
+      - ops
+      - batch
+      - reliability
+    gate: recommended
+    weight: 1.3
+    pack: enterprise-vap
+
+  - id: STD-033
+    title: Maîtrise du risque legacy, PRA aligné et plan de décommissionnement
+    description: "Maîtrise du risque legacy et continuité d'activité : composants historiques (Oracle Forms, ETL propriétaires, batchs stateful) cartographiés, PRA/reprise alignés aux engagements contractuels et plan de décommissionnement/remédiation défini."
+    domain: Supervision d'exploitation batch & Risque legacy
+    severity: high
+    applicability: Si composants legacy ou engagements contractuels/PRA
+    verification_methods:
+      - analyse statique
+      - revue cartographie legacy et PRA
+    expected_evidence:
+      - Inventaire des composants legacy, scénarios PRA/RPO-RTO testés et feuille de route de remédiation
+    automatable: true
+    acceptance_criteria:
+      - Risques de continuité couverts par un PRA aligné et plan de décommissionnement validé
+    exceptions: []
+    tags:
+      - governance
+      - obsolescence
+      - ops
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: enterprise-vap

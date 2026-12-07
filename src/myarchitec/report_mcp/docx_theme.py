@@ -410,22 +410,234 @@ def add_code_block(doc: Document, code_text: str) -> tuple[str, bool]:
     return body, truncated
 
 
-def add_toc_block(doc: Document) -> None:
-    p = doc.add_paragraph()
-    run = p.add_run()
-    fld_begin = OxmlElement("w:fldChar")
-    fld_begin.set(qn("w:fldCharType"), "begin")
+def enable_update_fields_on_open(doc: Document) -> None:
+    """Configure Word pour recalculer automatiquement les champs (TOC, PAGEREF) à l'ouverture."""
+    settings_el = doc.settings.element
+    if settings_el.find(qn("w:updateFields")) is None:
+        update_el = OxmlElement("w:updateFields")
+        update_el.set(qn("w:val"), "true")
+        settings_el.append(update_el)
+
+
+def _make_field_char_run(fld_type: str, *, dirty: bool = False) -> OxmlElement:
+    run = OxmlElement("w:r")
+    fld_char = OxmlElement("w:fldChar")
+    fld_char.set(qn("w:fldCharType"), fld_type)
+    if dirty:
+        fld_char.set(qn("w:dirty"), "true")
+    run.append(fld_char)
+    return run
+
+
+def _make_instr_run(instr_text: str) -> OxmlElement:
+    run = OxmlElement("w:r")
     instr = OxmlElement("w:instrText")
     instr.set(qn("xml:space"), "preserve")
-    instr.text = ' TOC \\o "1-3" \\h \\z \\u '
-    fld_sep = OxmlElement("w:fldChar")
-    fld_sep.set(qn("w:fldCharType"), "separate")
-    fld_end = OxmlElement("w:fldChar")
-    fld_end.set(qn("w:fldCharType"), "end")
-    run._r.append(fld_begin)
-    run._r.append(instr)
-    run._r.append(fld_sep)
-    run._r.append(fld_end)
+    instr.text = instr_text
+    run.append(instr)
+    return run
+
+
+def _make_toc_text_run(
+    text: str,
+    *,
+    size_half_pt: int = 20,
+    color_hex: str = "1E293B",
+    bold: bool = False,
+    italic: bool = False,
+) -> OxmlElement:
+    run = OxmlElement("w:r")
+    r_pr = OxmlElement("w:rPr")
+    r_fonts = OxmlElement("w:rFonts")
+    r_fonts.set(qn("w:ascii"), "Calibri")
+    r_fonts.set(qn("w:hAnsi"), "Calibri")
+    r_pr.append(r_fonts)
+    if bold:
+        r_pr.append(OxmlElement("w:b"))
+    if italic:
+        r_pr.append(OxmlElement("w:i"))
+    color = OxmlElement("w:color")
+    color.set(qn("w:val"), color_hex)
+    r_pr.append(color)
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(size_half_pt))
+    r_pr.append(sz)
+    sz_cs = OxmlElement("w:szCs")
+    sz_cs.set(qn("w:val"), str(size_half_pt))
+    r_pr.append(sz_cs)
+    run.append(r_pr)
+    t = OxmlElement("w:t")
+    t.set(qn("xml:space"), "preserve")
+    t.text = text
+    run.append(t)
+    return run
+
+
+def _apply_toc_ppr(p_el: OxmlElement, level: int) -> None:
+    ind_left = {1: 0, 2: 280, 3: 560}.get(level, 560)
+    sp_before, sp_after = {1: (80, 30), 2: (20, 20), 3: (10, 15)}.get(level, (10, 15))
+    p_pr = OxmlElement("w:pPr")
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), str(sp_before))
+    spacing.set(qn("w:after"), str(sp_after))
+    p_pr.append(spacing)
+    if ind_left > 0:
+        ind = OxmlElement("w:ind")
+        ind.set(qn("w:left"), str(ind_left))
+        p_pr.append(ind)
+    tabs = OxmlElement("w:tabs")
+    tab = OxmlElement("w:tab")
+    tab.set(qn("w:val"), "right")
+    tab.set(qn("w:leader"), "dot")
+    tab.set(qn("w:pos"), "9638")
+    tabs.append(tab)
+    p_pr.append(tabs)
+    p_el.append(p_pr)
+
+
+def _build_toc_hyperlink(level: int, title: str, anchor: str) -> OxmlElement:
+    styles = {
+        1: (True, 21, "1B365D"),
+        2: (False, 19, "1E293B"),
+        3: (False, 18, "475569"),
+    }
+    bold, size_half_pt, color_hex = styles.get(level, (False, 18, "475569"))
+
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("w:anchor"), anchor)
+    hyperlink.set(qn("w:history"), "1")
+    hyperlink.append(
+        _make_toc_text_run(
+            title,
+            size_half_pt=size_half_pt,
+            color_hex=color_hex,
+            bold=bold,
+        )
+    )
+
+    tab_run = OxmlElement("w:r")
+    tab_run.append(OxmlElement("w:tab"))
+    hyperlink.append(tab_run)
+
+    hyperlink.append(_make_field_char_run("begin", dirty=True))
+    hyperlink.append(_make_instr_run(f" PAGEREF {anchor} \\h "))
+    hyperlink.append(_make_field_char_run("separate"))
+    hyperlink.append(
+        _make_toc_text_run(
+            "—",
+            size_half_pt=size_half_pt,
+            color_hex="64748B",
+        )
+    )
+    hyperlink.append(_make_field_char_run("end"))
+    return hyperlink
+
+
+def add_toc_block(doc: Document) -> None:
+    enable_update_fields_on_open(doc)
+    p = doc.add_paragraph()
+    p._p.append(_make_field_char_run("begin", dirty=True))
+    p._p.append(_make_instr_run(' TOC \\o "1-3" \\h \\z \\u '))
+    p._p.append(_make_field_char_run("separate"))
+    p._p.append(
+        _make_toc_text_run(
+            "Table des matières — clic droit → Mettre à jour les champs (F9).",
+            size_half_pt=18,
+            color_hex="64748B",
+            italic=True,
+        )
+    )
+    p._p.append(_make_field_char_run("end"))
+
+    hint = doc.add_paragraph()
+    hint.paragraph_format.space_before = Pt(4)
+    hint.paragraph_format.space_after = Pt(6)
+    hrun = hint.add_run(
+        "Astuce Word : clic droit sur la table des matières → « Mettre à jour les champs » (ou F9) pour recalculer la pagination exacte."
+    )
+    hrun.italic = True
+    hrun.font.size = Pt(8)
+    hrun.font.color.rgb = RGBColor(0x64, 0x74, 0x8B)
+
+
+def populate_toc(doc: Document, max_level: int = 3) -> int:
+    """Pré-remplit la table des matières OOXML avec les titres générés et active updateFields."""
+    enable_update_fields_on_open(doc)
+
+    toc_idx: int | None = None
+    toc_p = None
+    for idx, para in enumerate(doc.paragraphs):
+        if any("TOC" in (el.text or "") for el in para._p.iter(qn("w:instrText"))):
+            toc_idx = idx
+            toc_p = para
+            break
+    if toc_idx is None or toc_p is None:
+        return 0
+
+    heading_map = {
+        "Heading 1": 1,
+        "Heading 2": 2,
+        "Heading 3": 3,
+        "Titre 1": 1,
+        "Titre 2": 2,
+        "Titre 3": 3,
+    }
+    headings: list[tuple[int, str, object]] = []
+    for para in doc.paragraphs[toc_idx + 1 :]:
+        style_name = para.style.name if para.style else ""
+        level = heading_map.get(style_name)
+        title = para.text.strip()
+        if level is not None and 1 <= level <= max_level and title:
+            headings.append((level, title, para))
+    if not headings:
+        return 0
+
+    max_bm_id = 999
+    for bm in doc.element.body.iter(qn("w:bookmarkStart")):
+        raw_id = bm.get(qn("w:id"))
+        if raw_id and raw_id.isdigit():
+            max_bm_id = max(max_bm_id, int(raw_id))
+
+    entries: list[tuple[int, str, str]] = []
+    for level, title, h_para in headings:
+        max_bm_id += 1
+        bm_id_str = str(max_bm_id)
+        anchor = f"_Toc{bm_id_str}"
+
+        bm_start = OxmlElement("w:bookmarkStart")
+        bm_start.set(qn("w:id"), bm_id_str)
+        bm_start.set(qn("w:name"), anchor)
+        bm_end = OxmlElement("w:bookmarkEnd")
+        bm_end.set(qn("w:id"), bm_id_str)
+
+        p_el = h_para._p
+        p_pr = p_el.find(qn("w:pPr"))
+        insert_pos = list(p_el).index(p_pr) + 1 if p_pr is not None else 0
+        p_el.insert(insert_pos, bm_start)
+        p_el.append(bm_end)
+        entries.append((level, title, anchor))
+
+    toc_el = toc_p._p
+    for child in list(toc_el):
+        toc_el.remove(child)
+
+    first_level, first_title, first_anchor = entries[0]
+    _apply_toc_ppr(toc_el, first_level)
+    toc_el.append(_make_field_char_run("begin", dirty=True))
+    toc_el.append(_make_instr_run(f' TOC \\o "1-{max_level}" \\h \\z \\u '))
+    toc_el.append(_make_field_char_run("separate"))
+    toc_el.append(_build_toc_hyperlink(first_level, first_title, first_anchor))
+
+    last_p = toc_el
+    for level, title, anchor in entries[1:]:
+        new_p = OxmlElement("w:p")
+        _apply_toc_ppr(new_p, level)
+        new_p.append(_build_toc_hyperlink(level, title, anchor))
+        last_p.addnext(new_p)
+        last_p = new_p
+
+    last_p.append(_make_field_char_run("end"))
+    return len(entries)
 
 
 def set_picture_alt_text(inline_shape, alt_text: str) -> None:
@@ -483,7 +695,15 @@ def add_cover_page(
         meta_rows,
         rich_inline=True,
     )
-    doc.add_heading("Table des matières", level=2)
+    toc_title_p = doc.add_paragraph()
+    toc_title_p.paragraph_format.space_before = Pt(14)
+    toc_title_p.paragraph_format.space_after = Pt(6)
+    toc_title_p.paragraph_format.keep_with_next = True
+    toc_title_run = toc_title_p.add_run("Table des matières")
+    toc_title_run.font.name = "Calibri"
+    toc_title_run.font.size = Pt(13)
+    toc_title_run.font.bold = True
+    toc_title_run.font.color.rgb = RGBColor(0x2B, 0x4C, 0x7E)
     add_toc_block(doc)
     doc.add_page_break()
 

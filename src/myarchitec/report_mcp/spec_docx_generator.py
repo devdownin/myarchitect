@@ -32,6 +32,7 @@ from .docx_theme import (
     ensure_a4_section,
     ensure_orientation,
     is_landscape_active,
+    populate_toc,
     set_cell_margins,
     set_cell_shading,
     set_table_borders,
@@ -673,6 +674,7 @@ def generate_spec_docx(
         f"({metrics['citations_verified']}/{metrics['citations_total']} citations vérifiées).",
     )
 
+    populate_toc(doc)
     doc.save(str(docx_path))
 
     reopened = verify_docx_no_secrets(docx_path, label="de spécifications")

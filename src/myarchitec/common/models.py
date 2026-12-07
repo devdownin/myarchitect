@@ -188,6 +188,10 @@ class Requirement(StrictModel):
     automatable: bool = False
     acceptance_criteria: list[str] = Field(default_factory=list)
     exceptions: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    gate: Literal["blocking_cat", "recommended", "advisory"] = "recommended"
+    weight: float = Field(default=1.0, gt=0.0)
+    pack: str = Field(default="core", min_length=1)
 
 
 class RequirementCatalog(StrictModel):
@@ -195,6 +199,7 @@ class RequirementCatalog(StrictModel):
     name: str = Field(min_length=1)
     version: str = Field(min_length=1)
     source_path: str | None = None
+    active_packs: list[str] = Field(default_factory=list)
     requirements: list[Requirement] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -397,6 +402,8 @@ class ComplianceEntry(StrictModel):
     justification: str = Field(default="")
     evidence_refs: list[str] = Field(default_factory=list)
     finding_ids: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    gate: Literal["blocking_cat", "recommended", "advisory"] = "recommended"
     human_review: HumanReview = Field(default_factory=HumanReview)
 
     @model_validator(mode="after")

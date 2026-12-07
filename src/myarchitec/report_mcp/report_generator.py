@@ -37,6 +37,7 @@ from .docx_theme import (
     embed_picture as _embed_picture,
     ensure_a4_section as _ensure_a4_section,
     is_landscape_active as _is_landscape_active,
+    populate_toc as _populate_toc,
     switch_orientation as _switch_orientation,
     verify_docx_no_secrets,
     add_styled_table as _theme_add_styled_table,
@@ -154,17 +155,31 @@ def _build_docx(
         ],
     )
 
+    cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
+    cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
+    cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
+    cat_nv = [c for c in cat_entries if c.status.value == "not_verifiable"]
+    if cat_nc:
+        cat_verdict = "NO-GO CAT"
+    elif cat_partial or cat_nv:
+        cat_verdict = "GO SOUS RÉSERVE CAT"
+    else:
+        cat_verdict = "GO CAT"
+
     indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
     capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
+    is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc)
     _add_callout_box(
         doc,
         "Verdict exécutif",
         f"Maturité globale : {level_fr} ({mat.score_0_100}/100){indicative_note}{capped_note}. "
+        f"Verdict CAT (Go/No-Go) : {cat_verdict} ({len(cat_entries)} bloquante(s) CAT : "
+        f"{len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
         f"Taux d'exigences non vérifiables : {summary.not_verifiable_rate * 100:.1f} %. "
         f"Constats recensés : {len(results.findings)} "
         f"(Critique: {fbs.critical}, Élevée: {fbs.high}, Moyenne: {fbs.medium}, Faible: {fbs.low}).",
-        border_hex="991B1B" if mat.capped_by_critical_finding else "1B365D",
-        fill_hex="FEF2F2" if mat.capped_by_critical_finding else "EFF6FF",
+        border_hex="991B1B" if is_red_verdict else "1B365D",
+        fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
     )
 
     if "maturity_gauge" in chart_paths:
@@ -392,7 +407,7 @@ def _build_docx(
         ["ID", "Domaine", "Exigence", "Statut", "Criticité", "Confiance", "Constats", "Revue humaine"],
         [
             [
-                c.req_id,
+                f"{c.req_id} [CAT]" if c.gate == "blocking_cat" else c.req_id,
                 c.domain,
                 c.requirement,
                 f"[{COMPLIANCE_STATUS_FR[c.status]}]",
@@ -612,6 +627,7 @@ def _build_docx(
         f"{proofs_label}."
     )
 
+    _populate_toc(doc)
     doc.save(str(docx_path))
 
     # Contrôle post-génération (réouverture du DOCX + absence de secrets en clair)

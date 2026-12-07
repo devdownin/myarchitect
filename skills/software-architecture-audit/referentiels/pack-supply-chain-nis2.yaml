@@ -1,0 +1,75 @@
+schema_version: "1.2"
+name: Pack Supply Chain logicielle & NIS2 / DORA
+version: "1.0"
+active_packs:
+  - supply-chain-nis2
+requirements:
+  - id: SC-001
+    title: Génération SBOM (CycloneDX/SPDX) et signature des artefacts livrés
+    description: Production automatisée d'un SBOM à jour (CycloneDX ou SPDX) et vérification d'intégrité/signature des images et artefacts (Cosign, provenance SLSA).
+    domain: Supply Chain & NIS2
+    severity: high
+    applicability: Si livraison applicative ou conteneurisée
+    verification_methods:
+      - inspection CI/CD et manifests de build
+    expected_evidence:
+      - Étape CI générant un SBOM versionné et signature/attestation des artefacts publiés
+    automatable: true
+    acceptance_criteria:
+      - SBOM archivé par release et artefacts critiques signés avant mise en production
+    exceptions: []
+    tags:
+      - supply-chain
+      - nis2
+      - security
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: supply-chain-nis2
+
+  - id: SC-002
+    title: Durcissement CI/CD (actions épinglées au SHA, OIDC et moindre privilège)
+    description: Workflows CI/CD durcis avec actions tierces épinglées par commit SHA complet, permissions `GITHUB_TOKEN` minimales et fédération OIDC plutôt que secrets longue durée.
+    domain: Supply Chain & NIS2
+    severity: critical
+    applicability: Si pipeline CI/CD présent
+    verification_methods:
+      - analyse statique
+      - inspection `.github/workflows/*.yml` et pipelines CI
+    expected_evidence:
+      - Actions tierces épinglées au SHA, bloc `permissions:` restrictif et absence de tokens statiques superflus
+    automatable: true
+    acceptance_criteria:
+      - Aucune action tierce référencée par tag flottant (`@main`/`@master`/`@v1`) sur les workflows critiques
+    exceptions: []
+    tags:
+      - supply-chain
+      - ci-cd
+      - security
+      - nis2
+      - cat
+    gate: blocking_cat
+    weight: 1.8
+    pack: supply-chain-nis2
+
+  - id: SC-003
+    title: Processus de réponse aux incidents NIS2/DORA et remédiation CVE sous SLA
+    description: Politique formalisée de traitement des vulnérabilités critiques sous SLA défini, journalisation d'audit inaltérable et procédure de notification d'incident compatible NIS2/DORA.
+    domain: Supply Chain & NIS2
+    severity: high
+    applicability: Si service soumis aux exigences réglementaires ou critiques
+    verification_methods:
+      - inspection `SECURITY.md`, politiques Dependabot/Renovate et runbooks
+    expected_evidence:
+      - SLA de patch CVE critique, canal d'alerte sécurité et rétention des logs d'audit
+    automatable: false
+    acceptance_criteria:
+      - Rôles, délais de remédiation et circuit de notification d'incident documentés et outillés
+    exceptions: []
+    tags:
+      - nis2
+      - governance
+      - security
+    gate: recommended
+    weight: 1.2
+    pack: supply-chain-nis2

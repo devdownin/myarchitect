@@ -21,7 +21,7 @@ from .compare import compare_audit_results
 from .dossier import build_project_dossier
 from .evidence import get_evidence, record_evidence
 from .report_generator import generate_report
-from .requirements import load_requirements_catalog
+from .requirements import list_requirement_packs, load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
 from .sarif import import_sarif_report
 from .spec_bootstrap import bootstrap_spec_workspace
@@ -126,6 +126,9 @@ def register_tools(
         render_png: bool = False,
         extra_excludes: list[str] | None = None,
         arch_doc_paths: list[str] | None = None,
+        profiles: list[str] | str | None = None,
+        tags: list[str] | None = None,
+        gate: str | None = None,
     ) -> dict[str, Any]:
         try:
             return bootstrap_audit_workspace(
@@ -141,6 +144,9 @@ def register_tools(
                 render_png=render_png,
                 extra_excludes=extra_excludes or (),
                 arch_doc_paths=arch_doc_paths or (),
+                profiles=profiles,
+                tags=tags,
+                gate=gate,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -148,14 +154,27 @@ def register_tools(
     @server.tool(
         name="load_requirements",
         description=(
-            "Charge et normalise un référentiel d'exigences (Markdown par défaut "
-            "`referentiel-standard.md`, ou JSON/YAML/CSV)."
+            "Charge et normalise le référentiel d'exigences (packs YAML modulaires par défaut "
+            "`core` + `enterprise-vap`, ou fichier custom JSON/YAML/CSV/Markdown) avec filtres optionnels "
+            "`profiles`, `tags` et `gate`."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
-    def load_requirements(referential_path: str | None = None) -> dict[str, Any]:
+    def load_requirements(
+        referential_path: str | None = None,
+        profiles: list[str] | str | None = None,
+        tags: list[str] | None = None,
+        gate: str | None = None,
+    ) -> dict[str, Any]:
         try:
-            return load_requirements_catalog(referential_path=referential_path)
+            result = load_requirements_catalog(
+                referential_path=referential_path,
+                profiles=profiles,
+                tags=tags,
+                gate=gate,
+            )
+            result["available_packs"] = list_requirement_packs()
+            return result
         except AuditError as exc:
             return exc.to_dict()
 

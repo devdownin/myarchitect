@@ -1,0 +1,653 @@
+schema_version: "1.2"
+name: Référentiel standard d'architecture logicielle — Socle Core
+version: "1.2"
+active_packs:
+  - core
+requirements:
+  - id: STD-001
+    title: Aucune dépendance circulaire entre modules/packages/projets.
+    description: Aucune dépendance circulaire entre modules/packages/projets.
+    domain: Modularité & couplage
+    severity: high
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - graphe de dépendances
+    expected_evidence:
+      - Graphe des dépendances inter-modules acyclique (ArchUnit, deptrac, jdeps ou import-linter)
+    automatable: true
+    acceptance_criteria:
+      - Zéro cycle détecté entre packages, modules Maven/Gradle ou projets .NET/TS
+    exceptions: []
+    tags:
+      - architecture
+      - modularity
+      - quality
+    gate: recommended
+    weight: 1.2
+    pack: core
+
+  - id: STD-002
+    title: Frontières de modules explicites et respectées
+    description: "Frontières de modules explicites et respectées : pas d'accès direct au schéma ou aux classes internes d'un autre module/service."
+    domain: Modularité & couplage
+    severity: high
+    applicability: Toujours
+    verification_methods:
+      - revue d'architecture
+      - analyse statique
+    expected_evidence:
+      - Interfaces publiques ou facades de module identifiables et schémas BDD cloisonnés
+    automatable: false
+    acceptance_criteria:
+      - Aucun accès direct aux tables ou classes internes d'un autre module borné
+    exceptions: []
+    tags:
+      - architecture
+      - modularity
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-003
+    title: Inversion de dépendance vers le domaine métier
+    description: "Les dépendances pointent vers le domaine : le domaine ne dépend ni du framework web, ni de l'ORM, ni du broker."
+    domain: Modularité & couplage
+    severity: high
+    applicability: Si domaine non trivial
+    verification_methods:
+      - analyse statique
+      - inspection des imports du domaine
+    expected_evidence:
+      - Imports du package domaine exempts de dépendances web/ORM/broker
+    automatable: false
+    acceptance_criteria:
+      - Le cœur métier n'importe pas de annotations/SDK d'infrastructure bloquants
+    exceptions:
+      - Microservices purement CRUD sans logique métier complexe
+    tags:
+      - architecture
+      - ddd
+      - modularity
+    gate: advisory
+    weight: 1.0
+    pack: core
+
+  - id: STD-004
+    title: Séparation des couches présentation / application / domaine / infrastructure
+    description: "Séparation présentation / application / domaine / infrastructure identifiable ; pas de logique métier dans les contrôleurs ou repositories."
+    domain: Conception & SOLID
+    severity: medium
+    applicability: Toujours
+    verification_methods:
+      - revue de code
+      - inspection structurelle
+    expected_evidence:
+      - Arborescence et responsabilités distinctes entre contrôleurs, services applicatifs, domaine et adaptateurs
+    automatable: false
+    acceptance_criteria:
+      - Contrôleurs et repositories dépourvus de règles métier complexes
+    exceptions: []
+    tags:
+      - architecture
+      - solid
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-005
+    title: Injection par constructeur et absence d'état global mutable
+    description: "Injection par constructeur ; pas d'injection sur champ, pas d'état global mutable ni de singletons statiques."
+    domain: Conception & SOLID
+    severity: medium
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - grep sur injections champ / singletons
+    expected_evidence:
+      - Constructeurs explicites sans `@Autowired` sur champ ni champs statiques mutables
+    automatable: true
+    acceptance_criteria:
+      - Zéro injection par champ sur les services applicatifs critiques
+    exceptions: []
+    tags:
+      - solid
+      - quality
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-006
+    title: Gestion d'erreurs cohérente et centralisée
+    description: "Gestion d'erreurs cohérente : exceptions typées, pas de `catch` muet, traduction centralisée vers les réponses d'erreur."
+    domain: Conception & SOLID
+    severity: medium
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - inspection des gestionnaires d'exceptions
+    expected_evidence:
+      - Gestionnaire global (`@ControllerAdvice`, middleware HTTP) et absence de `catch` silencieux
+    automatable: false
+    acceptance_criteria:
+      - Toute exception capturée est journalisée ou re-propagée avec contexte
+    exceptions: []
+    tags:
+      - quality
+      - reliability
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-007
+    title: Contrats d'API explicites et versionnés
+    description: Contrats explicites (OpenAPI/proto/AsyncAPI) et versionnés ; stratégie de compatibilité décrite.
+    domain: API & contrats
+    severity: high
+    applicability: Si API exposée
+    verification_methods:
+      - inspection de dépôt
+      - validation de schémas OpenAPI/AsyncAPI/proto
+    expected_evidence:
+      - Fichiers OpenAPI/Swagger, AsyncAPI ou `.proto` versionnés avec politique de dépréciation
+    automatable: false
+    acceptance_criteria:
+      - Contrats d'interface disponibles et cohérents avec les contrôleurs exposés
+    exceptions: []
+    tags:
+      - api
+      - contracts
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-008
+    title: Validation des entrées à la frontière et séparation DTO/entités
+    description: Validation des entrées à la frontière ; DTO distincts des entités de persistance.
+    domain: API & contrats
+    severity: high
+    applicability: Si API exposée
+    verification_methods:
+      - inspection des DTO et validateurs
+      - analyse statique
+    expected_evidence:
+      - DTO dédiés avec validation (`jakarta.validation`, Pydantic, Zod) séparés des entités ORM
+    automatable: false
+    acceptance_criteria:
+      - Aucune entité de persistance exposée directement en entrée/sortie API
+    exceptions: []
+    tags:
+      - api
+      - security
+    gate: recommended
+    weight: 1.2
+    pack: core
+
+  - id: STD-009
+    title: Erreurs API normalisées (RFC 9457 ou équivalent)
+    description: Erreurs normalisées (RFC 9457 ou équivalent) et codes HTTP cohérents.
+    domain: API & contrats
+    severity: medium
+    applicability: Si API REST
+    verification_methods:
+      - inspection des contrôleurs et payloads d'erreur
+    expected_evidence:
+      - Format `ProblemDetails` / RFC 9457 sans fuite de stacktrace
+    automatable: false
+    acceptance_criteria:
+      - Codes 4xx/5xx pertinents et structure JSON d'erreur homogène
+    exceptions: []
+    tags:
+      - api
+      - quality
+    gate: advisory
+    weight: 0.8
+    pack: core
+
+  - id: STD-010
+    title: Migrations de schéma versionnées et pas de DDL automatique en production
+    description: Migrations de schéma versionnées (Flyway/Liquibase/EF Migrations) ; pas de génération automatique de schéma en production.
+    domain: Données & transactions
+    severity: high
+    applicability: Si BDD relationnelle
+    verification_methods:
+      - analyse statique
+      - inspection de configuration
+    expected_evidence:
+      - Scripts Flyway/Liquibase/Alembic/EF versionnés et `ddl-auto` désactivé (`validate`/`none`)
+    automatable: true
+    acceptance_criteria:
+      - Aucun `hibernate.ddl-auto=update|create` en profil production
+    exceptions: []
+    tags:
+      - data
+      - ops
+      - reliability
+    gate: blocking_cat
+    weight: 1.5
+    pack: core
+
+  - id: STD-011
+    title: Frontières transactionnelles explicites sans appel distant long
+    description: Frontières transactionnelles explicites, au niveau service ; pas d'appel distant ni d'attente longue dans une transaction.
+    domain: Données & transactions
+    severity: high
+    applicability: Si BDD
+    verification_methods:
+      - revue de code
+      - inspection des transactions
+    expected_evidence:
+      - Annotations/blocs transactionnels cantonnés à la couche service sans I/O HTTP/broker interne
+    automatable: false
+    acceptance_criteria:
+      - Aucune transaction BDD ouverte pendant un appel réseau externe bloquant
+    exceptions: []
+    tags:
+      - data
+      - reliability
+    gate: recommended
+    weight: 1.2
+    pack: core
+
+  - id: STD-012
+    title: Prévention N+1, pagination systématique et pas d'open-in-view
+    description: Pas de N+1 ni de chargement non borné ; pagination sur les collections ; pas d'`open-in-view` sur une API.
+    domain: Données & transactions
+    severity: high
+    applicability: Si ORM
+    verification_methods:
+      - inspection ORM et configuration
+      - revue des requêtes de liste
+    expected_evidence:
+      - Pagination sur les endpoints de listing et `open-in-view=false`
+    automatable: false
+    acceptance_criteria:
+      - Aucun `findAll()` non paginé exposé ni chargement paresseux hors session API
+    exceptions: []
+    tags:
+      - data
+      - performance
+      - finops
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-013
+    title: Consommateurs messaging idempotents et gestion de l'ordre
+    description: Consommateurs idempotents ; clé de partitionnement et ordre traités explicitement.
+    domain: Messaging
+    severity: high
+    applicability: Si broker
+    verification_methods:
+      - revue de code des consommateurs
+      - inspection configuration broker
+    expected_evidence:
+      - Clé d'idempotence ou déduplication persistée et stratégie explicite de partitionnement
+    automatable: false
+    acceptance_criteria:
+      - Le rejeu d'un même message n'altère pas l'état métier en double
+    exceptions: []
+    tags:
+      - messaging
+      - reliability
+    gate: recommended
+    weight: 1.2
+    pack: core
+
+  - id: STD-014
+    title: Retry borné et Dead Letter Queue supervisée
+    description: Retry borné avec backoff et DLQ/DLT supervisée ; politique d'acquittement explicite.
+    domain: Messaging
+    severity: high
+    applicability: Si broker
+    verification_methods:
+      - inspection configuration consommateurs/broker
+    expected_evidence:
+      - Configuration `maxAttempts`, backoff, DLQ/DLT dédiée et ack manuel/contrôlé
+    automatable: false
+    acceptance_criteria:
+      - Aucun retry infini sans bascule vers DLQ supervisée
+    exceptions: []
+    tags:
+      - messaging
+      - ops
+      - reliability
+    gate: recommended
+    weight: 1.2
+    pack: core
+
+  - id: STD-015
+    title: Schémas d'événements versionnés et cohérence BDD/broker (Outbox)
+    description: Schémas d'événements versionnés (Schema Registry ou équivalent) ; cohérence BDD/broker assurée (outbox ou équivalent).
+    domain: Messaging
+    severity: high
+    applicability: Si broker
+    verification_methods:
+      - inspection configuration Schema Registry / Outbox
+    expected_evidence:
+      - Schémas Avro/Protobuf/JSON versionnés et pattern Outbox ou transaction locale cohérente
+    automatable: false
+    acceptance_criteria:
+      - Absence de double écriture BDD + broker non transactionnelle sans mécanisme de rattrapage
+    exceptions: []
+    tags:
+      - messaging
+      - data
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-016
+    title: Timeouts explicites sur tous les appels sortants
+    description: Timeouts explicites (connexion et lecture) sur tous les appels sortants (HTTP, BDD, cache, broker).
+    domain: Résilience & perf
+    severity: high
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - inspection clients HTTP / pools BDD
+    expected_evidence:
+      - Configuration explicite `connectTimeout`/`readTimeout`/`socketTimeout` sur chaque client
+    automatable: false
+    acceptance_criteria:
+      - Aucun client HTTP ou driver réseau laissé avec timeout infini par défaut
+    exceptions: []
+    tags:
+      - resilience
+      - performance
+    gate: recommended
+    weight: 1.2
+    pack: core
+
+  - id: STD-017
+    title: Retries bornés avec backoff+jitter et circuit breaker/bulkhead
+    description: Retries bornés avec backoff + jitter ; circuit breaker/bulkhead sur les dépendances distantes critiques.
+    domain: Résilience & perf
+    severity: high
+    applicability: Si appels distants
+    verification_methods:
+      - inspection configuration Resilience4j / Polly / clients RPC
+    expected_evidence:
+      - Politiques retry borné + jitter + circuit breaker sur les appels critiques
+    automatable: false
+    acceptance_criteria:
+      - Aucune boucle de retry sans plafond ni mécanisme coupe-circuit
+    exceptions: []
+    tags:
+      - resilience
+      - reliability
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-018
+    title: Services stateless, absence de SPOF et arrêt gracieux configuré
+    description: Services sans état local critique, pas de SPOF évident, arrêt gracieux configuré.
+    domain: Résilience & perf
+    severity: high
+    applicability: Toujours
+    verification_methods:
+      - inspection configuration serveur et conteneurs
+    expected_evidence:
+      - "`graceful` shutdown activé, sessions externalisées, absence d'état critique sur disque éphémère"
+    automatable: false
+    acceptance_criteria:
+      - Redémarrage sans perte de requêtes en cours ni état local bloquant la réplication
+    exceptions: []
+    tags:
+      - resilience
+      - ops
+      - cloud-native
+    gate: blocking_cat
+    weight: 1.5
+    pack: core
+
+  - id: STD-019
+    title: Aucun secret en dur et usage d'un gestionnaire de secrets
+    description: Aucun secret en dur dans le code, la config versionnée, les images ou la CI ; usage d'un gestionnaire de secrets (Vault, secrets K8s chiffrés).
+    domain: Sécurité & secrets
+    severity: critical
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - scan de secrets
+    expected_evidence:
+      - Absence de clés, mots de passe ou tokens en clair dans le dépôt et usage Vault/KMS/SealedSecrets
+    automatable: true
+    acceptance_criteria:
+      - Zéro secret en dur dans le code, la configuration ou les manifests versionnés
+    exceptions:
+      - Mots de passe factices strictement bornés aux tests unitaires locaux non déployables
+    tags:
+      - security
+      - nis2
+      - cat
+    gate: blocking_cat
+    weight: 2.0
+    pack: core
+
+  - id: STD-020
+    title: Authentification, autorisation, CORS/CSRF et TLS configurés
+    description: Authentification et autorisation sur tous les endpoints non publics ; contrôle d'accès au niveau ressource/méthode ; CORS/CSRF configurés de façon intentionnelle ; TLS configuré.
+    domain: Sécurité & secrets
+    severity: critical
+    applicability: Si API exposée
+    verification_methods:
+      - inspection de configuration sécurité
+      - revue des endpoints et filtres
+    expected_evidence:
+      - Chaîne de sécurité explicitement configurée (OAuth2/JWT/RBAC), CORS restreint et TLS activé
+    automatable: false
+    acceptance_criteria:
+      - Aucun endpoint métier protégé laissé en `permitAll` ou sans contrôle d'autorisation
+    exceptions: []
+    tags:
+      - security
+      - api
+      - nis2
+      - cat
+    gate: blocking_cat
+    weight: 2.0
+    pack: core
+
+  - id: STD-021
+    title: Dépendances/images épinglées, scan CVE CI, conteneur non-root
+    description: Versions de dépendances et d'images épinglées ; analyse CVE en CI ; conteneur non-root ; pas de tag `latest`.
+    domain: Sécurité & secrets
+    severity: high
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - inspection Dockerfile et CI
+    expected_evidence:
+      - Tags d'images figés (sans `latest`), instruction `USER` non-root, lockfile et job Trivy/Dependabot/Grype
+    automatable: true
+    acceptance_criteria:
+      - Aucune image `:latest`, conteneur exécuté non-root et scan CVE intégré à la CI
+    exceptions: []
+    tags:
+      - security
+      - supply-chain
+      - containers
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: core
+
+  - id: STD-022
+    title: Logs structurés sans données sensibles ni PII
+    description: Logs structurés, niveaux cohérents, sans données sensibles ni PII.
+    domain: Observabilité
+    severity: medium
+    applicability: Toujours
+    verification_methods:
+      - inspection configuration logging
+      - recherche de logs de secrets/PII
+    expected_evidence:
+      - Format JSON/structuré configuré et absence de journalisation de tokens, mots de passe ou PII en clair
+    automatable: false
+    acceptance_criteria:
+      - Journalisation centralisable et exempte de secrets/données personnelles non masquées
+    exceptions: []
+    tags:
+      - observability
+      - rgpd
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-023
+    title: Corrélation distribuée (traceId) et métriques techniques/métier
+    description: Identifiant de corrélation (`traceId`) propagé en HTTP et messaging ; métriques techniques et métier exposées.
+    domain: Observabilité
+    severity: high
+    applicability: Si > 1 service ou async
+    verification_methods:
+      - inspection OpenTelemetry / Micrometer / Prometheus
+    expected_evidence:
+      - Propagation `traceparent`/`traceId` et endpoint/collecteur de métriques opérationnel
+    automatable: false
+    acceptance_criteria:
+      - Traçabilité bout-en-bout entre appels synchrones et asynchrones
+    exceptions: []
+    tags:
+      - observability
+      - ops
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-024
+    title: Probes liveness/readiness distinctes et actuator restreint
+    description: Probes liveness/readiness distinctes ; endpoints d'exploitation (actuator) exposés de façon restreinte.
+    domain: Observabilité
+    severity: high
+    applicability: Si déployé en conteneur
+    verification_methods:
+      - inspection manifests Kubernetes / Helm / application.yml
+    expected_evidence:
+      - Sondes `/health/liveness` et `/health/readiness` distinctes et actuator non exposé sur port public sans auth
+    automatable: false
+    acceptance_criteria:
+      - Séparation liveness/readiness et restriction d'accès aux endpoints de diagnostic
+    exceptions: []
+    tags:
+      - observability
+      - ops
+      - cloud-native
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: core
+
+  - id: STD-025
+    title: Tests unitaires sur la logique métier avec assertions pertinentes
+    description: Tests unitaires sur la logique métier, assertions pertinentes (pas de tests sans assertion).
+    domain: Tests & qualité
+    severity: medium
+    applicability: Toujours
+    verification_methods:
+      - inspection suite de tests
+      - revue couverture métier
+    expected_evidence:
+      - Tests unitaires couvrant les cas nominaux et limites avec assertions explicites
+    automatable: false
+    acceptance_criteria:
+      - Présence réelle de tests métier avec assertions vérifiables
+    exceptions: []
+    tags:
+      - quality
+      - testing
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-026
+    title: Tests d'intégration sur dépendances réelles (Testcontainers)
+    description: Tests d'intégration sur dépendances réelles (Testcontainers ou équivalent) pour persistance et messaging.
+    domain: Tests & qualité
+    severity: high
+    applicability: Si BDD ou broker
+    verification_methods:
+      - inspection tests d'intégration et CI
+    expected_evidence:
+      - Tests d'intégration exécutés contre un moteur BDD/broker réel (Testcontainers ou docker-compose CI)
+    automatable: false
+    acceptance_criteria:
+      - Les requêtes critiques et flux broker sont validés sans mocks in-memory trompeurs
+    exceptions: []
+    tags:
+      - testing
+      - data
+      - messaging
+    gate: recommended
+    weight: 1.0
+    pack: core
+
+  - id: STD-027
+    title: Règles d'architecture automatisées et portes qualité en CI
+    description: Règles d'architecture automatisées (ArchUnit/NetArchTest) et portes qualité en CI.
+    domain: Tests & qualité
+    severity: medium
+    applicability: Si > 1 module
+    verification_methods:
+      - analyse statique
+      - inspection pipelines CI et tests ArchUnit
+    expected_evidence:
+      - Tests ArchUnit/NetArchTest/dependency-cruiser et Quality Gate CI actif
+    automatable: true
+    acceptance_criteria:
+      - Exécution automatique des contrôles d'architecture et qualité à chaque PR
+    exceptions: []
+    tags:
+      - architecture
+      - quality
+      - ci-cd
+    gate: advisory
+    weight: 0.8
+    pack: core
+
+  - id: STD-034
+    title: Runtimes, frameworks et SGBD sur versions supportées et épinglées
+    description: Runtimes, frameworks front/back, SGBD et middlewares sur versions supportées (hors EOL) et versions explicitement déclarées et épinglées.
+    domain: Obsolescence & dette technologique
+    severity: high
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - inspection fichiers de build et images
+    expected_evidence:
+      - Inventaire de versions LTS/supportées épinglées (JDK, Node, Python, PostgreSQL, images de base)
+    automatable: true
+    acceptance_criteria:
+      - Aucun runtime ou SGBD critique en fin de vie (EOL) sans plan de migration validé
+    exceptions: []
+    tags:
+      - obsolescence
+      - security
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: core
+
+  - id: STD-035
+    title: Maîtrise des hotspots de dette technologique avec trajectoire chiffrée
+    description: "Maîtrise de la dette technologique critique : zones à forte complexité/instabilité (hotspots, God Classes, composants non testés) suivies avec trajectoire de remédiation chiffrée."
+    domain: Obsolescence & dette technologique
+    severity: medium
+    applicability: Toujours
+    verification_methods:
+      - analyse statique
+      - inspection taille/complexité et dette
+    expected_evidence:
+      - Cartographie des hotspots (Sonar/code-maat/inventaire taille) accompagnée d'un plan d'action priorisé
+    automatable: true
+    acceptance_criteria:
+      - Dette critique identifiée et dotée d'une trajectoire de résorption planifiée
+    exceptions: []
+    tags:
+      - obsolescence
+      - quality
+    gate: recommended
+    weight: 1.0
+    pack: core
