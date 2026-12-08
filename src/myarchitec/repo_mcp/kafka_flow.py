@@ -492,8 +492,23 @@ def database_label(database: dict[str, Any]) -> str:
     return f"{label} (pilote {', '.join(extra[:2])})" if extra else label
 
 
-def render_mermaid(graph: dict[str, Any]) -> str:
-    """``flowchart LR`` : services en rectangles, topics en hexagones, bases en cylindres."""
+GROUP_THRESHOLD = 40
+
+
+def topic_family(name: str) -> str:
+    """``orders.created`` → ``orders`` : le premier segment, que séparent ``.``, ``-`` ou ``_``."""
+    parts = [p for p in re.split(r"[._-]", name) if p]
+    return parts[0] if len(parts) > 1 else name
+
+
+def render_mermaid(graph: dict[str, Any], group: str = "auto") -> str:
+    """``flowchart LR`` : services en rectangles, topics en hexagones, bases en cylindres.
+
+    ``group`` : ``none`` (un nœud par topic), ``prefix`` (un nœud par famille de topics), ``auto`` (familles
+    au-delà de ``GROUP_THRESHOLD`` topics, où un nœud par topic devient illisible).
+    """
+    if group == "prefix" or (group == "auto" and len(graph["topics"]) > GROUP_THRESHOLD):
+        return _render_grouped(graph)
     lines = [
         "flowchart LR",
         "    classDef service fill:#EEF2FF,stroke:#4338CA,color:#111827",
@@ -531,6 +546,81 @@ def render_mermaid(graph: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _render_grouped(graph: dict[str, Any]) -> str:
+    """Un nœud par famille de topics ; une arête par service, famille et sens, avec le nombre de topics."""
+    families: dict[str, list[str]] = {}
+    for t in graph["topics"]:
+        families.setdefault(topic_family(t["name"]), []).append(t["name"])
+    family_of = {t: f for f, ts in families.items() for t in ts}
+    lines = [
+        "flowchart LR",
+        f"    %% Vue regroupée : {len(graph['topics'])} topics en {len(families)} familles (premier segment du nom).",
+        "    classDef service fill:#EEF2FF,stroke:#4338CA,color:#111827",
+        "    classDef topic fill:#FEF3C7,stroke:#B45309,color:#111827",
+    ]
+    for s in graph["services"]:
+        if any(e["service"] == s["name"] for e in graph["edges"]):
+            lines.append(f'    {_id("svc_", s["name"])}["{_label(s["name"])}"]:::service')
+    for fam, names in sorted(families.items()):
+        label = names[0] if len(names) == 1 else f"{fam}.* · {len(names)} topics"
+        lines.append(f'    {_id("fam_", fam)}{{{{"{_label(label)}"}}}}:::topic')
+    agg: dict[tuple[str, str, str], set[str]] = {}
+    for e in graph["edges"]:
+        agg.setdefault((e["service"], family_of.get(e["topic"], e["topic"]), e["kind"]), set()).add(e["topic"])
+    verbs = {"produces": "produit", "consumes": "consomme", "configures": "configure"}
+    for (svc, fam, kind), topics in sorted(agg.items()):
+        sid, fid = _id("svc_", svc), _id("fam_", fam)
+        verb = verbs[kind] + (f" ×{len(topics)}" if len(topics) > 1 else "")
+        if kind == "produces":
+            lines.append(f'    {sid} -->|"{verb}"| {fid}')
+        elif kind == "consumes":
+            lines.append(f'    {fid} -->|"{verb}"| {sid}')
+        else:
+            lines.append(f'    {sid} -.-|"{verb}"| {fid}')
+    return "\n".join(lines) + "\n"
+
+
+def filter_kafka_flow(
+    graph: dict[str, Any],
+    services: Sequence[str] = (),
+    topic_prefix: str | None = None,
+    group: str = "auto",
+) -> dict[str, Any]:
+    """Une vue du graphe : les topics d'un ou plusieurs services (et qui d'autre les touche), ou d'un préfixe.
+
+    Le graphe complet n'est pas modifié. La vue dit ce qu'elle a retenu (``view``) : un service absent de
+    la vue n'est pas un service sans flux.
+    """
+    focus = set(services)
+    topics = {t["name"] for t in graph["topics"]}
+    if focus:
+        topics &= {e["topic"] for e in graph["edges"] if e["service"] in focus}
+    if topic_prefix:
+        topics = {t for t in topics if t.startswith(topic_prefix)}
+    edges = [e for e in graph["edges"] if e["topic"] in topics]
+    kept = {e["service"] for e in edges} | (focus & {s["name"] for s in graph["services"]})
+    view = {
+        **graph,
+        "services": [s for s in graph["services"] if s["name"] in kept],
+        "topics": [t for t in graph["topics"] if t["name"] in topics],
+        "edges": edges,
+        "events": [
+            {**ev, "topics": [t for t in ev["topics"] if t in topics]}
+            for ev in graph.get("events", []) if any(t in topics for t in ev["topics"])
+        ],
+        "unresolved": [u for u in graph["unresolved"] if not focus or u["service"] in focus],
+        "view": {
+            "services": sorted(focus),
+            "topic_prefix": topic_prefix,
+            "topics": len(topics),
+            "of_topics": len(graph["topics"]),
+            "note": "Vue filtrée du graphe : ce qu'elle ne montre pas n'est pas absent du code.",
+        },
+    }
+    view["mermaid"] = render_mermaid(view, group)
+    return view
+
+
 def extract_kafka_flow(
     source_path: str | Path,
     ref: str | None = None,
@@ -538,11 +628,17 @@ def extract_kafka_flow(
     output_dir: str | Path | None = None,
     render_png: bool = False,
     write_if_empty: bool = True,
+    focus_services: Sequence[str] = (),
+    topic_prefix: str | None = None,
+    group: str = "auto",
 ) -> dict[str, Any]:
     """Lit le dépôt et rend le graphe des flux Kafka, avec les accès base de données par service.
 
     ``write_if_empty=False`` n'écrit aucun fichier quand le code ne contient aucun échange Kafka :
     c'est ce que veut un rapport, où un graphe vide serait une section sans objet.
+
+    ``focus_services`` / ``topic_prefix`` rendent une vue filtrée (``filter_kafka_flow``) ; ``group`` règle le
+    regroupement des topics en familles dans le Mermaid. Le JSON écrit reste le graphe complet.
     """
     buckets = new_buckets()
     databases: dict[str, list[dict[str, Any]]] = {}
@@ -587,6 +683,13 @@ def extract_kafka_flow(
     }
 
     graph["has_kafka"] = bool(graph["edges"] or [u for u in graph["unresolved"] if u["role"] != "groupe"])
+    full = graph
+    if group != "auto":
+        full = {**graph, "mermaid": render_mermaid(graph, group)}
+    if focus_services or topic_prefix:
+        graph = filter_kafka_flow(full, focus_services, topic_prefix, group)
+    else:
+        graph = full
     if output_dir is not None and (write_if_empty or graph["has_kafka"]):
         import json
 
@@ -596,8 +699,13 @@ def extract_kafka_flow(
         mmd = diagrams / "kafka-flow.mmd"
         mmd.write_text(graph["mermaid"], encoding="utf-8")
         graph["artifacts"]["mmd_files"].append(str(mmd))
+        if "%% Vue regroupée" in graph["mermaid"]:
+            detail = diagrams / "kafka-flow-detail.mmd"
+            detail.write_text(render_mermaid(graph, "none"), encoding="utf-8")
+            graph["artifacts"]["mmd_files"].append(str(detail))
         data = out / "work" / "kafka-flow.json"
-        data.write_text(json.dumps({k: v for k, v in graph.items() if k != "artifacts"}, indent=2, ensure_ascii=False), encoding="utf-8")
+        # Le graphe complet, même quand la réponse est une vue : les rapports et le croisement le relisent.
+        data.write_text(json.dumps({k: v for k, v in full.items() if k != "artifacts"}, indent=2, ensure_ascii=False), encoding="utf-8")
         graph["artifacts"]["json_files"].append(str(data))
         if render_png:
             from .diagram_renderer import render_kafka_flow_png

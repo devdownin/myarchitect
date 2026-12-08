@@ -337,7 +337,9 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         description=(
             "Graphe des flux Kafka : services producteurs → topics → services consommateurs, "
             "avec l'accès base de données de chaque service (code et configuration), en JSON et Mermaid "
-            "(.mmd, et .png si demandé). Les appels sans nom de topic lisible sont listés, jamais devinés."
+            "(.mmd, et .png si demandé). Les appels sans nom de topic lisible sont listés, jamais devinés. "
+            "Au-delà de 40 topics, le Mermaid regroupe les topics par famille (group=auto|prefix|none) ; "
+            "focus_services et topic_prefix rendent une vue filtrée, le JSON écrit restant complet."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -347,6 +349,9 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         output_dir: str | None = None,
         render_png: bool = False,
         extra_excludes: list[str] | None = None,
+        focus_services: list[str] | None = None,
+        topic_prefix: str | None = None,
+        group: Literal["auto", "prefix", "none"] = "auto",
     ) -> dict[str, Any]:
         try:
             return extract_kafka_flow(
@@ -355,6 +360,9 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 extra_excludes=extra_excludes or (),
                 output_dir=output_dir,
                 render_png=render_png,
+                focus_services=focus_services or (),
+                topic_prefix=topic_prefix,
+                group=group,
             )
         except AuditError as exc:
             return exc.to_dict()

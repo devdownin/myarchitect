@@ -203,6 +203,15 @@ jour les constats de même titre.
 Sorties : `evidence/diagrams/kafka-flow.mmd` (Mermaid, services/topics/bases), `kafka-flow.png`
 (producteurs | topics | consommateurs, la base sous chaque service) et `work/kafka-flow.json`.
 
+**Grands graphes.** Au-delà de 40 topics, le Mermaid regroupe les topics par famille (premier segment du
+nom : `orders.*`), une arête par service, famille et sens, avec le nombre de topics (`produit ×12`) ; le
+détail reste dans `kafka-flow-detail.mmd`. `--group prefix|none` (outil : `group`) force l'un ou l'autre.
+`--service billing` (répétable) et `--topic-prefix orders.` (outil : `focus_services`, `topic_prefix`)
+rendent une vue filtrée — les topics d'un service et qui d'autre les touche — marquée `view` ; le
+`work/kafka-flow.json` écrit reste le graphe complet. Le PNG, limité à 30 topics, le dit dans son titre.
+Le studio (`myarchitec ui`) offre la même vue filtrée dans sa section « Flux Kafka »
+(`GET /api/kafka-flow?rel_dir=…&service=…&topic_prefix=…&group=…`), en tableau et en Mermaid à copier.
+
 `architecture_map` (donc `bootstrap_audit` / `pre-audit`) produit le même graphe dès que le code contient
 un échange Kafka — et rien sinon. Les rapports le reprennent : Word (« 4. Architecture existante » : le
 diagramme, puis la section « Flux Kafka par service », tableau service / produit / consomme / base / appels

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from myarchitec.repo_mcp.db_access import scan_file_for_database, summarize_database
-from myarchitec.repo_mcp.kafka_flow import build_kafka_flow, database_label, extract_kafka_flow
+from myarchitec.repo_mcp.kafka_flow import build_kafka_flow, database_label, extract_kafka_flow, load_kafka_flow
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.unified_mcp.server import create_unified_server
 
@@ -421,6 +421,63 @@ def test_constats_d_absence_tires_du_graphe(tmp_path: Path) -> None:
     shop_signals = kafka_flow_signals(extract_kafka_flow(make_shop(tmp_path / "shop")))
     assert [s["title"] for s in shop_signals if s["rule_id"] == "KAFKA-005"] == [
         "Lectures sans file de rejets visible : notifier"]
+
+
+def test_grands_graphes_regroupes_et_vues_filtrees(tmp_path: Path) -> None:
+    from starlette.testclient import TestClient
+
+    from myarchitec.repo_mcp.kafka_flow import filter_kafka_flow, render_mermaid
+    from myarchitec.web_ui import create_studio_app
+
+    events = []
+    for i in range(30):
+        events.append({"kind": "kafka_producer", "service": "orders", "path": "o/A.java", "start_line": i + 1,
+                       "details": {"topic": f"orders.v{i}"}})
+        events.append({"kind": "kafka_consumer", "service": "billing", "path": "b/B.java", "start_line": i + 1,
+                       "details": {"topic": f"orders.v{i}"}})
+    for i in range(15):
+        events.append({"kind": "kafka_producer", "service": "audit", "path": "a/C.java", "start_line": i + 1,
+                       "details": {"topic": f"audit-e{i}"}})
+    events.append({"kind": "kafka_producer", "service": "audit", "path": "a/C.java", "start_line": 99,
+                   "details": {"topic": "lonely"}})
+    graph = build_kafka_flow(events, {})
+    assert len(graph["topics"]) == 46
+    # Au-delà de 40 topics : un nœud par famille, et le nombre de topics sur chaque arête.
+    assert "%% Vue regroupée : 46 topics en 3 familles" in graph["mermaid"]
+    assert '"orders.* · 30 topics"' in graph["mermaid"]
+    assert 'svc_orders -->|"produit ×30"| fam_orders' in graph["mermaid"]
+    assert '"lonely"' in graph["mermaid"]
+    assert "Vue regroupée" not in render_mermaid(graph, "none")
+
+    view = filter_kafka_flow(graph, ["audit"])
+    assert {t["name"] for t in view["topics"]} == {f"audit-e{i}" for i in range(15)} | {"lonely"}
+    assert [s["name"] for s in view["services"]] == ["audit"]
+    assert view["view"]["of_topics"] == 46 and "pas absent" in view["view"]["note"]
+    view = filter_kafka_flow(graph, topic_prefix="orders.v1")
+    assert len(view["topics"]) == 11 and {s["name"] for s in view["services"]} == {"orders", "billing"}
+    assert "Vue regroupée" not in view["mermaid"]
+
+    # Sur disque : le .mmd regroupé, le détail à côté, et le JSON complet même pour une vue.
+    repo = tmp_path / "big"
+    for i in range(45):
+        _write(repo, f"svc/src/main/java/shop/P{i}.java",
+               "package shop;\nimport org.springframework.kafka.core.KafkaTemplate;\n"
+               f"class P{i} {{ KafkaTemplate<String, String> template; void s() {{ template.send(\"fam{i % 3}.t{i}\", x); }} }}\n")
+    _write(repo, "svc/pom.xml", "<project/>\n")
+    out = tmp_path / "audit-output" / "big"
+    res = extract_kafka_flow(repo, output_dir=out, topic_prefix="fam1.")
+    assert len(res["topics"]) == 15
+    assert (out / "evidence" / "diagrams" / "kafka-flow-detail.mmd").exists() is False
+    assert len(load_kafka_flow(out)["topics"]) == 45
+    extract_kafka_flow(repo, output_dir=out)
+    assert (out / "evidence" / "diagrams" / "kafka-flow-detail.mmd").is_file()
+
+    client = TestClient(create_studio_app(reports_dir=tmp_path / "audit-output", allow_exec=False))
+    r = client.get("/api/kafka-flow", params={"rel_dir": "big", "topic_prefix": "fam2.", "group": "none"})
+    assert r.status_code == 200 and len(r.json()["topics"]) == 15
+    assert r.json()["view"]["of_topics"] == 45
+    assert client.get("/api/kafka-flow", params={"rel_dir": "../etc"}).status_code == 403
+    assert client.get("/api/kafka-flow", params={"rel_dir": "nothing"}).status_code == 404
 
 
 def test_types_des_messages_et_catalogue_des_evenements(tmp_path: Path) -> None:
