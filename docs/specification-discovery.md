@@ -78,6 +78,34 @@ Un `${VAR:défaut}` donne le défaut marqué `default_only` (l'environnement peu
 `${VAR:}` reste une expression. `producer.send(record, callback)` est lu par son `ProducerRecord`,
 jamais comme un topic en tête ; les commentaires et `src/test/` sont ignorés.
 
+### Graphe des flux Kafka (`kafka_flow_graph`, `myarchitec kafka-flow`)
+
+À partir de ces entrées, `kafka_flow_graph` assemble **services producteurs → topics → services
+consommateurs** (`src/myarchitec/repo_mcp/kafka_flow.py`) et dit pour chaque service s'il **accède à une
+base de données** (`db_access.py`) :
+
+- **service** : le dossier du manifeste de build le plus proche (`pom.xml`, `build.gradle`, `*.csproj`,
+  `package.json`, `pyproject.toml`…), sinon la racine du dépôt ; en topologie multi-microservices, le nom
+  déclaré. Chaque entrée de `messaging_and_events` porte désormais ce `service`, et la résolution par la
+  configuration ne franchit pas sa frontière ;
+- **base de données** : un import ou une API d'accès (JPA, Spring Data, `JdbcTemplate`, `java.sql`, EF Core,
+  SQLAlchemy, TypeORM, pilotes Mongo/Redis…) ou une URL de connexion en configuration
+  (`spring.datasource.url`, `*.jdbc-url`, `ConnectionStrings`…, secrets masqués). Le pilote du manifeste
+  ne fait que préciser le moteur d'un accès lu (« JDBC (pilote PostgreSQL) ») : seul, il ne prouve rien.
+  Sans indice, le service affiche « aucun accès BDD lu », jamais « sans base » ; les tests sont ignorés ;
+- **arêtes** : `produit`, `consomme` (envois, lectures, `@KafkaListener` dont les `${…}` sont résolus dans
+  la configuration du service), et `configure` en pointillés pour un topic seulement présent dans la
+  configuration ;
+- **ce qui manque est dit** : chaque appel sans nom lisible est dans `unresolved`, et `coverage.complete`
+  passe à faux.
+
+```powershell
+.\.venv\Scripts\myarchitec.exe kafka-flow C:\repos\shop --out .\audit-output --png
+```
+
+Sorties : `evidence/diagrams/kafka-flow.mmd` (Mermaid, services/topics/bases), `kafka-flow.png`
+(producteurs | topics | consommateurs, la base sous chaque service) et `work/kafka-flow.json`.
+
 ## 4. Restitution Word, HTML, OpenAPI 3.1 & Structurizr DSL
 
 - **Document Word exécutif (`specifications-<project_slug>-<YYYY-MM-DD>.docx`)** : généré via [`docx_theme.py`](../src/myarchitec/report_mcp/docx_theme.py) et [`spec_charts.py`](../src/myarchitec/report_mcp/spec_charts.py) à `240 DPI` (`spec-coverage-dashboard.png`, `functional-map.png`, `actor-surface-matrix.png`, `tech-landscape.png` et rendu PNG natif de tous les diagrammes Mermaid). Si un `audit-results.json` est lié, les diagrammes `dependency-graph.png` / `sequence-*.png` sont intégrés et le `<project_slug>` de l'audit est conservé.

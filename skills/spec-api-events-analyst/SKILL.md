@@ -5,7 +5,7 @@ description: Skill spécialisé d'analyse des interfaces : API REST/GraphQL/gRPC
 
 # Skill Spécialisé : Interfaces, API & Événements (`spec-api-events-analyst`)
 
-Reconstitue le catalogue exhaustif et fidèle des contrats exposés et consommés à partir de `extract_spec_surfaces` (`endpoints`, `messaging_and_events`, `security_boundaries`).
+Reconstitue le catalogue exhaustif et fidèle des contrats exposés et consommés à partir de `extract_spec_surfaces` (`endpoints`, `messaging_and_events`, `security_boundaries`), et du graphe `kafka_flow_graph` (qui produit / consomme chaque topic, par service, avec l'accès BDD de chacun).
 
 ## Méthode d'extraction
 1. **Routes HTTP / WebSocket / SSE** :

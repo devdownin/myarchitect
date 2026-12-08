@@ -734,6 +734,16 @@ def main(argv: list[str] | None = None) -> int:
     p_spec.add_argument("--export-structurizr", action="store_true", help="Exporte workspace.dsl (Structurizr DSL C4).")
     p_spec.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_kflow = sub.add_parser(
+        "kafka-flow",
+        help="Graphe des flux Kafka : producteurs → topics → consommateurs, avec l'accès BDD de chaque service.",
+    )
+    p_kflow.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_kflow.add_argument("--out", default="./audit-output", help="Dossier de sortie (evidence/diagrams, work).")
+    p_kflow.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_kflow.add_argument("--png", action="store_true", help="Rend aussi evidence/diagrams/kafka-flow.png.")
+    p_kflow.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     p_sexp = sub.add_parser(
         "spec-export",
         help="Exporte OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et/ou Structurizr DSL (`workspace.dsl`).",
@@ -1009,6 +1019,34 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Spec Export ({res_exp['project_name']}) -> {', '.join(res_exp['formats'])} dans {res_exp['output_dir']}"
             )
+        return 0
+
+    if args.command == "kafka-flow":
+        from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
+
+        try:
+            graph = extract_kafka_flow(args.source, ref=args.ref, output_dir=args.out, render_png=args.png)
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(graph, indent=2, ensure_ascii=False))
+            return 0
+        print(f"Flux Kafka -> {len(graph['services'])} service(s), {len(graph['topics'])} topic(s)")
+        for svc in graph["services"]:
+            db = svc["database"]
+            db_txt = "BDD : " + ", ".join(db["technologies"]) if db["detected"] else "BDD : aucun accès lu"
+            print(
+                f"- {svc['name']} : produit {svc['produces'] or '—'}, consomme {svc['consumes'] or '—'} ; {db_txt}"
+                + (f" ; {svc['unresolved']} appel(s) sans nom" if svc["unresolved"] else "")
+            )
+        if not graph["coverage"]["complete"]:
+            print("Relevé partiel : " + " ; ".join(graph["coverage"]["reasons"]))
+        files = graph["artifacts"]["mmd_files"] + graph["artifacts"]["png_files"] + graph["artifacts"]["json_files"]
+        print("Fichiers : " + ", ".join(files))
         return 0
 
     if args.command == "spec-discover":

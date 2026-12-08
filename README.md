@@ -31,7 +31,7 @@ flowchart LR
 
 | Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
 |---|---|---|---|
-| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `discover_topology`, `extract_spec_surfaces` | Inventaire technique & EOL, cycles Tarjan, cartographie + séquences `.mmd`/`.png`, AST `tree-sitter`, hotspots, signaux contexte, détection de topologie (5 modes) et extraction des surfaces fonctionnelles/techniques |
+| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `discover_topology`, `extract_spec_surfaces`, `kafka_flow_graph` | Inventaire technique & EOL, cycles Tarjan, cartographie + séquences `.mmd`/`.png`, AST `tree-sitter`, hotspots, signaux contexte, détection de topologie (5 modes) extraction des surfaces fonctionnelles/techniques, graphe des flux Kafka (producteurs → topics → consommateurs, accès BDD par service) |
 | **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint`, règles `ARCH-001..004` et `ArchUnit` / `NetArchTest` (`allow_build=True`) |
 | **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `export_review_sheet`, `apply_human_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `validate_and_render_specs`, `generate_spec_report`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts` | Pré-collecte audit & specs (`spec-bootstrap`), ingestion SARIF 2.1.0, édition validée `audit-results.json`, revue YAML, contrôle QA, génération Word/HTML/Markdown unifiée, exports OpenAPI 3.1 / Structurizr DSL et consolidation `dossier` |
 | **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`33` outils uniques) + `6` Resources & `4` Prompts MCP natifs | Simplifie la configuration client en 1 seule entrée `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
@@ -299,7 +299,7 @@ myarchitec/
 ├── templates/
 │   └── audit-report-template.docx  # Modèle Word versionné
 ├── src/myarchitec/
-│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`, `kex-probe`, `spec-discover`, `spec-docx`, `spec-export`, `dossier`)
+│   ├── cli.py                      # CLI (`doctor`, `setup`, `pre-audit`, `mcp`, `kex-probe`, `spec-discover`, `kafka-flow`, `spec-docx`, `spec-export`, `dossier`)
 │   ├── common/                     # Modèles, visual_theme, erreurs, libellés FR, rédaction, exclusions, workspace, transport HTTP/SSE & Kex-anHarness
 │   ├── repo_mcp/                   # Serveur MCP lecture seule (inventaire, EOL, AST, graphes, séquences, hotspots, context_signals, topology, spec_surfaces)
 │   ├── tools_mcp/                  # Serveur MCP exécution isolée (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint, ArchUnit, NetArchTest)
