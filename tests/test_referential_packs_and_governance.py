@@ -321,3 +321,47 @@ def test_mcp_and_cli_packs_integration(tmp_path: Path, capsys) -> None:
     cli_payload = json.loads(capsys.readouterr().out)
     assert "ai-mcp" in cli_payload["metrics"]["active_packs"]
     assert cli_payload["metrics"]["requirements_count"] > 35
+
+
+def test_recommend_packs_ignores_scanned_but_undetected_stacks() -> None:
+    """`active_stacks` liste les piles scannées : seules les piles avec indices doivent activer un pack."""
+    from myarchitec.report_mcp.requirements import recommend_packs_for_inventory
+
+    inventory = {
+        "languages": [{"name": "Java", "files": 50, "lines": 4000}],
+        "frameworks": [{"name": "Spring Boot", "evidence_files": ["pom.xml"]}],
+        "dependencies": [
+            {"ecosystem": "maven", "group_id": "org.springframework.boot", "artifact_id": "spring-boot-starter-web"}
+        ],
+        "deployment": [],
+        "ci_cd": [],
+    }
+    heuristics = {
+        "active_stacks": ["ai_mcp", "container", "finops", "frontend", "java", "kafka", "rgpd", "supply_chain"],
+        "detected_stacks": ["java"],
+        "heuristics": [{"rule_id": "JAVA-005", "stack": "java", "total_occurrences": 2}],
+        "by_requirement": {"STD-012": ["JAVA-005"]},
+    }
+    packs = recommend_packs_for_inventory(inventory=inventory, heuristics=heuristics)
+    assert packs == ["core", "enterprise-vap"]
+
+    # Rétro-compatibilité : sans `detected_stacks`, déduction depuis les indices réels.
+    legacy = dict(heuristics)
+    legacy.pop("detected_stacks")
+    assert recommend_packs_for_inventory(inventory=inventory, heuristics=legacy) == ["core", "enterprise-vap"]
+
+
+def test_recommend_packs_reads_inventory_dicts() -> None:
+    from myarchitec.report_mcp.requirements import recommend_packs_for_inventory
+
+    inventory = {
+        "languages": [{"name": "Java"}],
+        "dependencies": [{"ecosystem": "maven", "group_id": "org.springframework.ai", "artifact_id": "spring-ai-openai"}],
+        "deployment": [{"kind": "dockerfile", "path": "Dockerfile"}],
+        "ci_cd": [{"kind": "github_actions", "path": ".github/workflows/ci.yml"}],
+    }
+    packs = recommend_packs_for_inventory(inventory=inventory, heuristics={"detected_stacks": []})
+    assert "ai-mcp" in packs
+    assert "supply-chain-nis2" in packs
+    assert "release-ops" in packs
+    assert "frontend-rgaa" not in packs

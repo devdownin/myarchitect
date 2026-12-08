@@ -561,6 +561,7 @@ def run_heuristics_scan(
     return {
         "source": descriptor.model_dump(mode="json"),
         "active_stacks": sorted(active_stacks),
+        "detected_stacks": sorted({r["stack"] for r in results if r["total_occurrences"] > 0}),
         "rules_triggered": len(results),
         "total_hits": sum(r["total_occurrences"] for r in results),
         "heuristics": results,
