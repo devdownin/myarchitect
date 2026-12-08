@@ -58,7 +58,7 @@ public class BillingListener {
     _write(
         root,
         "billing/src/main/resources/application.yml",
-        "billing:\n  input-topic: orders.created\n  dead-letter-topic: billing.dlq\nspring:\n  datasource:\n    url: ${DB_URL:jdbc:mysql://db/billing}\n",
+        "billing:\n  input-topic: orders.created\n  dead-letter-topic: billing.dlq\nspring:\n  kafka:\n    consumer:\n      group-id: billing\n  datasource:\n    url: ${DB_URL:jdbc:mysql://db/billing}\n",
     )
     _write(root, "notifier/pom.xml", POM.format(name="notifier", deps=""))
     _write(
@@ -68,6 +68,7 @@ public class BillingListener {
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 public class Notifier {
     void run(KafkaConsumer<String, String> consumer) {
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "notifier");
         consumer.subscribe(List.of("invoices.issued", "orders.created"));
         consumer.subscribe(topicsFromCaller);
     }
@@ -109,9 +110,16 @@ def test_graphe_services_topics_bases(tmp_path: Path) -> None:
     assert reasons == ["motif de topics (topicPattern)", "« topicsFromCaller » non résolu"]
     assert graph["coverage"]["complete"] is False
 
+    # Le groupe relie le code au cluster : celui de la configuration du service, celui posé dans le code.
+    assert billing["consumer_groups"] == [{"group": "billing", "sites": ["billing/src/main/resources/application.yml:7"]}]
+    assert [g["group"] for g in notifier["consumer_groups"]] == ["notifier"]
+    consumes = {(e["service"], e["topic"]): e["groups"] for e in graph["edges"] if e["kind"] == "consumes"}
+    assert consumes[("billing", "orders.created")] == ["billing"]
+    assert consumes[("notifier", "invoices.issued")] == ["notifier"]
+
     mmd = graph["mermaid"]
     assert "svc_orders -->|produit| topic_orders_created" in mmd
-    assert "topic_orders_created -->|consomme| svc_billing" in mmd
+    assert 'topic_orders_created -->|"consomme · billing"| svc_billing' in mmd
     assert "svc_billing -.-|configure| topic_billing_dlq" in mmd
     assert 'db_orders[("PostgreSQL / JPA")]' in mmd
     assert "db_notifier" not in mmd
@@ -184,6 +192,57 @@ def test_graphe_sans_lecture_de_fichiers() -> None:
     assert all(e["topic"] != "z.default" for e in graph["edges"])
 
 
+def test_groupes_de_consommateurs() -> None:
+    from myarchitec.repo_mcp.kafka_topics import (
+        extract_java_consumer_groups,
+        extract_properties_groups,
+        extract_yaml_groups,
+        listener_group,
+    )
+
+    assert listener_group('topics = "a", groupId = "g1"') == "g1"
+    assert listener_group('id = "l1", topics = "a"') == "l1"
+    assert listener_group('id = "l1", idIsGroup = false, topics = "a"') is None
+    assert listener_group('topics = "a"') is None
+
+    java = """import org.apache.kafka.clients.consumer.ConsumerConfig;
+class C {
+    static final String GROUP = "orders-reader";
+    void f() {
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP);
+        props.put("group.id", prefix + session);
+        props.put(StreamsConfig.APPLICATION_ID_CONFIG, "stream-app");
+        group.groupId();
+    }
+}
+"""
+    found = [(e["start_line"], e["details"]) for e in extract_java_consumer_groups(java, "C", "C.java")]
+    assert found == [
+        (5, {"call": "group.id", "group": "orders-reader", "constant": "GROUP"}),
+        (6, {"call": "group.id", "group_expression": "prefix + session"}),
+        (7, {"call": "application.id", "group": "stream-app"}),
+    ]
+
+    yml = "spring:\n  kafka:\n    consumer:\n      group-id: ${GROUP:shop}\n    streams:\n      application-id: shop-streams\n  cloud:\n    stream:\n      bindings:\n        in:\n          group: binder\napp:\n  kafka:\n    group.id: ${G}\n"
+    groups = [(e["start_line"], e["details"].get("group") or e["details"]["group_expression"]) for e in extract_yaml_groups(yml, "a.yml")]
+    assert groups == [(4, "shop"), (6, "shop-streams"), (11, "binder"), (14, "${G}")]
+    assert extract_properties_groups("spring.kafka.consumer.group-id=p1\nother.id=x\n", "a.properties")[0]["details"]["group"] == "p1"
+
+    # Un identifiant calculé n'est pas deviné : il rend le relevé partiel.
+    events = [
+        {"kind": "kafka_listener", "service": "a", "path": "A.java", "start_line": 3,
+         "details": {"annotation": 'topics = "t.one", groupId = "${app.group}"', "group_id": "${app.group}"}},
+        {"kind": "kafka_group_config", "service": "a", "path": "a.yml", "start_line": 2,
+         "details": {"property": "app.group", "group": "resolved-g"}},
+        {"kind": "kafka_consumer_group", "service": "b", "path": "B.java", "start_line": 7,
+         "details": {"call": "group.id", "group_expression": "prefix + session"}},
+    ]
+    graph = build_kafka_flow(events, {})
+    assert graph["edges"][0]["groups"] == ["resolved-g"]
+    assert [u["reason"] for u in graph["unresolved"]] == ["identifiant de groupe « prefix + session » non résolu"]
+    assert "1 groupe(s) de consommateurs sans identifiant lisible" in graph["coverage"]["reasons"]
+
+
 def test_outil_mcp_declare() -> None:
     server = create_unified_server("read-only")
     import asyncio
@@ -246,14 +305,346 @@ def test_rapports_word_markdown_html(tmp_path: Path) -> None:
     assert any("source : kafka-flow.png" in t for t in texts)
     table = next(t for t in doc.tables if t.rows[0].cells[0].text == "Service")
     rows = {r.cells[0].text: [c.text for c in r.cells] for r in table.rows[1:]}
-    assert rows["orders"] == ["orders", "orders.created", "—", "PostgreSQL / JPA", "0"]
-    assert rows["notifier"][3] == "aucun accès lu"
+    assert rows["orders"] == ["orders", "orders.created", "—", "—", "PostgreSQL / JPA", "0"]
+    assert rows["notifier"][3:5] == ["notifier", "aucun accès lu"]
 
     md = Path(files["md"]).read_text(encoding="utf-8")
-    assert "## Flux Kafka par service" in md and "| orders | orders.created | — | PostgreSQL / JPA | 0 |" in md
+    assert "## Flux Kafka par service" in md and "| orders | orders.created | — | — | PostgreSQL / JPA | 0 |" in md
 
     html = Path(files["html"]).read_text(encoding="utf-8")
     assert 'id="sec-kafka"' in html and 'href="#sec-kafka"' in html and 'id="kafkaFlowTable"' in html
 
     captions = [c for _, c in _find_audit_diagrams(out / "audit-results.json")]
     assert any(c.startswith("Flux Kafka") for c in captions)
+
+
+def test_constats_d_audit_tires_du_graphe(tmp_path: Path) -> None:
+    from myarchitec.report_mcp.kafka_findings import kafka_flow_signals
+
+    shop = make_shop(tmp_path / "shop")
+    # notifier pointe la base d'orders ; billing relit ses propres reprises.
+    _write(shop, "notifier/src/main/resources/application.properties",
+           "spring.datasource.url=jdbc:postgresql://appuser:s3cret@DB:5432/orders?ssl=true\n")
+    _write(
+        shop,
+        "billing/src/main/java/shop/billing/Retry.java",
+        """package shop.billing;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
+public class Retry {
+    @KafkaListener(topics = "billing.retry")
+    public void retry(String order) {
+        kafkaTemplate.send("billing.retry", key, order);
+    }
+}
+""",
+    )
+    flow = extract_kafka_flow(shop)
+    notifier = _service(flow, "notifier")
+    assert notifier["database"]["targets"][0]["target"] == "postgresql://db:5432/orders"
+    assert "s3cret" not in str(flow)
+
+    signals = {s["rule_id"]: s for s in kafka_flow_signals(flow)}
+    assert signals["KAFKA-001"]["title"] == "Base partagée entre services : postgresql://db:5432/orders"
+    assert signals["KAFKA-001"]["structural"] is True
+    assert {m["path"] for m in signals["KAFKA-001"]["matches"]} == {
+        "orders/src/main/resources/application.yml", "notifier/src/main/resources/application.properties"}
+    assert signals["KAFKA-002"]["title"].endswith("billing.dlq")
+    assert "consommateur externe" in signals["KAFKA-002"]["observation"]
+    assert signals["KAFKA-003"]["title"] == "Service qui consomme son propre topic : billing ↔ billing.retry"
+    assert len(signals["KAFKA-003"]["matches"]) == 2
+    assert kafka_flow_signals(None) == []
+
+    # Dans le brouillon d'audit : constats candidats, à confirmer par un humain.
+    from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+
+    out = tmp_path / "out"
+    bootstrap_audit_workspace(shop, out, project_name="Shop")
+    import json
+
+    results = json.loads((out / "audit-results.json").read_text(encoding="utf-8"))
+    kafka = [f for f in results["findings"] if "Base partagée" in f["title"] or "File de rejets" in f["title"]
+             or "propre topic" in f["title"]]
+    assert {tuple(f["related_requirements"]) for f in kafka} == {("STD-002",), ("STD-014",), ("STD-013",)}
+    assert all(f["origin"] == "deterministic" and f["human_review"]["status"] == "pending" for f in kafka)
+    shared = next(f for f in kafka if "Base partagée" in f["title"])
+    assert shared["confidence"] == "medium" and len(shared["proofs"]) == 2
+    assert all("s3cret" not in p["excerpt"] for p in shared["proofs"])
+
+
+def test_types_des_messages_et_catalogue_des_evenements(tmp_path: Path) -> None:
+    repo = tmp_path / "events"
+    _write(repo, "pom.xml", POM.format(name="events", deps=""))
+    _write(
+        repo,
+        "src/main/java/shop/Orders.java",
+        """package shop;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.apache.kafka.clients.producer.ProducerRecord;
+public class Orders {
+    private final KafkaTemplate<String, shop.events.OrderCreated> kafkaTemplate;
+    private final KafkaTemplate<String, String> auditTemplate;
+    void place() {
+        kafkaTemplate.send("orders.created", id, event);
+        auditTemplate.send("orders.audit", id, json);
+        producer.send(new ProducerRecord<String, Invoice>("invoices.issued", id, invoice));
+    }
+    @KafkaListener(topics = "orders.created", groupId = "billing")
+    public void on(@Payload OrderCreated evt, @Header(KafkaHeaders.RECEIVED_KEY) String key) { }
+    @KafkaListener(topics = "invoices.issued")
+    void batch(List<ConsumerRecord<String, Invoice>> records) { }
+}
+""",
+    )
+    _write(repo, "src/main/avro/order.avsc",
+           '{"type": "record", "name": "OrderCreated", "namespace": "shop.events", "fields": ['
+           '{"name": "line", "type": {"type": "record", "name": "OrderLine", "fields": []}}]}')
+    graph = extract_kafka_flow(repo)
+
+    types = {(e["topic"], e["kind"]): e["message_types"] for e in graph["edges"]}
+    assert types[("orders.created", "produces")] == ["OrderCreated"]
+    assert types[("orders.created", "consumes")] == ["OrderCreated"]
+    assert types[("invoices.issued", "produces")] == ["Invoice"]
+    assert types[("invoices.issued", "consumes")] == ["Invoice"]
+    # String ne dit rien de l'événement : pas de type plutôt qu'un type vide de sens.
+    assert types[("orders.audit", "produces")] == []
+
+    events = {e["type"]: e for e in graph["events"]}
+    assert events["OrderCreated"] == {"type": "OrderCreated", "topics": ["orders.created"], "producers": ["events"],
+                                      "consumers": ["events"], "schema": "src/main/avro/order.avsc"}
+    assert "schema" not in events["Invoice"]
+    assert 'topic_orders_created{{"orders.created<br/><small>OrderCreated</small>"}}' in graph["mermaid"]
+
+
+def test_catalogue_des_evenements_en_tableau() -> None:
+    from myarchitec.repo_mcp.kafka_flow import kafka_events_table
+
+    headers, rows = kafka_events_table({"events": [
+        {"type": "OrderCreated", "topics": ["orders.created"], "producers": ["orders"], "consumers": [],
+         "schema": "order.avsc"},
+        {"type": "Invoice", "topics": ["invoices"], "producers": [], "consumers": ["billing"]}]})
+    assert headers[0] == "Type de message"
+    assert rows == [["OrderCreated", "orders.created", "orders", "—", "order.avsc"],
+                    ["Invoice", "invoices", "—", "billing", "aucun .avsc lu"]]
+
+
+def test_csharp_et_python(tmp_path: Path) -> None:
+    repo = tmp_path / "poly"
+    _write(repo, "Billing/Billing.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n")
+    _write(
+        repo,
+        "Billing/Worker.cs",
+        """using Confluent.Kafka;
+namespace Billing;
+public class Worker {
+    private const string Invoices = "invoices.issued";
+    private readonly IProducer<string, InvoiceIssued> _producer;
+    private readonly IConsumer<string, OrderCreated> _consumer;
+    public void Run(IConfiguration configuration) {
+        var config = new ConsumerConfig { GroupId = "billing-dotnet", BootstrapServers = "k:9092" };
+        _consumer.Subscribe(new[] { "orders.created", configuration["Kafka:AuditTopic"] });
+        // _producer.Produce("commented.out", msg);
+        _producer.Produce(Invoices, new Message<string, InvoiceIssued> { Key = id, Value = inv });
+        await _producer.ProduceAsync(topicFromCaller, msg);
+    }
+}
+""",
+    )
+    _write(repo, "Billing/appsettings.json", '{"Kafka": {"AuditTopic": "billing.audit"}}\n')
+    _write(repo, "notifier/pyproject.toml", "[project]\nname = 'notifier'\n")
+    _write(
+        repo,
+        "notifier/app/main.py",
+        """import os
+from kafka import KafkaConsumer, KafkaProducer
+from confluent_kafka import Consumer
+
+ALERTS = "alerts.sent"
+consumer = KafkaConsumer("invoices.issued", group_id="notifier", bootstrap_servers="k:9092")
+producer = KafkaProducer()
+producer.send(ALERTS, value=b"x")
+producer.send(os.getenv("DLQ_TOPIC", "notifier.dlq"), value=b"x")
+dlq_consumer = Consumer({"group.id": os.environ["GROUP"], "bootstrap.servers": "k"})
+dlq_consumer.subscribe([settings.orders_topic])
+""",
+    )
+    graph = extract_kafka_flow(repo)
+    billing, notifier = _service(graph, "Billing"), _service(graph, "notifier")
+    assert billing["consumes"] == ["billing.audit", "orders.created"]
+    assert billing["produces"] == ["invoices.issued"]
+    assert [g["group"] for g in billing["consumer_groups"]] == ["billing-dotnet"]
+    assert notifier["consumes"] == ["invoices.issued"]
+    assert notifier["produces"] == ["alerts.sent", "notifier.dlq"]
+    assert [g["group"] for g in notifier["consumer_groups"]] == ["notifier"]
+
+    reasons = sorted(u["reason"] for u in graph["unresolved"])
+    assert reasons == [
+        "identifiant de groupe « os.environ['GROUP'] » non résolu",
+        "« settings.orders_topic » non résolu",
+        "« topicFromCaller » non résolu",
+    ]
+    types = {(e["service"], e["topic"], e["kind"]): e["message_types"] for e in graph["edges"]}
+    assert types[("Billing", "invoices.issued", "produces")] == ["InvoiceIssued"]
+    assert types[("Billing", "orders.created", "consumes")] == ["OrderCreated"]
+    # Le topic produit par Billing en C# est lu par notifier en Python : le graphe les relie.
+    topic = next(t for t in graph["topics"] if t["name"] == "invoices.issued")
+    assert topic["producers"] == ["Billing"] and topic["consumers"] == ["notifier"]
+
+
+def test_typescript_kafkajs(tmp_path: Path) -> None:
+    repo = tmp_path / "ts"
+    _write(repo, "notifier/package.json", '{"name": "notifier"}\n')
+    _write(
+        repo,
+        "notifier/src/worker.ts",
+        """import { Kafka } from 'kafkajs';
+const ALERTS = 'alerts.sent';
+export const Topics = { Orders: 'orders.created', Dlq: 'notifier.dlq' };
+const kafka = new Kafka({ clientId: 'n', brokers: ['k:9092'] });
+const consumer = kafka.consumer({ groupId: 'notifier-js' });
+const producer = kafka.producer();
+await consumer.subscribe({ topics: [Topics.Orders, 'invoices.issued'], fromBeginning: true });
+await consumer.subscribe({ topic: /audit\\..*/ });
+// await producer.send({ topic: 'commented.out', messages });
+await producer.send({ topic: ALERTS, messages: [{ value: 'x' }] });
+await producer.send({ topic: process.env.RETRY_TOPIC ?? 'notifier.retry', messages });
+await producer.sendBatch({ topicMessages: [{ topic: Topics.Dlq, messages }, { topic: this.target, messages }] });
+""",
+    )
+    _write(repo, "web/src/app.ts", "const producer = { send: (x) => x };\nproducer.send({ topic: 'not.kafka' });\n")
+    graph = extract_kafka_flow(repo)
+    notifier = _service(graph, "notifier")
+    assert notifier["consumes"] == ["invoices.issued", "orders.created"]
+    assert notifier["produces"] == ["alerts.sent", "notifier.dlq", "notifier.retry"]
+    assert [g["group"] for g in notifier["consumer_groups"]] == ["notifier-js"]
+    groups = {(e["topic"]): e.get("groups") for e in graph["edges"] if e["kind"] == "consumes"}
+    assert groups["orders.created"] == ["notifier-js"]
+    # Sans import de kafkajs, un « producer.send » n'est pas un envoi Kafka.
+    assert "not.kafka" not in [t["name"] for t in graph["topics"]]
+    reasons = sorted(u["reason"] for u in graph["unresolved"])
+    assert reasons == ["motif « /audit\\..*/ »", "« this.target » non résolu"]
+
+
+def test_spring_cloud_stream_fonctionnel(tmp_path: Path) -> None:
+    repo = tmp_path / "scs"
+    _write(repo, "billing/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "billing/src/main/java/shop/Billing.java",
+        """package shop;
+import java.util.function.Function;
+import java.util.function.Consumer;
+public class Billing {
+    @Bean
+    public Function<Message<OrderCreated>, InvoiceIssued> invoice() { return o -> null; }
+    @Bean
+    public Consumer<PaymentReceived> settle() { return p -> {}; }
+    @Bean
+    public Consumer<String> legacy() { return s -> {}; }
+}
+""",
+    )
+    _write(
+        repo,
+        "billing/src/main/resources/application.yml",
+        """spring:
+  cloud:
+    function:
+      definition: invoice;settle
+    stream:
+      bindings:
+        invoice-in-0:
+          destination: orders.created
+          group: billing
+        invoice-out-0:
+          destination: invoices.issued
+        settle-in-0:
+          destination: ${PAYMENTS_TOPIC}
+        legacy-in-0:
+          destination: legacy.events
+""",
+    )
+    _write(repo, "audit/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "audit/src/main/java/shop/Audit.java",
+        "package shop;\npublic class Audit {\n    @Bean\n    public Consumer<AuditEvent> record() { return e -> {}; }\n}\n",
+    )
+    _write(
+        repo,
+        "audit/src/main/resources/application.properties",
+        "spring.cloud.stream.bindings.record-in-0.destination=invoices.issued\n",
+    )
+    graph = extract_kafka_flow(repo)
+    billing, audit = _service(graph, "billing"), _service(graph, "audit")
+    assert billing["consumes"] == ["orders.created"]
+    assert billing["produces"] == ["invoices.issued"]
+    # « legacy » n'est pas dans la définition : sa destination est écrite, rien ne dit qu'elle est lue.
+    assert billing["configures"] == ["legacy.events"]
+    # Sans définition, la seule fonction du service est liée automatiquement.
+    assert audit["consumes"] == ["invoices.issued"]
+    edges = {(e["service"], e["topic"], e["kind"]): e for e in graph["edges"]}
+    assert edges[("billing", "orders.created", "consumes")]["groups"] == ["billing"]
+    assert edges[("billing", "orders.created", "consumes")]["message_types"] == ["OrderCreated"]
+    assert edges[("billing", "invoices.issued", "produces")]["message_types"] == ["InvoiceIssued"]
+    assert edges[("audit", "invoices.issued", "consumes")]["message_types"] == ["AuditEvent"]
+    assert [u["reason"] for u in graph["unresolved"]] == [
+        "destination du binding settle-in-0 « ${PAYMENTS_TOPIC} » non résolue"
+    ]
+
+
+def test_import_du_croisement_cluster_en_constats_candidats(tmp_path: Path) -> None:
+    """Le résultat réel de kafka_topology_crosscheck sur le dépôt « shop » et un vrai cluster Kafka."""
+    import json
+
+    from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+    from myarchitec.report_mcp.kafka_crosscheck import import_kafka_crosscheck
+
+    shop = make_shop(tmp_path / "shop")
+    out = tmp_path / "out"
+    bootstrap_audit_workspace(shop, out, project_name="Shop")
+    fixture = Path(__file__).parent / "fixtures" / "kafka_topology_crosscheck_shop.json"
+
+    report = import_kafka_crosscheck(fixture, out, source_path=shop)
+    assert report["source_verified"] is True and report["requirement"] == "STD-013"
+    assert report["findings"] == [
+        "[Croisement cluster] Topic produit dans le code, vide dans le cluster : invoices.issued",
+        "[Croisement cluster] Consommateur du code sans groupe actif : notifier sur invoices.issued",
+        "[Croisement cluster] Consommateur du code sans groupe actif : notifier sur orders.created",
+        "[Croisement cluster] Groupe du cluster que le code ne déclare pas : legacy-reporting sur orders.created",
+    ]
+    results = json.loads((out / "audit-results.json").read_text(encoding="utf-8"))
+    imported = [f for f in results["findings"] if f["title"].startswith("[Croisement cluster]")]
+    assert all(f["origin"] == "tool" and f["human_review"]["status"] == "pending" for f in imported)
+    notifier = next(f for f in imported if "notifier sur orders.created" in f["title"])
+    assert notifier["proofs"][0]["path"] == "notifier/src/main/java/shop/notifier/Notifier.java"
+    assert "consumer.subscribe" in notifier["proofs"][0]["excerpt"]
+    # Le code a des appels sans nom : le groupe non déclaré reste une déduction de faible confiance.
+    legacy = next(f for f in imported if "legacy-reporting" in f["title"])
+    assert legacy["confidence"] == "low" and "relevé du code est partiel" in legacy["observation"]
+    assert (out / "evidence" / "tools" / "kafka-topology-crosscheck.json").is_file()
+
+    # Réimporter ne double rien ; sans source lisible, aucune preuve, donc aucun constat.
+    import_kafka_crosscheck(fixture, out, source_path=shop)
+    again = json.loads((out / "audit-results.json").read_text(encoding="utf-8"))
+    assert len([f for f in again["findings"] if f["title"].startswith("[Croisement cluster]")]) == 4
+    blind = import_kafka_crosscheck(fixture, out, source_path=tmp_path / "absent")
+    assert blind["findings"] == [] and blind["source_verified"] is False
+
+
+def test_import_du_croisement_ne_conclut_pas_d_un_releve_partiel(tmp_path: Path) -> None:
+    from myarchitec.report_mcp.kafka_crosscheck import kafka_crosscheck_findings
+
+    crosscheck = {"declared": [], "flows": {"read": True, "rows": [
+        {"service": "a", "role": "consomme", "topic": "t", "groups": ["g"], "verdict": "GROUP_NOT_FOUND_PARTIAL"},
+        {"service": "a", "role": "consomme", "topic": "u", "groups": [], "verdict": "GROUP_UNKNOWN"},
+        {"service": "a", "role": "produit", "topic": "v", "verdict": "SIZE_UNMEASURED"}]}}
+    findings, skipped = kafka_crosscheck_findings(crosscheck, None, "STD-013")
+    assert findings == []
+    assert [s["reason"] for s in skipped] == [
+        "groupe non retrouvé dans un relevé partiel",
+        "groupe non lu dans le code : comparaison impossible",
+        "taille non mesurée"]
+    _, unread = kafka_crosscheck_findings({"declared": [], "flows": {"read": False, "reason": "outil absent"}}, None, None)
+    assert unread == [{"title": "flux par service", "reason": "outil absent"}]

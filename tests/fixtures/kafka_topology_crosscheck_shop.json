@@ -1,0 +1,185 @@
+{
+  "source": {
+    "commit": "",
+    "location": "/target"
+  },
+  "declared": [
+    {
+      "topic": "invoices.issued",
+      "sites": [
+        {
+          "path": "billing/src/main/java/shop/billing/BillingListener.java",
+          "line": 8,
+          "symbol": "BillingListener",
+          "role": "producteur"
+        },
+        {
+          "path": "notifier/src/main/java/shop/notifier/Notifier.java",
+          "line": 6,
+          "symbol": "Notifier",
+          "role": "consommateur"
+        }
+      ]
+    },
+    {
+      "topic": "orders.created",
+      "sites": [
+        {
+          "path": "billing/src/main/resources/application.yml",
+          "line": 2,
+          "symbol": "billing.input-topic",
+          "role": "configuration",
+          "property": "billing.input-topic"
+        },
+        {
+          "path": "notifier/src/main/java/shop/notifier/Notifier.java",
+          "line": 6,
+          "symbol": "Notifier",
+          "role": "consommateur"
+        },
+        {
+          "path": "orders/src/main/java/shop/orders/OrderService.java",
+          "line": 6,
+          "symbol": "OrderService",
+          "role": "producteur"
+        }
+      ]
+    },
+    {
+      "topic": "billing.dlq",
+      "sites": [
+        {
+          "path": "billing/src/main/resources/application.yml",
+          "line": 3,
+          "symbol": "billing.dead-letter-topic",
+          "role": "configuration",
+          "property": "billing.dead-letter-topic"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "path": "billing/src/main/java/shop/billing/BillingListener.java",
+      "line": 6,
+      "symbol": "BillingListener.on",
+      "role": "écouteur",
+      "reason": "nom paramétré « ${billing.input-topic} », non résolu"
+    },
+    {
+      "path": "billing/src/main/java/shop/billing/BillingListener.java",
+      "line": 10,
+      "symbol": "BillingListener.audit",
+      "role": "écouteur",
+      "reason": "motif de topics (topicPattern), non résolu"
+    },
+    {
+      "path": "notifier/src/main/java/shop/notifier/Notifier.java",
+      "line": 7,
+      "symbol": "Notifier",
+      "role": "consommateur",
+      "reason": "lecture de « topicsFromCaller », non résolue"
+    }
+  ],
+  "codeTruncated": false,
+  "cluster": {
+    "read": true,
+    "complete": true,
+    "topics": 8,
+    "unavailable": null
+  },
+  "declaredPresent": [
+    "invoices.issued",
+    "orders.created",
+    "billing.dlq"
+  ],
+  "declaredNotFound": [],
+  "presentNotFoundInCode": [
+    "billing.retry",
+    "internal.audit.history",
+    "internal.field.mappings",
+    "internal.mcp.audit",
+    "internal.metrics.config"
+  ],
+  "conclusive": {
+    "unreferenced": false,
+    "absence": true
+  },
+  "flows": {
+    "read": true,
+    "rows": [
+      {
+        "service": "billing",
+        "role": "produit",
+        "topic": "invoices.issued",
+        "verdict": "EMPTY",
+        "finding": "produit dans le code, vide dans le cluster (rétention comprise)"
+      },
+      {
+        "service": "billing",
+        "role": "consomme",
+        "topic": "orders.created",
+        "groups": [
+          "billing"
+        ],
+        "observed": [
+          "billing",
+          "legacy-reporting"
+        ],
+        "verdict": "GROUP_ACTIVE",
+        "finding": "groupe billing actif"
+      },
+      {
+        "service": "notifier",
+        "role": "consomme",
+        "topic": "invoices.issued",
+        "groups": [
+          "notifier"
+        ],
+        "observed": [],
+        "verdict": "GROUP_NOT_SEEN",
+        "finding": "aucun groupe déclaré ne lit ce topic dans le cluster"
+      },
+      {
+        "service": "notifier",
+        "role": "consomme",
+        "topic": "orders.created",
+        "groups": [
+          "notifier"
+        ],
+        "observed": [
+          "billing",
+          "legacy-reporting"
+        ],
+        "verdict": "GROUP_NOT_SEEN",
+        "finding": "aucun groupe déclaré ne lit ce topic dans le cluster"
+      },
+      {
+        "service": "orders",
+        "role": "produit",
+        "topic": "orders.created",
+        "verdict": "HAS_DATA",
+        "finding": "5 enregistrement(s) dans le cluster"
+      }
+    ],
+    "undeclaredGroups": [
+      {
+        "topic": "orders.created",
+        "group": "legacy-reporting",
+        "state": "EMPTY",
+        "active": false
+      }
+    ],
+    "declaredGroups": [
+      "billing",
+      "notifier"
+    ],
+    "lagTopicsRead": 2,
+    "lagTopicsNotRead": [],
+    "unnamedGroups": 0,
+    "conclusive": {
+      "groupsRead": true,
+      "undeclared": false
+    }
+  }
+}

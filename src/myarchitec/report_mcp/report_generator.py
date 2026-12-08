@@ -45,7 +45,7 @@ from .docx_theme import (
     add_styled_table as _theme_add_styled_table,
 )
 from .evidence import get_evidence
-from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_flow_table, load_kafka_flow
+from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_events_table, kafka_flow_table, load_kafka_flow
 
 from .html_dashboard import build_html_dashboard
 from .template_builder import build_default_template, default_template_path
@@ -554,6 +554,10 @@ def _build_docx(
         doc.add_paragraph(k_sentence)
         if k_rows:
             _add_styled_table(doc, k_headers, k_rows)
+        e_headers, e_rows = kafka_events_table(kafka_flow)
+        if e_rows:
+            doc.add_heading("Catalogue des événements Kafka", level=3)
+            _add_styled_table(doc, e_headers, e_rows)
 
     # 6. Analyse détaillée par domaine
     doc.add_heading("5. Analyse détaillée par domaine", level=1)
@@ -974,6 +978,14 @@ def _build_markdown_overview(results: AuditResults, output_dir: Path, md_path: P
             lines.append("| " + " | ".join(k_headers) + " |")
             lines.append("|" + "---|" * len(k_headers))
             for row in k_rows:
+                lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
+            lines.append("")
+        e_headers, e_rows = kafka_events_table(kafka_flow)
+        if e_rows:
+            lines.extend(["### Catalogue des événements Kafka", ""])
+            lines.append("| " + " | ".join(e_headers) + " |")
+            lines.append("|" + "---|" * len(e_headers))
+            for row in e_rows:
                 lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
             lines.append("")
 

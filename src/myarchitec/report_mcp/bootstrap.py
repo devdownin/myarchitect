@@ -348,6 +348,7 @@ def bootstrap_audit_workspace(
             heuristics=heuristics,
             ast_analysis=ast_analysis,
             dep_graph=dep_graph,
+            kafka_flow=arch_map.get("kafka_flow"),
         )
 
     comp = compute_maturity(initial_matrix, candidate_findings)

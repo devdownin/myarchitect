@@ -238,6 +238,134 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
     return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields)
 
 
+# --- Types des messages ---------------------------------------------------------------------------
+#
+# Le type de la valeur, lu dans les génériques d'un client (``KafkaTemplate<String, OrderEvent>``),
+# d'un ``ProducerRecord<…>`` ou dans le paramètre d'un écouteur. Un type sans information (String,
+# byte[], une variable de type) n'est pas rendu : il ne dit rien de l'événement échangé.
+
+CLIENT_DECL_RE = re.compile(
+    r"\b(?:KafkaTemplate|KafkaOperations|KafkaProducer|Producer|KafkaConsumer|Consumer"
+    r"|ReactiveKafkaProducerTemplate|ReactiveKafkaConsumerTemplate)\s*<"
+)
+UNINFORMATIVE_TYPES = {"String", "Object", "byte[]", "Bytes", "?", "GenericRecord", "JsonNode", "Void"}
+WRAPPER_TYPES = ("ConsumerRecord", "ConsumerRecords", "Message", "List", "Collection", "ProducerRecord",
+                 "Mono", "Flux", "Optional", "KStream", "KTable", "GlobalKTable")
+
+
+def _generic_args(code: str, open_idx: int) -> tuple[list[str], int] | None:
+    """Les arguments du générique ouvert à ``open_idx`` (``<``), et l'index après le ``>`` fermant."""
+    depth, start, args = 0, open_idx + 1, []
+    for i in range(open_idx + 1, min(len(code), open_idx + 300)):
+        c = code[i]
+        if c == "<":
+            depth += 1
+        elif c == ">":
+            if depth == 0:
+                args.append(code[start:i].strip())
+                return args, i + 1
+            depth -= 1
+        elif c == "," and depth == 0:
+            args.append(code[start:i].strip())
+            start = i + 1
+        elif c in ";(){}=":
+            return None
+    return None
+
+
+def message_type(raw: str) -> str | None:
+    """``ConsumerRecord<String, shop.OrderEvent>`` → ``OrderEvent`` ; rien pour un type sans information."""
+    t = " ".join(raw.split())
+    t = re.sub(r"^(?:final\s+)?(?:@\w+(?:\([^)]*\))?\s+)*", "", t)
+    t = re.sub(r"^\?\s+extends\s+", "", t)
+    for _ in range(3):
+        m = re.match(r"^([\w.]+)\s*<(.*)>$", t)
+        if not m or m.group(1).rsplit(".", 1)[-1] not in WRAPPER_TYPES:
+            break
+        inner = _generic_args(t, t.index("<"))
+        if not inner:
+            return None
+        t = inner[0][-1]
+        t = re.sub(r"^\?\s+extends\s+", "", t)
+    t = t.rsplit(".", 1)[-1] if "<" not in t else t
+    if not t or t in UNINFORMATIVE_TYPES or re.fullmatch(r"[A-Z]", t):
+        return None
+    return t
+
+
+def typed_client_variables(code: str) -> dict[str, str]:
+    """Variable (champ ou paramètre) d'un client Kafka → type de ses valeurs."""
+    out: dict[str, str] = {}
+    for m in CLIENT_DECL_RE.finditer(code):
+        parsed = _generic_args(code, m.end() - 1)
+        if not parsed or len(parsed[0]) < 2:
+            continue
+        m_var = re.match(r"\s*(\w+)\s*[;=,)]", code[parsed[1]:])
+        value = message_type(parsed[0][-1])
+        if m_var and value:
+            out[m_var.group(1)] = value
+    return out
+
+
+def _call_message_type(code: str, pos: int, typed: dict[str, str]) -> str | None:
+    """Le type de valeur d'un appel : son ``ProducerRecord<…>`` explicite, sa déclaration, ou son client."""
+    m_rec = PRODUCER_RECORD_RE.match(code, pos)
+    if m_rec:
+        lt = code.find("<", pos, m_rec.end())
+        parsed = _generic_args(code, lt) if lt >= 0 else None
+        if parsed and len(parsed[0]) >= 2:
+            return message_type(parsed[0][-1])
+        m_decl = re.search(r"ProducerRecord\s*<([^;=]*)>\s+\w+\s*=\s*$", code[max(0, pos - 200):pos])
+        if m_decl:
+            args = _generic_args("<" + m_decl.group(1) + ">", 0)
+            return message_type(args[0][-1]) if args and len(args[0]) >= 2 else None
+        return None
+    m_recv = re.match(r"(\w+)", code[pos:])
+    return typed.get(m_recv.group(1)) if m_recv else None
+
+
+def listener_message_type(text: str, line: int) -> str | None:
+    """Le type du premier paramètre utile de la méthode ``@KafkaListener`` déclarée à partir de ``line``."""
+    code = blank_java_comments(text)
+    offset = sum(len(ln) + 1 for ln in code.splitlines()[: max(0, line - 1)])
+    m_ann = re.compile(r"@KafkaListener\s*\(").search(code, offset)
+    if not m_ann or m_ann.start() - offset > 2000:
+        return None
+    ann_args = split_call_args(code, m_ann.end() - 1)
+    if ann_args is None:
+        return None
+    # Fin de l'annotation : la parenthèse fermante qui suit ses arguments.
+    depth, i = 0, m_ann.end() - 1
+    while i < len(code):
+        if code[i] == "(":
+            depth += 1
+        elif code[i] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    m_method = re.compile(r"\b(\w+)\s*\(").search(code, i + 1)
+    while m_method and m_method.group(1) in ("KafkaListener", "SendTo", "Transactional", "Timed", "Retryable",
+                                             "RetryableTopic", "KafkaHandler", "Override", "Valid", "Payload"):
+        close = split_call_args(code, m_method.end() - 1)
+        nxt = code.find(")", m_method.end()) if close is not None else -1
+        m_method = re.compile(r"\b(\w+)\s*\(").search(code, nxt + 1) if nxt >= 0 else None
+    params: list[str] = []
+    # split_call_args ignore les chevrons : « Map<String, X> » revient en deux morceaux, recollés ici.
+    for piece in (split_call_args(code, m_method.end() - 1) or []) if m_method else []:
+        if params and params[-1].count("<") > params[-1].count(">"):
+            params[-1] += ", " + piece
+        else:
+            params.append(piece)
+    for param in params:
+        if re.search(r"@Header|\bAcknowledgment\b|\bConsumer\s*<|\bConsumer\b\s+\w+$", param):
+            continue
+        parts = param.rsplit(None, 1)
+        if len(parts) == 2:
+            return message_type(parts[0])
+    return None
+
+
 def _entries(
     kind: str,
     found: list[tuple[int, str, str]],
@@ -249,6 +377,7 @@ def _entries(
     value_fields: dict[str, str],
 ) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
+    typed = typed_client_variables(code)
     for pos, call, expr in sorted(found):
         ln = text[:pos].count("\n") + 1
         m_pat = PATTERN_RE.match(expr)
@@ -259,6 +388,9 @@ def _entries(
             details = {"call": call, **_topic_details(resolved, consts, value_fields)}
             if variable and resolved != variable:
                 details["variable"] = variable
+        value_type = _call_message_type(code, pos, typed)
+        if value_type:
+            details["message_type"] = value_type
         entries.append(
             {"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details}
         )
@@ -467,3 +599,221 @@ def is_application_config(path: Path) -> bool:
 
 # Ancien nom, gardé pour les appelants existants.
 resolve_producer_topics = resolve_code_topics
+
+
+# --- Groupes de consommateurs -------------------------------------------------------------------
+#
+# Un service du code ne se relie à ce qu'un cluster montre que par son groupe : le cluster connaît
+# des groupes, pas des classes. Un identifiant calculé (préfixe + session, par exemple) reste une
+# expression : le deviner donnerait un nom qu'aucun cluster ne porte.
+
+GROUP_NAME_RE = re.compile(r"^[A-Za-z0-9._:-]{1,249}$")
+GROUP_KEY_RE = re.compile(
+    r"(ConsumerConfig\s*\.\s*GROUP_ID_CONFIG|StreamsConfig\s*\.\s*APPLICATION_ID_CONFIG"
+    r'|"group\.id"|"application\.id")\s*,'
+)
+GROUP_SETTER_RE = re.compile(r"\.\s*(?:set)?[gG]roupId\s*\(")
+LISTENER_GROUP_RE = re.compile(r'\bgroupId\s*=\s*"([^"]*)"')
+LISTENER_ID_RE = re.compile(r'(?<![\w.])id\s*=\s*"([^"]*)"')
+
+
+def listener_group(annotation: str) -> str | None:
+    """Le groupe d'un ``@KafkaListener`` : ``groupId``, sinon ``id`` tant que ``idIsGroup`` n'est pas faux."""
+    m = LISTENER_GROUP_RE.search(annotation)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    if re.search(r"\bidIsGroup\s*=\s*false\b", annotation):
+        return None
+    m_id = LISTENER_ID_RE.search(annotation)
+    return m_id.group(1).strip() if m_id and m_id.group(1).strip() else None
+
+
+def _group_details(expr: str, consts: dict[str, str], value_fields: dict[str, str]) -> dict[str, Any]:
+    expr = " ".join(expr.split())
+    m_lit = LITERAL_RE.match(expr)
+    if m_lit and GROUP_NAME_RE.match(m_lit.group(1)):
+        return {"group": m_lit.group(1)}
+    ident = expr.rsplit(".", 1)[-1] if re.fullmatch(r"[\w.]+", expr) else ""
+    if ident and ident in consts and GROUP_NAME_RE.match(consts[ident]):
+        return {"group": consts[ident], "constant": ident}
+    details: dict[str, Any] = {"group_expression": redact_text(expr).text[:120]}
+    if ident and ident in value_fields:
+        details["property"] = value_fields[ident]
+    return details
+
+
+def extract_java_consumer_groups(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Les ``group.id`` / ``application.id`` posés dans le code : ``props.put(…)``, ``.groupId(…)``."""
+    if not KAFKA_IMPORT_RE.search(text):
+        return []
+    code = blank_java_comments(text)
+    consts = {m.group(1): m.group(2) for m in STRING_CONST_RE.finditer(code)}
+    value_fields = {m.group(2): m.group(1) for m in VALUE_FIELD_RE.finditer(code)}
+    out: list[dict[str, Any]] = []
+
+    def add(pos: int, call: str, expr: str) -> None:
+        ln = text[:pos].count("\n") + 1
+        details = {"call": call, **_group_details(expr, consts, value_fields)}
+        out.append({"kind": "kafka_consumer_group", "symbol": symbol, "path": rel,
+                    "start_line": ln, "end_line": ln, "details": details})
+
+    for m in GROUP_KEY_RE.finditer(code):
+        open_idx = code.rfind("(", 0, m.start())
+        args = split_call_args(code, open_idx) if open_idx >= 0 else []
+        if len(args) >= 2 and args[1]:
+            call = "application.id" if "APPLICATION" in m.group(1) or "application" in m.group(1) else "group.id"
+            add(m.start(), call, args[1])
+    for m in GROUP_SETTER_RE.finditer(code):
+        args = split_call_args(code, m.end() - 1)
+        if args and args[0]:
+            add(m.start(), "groupId", args[0])
+    return out
+
+
+def _is_group_key(path: list[str]) -> bool:
+    # Une clé YAML peut porter des points (``group.id: x``) : elle est redécoupée.
+    low = [q for p in path for q in p.lower().split(".")]
+    if not low:
+        return False
+    leaf = low[-1]
+    if leaf in ("group-id", "groupid", "group_id") or low[-2:] == ["group", "id"]:
+        return True
+    if leaf == "group" and "bindings" in low:  # Spring Cloud Stream : bindings.<canal>.group
+        return True
+    return "streams" in low and (leaf in ("application-id", "applicationid") or low[-2:] == ["application", "id"])
+
+
+def _group_config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+    raw = raw.strip()
+    base = {"kind": "kafka_group_config", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
+    m_ph = PLACEHOLDER_RE.match(raw)
+    if m_ph:
+        default = (m_ph.group(2) or "").strip()
+        if default and GROUP_NAME_RE.match(default):
+            return [{**base, "details": {"property": prop, "group": default, "placeholder": raw, "default_only": True}}]
+        return [{**base, "details": {"property": prop, "group_expression": redact_text(raw).text[:120]}}]
+    if GROUP_NAME_RE.match(raw):
+        return [{**base, "details": {"property": prop, "group": raw}}]
+    if "${" in raw:
+        return [{**base, "details": {"property": prop, "group_expression": redact_text(raw).text[:120]}}]
+    return []
+
+
+def _walk_yaml_groups(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]]) -> None:
+    if isinstance(node, yaml.MappingNode):
+        for k_node, v_node in node.value:
+            if isinstance(k_node, yaml.ScalarNode):
+                _walk_yaml_groups(v_node, [*path, str(k_node.value)], rel, out)
+    elif isinstance(node, yaml.SequenceNode):
+        for idx, item in enumerate(node.value):
+            _walk_yaml_groups(item, [*path, f"[{idx}]"], rel, out)
+    elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and _is_group_key(path):
+        out.extend(_group_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+
+
+def extract_yaml_groups(text: str, rel: str) -> list[dict[str, Any]]:
+    """Les groupes d'un ``application*.yml`` : ``spring.kafka.consumer.group-id``, ``bindings.*.group``…"""
+    out: list[dict[str, Any]] = []
+    try:
+        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            if doc is not None:
+                _walk_yaml_groups(doc, [], rel, out)
+    except yaml.YAMLError:
+        return out
+    return out
+
+
+def extract_properties_groups(text: str, rel: str) -> list[dict[str, Any]]:
+    """Les groupes d'un ``application*.properties``."""
+    out: list[dict[str, Any]] = []
+    for ln, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s[0] in "#!":
+            continue
+        m = re.match(r"^([^=:\s]+)\s*[=:]\s*(.*)$", s)
+        if m and _is_group_key(m.group(1).split(".")):
+            out.extend(_group_config_entry(m.group(1), m.group(2), rel, ln))
+    return out
+
+
+# --- Spring Cloud Stream, style fonctionnel ------------------------------------------------------
+
+FUNCTION_DEFINITION_PROPS = {"springcloudfunctiondefinition", "springcloudstreamfunctiondefinition"}
+FUNCTION_BEAN_RE = re.compile(
+    r"@Bean\b(?:\s*\([^)]*\))?(?:\s+@\w+(?:\([^)]*\))?)*\s+(?:(?:public|protected|private|static)\s+)*"
+    r"(?:java\.util\.function\.)?(Function|Consumer|Supplier|BiFunction|BiConsumer)\s*<"
+)
+BINDING_DESTINATION_RE = re.compile(r"(?:^|\.)bindings\.([^.]+)\.destination$", re.I)
+BINDING_GROUP_RE = re.compile(r"(?:^|\.)bindings\.([^.]+)\.group$", re.I)
+FUNCTIONAL_BINDING_RE = re.compile(r"^(.+)-(in|out)-(\d+)$")
+
+
+def _function_definition_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+    """``spring.cloud.function.definition: process;audit|enrich`` → ``process``, ``auditenrich``.
+
+    Une composition ``a|b`` est liée sous le nom accolé de ses parties : c'est celui de ses bindings.
+    """
+    base = {"kind": "scs_function_definition", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
+    raw = raw.strip()
+    parts = [d.strip() for d in raw.split(";") if d.strip()]
+    if not parts or not all(re.fullmatch(r"[A-Za-z_$][\w$]*(?:\s*\|\s*[A-Za-z_$][\w$]*)*", d) for d in parts):
+        return [{**base, "details": {"property": prop, "definition_expression": redact_text(raw).text[:120]}}]
+    functions = ["".join(x.strip() for x in d.split("|")) for d in parts]
+    return [{**base, "details": {"property": prop, "functions": functions}}]
+
+
+def extract_function_definitions(text: str, rel: str, properties: bool = False) -> list[dict[str, Any]]:
+    """``spring.cloud.function.definition`` d'un ``application*.yml`` ou ``.properties``."""
+    out: list[dict[str, Any]] = []
+    if properties:
+        for ln, line in enumerate(text.splitlines(), 1):
+            m = re.match(r"^\s*([^#!=:\s][^=:\s]*)\s*[=:]\s*(.*)$", line)
+            if m and normalize_property(m.group(1).replace(".", "")) in FUNCTION_DEFINITION_PROPS:
+                out.extend(_function_definition_entry(m.group(1), m.group(2), rel, ln))
+        return out
+
+    def walk(node: yaml.Node, path: list[str]) -> None:
+        if isinstance(node, yaml.MappingNode):
+            for k_node, v_node in node.value:
+                if isinstance(k_node, yaml.ScalarNode):
+                    walk(v_node, [*path, str(k_node.value)])
+        elif (isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str")
+              and normalize_property("".join(path).replace(".", "")) in FUNCTION_DEFINITION_PROPS):
+            out.extend(_function_definition_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+
+    try:
+        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            if doc is not None:
+                walk(doc, [])
+    except yaml.YAMLError:
+        return out
+    return out
+
+
+def extract_function_beans(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Les ``@Bean`` ``Function``/``Consumer``/``Supplier`` : ce que Spring Cloud Stream lie à des topics.
+
+    Le type d'entrée et de sortie, quand il dit quelque chose, devient le type de message du binding.
+    """
+    code = blank_java_comments(text)
+    out: list[dict[str, Any]] = []
+    for m in FUNCTION_BEAN_RE.finditer(code):
+        parsed = _generic_args(code, m.end() - 1)
+        if not parsed:
+            continue
+        args, end = parsed
+        m_name = re.match(r"\s*(\w+)\s*\(", code[end:])
+        if not m_name:
+            continue
+        shape = m.group(1)
+        inputs = {"Function": args[:1], "BiFunction": args[:2], "Consumer": args[:1], "BiConsumer": args[:2]}.get(shape, [])
+        outputs = {"Function": args[1:2], "BiFunction": args[2:3], "Supplier": args[:1]}.get(shape, [])
+        ln = text[: m.start()].count("\n") + 1
+        out.append({
+            "kind": "scs_function_bean", "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln,
+            "details": {
+                "function": m_name.group(1), "shape": shape,
+                "inputs": [message_type(a) for a in inputs], "outputs": [message_type(a) for a in outputs],
+            },
+        })
+    return out

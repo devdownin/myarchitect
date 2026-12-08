@@ -63,11 +63,40 @@ exécuter (`src/myarchitec/repo_mcp/kafka_topics.py`) :
 
 | `kind` | Source | `details` |
 |---|---|---|
-| `kafka_listener` | `@KafkaListener(...)` | `annotation` |
+| `kafka_listener` | `@KafkaListener(...)` | `annotation`, `group_id` (`groupId`, sinon `id` tant que `idIsGroup` n'est pas faux) |
 | `kafka_producer` | `KafkaTemplate.send(topic, …)`, `new ProducerRecord<>(topic, …)`, `setDefaultTopic`, `@SendTo`, `KStream.to` (littéral) | `call`, puis `topic` ou `topic_expression` |
 | `kafka_consumer` | `consumer.subscribe(…)` / `consumer.assign(…)` (collections, `TopicPartition`, ou la variable remontée jusqu'à `partitionsFor(…)` dans la méthode), `StreamsBuilder.stream/table/globalTable` | `call`, puis `topic`, `topic_expression` ou `topic_pattern` |
 | `kafka_topic_config` | `application*.yml\|yaml\|properties` (clé finissant par `topic`/`topics`, `bindings.*.destination`), défaut d'un champ `…Topic` d'une classe `@ConfigurationProperties` (`source: java_default`) | `property`, `topic` ou `topic_expression` |
+| `kafka_consumer_group` | `props.put(ConsumerConfig.GROUP_ID_CONFIG \| "group.id" \| StreamsConfig.APPLICATION_ID_CONFIG, …)`, `.groupId(…)` | `call` (`group.id`, `application.id`, `groupId`), puis `group` ou `group_expression` |
+| `kafka_group_config` | `application*.yml\|yaml\|properties` : `spring.kafka.consumer.group-id`, `*.group.id`, `bindings.*.group`, `spring.kafka.streams.application-id` | `property`, `group` ou `group_expression` |
 | `kafka_client` | fichier qui instancie un client Kafka | `client` |
+
+**C#, Python et TypeScript/JavaScript** (`kafka_polyglot.py`) donnent les mêmes entrées :
+
+- **C#, Confluent.Kafka** (`using Confluent.Kafka;`) : `producer.Produce/ProduceAsync(topic, …)`,
+  `consumer.Subscribe/Assign(…)` (tableaux, listes, `TopicPartition`), `GroupId = …` ; le type vient de
+  `IProducer<K, V>` / `IConsumer<K, V>` ou de `new Message<K, V>`. `configuration["Kafka:Topic"]` et
+  `GetValue<string>("…")` deviennent la propriété `Kafka.Topic`, résolue dans `appsettings*.json` du service ;
+- **Python, kafka-python / confluent-kafka / aiokafka** (lu par `ast`, pas par motif) : `producer.send /
+  send_and_wait / produce`, `consumer.subscribe / assign`, topics passés à `KafkaConsumer(…)` /
+  `AIOKafkaConsumer(…)`, `group_id=…` et `{"group.id": …}`. `os.getenv("X", "défaut")` donne le défaut
+  marqué `default_only` ; `os.environ[...]` et `settings.x` restent des expressions.
+- **TypeScript / JavaScript, kafkajs** (`from 'kafkajs'`, `require('kafkajs')`, ou l'API compatible de
+  `@confluentinc/kafka-javascript`) : `producer.send({ topic })`, `sendBatch({ topicMessages })`,
+  `transaction.send(…)`, `consumer.subscribe({ topic | topics })` (une expression régulière reste un motif)
+  et `kafka.consumer({ groupId })`. Les constantes (`const X = '…'`, membres d'un objet ou d'un `enum`) sont
+  lues ; `process.env.X ?? 'défaut'` donne le défaut marqué `default_only`. Sans import de kafkajs, aucun
+  `send` n'est lu comme un envoi Kafka.
+
+**Spring Cloud Stream, style fonctionnel.** La destination de `spring.cloud.stream.bindings.<fonction>-in-<n>`
+devient une lecture et celle de `-out-<n>` un envoi, avec le groupe `bindings.<binding>.group` et le type
+d'entrée ou de sortie du `@Bean` `Function` / `Consumer` / `Supplier` (`Message<…>`, `KStream<…>`, `Flux<…>`
+déballés) — **si la fonction est active** : nommée dans `spring.cloud.function.definition` du service
+(une composition `a|b` se lie sous `ab`), ou, sans définition, seul `@Bean` fonctionnel du service. Sinon
+la destination reste une arête « configure » : écrite, rien ne dit qu'elle est utilisée. Une destination
+illisible d'un binding actif va dans `unresolved`.
+
+Le récepteur doit se nommer producteur ou consommateur, comme en Java.
 
 Une variable locale est remplacée par sa dernière affectation dans la méthode (`variable` garde son
 nom). Un argument non littéral n'est jamais deviné : il reste `topic_expression`, avec `property` (champ
@@ -96,8 +125,55 @@ base de données** (`db_access.py`) :
 - **arêtes** : `produit`, `consomme` (envois, lectures, `@KafkaListener` dont les `${…}` sont résolus dans
   la configuration du service), et `configure` en pointillés pour un topic seulement présent dans la
   configuration ;
+- **groupes de consommateurs** : le seul lien entre un service du code et ce qu'un cluster montre.
+  Chaque service liste ses `consumer_groups` (avec leurs sites), et chaque arête `consomme` porte
+  `groups` : le groupe de l'écouteur s'il est écrit (`${…}` résolu dans le service), sinon celui posé
+  dans le même fichier s'il est unique, sinon `spring.kafka.consumer.group-id` du service (ou
+  `application-id` pour une source Streams). `groups: []` veut dire « non lu », pas « sans groupe » ;
+  un identifiant calculé (préfixe + session…) n'est jamais deviné et rejoint `unresolved` (rôle `groupe`) ;
 - **ce qui manque est dit** : chaque appel sans nom lisible est dans `unresolved`, et `coverage.complete`
   passe à faux.
+
+**Constats d'audit tirés du graphe** (`report_mcp/kafka_findings.py`). `bootstrap_audit` passe le graphe
+à la pré-évaluation, qui en tire trois indices, devenus constats candidats `origin: deterministic`,
+`human_review: pending`, preuves vérifiées sur la source :
+
+| Règle | Exigence | Motif | Confiance |
+|---|---|---|---|
+| `KAFKA-001` | STD-002 | plusieurs services pointent la même base (schéma, hôte, port, base de l'URL ; identifiants retirés) | `medium` ; `low` si une URL n'est qu'un défaut `${VAR:…}` |
+| `KAFKA-002` | STD-014 | une DLQ/DLT produite ou configurée sans lecture dans le dépôt (le consommateur peut être externe) | `low` |
+| `KAFKA-003` | STD-013 | un service consomme un topic qu'il produit (boucle à justifier, lectures idempotentes) | `medium` |
+
+**Types des messages et catalogue des événements.** Chaque envoi, lecture ou écouteur porte
+`message_type` quand le code le dit : génériques du client (`KafkaTemplate<String, OrderCreated>`,
+`KafkaConsumer<…>`), `ProducerRecord<K, V>` explicite ou déclaré, premier paramètre utile d'un
+`@KafkaListener` (`ConsumerRecord<K, V>`, `List<…>`, `Message<…>` déballés ; `@Header`, `Acknowledgment`
+ignorés). `String`, `byte[]`, `Object`, `GenericRecord` ou une variable de type ne sont pas rendus : ils
+ne disent rien de l'événement. Les arêtes portent `message_types`, les topics aussi (affichés sous leur nom
+dans le Mermaid), et `events[]` (`type`, `topics`, `producers`, `consumers`, `schema?`) rattache un type
+au `.avsc` dont un enregistrement porte ce nom. Le rapport Word/Markdown ajoute le tableau « Catalogue des
+événements Kafka » quand il n'est pas vide.
+
+Chaque base lue dans une URL de connexion porte désormais `database.targets[]` (`target`, `path`, `line`,
+`default_only`).
+
+**Écarts avec le cluster réel.** Kex croise ce graphe avec le cluster (`kafka_topology_crosscheck`, via le
+serveur MCP de Kafka SQL Explorer). L'outil `import_kafka_crosscheck` du serveur de rapport range ce
+résultat en preuve `EV-KAFKA-CROSSCHECK` (`evidence/tools/kafka-topology-crosscheck.json`) et en tire des
+constats candidats (`origin: tool`, `human_review: pending`), rattachés à la première exigence présente
+parmi STD-013, STD-014, STD-002 :
+
+| Verdict du croisement | Constat | Sévérité |
+|---|---|---|
+| `GROUP_NOT_SEEN` | groupe déclaré dans le code, absent d'un cluster lu en entier | `medium` |
+| `TOPIC_NOT_SEEN` | topic déclaré, absent du cluster | `medium` |
+| `EMPTY` | topic produit par le code, vide sur le cluster | `low` |
+| `undeclaredGroups` | groupe présent sur le cluster, déclaré nulle part dans le dépôt | `low` |
+
+Les verdicts partiels (`*_PARTIAL`, `GROUP_UNKNOWN`, `GROUPS_NOT_READ`, `CLUSTER_NOT_READ`,
+`SIZE_UNMEASURED`) sont listés en `skipped` : un relevé partiel ne prouve pas une absence. Chaque preuve est
+une ligne du code relue à son emplacement ; sans ligne relisible, pas de constat. Un nouvel import met à
+jour les constats de même titre.
 
 ```powershell
 .\.venv\Scripts\myarchitec.exe kafka-flow C:\repos\shop --out .\audit-output --png

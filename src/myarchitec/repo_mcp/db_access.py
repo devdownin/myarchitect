@@ -86,6 +86,31 @@ def _signal(rel: str, line: int, technology: str, kind: str, detail: str) -> dic
     return {"path": rel, "line": line, "technology": technology, "kind": kind, "detail": detail}
 
 
+def connection_target(value: str) -> dict[str, Any] | None:
+    """L'identité d'une base dans une URL de connexion : schéma, hôte, port et base, sans secret.
+
+    ``${VAR:jdbc:…}`` donne son défaut, marqué ``default_only`` : l'environnement peut le remplacer,
+    et deux services qui partagent ce défaut ne partagent peut-être pas la base en production.
+    """
+    value = value.strip().strip("'\"")
+    default_only = False
+    m_ph = re.match(r"^\$\{[^}:]+:(.+)\}$", value)
+    if m_ph:
+        value, default_only = m_ph.group(1).strip(), True
+    if "${" in value or not re.match(r"^(?:jdbc:)?[a-z][\w+.-]*:(?://|@|[a-z])", value, re.I):
+        return None
+    if "@" in value:
+        # Tout ce qui précède le dernier « @ » peut porter un identifiant ou un mot de passe.
+        scheme = re.match(r"^(?:jdbc:)?([a-z][\w+.-]*)", value, re.I)
+        value = f"{scheme.group(1) if scheme else 'db'}://{value.rsplit('@', 1)[1].lstrip('/')}"
+    value = re.sub(r"[?;].*$", "", value)  # paramètres
+    m = re.match(r"^(?:jdbc:)?([a-z][\w+.-]*):(?://)?([^/]+)?(?:/([^/]+))?", value, re.I)
+    if not m or not m.group(2) or m.group(1).lower() == "h2":
+        return None
+    target = f"{m.group(1).lower()}://{m.group(2).lower()}" + (f"/{m.group(3)}" if m.group(3) else "")
+    return {"target": target, "default_only": default_only}
+
+
 def _code_signals(text: str, rel: str, signals: list[tuple[str, re.Pattern[str]]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -137,7 +162,11 @@ def _config_signals(text: str, rel: str) -> list[dict[str, Any]]:
         # Une valeur entièrement paramétrée sans défaut ne nomme pas de moteur, mais la clé dit l'accès.
         engine = _engine(value) or _engine(key) or "base de données"
         line = next((i for i, ln in enumerate(text.splitlines(), 1) if key.rsplit(".", 1)[-1] in ln), 1)
-        out.append(_signal(rel, line, engine, "config", f"{key} = {redact_text(value).text[:100]}"))
+        sig = _signal(rel, line, engine, "config", f"{key} = {redact_text(value).text[:100]}")
+        target = connection_target(value)
+        if target:
+            sig.update(target)
+        out.append(sig)
     return out
 
 
@@ -212,6 +241,13 @@ def summarize_database(
         "evidence": signals[:max_evidence],
         "evidence_count": len(signals),
     }
+    targets: dict[str, dict[str, Any]] = {}
+    for sig in signals:
+        if sig.get("target") and sig["target"] not in targets:
+            targets[sig["target"]] = {"target": sig["target"], "path": sig["path"], "line": sig["line"],
+                                      "default_only": sig.get("default_only", False)}
+    if targets:
+        result["targets"] = list(targets.values())
     if drivers:
         result["declared_drivers"] = sorted(set(drivers))
     return result
