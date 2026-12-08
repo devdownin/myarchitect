@@ -11,7 +11,13 @@ import re
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.governance import cat_counts_text, compute_cat_verdict, format_score
+from myarchitec.common.governance import (
+    MIN_SIGNIFICANT_COVERAGE,
+    cat_counts_text,
+    compute_cat_verdict,
+    evaluated_coverage,
+    format_score,
+)
 from myarchitec.common.labels import (
     COMPLIANCE_STATUS_FR,
     CONFIDENCE_FR,
@@ -43,6 +49,42 @@ def _img_data_uri(path: Path) -> str | None:
         return None
     raw = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:image/png;base64,{raw}"
+
+
+_AUTO_TITLE_PREFIX = "[Indice automatique]"
+
+_DIAGRAM_LABELS = {
+    "context": "Diagramme de contexte (C4)",
+    "containers": "Vue conteneurs & modules (C4)",
+    "dependency-graph": "Graphe des dépendances internes",
+}
+
+
+def _display_finding_title(title: str) -> str:
+    """Retire le préfixe technique « [Indice automatique] » : l'origine est portée par le badge AUTO."""
+    stripped = title.strip()
+    if stripped.startswith(_AUTO_TITLE_PREFIX):
+        return stripped[len(_AUTO_TITLE_PREFIX):].strip() or stripped
+    return stripped
+
+
+def _diagram_label(stem: str) -> str:
+    """Titre lisible d'un diagramme à partir du nom de fichier (`sequence-ownercontroller-findowner`)."""
+    if stem in _DIAGRAM_LABELS:
+        return _DIAGRAM_LABELS[stem]
+    if stem.startswith("sequence-"):
+        parts = stem[len("sequence-"):].split("-", 1)
+        if len(parts) == 2:
+            return f"Séquence · {parts[0]} › {parts[1]}"
+        return f"Séquence · {parts[0]}"
+    return stem.replace("-", " ").capitalize()
+
+
+def _short_ref(value: str | None) -> str:
+    """Raccourcit un SHA de commit (40 car.) ou une empreinte SHA-256 pour l'en-tête."""
+    if not value:
+        return "-"
+    return value[:7] if re.fullmatch(r"[0-9a-fA-F]{12,64}", value) else value
 
 
 def _esc(val: object) -> str:
@@ -316,6 +358,23 @@ _BASE_CSS = """
   .cat-banner-nogo {{ background: #FEF2F2; border-color: #FCA5A5; }}
   .cat-banner-nv {{ background: #F1F5F9; border-color: #94A3B8; }}
   .diff-banner {{ border-radius: 8px; padding: 10px 16px; margin-bottom: 18px; background: var(--card); border: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; font-size: 0.88rem; }}
+  .next-steps {{ display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; margin-bottom: 20px; }}
+  .next-card {{ background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }}
+  .next-card h3 {{ margin: 0 0 6px 0; font-size: 0.95rem; color: var(--muted); font-weight: 600; }}
+  .next-row {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); }}
+  .next-row:last-child {{ border-bottom: none; }}
+  .btn-cta {{ background: var(--primary); color: #fff; border: 1px solid var(--primary); padding: 6px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.82rem; }}
+  body.dark-mode .btn-cta {{ color: #0F172A; }}
+  .cov-big {{ font-size: 1.7rem; font-weight: 700; color: var(--primary); }}
+  .cov-bar {{ display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--code-bg); margin: 10px 0 8px 0; }}
+  .cov-bar span {{ display: block; height: 100%; }}
+  .cov-legend {{ display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8rem; color: var(--muted); }}
+  .cov-legend i {{ display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }}
+  .seg-c {{ background: #16A34A; }} .seg-p {{ background: #F59E0B; }} .seg-n {{ background: #DC2626; }} .seg-a {{ background: #94A3B8; }}
+  .seg-v {{ background: repeating-linear-gradient(45deg, #E2E8F0 0 4px, #CBD5E1 4px 8px); }}
+  .empty-state {{ padding: 14px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); }}
+  .tab-btn:focus-visible, .btn-sm:focus-visible, .btn-cta:focus-visible, .btn-toolbar:focus-visible {{ outline: 3px solid #FACC15; outline-offset: 2px; }}
+  @media (max-width: 800px) {{ .next-steps {{ grid-template-columns: 1fr; }} }}
   .finding-card {{ border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; background: var(--card); }}
   .finding-card summary {{ padding: 12px 14px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   .finding-body {{ padding: 0 16px 14px 16px; border-top: 1px solid var(--border); }}
@@ -341,10 +400,37 @@ function openLightbox(src, caption) {{
 }}
 function switchTab(panelId, btn) {{
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => {{ b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); }});
   const target = document.getElementById(panelId);
   if (target) target.classList.add('active');
-  if (btn) btn.classList.add('active');
+  if (btn) {{ btn.classList.add('active'); btn.setAttribute('aria-selected', 'true'); }}
+}}
+function focusMatrix(preset) {{
+  resetMatrixFilters();
+  const st = document.getElementById('matrixStatus');
+  const cat = document.getElementById('catOnly');
+  if (preset === 'nv-cat' || preset === 'nv') {{ if (st) st.value = 'not_verifiable'; }}
+  if (preset === 'nv-cat' && cat) cat.checked = true;
+  if (preset === 'auto') {{
+    document.querySelectorAll('#matrixTable tbody tr').forEach(tr => {{
+      tr.style.display = tr.dataset.origin === 'deterministic' && tr.dataset.status !== 'not_verifiable' ? '' : 'none';
+    }});
+  }} else {{
+    filterMatrix();
+  }}
+  const sec = document.getElementById('sec-matrix');
+  if (sec) sec.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+}}
+function focusFindings(preset) {{
+  resetFindingFilters();
+  document.querySelectorAll('#findingsList .finding-card').forEach(card => {{
+    let show = true;
+    if (preset === 'auto') show = card.dataset.origin === 'deterministic' && card.dataset.review === 'pending';
+    if (preset === 'high') show = card.dataset.severity === 'critical' || card.dataset.severity === 'high';
+    card.style.display = show ? '' : 'none';
+  }});
+  const sec = document.getElementById('sec-findings');
+  if (sec) sec.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
 }}
 function filterTable(inputId, tableId) {{
   const q = document.getElementById(inputId).value.toLowerCase();
@@ -661,6 +747,89 @@ window.addEventListener('DOMContentLoaded', () => {{
 """
 
 
+def _pct(part: int, total: int) -> float:
+    return (100.0 * part / total) if total else 0.0
+
+
+def _build_next_steps_html(results: AuditResults, cat: Any, score_is_ns: bool) -> str:
+    """Bloc « À traiter maintenant » : couverture de l'évaluation + prochaines actions de revue."""
+    stats = results.summary.compliance_stats
+    total = stats.total
+    cat_nv = len(cat.not_verifiable)
+    auto_reqs = [
+        c
+        for c in results.compliance_matrix
+        if c.origin == "deterministic"
+        and c.status != ComplianceStatus.NOT_VERIFIABLE
+        and c.human_review.status.value == "pending"
+    ]
+    auto_findings = [
+        f for f in results.findings if f.origin == "deterministic" and f.human_review.status.value == "pending"
+    ]
+    high_findings = results.summary.findings_by_severity.critical + results.summary.findings_by_severity.high
+
+    rows: list[str] = []
+    if cat_nv:
+        rows.append(
+            f'<div class="next-row"><span><strong>{cat_nv}</strong> exigence(s) bloquante(s) CAT non vérifiable(s) '
+            f"— le verdict CAT en dépend</span>"
+            f'<button type="button" class="btn-cta" onclick="focusMatrix(\'nv-cat\')">Instruire</button></div>'
+        )
+    if stats.not_verifiable:
+        rows.append(
+            f'<div class="next-row"><span><strong>{stats.not_verifiable}</strong> exigence(s) à instruire au total</span>'
+            f'<button type="button" class="btn-sm" onclick="focusMatrix(\'nv\')">Voir</button></div>'
+        )
+    if auto_reqs:
+        rows.append(
+            f'<div class="next-row"><span><strong>{len(auto_reqs)}</strong> statut(s) pré-évalué(s) AUTO à confirmer</span>'
+            f'<button type="button" class="btn-sm" onclick="focusMatrix(\'auto\')">Revoir</button></div>'
+        )
+    if auto_findings:
+        rows.append(
+            f'<div class="next-row tech-only"><span><strong>{len(auto_findings)}</strong> constat(s) AUTO à confirmer ou écarter</span>'
+            f'<button type="button" class="btn-sm" onclick="focusFindings(\'auto\')">Revoir</button></div>'
+        )
+    if high_findings:
+        rows.append(
+            f'<div class="next-row tech-only"><span><strong>{high_findings}</strong> constat(s) critique(s) ou élevé(s)</span>'
+            f'<button type="button" class="btn-sm" onclick="focusFindings(\'high\')">Voir</button></div>'
+        )
+    if not rows and not score_is_ns:
+        return ""
+
+    segs = [
+        ("seg-c", stats.compliant, "conforme(s)"),
+        ("seg-p", stats.partially_compliant, "partielle(s)"),
+        ("seg-n", stats.non_compliant, "non conforme(s)"),
+        ("seg-a", stats.not_applicable, "N/A"),
+        ("seg-v", stats.not_verifiable, "à instruire"),
+    ]
+    bar = "".join(
+        f'<span class="{cls}" style="width:{_pct(n, total):.2f}%" title="{n} {_esc(lbl)}"></span>'
+        for cls, n, lbl in segs
+        if n
+    )
+    legend = "".join(f"<span><i class=\"{cls}\"></i>{n} {_esc(lbl)}</span>" for cls, n, lbl in segs if n)
+    coverage = evaluated_coverage(results.summary.not_verifiable_rate, stats.evaluable) * 100.0
+    threshold = f"{MIN_SIGNIFICANT_COVERAGE * 100:.0f} %"
+    cov_note = (
+        f"score affiché à partir de {threshold} de couverture"
+        if score_is_ns
+        else "part des exigences applicables effectivement évaluées"
+    )
+    actions = "".join(rows) or '<div class="next-row"><span>Aucune action de revue en attente.</span></div>'
+    return (
+        '<div class="next-steps" id="sec-next">'
+        '<div class="next-card" id="coverageCard"><h3>Couverture de l\'évaluation</h3>'
+        f'<div><span class="cov-big">{coverage:.0f} %</span> <span class="lbl" style="color:var(--muted);font-size:0.85rem;">· {_esc(cov_note)}</span></div>'
+        f'<div class="cov-bar" role="img" aria-label="Répartition des {total} exigences">{bar}</div>'
+        f'<div class="cov-legend">{legend}</div></div>'
+        f'<div class="next-card" id="nextActions"><h3>À traiter maintenant</h3>{actions}</div>'
+        "</div>"
+    )
+
+
 def _review_select_options(current_val: str) -> str:
     labels = [
         ("pending", "À valider"),
@@ -696,9 +865,13 @@ def build_html_dashboard(
         1 for a in results.remediation_plan if a.is_quick_win and a.priority.value in ("P0", "P1")
     )
 
+    score_val, score_lbl = format_score(results.summary)
+    score_is_ns = score_val == "N/S"
     gallery_cards: list[str] = []
+    diagram_cards: list[str] = []
     visual_items = [
-        ("Indice de maturité", chart_paths["maturity_gauge"]) if "maturity_gauge" in chart_paths else None,
+        # Jauge masquée tant que le score n'est pas significatif : la barre de couverture la remplace.
+        ("Indice de maturité", chart_paths["maturity_gauge"]) if "maturity_gauge" in chart_paths and not score_is_ns else None,
         ("Constats par criticité", chart_paths["findings_severity"]) if "findings_severity" in chart_paths else None,
         ("Radar par domaine", chart_paths["domain_radar"]) if "domain_radar" in chart_paths else None,
         ("Conformité par domaine", chart_paths["compliance_by_domain"]) if "compliance_by_domain" in chart_paths else None,
@@ -720,9 +893,10 @@ def build_html_dashboard(
     for diag in diagram_paths:
         uri = _img_data_uri(diag)
         if uri:
-            gallery_cards.append(
-                f'<div class="vis-card"><h4>Diagramme : {_esc(diag.stem)}</h4>'
-                f'<img src="{uri}" alt="{_esc(diag.stem)}" onclick="openLightbox(this.src, this.alt)" /></div>'
+            label = _diagram_label(diag.stem)
+            diagram_cards.append(
+                f'<div class="vis-card"><h4>{_esc(label)}</h4>'
+                f'<img src="{uri}" alt="{_esc(label)}" onclick="openLightbox(this.src, this.alt)" /></div>'
             )
 
     domains = sorted({c.domain for c in results.compliance_matrix})
@@ -738,7 +912,6 @@ def build_html_dashboard(
         else set()
     )
     curr_f_keys = {(f.title.strip().lower(), f.domain.strip().lower()) for f in results.findings}
-    score_val, score_lbl = format_score(results.summary)
     score_delta_html = ""
     diff_banner_html = ""
     if baseline_results is not None:
@@ -773,6 +946,8 @@ def build_html_dashboard(
         f'<div>{_esc(cat_counts_text(cat))}</div>'
         f"</div>"
     )
+
+    next_steps_html = _build_next_steps_html(results, cat, score_is_ns)
 
     matrix_rows: list[str] = []
     for c in results.compliance_matrix:
@@ -815,7 +990,7 @@ def build_html_dashboard(
             f'data-status="{_esc(c.status.value)}" data-domain="{_esc(c.domain)}" '
             f'data-review="{_esc(c.human_review.status.value)}" '
             f'data-initial-review="{_esc(c.human_review.status.value)}" '
-            f'data-gate="{_esc(c.gate)}" data-tags="{_esc(",".join(t.lower() for t in c.tags))}">'
+            f'data-gate="{_esc(c.gate)}" data-origin="{_esc(c.origin)}" data-tags="{_esc(",".join(t.lower() for t in c.tags))}">'
             f"<td><strong>{_esc(c.req_id)}</strong>{cat_badge_html}{diff_badge_html}</td>"
             f"<td>{_esc(c.domain)}</td>"
             f"<td>{_esc(c.requirement)}{tags_html}</td>"
@@ -871,11 +1046,12 @@ def build_html_dashboard(
         )
         finding_cards.append(
             f'<details class="finding-card" data-finding-id="{_esc(f.finding_id)}" '
-            f'data-title="{_esc(f.title)}" data-severity="{_esc(f.severity.value)}" '
-            f'data-domain="{_esc(f.domain)}" data-review="{_esc(f.human_review.status.value)}">'
+            f'data-title="{_esc(_display_finding_title(f.title))}" data-severity="{_esc(f.severity.value)}" '
+            f'data-domain="{_esc(f.domain)}" data-review="{_esc(f.human_review.status.value)}" '
+            f'data-origin="{_esc(f.origin)}">'
             f'<summary>'
             f'<span class="badge {_badge_class(f.severity.value)}">{_esc(sev_fr)}</span> '
-            f'<strong>{_esc(f.finding_id)}</strong> — {_esc(f.title)}{new_f_badge}{auto_f_badge} '
+            f'<strong>{_esc(f.finding_id)}</strong> — {_esc(_display_finding_title(f.title))}{new_f_badge}{auto_f_badge} '
             f'<span class="meta-pill">{_esc(f.priority.value)} · {_esc(f.domain)} · {_esc(rev_fr)}</span>'
             f"</summary>"
             f'<div class="finding-body">'
@@ -909,6 +1085,14 @@ def build_html_dashboard(
             "</tr>"
         )
 
+    if results.findings:
+        rem_empty_text = (
+            f"Aucune action pour l'instant : le plan P0–P3 se construit une fois les "
+            f"{len(results.findings)} constat(s) confirmés en revue (pré-évaluation automatique à valider)."
+        )
+    else:
+        rem_empty_text = "Aucune action définie : aucun constat ouvert."
+
     strengths_html = (
         "".join(f"<li>{_esc(s)}</li>" for s in summary.strengths)
         if summary.strengths
@@ -922,15 +1106,15 @@ def build_html_dashboard(
     specs_panels_html = ""
     if specs_panel is not None:
         tab_bar_html = """
-        <nav class="tab-bar">
-          <button class="tab-btn active" onclick="switchTab('tabAudit', this)">Audit d'architecture</button>
-          <button class="tab-btn" onclick="switchTab('tabSpecFunc', this)">Spécifications fonctionnelles (FEAT / UC / RG)</button>
-          <button class="tab-btn" onclick="switchTab('tabSpecTech', this)">Spécifications techniques & Figures</button>
+        <nav class="tab-bar" role="tablist">
+          <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabAudit" onclick="switchTab('tabAudit', this)">Audit d'architecture</button>
+          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSpecFunc" onclick="switchTab('tabSpecFunc', this)">Spécifications fonctionnelles (FEAT / UC / RG)</button>
+          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSpecTech" onclick="switchTab('tabSpecTech', this)">Spécifications techniques & Figures</button>
         </nav>
         """
         specs_panels_html = f"""
-        <div id="tabSpecFunc" class="tab-panel">{specs_panel['functional_html']}</div>
-        <div id="tabSpecTech" class="tab-panel">{specs_panel['technical_html']}</div>
+        <div id="tabSpecFunc" class="tab-panel" role="tabpanel">{specs_panel['functional_html']}</div>
+        <div id="tabSpecTech" class="tab-panel" role="tabpanel">{specs_panel['technical_html']}</div>
         """
 
     css = _BASE_CSS.replace("{{", "{").replace("}}", "}")
@@ -955,8 +1139,10 @@ def build_html_dashboard(
   <div>
     <h1>{'Portail Architecture & Spécifications' if specs_panel else "Audit d'architecture"} — {_esc(meta.project)}</h1>
     <div class="sub">
-      Audit ID : {_esc(results.audit_id)} · Commit/Empreinte : {_esc(meta.commit or meta.directory_sha256 or '-')} ·
-      Date : {_esc(meta.audit_date.isoformat())} · Référentiel : {_esc(meta.referential)} v{_esc(meta.referential_version)}
+      Audit ID : {_esc(results.audit_id)} · Commit/Empreinte :
+      <span title="{_esc(meta.commit or meta.directory_sha256 or '-')}">{_esc(_short_ref(meta.commit or meta.directory_sha256))}</span><button type="button" class="btn-copy" aria-label="Copier l'empreinte complète" onclick="copyText({_esc(json.dumps(meta.commit or meta.directory_sha256 or ''))}, this)">Copier</button> ·
+      Date : {_esc(meta.audit_date.isoformat())} ·
+      <span title="{_esc(meta.referential)}">Référentiel v{_esc(meta.referential_version)} ({stats.total} exigences)</span>
     </div>
   </div>
   <div class="header-actions">
@@ -971,16 +1157,18 @@ def build_html_dashboard(
 <aside class="sidebar-nav" aria-label="Navigation rapide">
   <div class="nav-title">Sommaire rapide</div>
   <a href="#sec-kpis">Synthèse & CAT</a>
+  {'<a href="#sec-next">À traiter</a>' if next_steps_html else ''}
   <a href="#sec-strengths">Points forts</a>
-  <a href="#sec-visuals">Visualisations</a>
+  <a href="#sec-visuals">Indicateurs</a>
+  {'<a href="#sec-architecture">Architecture</a>' if diagram_cards else ''}
   <a href="#sec-matrix">Matrice ({stats.total})</a>
   <a href="#sec-findings" class="tech-only">Constats ({len(results.findings)})</a>
   <a href="#sec-remediation">Remédiation ({len(results.remediation_plan)})</a>
 </aside>
 <main>
-  <div id="tabAudit" class="tab-panel active">
+  <div id="tabAudit" class="tab-panel active" role="tabpanel">
     <div class="kpi-grid" id="sec-kpis">
-      <div class="kpi">
+      <div class="kpi" id="kpiScore">
         <div class="val">{_esc(score_val)} {score_delta_html}</div>
         <div class="lbl">{_esc(score_lbl)}{' (indicatif)' if mat.is_indicative and score_val != 'N/S' else ''}</div>
       </div>
@@ -999,6 +1187,7 @@ def build_html_dashboard(
     </div>
     {cat_banner_html}
     {diff_banner_html}
+    {next_steps_html}
 
     <section id="sec-strengths">
       <h2>Points forts relevés</h2>
@@ -1006,11 +1195,15 @@ def build_html_dashboard(
     </section>
 
     <section id="sec-visuals">
-      <h2>Visualisations analytiques et cartographie</h2>
+      <h2>Indicateurs</h2>
       <div class="vis-grid">
         {''.join(gallery_cards) if gallery_cards else '<p>Aucun graphique disponible.</p>'}
       </div>
     </section>
+    {f'''<section id="sec-architecture">
+      <h2>Architecture existante <span class="count-pill">{len(diagram_cards)} diagramme(s)</span></h2>
+      <div class="vis-grid">{''.join(diagram_cards)}</div>
+    </section>''' if diagram_cards else ''}
 
     <section id="sec-matrix">
       <h2>Matrice de conformité ({stats.total} exigences) <span class="count-pill" id="matrixCount"></span></h2>
@@ -1079,7 +1272,7 @@ def build_html_dashboard(
         <thead>
           <tr><th>ID</th><th>Priorité</th><th>Quick Win</th><th>Action</th><th>Effort estimé</th><th>Constats</th><th>Critère d'acceptation</th></tr>
         </thead>
-        <tbody>{''.join(rem_rows) if rem_rows else '<tr><td colspan="7">Aucune action définie.</td></tr>'}</tbody>
+        <tbody>{''.join(rem_rows) if rem_rows else f'<tr><td colspan="7"><div class="empty-state" id="remediationEmpty">{_esc(rem_empty_text)}</div></td></tr>'}</tbody>
       </table>
     </section>
   </div>
@@ -1158,9 +1351,9 @@ def build_specs_html_dashboard(
     <button type="button" class="btn-print" onclick="window.print()">Imprimer / Export PDF</button>
   </div>
 </header>
-<nav class="tab-bar">
-  <button class="tab-btn active" onclick="switchTab('tabFunc', this)">Spécifications fonctionnelles</button>
-  <button class="tab-btn" onclick="switchTab('tabTech', this)">Spécifications techniques & Figures</button>
+<nav class="tab-bar" role="tablist">
+  <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabFunc" onclick="switchTab('tabFunc', this)">Spécifications fonctionnelles</button>
+  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTech" onclick="switchTab('tabTech', this)">Spécifications techniques & Figures</button>
 </nav>
 <main>
   <div id="tabFunc" class="tab-panel active">{panel['functional_html']}</div>
