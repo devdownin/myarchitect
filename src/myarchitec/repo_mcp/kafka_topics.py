@@ -1,0 +1,339 @@
+"""Noms de topics Kafka lus dans le code et la configuration, sans exécuter quoi que ce soit.
+
+Deux sources, parce qu'un nom de topic vit rarement là où on l'envoie :
+
+- les appels producteurs Java (``KafkaTemplate.send("t", …)``, ``new ProducerRecord<>("t", …)``,
+  ``@SendTo("t")``, ``setDefaultTopic("t")``) ;
+- les fichiers ``application*.yml|yaml|properties`` (clés finissant par ``topic``/``topics``,
+  ``destination`` des bindings Spring Cloud Stream).
+
+Un argument non littéral n'est jamais deviné : il reste une expression (``topic_expression``), avec,
+quand c'est lisible, la propriété qui le porte (``property`` pour un champ ``@Value``,
+``property_hint`` pour un accesseur ``getXxxTopic()``). ``resolve_producer_topics`` relie ensuite ces
+indices aux valeurs trouvées dans la configuration du même service — et seulement quand une seule
+valeur correspond.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+import re
+from typing import Any
+
+import yaml
+
+from myarchitec.common.redaction import redact_text
+
+# Un nom de topic Kafka légal (KIP : 249 caractères, [a-zA-Z0-9._-]).
+TOPIC_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
+PLACEHOLDER_RE = re.compile(r"^\$\{([^}:]+)(?::([^}]*))?\}$")
+
+KAFKA_IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?org\.(?:apache|springframework)\.kafka\.", re.MULTILINE)
+PRODUCER_RECORD_RE = re.compile(r"\bnew\s+(?:[\w.]+\.)?ProducerRecord\s*(?:<[^()]*?>)?\s*\(")
+SEND_CALL_RE = re.compile(r"\b(\w+)\s*(?:\(\s*\))?\s*\.\s*send\s*\(")
+SET_DEFAULT_TOPIC_RE = re.compile(r"\.\s*setDefaultTopic\s*\(")
+SEND_TO_RE = re.compile(r"@SendTo\s*\(([^)]*)\)")
+STRING_CONST_RE = re.compile(
+    r"\b(?:static\s+final|final\s+static)\s+String\s+(\w+)\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;"
+)
+VALUE_FIELD_RE = re.compile(
+    r"@Value\s*\(\s*\"\$\{([^}:]+)(?::[^}]*)?\}\"\s*\)\s*(?:(?:private|protected|public|final)\s+)*String\s+(\w+)"
+)
+CONFIG_PREFIX_RE = re.compile(r'@ConfigurationProperties\s*\(\s*(?:(?:prefix|value)\s*=\s*)?"([^"]+)"')
+TOPIC_FIELD_DEFAULT_RE = re.compile(
+    r"^\s*(?:private|protected|public)?\s*String\s+(\w*[Tt]opics?)\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;",
+    re.MULTILINE,
+)
+GETTER_TOPIC_RE = re.compile(r"\bget(\w*Topics?)\s*\(\s*\)$")
+LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
+
+MAX_ARGS_SCAN = 4000
+
+
+def blank_java_comments(text: str) -> str:
+    """Remplace les commentaires par des espaces, positions et sauts de ligne conservés.
+
+    Un ``template.send("x", …)`` commenté n'envoie rien : le lire comme un producteur inventerait un
+    topic.
+    """
+    out = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'":
+            q = c
+            i += 1
+            while i < n and text[i] != q and text[i] != "\n":
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                out[i] = " "
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            for k in range(i, end):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = end
+        else:
+            i += 1
+    return "".join(out)
+
+
+def split_call_args(text: str, open_idx: int) -> list[str] | None:
+    """Les arguments de l'appel dont la parenthèse ouvrante est à ``open_idx``, ou None si illisible."""
+    args: list[str] = []
+    depth = 0
+    start = open_idx + 1
+    i = start
+    limit = min(len(text), open_idx + MAX_ARGS_SCAN)
+    while i < limit:
+        c = text[i]
+        if c in "\"'":
+            q = c
+            i += 1
+            while i < limit and text[i] != q:
+                i += 2 if text[i] == "\\" else 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                last = text[start:i].strip()
+                if last or args:
+                    args.append(last)
+                return args
+            depth -= 1
+        elif c == "," and depth == 0:
+            args.append(text[start:i].strip())
+            start = i + 1
+        i += 1
+    return None
+
+
+def _kebab(camel: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"-\1", camel).lower()
+
+
+def normalize_property(name: str) -> str:
+    """La forme relâchée de Spring : ``audit-history-topic`` = ``auditHistoryTopic`` = ``audit_history_topic``."""
+    return re.sub(r"[-_]", "", name).lower()
+
+
+def _topic_details(expr: str, consts: dict[str, str], value_fields: dict[str, str]) -> dict[str, Any]:
+    expr = " ".join(expr.split())
+    m_lit = LITERAL_RE.match(expr)
+    if m_lit:
+        value = m_lit.group(1)
+        if TOPIC_NAME_RE.match(value):
+            return {"topic": value}
+        return {"topic_expression": redact_text(expr).text[:120]}
+    ident = expr.rsplit(".", 1)[-1] if re.fullmatch(r"[\w.]+", expr) else ""
+    if ident and ident in consts and TOPIC_NAME_RE.match(consts[ident]):
+        return {"topic": consts[ident], "constant": ident}
+    details: dict[str, Any] = {"topic_expression": redact_text(expr).text[:120]}
+    if ident and ident in value_fields:
+        details["property"] = value_fields[ident]
+    else:
+        m_get = GETTER_TOPIC_RE.search(expr)
+        if m_get:
+            details["property_hint"] = _kebab(m_get.group(1))
+    return details
+
+
+def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Les envois Kafka d'un fichier Java, un par site d'appel."""
+    if not KAFKA_IMPORT_RE.search(text) and "ProducerRecord" not in text and "KafkaTemplate" not in text:
+        return []
+    code = blank_java_comments(text)
+    consts = {m.group(1): m.group(2) for m in STRING_CONST_RE.finditer(code)}
+    value_fields = {m.group(2): m.group(1) for m in VALUE_FIELD_RE.finditer(code)}
+    found: list[tuple[int, str, str]] = []
+
+    for m in PRODUCER_RECORD_RE.finditer(code):
+        args = split_call_args(code, m.end() - 1)
+        if args:
+            found.append((m.start(), "ProducerRecord", args[0]))
+
+    for m in SEND_CALL_RE.finditer(code):
+        receiver = m.group(1)
+        # KafkaTemplate.send(topic, …) a le topic en tête ; KafkaProducer.send(record[, callback])
+        # jamais. Un récepteur nommé « producer » est donc lu par son ProducerRecord, pas ici.
+        if not (re.search(r"template", receiver, re.I) or (re.search(r"kafka", receiver, re.I) and not re.search(r"producer", receiver, re.I))):
+            continue
+        args = split_call_args(code, m.end() - 1)
+        if not args or len(args) < 2 or args[0].startswith(("new ", "MessageBuilder")):
+            continue
+        found.append((m.start(), "KafkaTemplate.send", args[0]))
+
+    for m in SET_DEFAULT_TOPIC_RE.finditer(code):
+        args = split_call_args(code, m.end() - 1)
+        if args:
+            found.append((m.start(), "KafkaTemplate.setDefaultTopic", args[0]))
+
+    if KAFKA_IMPORT_RE.search(code):
+        for m in SEND_TO_RE.finditer(code):
+            literals = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
+            if literals:
+                found.extend((m.start(), "@SendTo", f'"{lit}"') for lit in literals)
+            elif m.group(1).strip():
+                found.append((m.start(), "@SendTo", m.group(1).strip()))
+
+    entries: list[dict[str, Any]] = []
+    for pos, call, expr in sorted(found):
+        ln = text[:pos].count("\n") + 1
+        entries.append(
+            {
+                "kind": "kafka_producer",
+                "symbol": symbol,
+                "path": rel,
+                "start_line": ln,
+                "end_line": ln,
+                "details": {"call": call, **_topic_details(expr, consts, value_fields)},
+            }
+        )
+    return entries
+
+
+def extract_config_class_topic_defaults(text: str, rel: str) -> list[dict[str, Any]]:
+    """Les valeurs par défaut des champs ``…Topic`` d'une classe ``@ConfigurationProperties``.
+
+    C'est le nom qu'emploie l'application quand aucun fichier de configuration ne le redéfinit :
+    sans lui, un envoi via ``getXxxTopic()`` resterait sans nom alors que le code le porte.
+    """
+    m_prefix = CONFIG_PREFIX_RE.search(text)
+    if not m_prefix:
+        return []
+    out: list[dict[str, Any]] = []
+    for m in TOPIC_FIELD_DEFAULT_RE.finditer(blank_java_comments(text)):
+        prop = f"{m_prefix.group(1)}.{_kebab(m.group(1))}"
+        ln = text[: m.start(1)].count("\n") + 1
+        for entry in _config_entry(prop, m.group(2), rel, ln):
+            entry["details"]["source"] = "java_default"
+            out.append(entry)
+    return out
+
+
+def _is_topic_key(path: list[str]) -> bool:
+    if not path:
+        return False
+    leaf = path[-1].lower()
+    if leaf.endswith(("topic", "topics")):
+        return True
+    # Spring Cloud Stream : spring.cloud.stream.bindings.<canal>.destination
+    return leaf == "destination" and "bindings" in [p.lower() for p in path]
+
+
+def _config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+    raw = raw.strip()
+    base = {"kind": "kafka_topic_config", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
+    m_ph = PLACEHOLDER_RE.match(raw)
+    if m_ph:
+        default = (m_ph.group(2) or "").strip()
+        if default and all(TOPIC_NAME_RE.match(t.strip()) for t in default.split(",")):
+            return [
+                {**base, "details": {"property": prop, "topic": t.strip(), "placeholder": raw, "default_only": True}}
+                for t in default.split(",")
+            ]
+        return [{**base, "details": {"property": prop, "topic_expression": redact_text(raw).text[:120]}}]
+    names = [t.strip() for t in raw.split(",") if t.strip()]
+    if names and all(TOPIC_NAME_RE.match(t) for t in names):
+        return [{**base, "details": {"property": prop, "topic": t}} for t in names]
+    if "${" in raw:
+        return [{**base, "details": {"property": prop, "topic_expression": redact_text(raw).text[:120]}}]
+    return []
+
+
+def _walk_yaml(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]]) -> None:
+    if isinstance(node, yaml.MappingNode):
+        for k_node, v_node in node.value:
+            if isinstance(k_node, yaml.ScalarNode):
+                _walk_yaml(v_node, [*path, str(k_node.value)], rel, out)
+    elif isinstance(node, yaml.SequenceNode):
+        if _is_topic_key(path):
+            for item in node.value:
+                if isinstance(item, yaml.ScalarNode) and item.tag.endswith(":str"):
+                    out.extend(_config_entry(".".join(path), item.value, rel, item.start_mark.line + 1))
+        else:
+            for idx, item in enumerate(node.value):
+                _walk_yaml(item, [*path, f"[{idx}]"], rel, out)
+    elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and _is_topic_key(path):
+        out.extend(_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+
+
+def extract_yaml_topics(text: str, rel: str) -> list[dict[str, Any]]:
+    """Les topics d'un ``application*.yml``, tous documents (profils) compris, avec leur ligne."""
+    out: list[dict[str, Any]] = []
+    try:
+        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            if doc is not None:
+                _walk_yaml(doc, [], rel, out)
+    except yaml.YAMLError:
+        return out
+    return out
+
+
+def extract_properties_topics(text: str, rel: str) -> list[dict[str, Any]]:
+    """Les topics d'un ``application*.properties``."""
+    out: list[dict[str, Any]] = []
+    for ln, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s[0] in "#!":
+            continue
+        m = re.match(r"^([^=:\s]+)\s*[=:]\s*(.*)$", s)
+        if not m:
+            continue
+        key = m.group(1)
+        if _is_topic_key(re.split(r"\.", key)):
+            out.extend(_config_entry(key, m.group(2), rel, ln))
+    return out
+
+
+def resolve_producer_topics(entries: list[dict[str, Any]], service_of: Callable[[str], str]) -> None:
+    """Relie les envois non littéraux à la valeur de configuration qui les nomme, dans le même service.
+
+    N'écrit ``topic`` que si une seule valeur correspond : deux candidats, c'est une ambiguïté à
+    montrer (``candidates``), pas un choix à faire à la place du lecteur.
+    """
+    config_entries = [e for e in entries if e.get("kind") == "kafka_topic_config" and "topic" in e["details"]]
+    # Une valeur de fichier de configuration l'emporte sur le défaut de la classe pour la même propriété.
+    overridden = {
+        (service_of(e["path"]), normalize_property(e["details"]["property"]))
+        for e in config_entries
+        if e["details"].get("source") != "java_default"
+    }
+    config: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for e in config_entries:
+        key = (service_of(e["path"]), normalize_property(e["details"]["property"]))
+        if e["details"].get("source") == "java_default" and key in overridden:
+            continue
+        prop = e["details"]["property"]
+        svc = service_of(e["path"])
+        config.setdefault((svc, normalize_property(prop)), []).append(e)
+        leaf = normalize_property(prop.rsplit(".", 1)[-1])
+        config.setdefault((svc, "leaf:" + leaf), []).append(e)
+
+    for e in entries:
+        d = e.get("details", {})
+        if e.get("kind") != "kafka_producer" or "topic" in d:
+            continue
+        svc = service_of(e["path"])
+        if "property" in d:
+            matches = config.get((svc, normalize_property(d["property"])), [])
+        elif "property_hint" in d:
+            matches = config.get((svc, "leaf:" + normalize_property(d["property_hint"])), [])
+        else:
+            continue
+        topics = sorted({m["details"]["topic"] for m in matches})
+        if len(topics) == 1:
+            src = matches[0]
+            d["topic"] = topics[0]
+            d["resolved_via"] = f"{src['path']}:{src['start_line']} {src['details']['property']}"
+        elif len(topics) > 1:
+            d["candidates"] = topics
+
+
+def is_application_config(path: Path) -> bool:
+    return path.name.lower().startswith("application") and path.suffix.lower() in (".yml", ".yaml", ".properties")

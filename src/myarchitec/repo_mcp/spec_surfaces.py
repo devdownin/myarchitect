@@ -18,6 +18,14 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
+from .kafka_topics import (
+    extract_config_class_topic_defaults,
+    extract_java_producer_topics,
+    extract_properties_topics,
+    extract_yaml_topics,
+    is_application_config,
+    resolve_producer_topics,
+)
 from .topology import discover_project_topology
 
 JAVA_LANGUAGE = Language(ts_java.language())
@@ -304,6 +312,8 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                     "details": {"client": "KafkaProducer/KafkaConsumer/KafkaTemplate"},
                 }
             )
+        buckets["messaging_and_events"].extend(extract_java_producer_topics(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1
             buckets["config_properties"].append(
@@ -530,6 +540,12 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
             )
         return
 
+    if is_application_config(path) and "/src/test/" not in f"/{rel}":
+        if path.suffix.lower() == ".properties":
+            buckets["messaging_and_events"].extend(extract_properties_topics(text, rel))
+            return
+        buckets["messaging_and_events"].extend(extract_yaml_topics(text, rel))
+
     if low.startswith("application") and path.suffix.lower() in (".yml", ".yaml"):
         try:
             loaded = yaml.safe_load(text)
@@ -565,7 +581,7 @@ def _scan_root(root: Path, prefix: str, extra_excludes: Sequence[str], buckets: 
             _extract_python_file(f, rel_prefixed, buckets)
         elif ext in (".ts", ".tsx"):
             _extract_ts_file(f, rel_prefixed, buckets)
-        elif ext in (".yml", ".yaml", ".sql"):
+        elif ext in (".yml", ".yaml", ".sql") or (ext == ".properties" and is_application_config(f)):
             _extract_yaml_and_sql(f, rel_prefixed, buckets)
     return len(files)
 
@@ -621,6 +637,12 @@ def extract_specification_surfaces(
         with cm as root:
             assert root is not None
             files_scanned += _scan_root(Path(root), "", extra_excludes, buckets)
+
+    multi = topology["topology"] == "multi_microservices"
+    resolve_producer_topics(
+        buckets["messaging_and_events"],
+        lambda p: p.split("/", 1)[0] if multi else "",
+    )
 
     cap = max(1, max_items_per_category)
     counts: dict[str, int] = {}
