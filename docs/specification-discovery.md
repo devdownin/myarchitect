@@ -107,6 +107,19 @@ base de données** (`db_access.py`) :
 - **ce qui manque est dit** : chaque appel sans nom lisible est dans `unresolved`, et `coverage.complete`
   passe à faux.
 
+**Constats d'audit tirés du graphe** (`report_mcp/kafka_findings.py`). `bootstrap_audit` passe le graphe
+à la pré-évaluation, qui en tire trois indices, devenus constats candidats `origin: deterministic`,
+`human_review: pending`, preuves vérifiées sur la source :
+
+| Règle | Exigence | Motif | Confiance |
+|---|---|---|---|
+| `KAFKA-001` | STD-002 | plusieurs services pointent la même base (schéma, hôte, port, base de l'URL ; identifiants retirés) | `medium` ; `low` si une URL n'est qu'un défaut `${VAR:…}` |
+| `KAFKA-002` | STD-014 | une DLQ/DLT produite ou configurée sans lecture dans le dépôt (le consommateur peut être externe) | `low` |
+| `KAFKA-003` | STD-013 | un service consomme un topic qu'il produit (boucle à justifier, lectures idempotentes) | `medium` |
+
+Chaque base lue dans une URL de connexion porte désormais `database.targets[]` (`target`, `path`, `line`,
+`default_only`).
+
 ```powershell
 .\.venv\Scripts\myarchitec.exe kafka-flow C:\repos\shop --out .\audit-output --png
 ```

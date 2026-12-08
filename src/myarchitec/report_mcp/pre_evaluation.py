@@ -28,6 +28,7 @@ from myarchitec.common.models import (
 )
 
 from .evidence import verify_source_slice
+from .kafka_findings import kafka_flow_signals
 
 MAX_PROOFS_PER_FINDING = 3
 
@@ -145,6 +146,7 @@ def pre_evaluate(
     heuristics: dict[str, Any],
     ast_analysis: dict[str, Any],
     dep_graph: dict[str, Any],
+    kafka_flow: dict[str, Any] | None = None,
 ) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
     """Retourne (matrice mise à jour, constats candidats, points forts détectés)."""
     by_req = {e.req_id: e for e in matrix}
@@ -154,14 +156,14 @@ def pre_evaluate(
     rules_for_req: dict[str, list[str]] = {}
     confidence_for_req: dict[str, Confidence] = {}
 
-    for sig in _signals(heuristics, ast_analysis):
+    for sig in _signals(heuristics, ast_analysis) + kafka_flow_signals(kafka_flow):
         reqs = [r for r in sig["requirements"] if r in by_req]
         if not reqs:
             continue
         proofs = _verified_proofs(source_root, sig["matches"])
         if not proofs:
             continue
-        structural = sig["rule_id"] in STRUCTURAL_RULES
+        structural = sig.get("structural", sig["rule_id"] in STRUCTURAL_RULES)
         confidence = Confidence.MEDIUM if structural else Confidence.LOW
         primary = by_req[reqs[0]]
         severity = _cap_severity(primary.severity, Severity.HIGH if structural else Severity.MEDIUM)
@@ -176,7 +178,7 @@ def pre_evaluate(
                 status="partially_compliant",
                 related_requirements=reqs,
                 info_level="fact" if structural else "deduction",
-                observation=(
+                observation=sig.get("observation") or (
                     f"Règle {sig['rule_id']} déclenchée {sig['occurrences']} fois. "
                     "Indice déterministe à confirmer par lecture du contexte (faux positifs possibles)."
                 ),

@@ -316,3 +316,57 @@ def test_rapports_word_markdown_html(tmp_path: Path) -> None:
 
     captions = [c for _, c in _find_audit_diagrams(out / "audit-results.json")]
     assert any(c.startswith("Flux Kafka") for c in captions)
+
+
+def test_constats_d_audit_tires_du_graphe(tmp_path: Path) -> None:
+    from myarchitec.report_mcp.kafka_findings import kafka_flow_signals
+
+    shop = make_shop(tmp_path / "shop")
+    # notifier pointe la base d'orders ; billing relit ses propres reprises.
+    _write(shop, "notifier/src/main/resources/application.properties",
+           "spring.datasource.url=jdbc:postgresql://appuser:s3cret@DB:5432/orders?ssl=true\n")
+    _write(
+        shop,
+        "billing/src/main/java/shop/billing/Retry.java",
+        """package shop.billing;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
+public class Retry {
+    @KafkaListener(topics = "billing.retry")
+    public void retry(String order) {
+        kafkaTemplate.send("billing.retry", key, order);
+    }
+}
+""",
+    )
+    flow = extract_kafka_flow(shop)
+    notifier = _service(flow, "notifier")
+    assert notifier["database"]["targets"][0]["target"] == "postgresql://db:5432/orders"
+    assert "s3cret" not in str(flow)
+
+    signals = {s["rule_id"]: s for s in kafka_flow_signals(flow)}
+    assert signals["KAFKA-001"]["title"] == "Base partagée entre services : postgresql://db:5432/orders"
+    assert signals["KAFKA-001"]["structural"] is True
+    assert {m["path"] for m in signals["KAFKA-001"]["matches"]} == {
+        "orders/src/main/resources/application.yml", "notifier/src/main/resources/application.properties"}
+    assert signals["KAFKA-002"]["title"].endswith("billing.dlq")
+    assert "consommateur externe" in signals["KAFKA-002"]["observation"]
+    assert signals["KAFKA-003"]["title"] == "Service qui consomme son propre topic : billing ↔ billing.retry"
+    assert len(signals["KAFKA-003"]["matches"]) == 2
+    assert kafka_flow_signals(None) == []
+
+    # Dans le brouillon d'audit : constats candidats, à confirmer par un humain.
+    from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+
+    out = tmp_path / "out"
+    bootstrap_audit_workspace(shop, out, project_name="Shop")
+    import json
+
+    results = json.loads((out / "audit-results.json").read_text(encoding="utf-8"))
+    kafka = [f for f in results["findings"] if "Base partagée" in f["title"] or "File de rejets" in f["title"]
+             or "propre topic" in f["title"]]
+    assert {tuple(f["related_requirements"]) for f in kafka} == {("STD-002",), ("STD-014",), ("STD-013",)}
+    assert all(f["origin"] == "deterministic" and f["human_review"]["status"] == "pending" for f in kafka)
+    shared = next(f for f in kafka if "Base partagée" in f["title"])
+    assert shared["confidence"] == "medium" and len(shared["proofs"]) == 2
+    assert all("s3cret" not in p["excerpt"] for p in shared["proofs"])
