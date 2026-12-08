@@ -350,6 +350,113 @@ def test_studio_gallery_api_wizard_jobs_compare_and_path_security(tmp_path: Path
         labels = {a["label"] for a in final_job.get("artifact_urls", [])}
         assert "Ouvrir Portail HTML" in labels
         assert "Synthèse CODIR (.docx)" in labels
+
+        # 7. Jobs persistés sur disque (reprise après rechargement / redémarrage)
+        jobs_file = reports_root / ".myarchitec-studio" / "jobs.json"
+        assert jobs_file.is_file()
+        assert any(j["job_id"] == job_id for j in json.loads(jobs_file.read_text(encoding="utf-8")))
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_studio_review_queue_decisions_and_job_restore(tmp_path: Path) -> None:
+    _, _, res_path = _make_exec_fixture(tmp_path, audit_id="AUD-RQ", compliant=False)
+    data = json.loads(res_path.read_text(encoding="utf-8"))
+    data["compliance_matrix"].append(
+        {
+            "req_id": "STD-099",
+            "domain": "Données & transactions",
+            "requirement": "Migrations de schéma versionnées",
+            "status": "not_verifiable",
+            "severity": "high",
+            "confidence": "low",
+            "justification": "Aucun outil de migration détecté.",
+            "gate": "blocking_cat",
+        }
+    )
+    data["findings"][0]["origin"] = "deterministic"
+    data["findings"][0]["title"] = "[Indice automatique] " + data["findings"][0]["title"]
+    res_path.write_text(json.dumps(data), encoding="utf-8")
+    from myarchitec.report_mcp.state import _load_audit_results, _save_with_recalculated_summary
+
+    target, loaded = _load_audit_results(res_path)
+    _save_with_recalculated_summary(target, loaded)
+
+    reports_root = tmp_path / "reports"
+    # Un job resté « running » lors d'un arrêt du Studio est restauré comme interrompu.
+    jobs_dir = reports_root / ".myarchitec-studio"
+    jobs_dir.mkdir(parents=True)
+    (jobs_dir / "jobs.json").write_text(
+        json.dumps([{"job_id": "JOB-old", "status": "running", "logs": [], "artifact_urls": []}]),
+        encoding="utf-8",
+    )
+    app = create_studio_app(reports_dir=reports_root, allow_exec=False)
+    server, thread, port = _start_studio_server(app)
+    base_url = f"http://127.0.0.1:{port}"
+    rel = "demo-proj/audit-results.json"
+    try:
+        _, old_job = _http_json(f"{base_url}/api/jobs/JOB-old")
+        assert old_job["status"] == "interrupted"
+
+        with urllib.request.urlopen(f"{base_url}/", timeout=5) as resp:
+            body = resp.read().decode("utf-8")
+        assert 'id="panelReview"' in body and 'role="tablist"' in body
+        assert "alert(" not in body.split("<script>")[1]
+
+        st_q, queue = _http_json(f"{base_url}/api/review/queue?results_rel_path={rel}")
+        assert st_q == 200
+        assert queue["items"][0]["id"] == "STD-099"  # CAT non vérifiable en tête de file
+        finding_items = [it for it in queue["items"] if it["kind"] == "finding"]
+        assert finding_items and not finding_items[0]["title"].startswith("[Indice automatique]")
+        assert queue["summary"]["cat_not_verifiable"] == 1
+
+        # Justification obligatoire, message lisible à plat.
+        st_bad, bad = _http_json(
+            f"{base_url}/api/review/decision",
+            method="POST",
+            body={"results_rel_path": rel, "kind": "requirement", "id": "STD-099", "decision": "compliant"},
+        )
+        assert st_bad == 400 and "justification" in bad["message"]
+
+        st_ok, after = _http_json(
+            f"{base_url}/api/review/decision",
+            method="POST",
+            body={
+                "results_rel_path": rel,
+                "kind": "requirement",
+                "id": "STD-099",
+                "decision": "compliant",
+                "justification": "Flyway présent dans le module infra.",
+                "confidence": "high",
+                "reviewer": "Archi",
+            },
+        )
+        assert st_ok == 200
+        assert after["summary"]["cat_not_verifiable"] == 0
+        assert next(it for it in after["items"] if it["id"] == "STD-099")["done"] is True
+
+        st_dis, _ = _http_json(
+            f"{base_url}/api/review/decision",
+            method="POST",
+            body={
+                "results_rel_path": rel,
+                "kind": "finding",
+                "id": finding_items[0]["id"],
+                "decision": "dismiss",
+                "justification": "Valeur de démonstration.",
+            },
+        )
+        assert st_dis == 200
+
+        saved = json.loads(res_path.read_text(encoding="utf-8"))
+        entry = next(c for c in saved["compliance_matrix"] if c["req_id"] == "STD-099")
+        assert entry["status"] == "compliant" and entry["origin"] == "auditor"
+        assert entry["human_review"]["status"] == "validated"
+        assert saved["findings"][0]["human_review"]["status"] == "contested"
+
+        st_esc, _ = _http_json(f"{base_url}/api/review/queue?results_rel_path=../secret.json")
+        assert st_esc == 403
     finally:
         server.should_exit = True
         thread.join(timeout=5)
