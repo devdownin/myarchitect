@@ -315,3 +315,81 @@ def test_export_remediation_issues_and_cli_commands(tmp_path: Path, monkeypatch,
     capsys.readouterr()
     assert len(opened) == 1
     assert opened[0].endswith("audit-dashboard.html")
+
+
+def test_html_dashboard_next_steps_when_score_not_significant(tmp_path: Path) -> None:
+    repo = tmp_path / "ns-repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "Main.java").write_text("public class Main {}\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    results = _make_sample_results(
+        repo,
+        audit_id="AUD-NS",
+        std001_status=ComplianceStatus.COMPLIANT,
+        std019_status=ComplianceStatus.NON_COMPLIANT,
+        include_extra_finding=False,
+    )
+    # Pré-évaluation : constat AUTO préfixé et exigences bloquantes CAT non vérifiables.
+    results.findings[0].title = "[Indice automatique] Secret potentiel détecté"
+    results.findings[0].origin = "deterministic"
+    for i in range(2, 8):
+        results.compliance_matrix.append(
+            ComplianceEntry(
+                req_id=f"STD-10{i}",
+                domain="Données & transactions",
+                requirement=f"Exigence à instruire {i}",
+                status=ComplianceStatus.NOT_VERIFIABLE,
+                severity=Severity.HIGH,
+                confidence=Confidence.LOW,
+                justification="Preuve manquante.",
+                gate="blocking_cat" if i % 2 else "recommended",
+            )
+        )
+    results.metadata.commit = "1a87d2987d2cb7bd4247859db286b068cad1c40c"
+    comp = compute_maturity(results.compliance_matrix, results.findings)
+    results.summary.compliance_stats = comp.compliance_stats
+    results.summary.not_verifiable_rate = comp.not_verifiable_rate
+    results.summary.overall_maturity = comp.overall_maturity
+    results.remediation_plan = []
+
+    path = out / "audit-results.json"
+    path.write_text(json.dumps(results.model_dump(mode="json"), indent=2), encoding="utf-8")
+    gen = generate_report(audit_results_path=path, output_dir=out, source_path=repo, formats=["html"])
+    html_text = Path(gen["generated_files"]["html"]).read_text(encoding="utf-8")
+
+    assert 'id="sec-next"' in html_text
+    assert 'id="coverageCard"' in html_text
+    assert "6 à instruire" in html_text
+    assert "focusMatrix('nv-cat')" in html_text
+    assert "constat(s) AUTO à confirmer" in html_text
+    # Jauge masquée tant que le score n'est pas significatif.
+    assert 'alt="Indice de maturité"' not in html_text
+    # Préfixe technique remplacé par le badge AUTO.
+    assert "— Secret potentiel détecté" in html_text
+    assert "[Indice automatique]" not in html_text
+    # En-tête : SHA court, valeur complète conservée au survol.
+    assert ">1a87d29<" in html_text
+    # État vide explicatif du plan de remédiation.
+    assert 'id="remediationEmpty"' in html_text
+    # Régression : `\r?\n` non échappé côté Python cassait tout le script du portail (SyntaxError JS).
+    assert ".replace(/\\r?\\n/g, ' ')" in html_text
+    _assert_inline_scripts_parse(html_text, tmp_path)
+
+
+def _assert_inline_scripts_parse(html_text: str, tmp_path: Path) -> None:
+    """Vérifie la syntaxe des scripts inline avec `node --check` (ignoré si Node.js est absent)."""
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    scripts = re.findall(r"<script>(.*?)</script>", html_text, flags=re.DOTALL)
+    assert scripts
+    js_file = tmp_path / "dashboard-inline.js"
+    js_file.write_text("\n;\n".join(scripts), encoding="utf-8")
+    proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
