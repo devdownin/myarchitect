@@ -238,6 +238,134 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
     return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields)
 
 
+# --- Types des messages ---------------------------------------------------------------------------
+#
+# Le type de la valeur, lu dans les génériques d'un client (``KafkaTemplate<String, OrderEvent>``),
+# d'un ``ProducerRecord<…>`` ou dans le paramètre d'un écouteur. Un type sans information (String,
+# byte[], une variable de type) n'est pas rendu : il ne dit rien de l'événement échangé.
+
+CLIENT_DECL_RE = re.compile(
+    r"\b(?:KafkaTemplate|KafkaOperations|KafkaProducer|Producer|KafkaConsumer|Consumer"
+    r"|ReactiveKafkaProducerTemplate|ReactiveKafkaConsumerTemplate)\s*<"
+)
+UNINFORMATIVE_TYPES = {"String", "Object", "byte[]", "Bytes", "?", "GenericRecord", "JsonNode", "Void"}
+WRAPPER_TYPES = ("ConsumerRecord", "ConsumerRecords", "Message", "List", "Collection", "ProducerRecord",
+                 "Mono", "Flux", "Optional")
+
+
+def _generic_args(code: str, open_idx: int) -> tuple[list[str], int] | None:
+    """Les arguments du générique ouvert à ``open_idx`` (``<``), et l'index après le ``>`` fermant."""
+    depth, start, args = 0, open_idx + 1, []
+    for i in range(open_idx + 1, min(len(code), open_idx + 300)):
+        c = code[i]
+        if c == "<":
+            depth += 1
+        elif c == ">":
+            if depth == 0:
+                args.append(code[start:i].strip())
+                return args, i + 1
+            depth -= 1
+        elif c == "," and depth == 0:
+            args.append(code[start:i].strip())
+            start = i + 1
+        elif c in ";(){}=":
+            return None
+    return None
+
+
+def message_type(raw: str) -> str | None:
+    """``ConsumerRecord<String, shop.OrderEvent>`` → ``OrderEvent`` ; rien pour un type sans information."""
+    t = " ".join(raw.split())
+    t = re.sub(r"^(?:final\s+)?(?:@\w+(?:\([^)]*\))?\s+)*", "", t)
+    t = re.sub(r"^\?\s+extends\s+", "", t)
+    for _ in range(3):
+        m = re.match(r"^([\w.]+)\s*<(.*)>$", t)
+        if not m or m.group(1).rsplit(".", 1)[-1] not in WRAPPER_TYPES:
+            break
+        inner = _generic_args(t, t.index("<"))
+        if not inner:
+            return None
+        t = inner[0][-1]
+        t = re.sub(r"^\?\s+extends\s+", "", t)
+    t = t.rsplit(".", 1)[-1] if "<" not in t else t
+    if not t or t in UNINFORMATIVE_TYPES or re.fullmatch(r"[A-Z]", t):
+        return None
+    return t
+
+
+def typed_client_variables(code: str) -> dict[str, str]:
+    """Variable (champ ou paramètre) d'un client Kafka → type de ses valeurs."""
+    out: dict[str, str] = {}
+    for m in CLIENT_DECL_RE.finditer(code):
+        parsed = _generic_args(code, m.end() - 1)
+        if not parsed or len(parsed[0]) < 2:
+            continue
+        m_var = re.match(r"\s*(\w+)\s*[;=,)]", code[parsed[1]:])
+        value = message_type(parsed[0][-1])
+        if m_var and value:
+            out[m_var.group(1)] = value
+    return out
+
+
+def _call_message_type(code: str, pos: int, typed: dict[str, str]) -> str | None:
+    """Le type de valeur d'un appel : son ``ProducerRecord<…>`` explicite, sa déclaration, ou son client."""
+    m_rec = PRODUCER_RECORD_RE.match(code, pos)
+    if m_rec:
+        lt = code.find("<", pos, m_rec.end())
+        parsed = _generic_args(code, lt) if lt >= 0 else None
+        if parsed and len(parsed[0]) >= 2:
+            return message_type(parsed[0][-1])
+        m_decl = re.search(r"ProducerRecord\s*<([^;=]*)>\s+\w+\s*=\s*$", code[max(0, pos - 200):pos])
+        if m_decl:
+            args = _generic_args("<" + m_decl.group(1) + ">", 0)
+            return message_type(args[0][-1]) if args and len(args[0]) >= 2 else None
+        return None
+    m_recv = re.match(r"(\w+)", code[pos:])
+    return typed.get(m_recv.group(1)) if m_recv else None
+
+
+def listener_message_type(text: str, line: int) -> str | None:
+    """Le type du premier paramètre utile de la méthode ``@KafkaListener`` déclarée à partir de ``line``."""
+    code = blank_java_comments(text)
+    offset = sum(len(ln) + 1 for ln in code.splitlines()[: max(0, line - 1)])
+    m_ann = re.compile(r"@KafkaListener\s*\(").search(code, offset)
+    if not m_ann or m_ann.start() - offset > 2000:
+        return None
+    ann_args = split_call_args(code, m_ann.end() - 1)
+    if ann_args is None:
+        return None
+    # Fin de l'annotation : la parenthèse fermante qui suit ses arguments.
+    depth, i = 0, m_ann.end() - 1
+    while i < len(code):
+        if code[i] == "(":
+            depth += 1
+        elif code[i] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    m_method = re.compile(r"\b(\w+)\s*\(").search(code, i + 1)
+    while m_method and m_method.group(1) in ("KafkaListener", "SendTo", "Transactional", "Timed", "Retryable",
+                                             "RetryableTopic", "KafkaHandler", "Override", "Valid", "Payload"):
+        close = split_call_args(code, m_method.end() - 1)
+        nxt = code.find(")", m_method.end()) if close is not None else -1
+        m_method = re.compile(r"\b(\w+)\s*\(").search(code, nxt + 1) if nxt >= 0 else None
+    params: list[str] = []
+    # split_call_args ignore les chevrons : « Map<String, X> » revient en deux morceaux, recollés ici.
+    for piece in (split_call_args(code, m_method.end() - 1) or []) if m_method else []:
+        if params and params[-1].count("<") > params[-1].count(">"):
+            params[-1] += ", " + piece
+        else:
+            params.append(piece)
+    for param in params:
+        if re.search(r"@Header|\bAcknowledgment\b|\bConsumer\s*<|\bConsumer\b\s+\w+$", param):
+            continue
+        parts = param.rsplit(None, 1)
+        if len(parts) == 2:
+            return message_type(parts[0])
+    return None
+
+
 def _entries(
     kind: str,
     found: list[tuple[int, str, str]],
@@ -249,6 +377,7 @@ def _entries(
     value_fields: dict[str, str],
 ) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
+    typed = typed_client_variables(code)
     for pos, call, expr in sorted(found):
         ln = text[:pos].count("\n") + 1
         m_pat = PATTERN_RE.match(expr)
@@ -259,6 +388,9 @@ def _entries(
             details = {"call": call, **_topic_details(resolved, consts, value_fields)}
             if variable and resolved != variable:
                 details["variable"] = variable
+        value_type = _call_message_type(code, pos, typed)
+        if value_type:
+            details["message_type"] = value_type
         entries.append(
             {"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details}
         )

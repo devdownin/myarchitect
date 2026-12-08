@@ -28,6 +28,7 @@ from .kafka_topics import (
     extract_yaml_groups,
     extract_yaml_topics,
     listener_group,
+    listener_message_type,
     is_application_config,
     resolve_code_topics,
 )
@@ -277,6 +278,11 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                         **(
                                             {"group_id": g}
                                             if (g := listener_group(m_kafka.group(1)))
+                                            else {}
+                                        ),
+                                        **(
+                                            {"message_type": t}
+                                            if (t := listener_message_type(text, ms))
                                             else {}
                                         ),
                                     },

@@ -370,3 +370,60 @@ public class Retry {
     shared = next(f for f in kafka if "Base partagée" in f["title"])
     assert shared["confidence"] == "medium" and len(shared["proofs"]) == 2
     assert all("s3cret" not in p["excerpt"] for p in shared["proofs"])
+
+
+def test_types_des_messages_et_catalogue_des_evenements(tmp_path: Path) -> None:
+    repo = tmp_path / "events"
+    _write(repo, "pom.xml", POM.format(name="events", deps=""))
+    _write(
+        repo,
+        "src/main/java/shop/Orders.java",
+        """package shop;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.apache.kafka.clients.producer.ProducerRecord;
+public class Orders {
+    private final KafkaTemplate<String, shop.events.OrderCreated> kafkaTemplate;
+    private final KafkaTemplate<String, String> auditTemplate;
+    void place() {
+        kafkaTemplate.send("orders.created", id, event);
+        auditTemplate.send("orders.audit", id, json);
+        producer.send(new ProducerRecord<String, Invoice>("invoices.issued", id, invoice));
+    }
+    @KafkaListener(topics = "orders.created", groupId = "billing")
+    public void on(@Payload OrderCreated evt, @Header(KafkaHeaders.RECEIVED_KEY) String key) { }
+    @KafkaListener(topics = "invoices.issued")
+    void batch(List<ConsumerRecord<String, Invoice>> records) { }
+}
+""",
+    )
+    _write(repo, "src/main/avro/order.avsc",
+           '{"type": "record", "name": "OrderCreated", "namespace": "shop.events", "fields": ['
+           '{"name": "line", "type": {"type": "record", "name": "OrderLine", "fields": []}}]}')
+    graph = extract_kafka_flow(repo)
+
+    types = {(e["topic"], e["kind"]): e["message_types"] for e in graph["edges"]}
+    assert types[("orders.created", "produces")] == ["OrderCreated"]
+    assert types[("orders.created", "consumes")] == ["OrderCreated"]
+    assert types[("invoices.issued", "produces")] == ["Invoice"]
+    assert types[("invoices.issued", "consumes")] == ["Invoice"]
+    # String ne dit rien de l'événement : pas de type plutôt qu'un type vide de sens.
+    assert types[("orders.audit", "produces")] == []
+
+    events = {e["type"]: e for e in graph["events"]}
+    assert events["OrderCreated"] == {"type": "OrderCreated", "topics": ["orders.created"], "producers": ["events"],
+                                      "consumers": ["events"], "schema": "src/main/avro/order.avsc"}
+    assert "schema" not in events["Invoice"]
+    assert 'topic_orders_created{{"orders.created<br/><small>OrderCreated</small>"}}' in graph["mermaid"]
+
+
+def test_catalogue_des_evenements_en_tableau() -> None:
+    from myarchitec.repo_mcp.kafka_flow import kafka_events_table
+
+    headers, rows = kafka_events_table({"events": [
+        {"type": "OrderCreated", "topics": ["orders.created"], "producers": ["orders"], "consumers": [],
+         "schema": "order.avsc"},
+        {"type": "Invoice", "topics": ["invoices"], "producers": [], "consumers": ["billing"]}]})
+    assert headers[0] == "Type de message"
+    assert rows == [["OrderCreated", "orders.created", "orders", "—", "order.avsc"],
+                    ["Invoice", "invoices", "—", "billing", "aucun .avsc lu"]]

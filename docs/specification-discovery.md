@@ -117,6 +117,16 @@ base de données** (`db_access.py`) :
 | `KAFKA-002` | STD-014 | une DLQ/DLT produite ou configurée sans lecture dans le dépôt (le consommateur peut être externe) | `low` |
 | `KAFKA-003` | STD-013 | un service consomme un topic qu'il produit (boucle à justifier, lectures idempotentes) | `medium` |
 
+**Types des messages et catalogue des événements.** Chaque envoi, lecture ou écouteur porte
+`message_type` quand le code le dit : génériques du client (`KafkaTemplate<String, OrderCreated>`,
+`KafkaConsumer<…>`), `ProducerRecord<K, V>` explicite ou déclaré, premier paramètre utile d'un
+`@KafkaListener` (`ConsumerRecord<K, V>`, `List<…>`, `Message<…>` déballés ; `@Header`, `Acknowledgment`
+ignorés). `String`, `byte[]`, `Object`, `GenericRecord` ou une variable de type ne sont pas rendus : ils
+ne disent rien de l'événement. Les arêtes portent `message_types`, les topics aussi (affichés sous leur nom
+dans le Mermaid), et `events[]` (`type`, `topics`, `producers`, `consumers`, `schema?`) rattache un type
+au `.avsc` dont un enregistrement porte ce nom. Le rapport Word/Markdown ajoute le tableau « Catalogue des
+événements Kafka » quand il n'est pas vide.
+
 Chaque base lue dans une URL de connexion porte désormais `database.targets[]` (`target`, `path`, `line`,
 `default_only`).
 

@@ -122,8 +122,12 @@ def build_kafka_flow(
     events: list[dict[str, Any]],
     databases: dict[str, list[dict[str, Any]]],
     drivers: dict[str, list[str]] | None = None,
+    schemas: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Le graphe, sans lecture de fichiers : ce que les tests exercent."""
+    """Le graphe, sans lecture de fichiers : ce que les tests exercent.
+
+    ``schemas`` : nom d'un enregistrement Avro (``.avsc``) → fichier, pour rattacher un type de message.
+    """
     config: dict[tuple[str, str], set[str]] = {}
     for e in events:
         d = e.get("details", {})
@@ -132,14 +136,17 @@ def build_kafka_flow(
 
     edges: dict[tuple[str, str, str], list[str]] = {}
     edge_groups: dict[tuple[str, str], set[str]] = {}
+    edge_types: dict[tuple[str, str, str], set[str]] = {}
     unresolved: list[dict[str, Any]] = []
     groups = _Groups(events)
     configured: list[tuple[str, str, str]] = []
 
-    def edge(service: str, topic: str, kind: str, site: str) -> None:
+    def edge(service: str, topic: str, kind: str, site: str, message_type: str | None = None) -> None:
         sites = edges.setdefault((service, topic, kind), [])
         if site not in sites:
             sites.append(site)
+        if message_type:
+            edge_types.setdefault((service, topic, kind), set()).add(message_type)
 
     def miss(e: dict[str, Any], role: str, reason: str) -> None:
         unresolved.append(
@@ -181,7 +188,7 @@ def build_kafka_flow(
         if kind in ("kafka_producer", "kafka_consumer"):
             role = "produces" if kind == "kafka_producer" else "consumes"
             if d.get("topic"):
-                edge(service, d["topic"], role, _site(e))
+                edge(service, d["topic"], role, _site(e), d.get("message_type"))
                 if role == "consumes" and (g := consumer_group(e)):
                     edge_groups.setdefault((service, d["topic"]), set()).add(g)
             elif d.get("topic_pattern"):
@@ -203,7 +210,7 @@ def build_kafka_flow(
             else:
                 group = groups.default(service)
             for t in topics:
-                edge(service, t, "consumes", _site(e))
+                edge(service, t, "consumes", _site(e), d.get("message_type"))
                 if group:
                     edge_groups.setdefault((service, t), set()).add(group)
             for p in problems:
@@ -261,6 +268,8 @@ def build_kafka_flow(
         if t not in topics:
             continue
         row: dict[str, Any] = {"service": s, "topic": t, "kind": k, "sites": sites}
+        if k != "configures":
+            row["message_types"] = sorted(edge_types.get((s, t, k), set()))
         if k == "consumes":
             # Vide : le groupe n'a pas été lu, ce qui ne veut pas dire que la lecture n'en a pas.
             row["groups"] = sorted(edge_groups.get((s, t), set()))
@@ -274,9 +283,29 @@ def build_kafka_flow(
         reasons.append(f"{unnamed_groups} groupe(s) de consommateurs sans identifiant lisible")
     if len(topics_all) > MAX_TOPICS:
         reasons.append(f"{len(topics_all) - MAX_TOPICS} topic(s) au-delà du plafond de {MAX_TOPICS}")
+    for row in topic_rows:
+        row["message_types"] = sorted(
+            {m for (s, t, k), ms in edge_types.items() if t == row["name"] and k != "configures" for m in ms}
+        )
+    events: dict[str, dict[str, Any]] = {}
+    for (s, t, k), types in sorted(edge_types.items()):
+        if t not in topics:
+            continue
+        for m in types:
+            ev = events.setdefault(m, {"type": m, "topics": set(), "producers": set(), "consumers": set()})
+            ev["topics"].add(t)
+            ev["producers" if k == "produces" else "consumers"].add(s)
+    event_rows = []
+    for m, ev in sorted(events.items()):
+        row = {"type": m, **{key: sorted(ev[key]) for key in ("topics", "producers", "consumers")}}
+        if schemas and m in schemas:
+            row["schema"] = schemas[m]
+        event_rows.append(row)
     result = {
         "services": service_rows,
         "topics": topic_rows,
+        # Catalogue des événements : un type sans topic lisible n'y entre pas, il resterait sans adresse.
+        "events": event_rows,
         "edges": edge_rows,
         "unresolved": unresolved,
         "coverage": {
@@ -290,6 +319,30 @@ def build_kafka_flow(
     }
     result["mermaid"] = render_mermaid(result)
     return result
+
+
+def avro_record_names(path: Path) -> list[str]:
+    """Les enregistrements nommés d'un schéma Avro (``.avsc``), types imbriqués compris."""
+    import json
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    names: list[str] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "record" and isinstance(node.get("name"), str):
+                names.append(node["name"].rsplit(".", 1)[-1])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data)
+    return names
 
 
 def _id(prefix: str, value: str) -> str:
@@ -329,7 +382,9 @@ def render_mermaid(graph: dict[str, Any]) -> str:
             lines.append(f'    {did}[("{_label(database_label(s["database"]))}")]:::db')
             lines.append(f"    {sid} -.-|BDD| {did}")
     for t in graph["topics"]:
-        lines.append(f'    {_id("topic_", t["name"])}{{{{"{_label(t["name"])}"}}}}:::topic')
+        types = t.get("message_types") or []
+        suffix = f"<br/><small>{_label(', '.join(types[:2]))}</small>" if types else ""
+        lines.append(f'    {_id("topic_", t["name"])}{{{{"{_label(t["name"])}{suffix}"}}}}:::topic')
     for e in graph["edges"]:
         sid, tid = _id("svc_", e["service"]), _id("topic_", e["topic"])
         if e["kind"] == "produces":
@@ -360,9 +415,12 @@ def extract_kafka_flow(
     buckets = new_buckets()
     databases: dict[str, list[dict[str, Any]]] = {}
     drivers: dict[str, list[str]] = {}
+    schemas: dict[str, str] = {}
     files_scanned = 0
 
     def on_file(path: Path, rel: str, rel_prefixed: str, service: str) -> None:
+        if path.suffix.lower() == ".avsc":
+            schemas.update({name: rel_prefixed for name in avro_record_names(path)})
         signals = scan_file_for_database(path, rel_prefixed)
         if signals:
             databases.setdefault(service, []).extend(signals)
@@ -381,6 +439,7 @@ def extract_kafka_flow(
         buckets["messaging_and_events"],
         {s: sig for s, sig in databases.items() if s in kafka_services},
         drivers,
+        schemas,
     )
     graph = {
         "topology": topology["topology"],
@@ -453,3 +512,19 @@ def kafka_flow_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]],
         sentence += " Relevé partiel : " + " ; ".join(cov.get("reasons", [])) + "."
     sentence += " " + cov.get("note", "Un graphe statique partiel ne prouve ni l'absence d'un flux ni celle d'une base.")
     return headers, rows, sentence
+
+
+def kafka_events_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    """Le catalogue des événements échangés : type, topics, producteurs, consommateurs, schéma Avro."""
+    headers = ["Type de message", "Topics", "Producteurs", "Consommateurs", "Schéma"]
+    rows = [
+        [
+            ev["type"],
+            ", ".join(ev.get("topics", [])) or "—",
+            ", ".join(ev.get("producers", [])) or "—",
+            ", ".join(ev.get("consumers", [])) or "—",
+            ev.get("schema") or "aucun .avsc lu",
+        ]
+        for ev in graph.get("events", [])
+    ]
+    return headers, rows
