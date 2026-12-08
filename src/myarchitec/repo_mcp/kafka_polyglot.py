@@ -257,3 +257,125 @@ def extract_python_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
                     group(node, "group.id", v)
     out.sort(key=lambda e: e["start_line"])
     return out
+
+
+# --- TypeScript / JavaScript (kafkajs) -----------------------------------------------------------
+
+TS_IMPORT_RE = re.compile(
+    r"""(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)['"](?:kafkajs|@confluentinc/kafka-javascript)['"]""")
+TS_SEND_RE = re.compile(r"\b(\w+)\s*\.\s*(send|sendBatch)\s*\(")
+TS_SUBSCRIBE_RE = re.compile(r"\b(\w+)\s*\.\s*subscribe\s*\(")
+TS_CONSUMER_FACTORY_RE = re.compile(r"\.\s*consumer\s*\(")
+TS_CONST_RE = re.compile(r"""\b(?:const|let|var)\s+(\w+)\s*(?::\s*string\s*)?=\s*(['"`])([^'"`\n$]*)\2""")
+TS_OBJECT_RE = re.compile(r"\b(?:const|enum)\s+(\w+)\s*(?::[^={]+)?=?\s*\{([^{}]*)\}")
+TS_MEMBER_RE = re.compile(r"""\b(\w+)\s*[:=]\s*(['"`])([^'"`\n$]*)\2""")
+TS_ENV_RE = re.compile(r"""^process\.env(?:\.(\w+)|\[\s*['"]([^'"]+)['"]\s*\])""")
+TS_DEFAULT_RE = re.compile(r"""(?:\?\?|\|\|)\s*(['"`])([^'"`$]*)\1\s*$""")
+TS_CONFIG_GET_RE = re.compile(r"""\.get(?:<[^>]*>)?\s*\(\s*['"]([^'"]+)['"]""")
+
+
+def _ts_constants(code: str) -> dict[str, str]:
+    consts = {m.group(1): m.group(3) for m in TS_CONST_RE.finditer(code)}
+    for m in TS_OBJECT_RE.finditer(code):
+        for mm in TS_MEMBER_RE.finditer(m.group(2)):
+            consts[f"{m.group(1)}.{mm.group(1)}"] = mm.group(3)
+    return consts
+
+
+def _ts_props(obj: str) -> dict[str, str]:
+    """Les propriétés de premier niveau d'un objet littéral ``{ topic: …, messages: … }``."""
+    obj = obj.strip()
+    if not (obj.startswith("{") and obj.endswith("}")):
+        return {}
+    out: dict[str, str] = {}
+    for item in split_call_args("(" + obj[1:-1] + ")", 0) or []:
+        m = re.match(r"""^\s*['"]?(\w+)['"]?\s*(?::\s*(.*))?$""", item, re.S)
+        if m:
+            # Raccourci ES6 : « { topic } » vaut « { topic: topic } ».
+            out[m.group(1)] = " ".join((m.group(2) or m.group(1)).split())
+    return out
+
+
+def _ts_details(expr: str, consts: dict[str, str], name_re: re.Pattern[str], key: str) -> dict[str, Any]:
+    expr = " ".join(expr.split())
+    m_lit = re.fullmatch(r"""(['"`])([^'"`$]*)\1""", expr)
+    if m_lit:
+        if name_re.match(m_lit.group(2)):
+            return {key: m_lit.group(2)}
+        return {f"{key}_expression": redact_text(expr).text[:120]}
+    if key == "topic" and re.fullmatch(r"/.+/[a-z]*", expr):
+        return {"topic_pattern": expr[:120]}
+    bare = re.sub(r"^this\.", "", expr)
+    for name in (bare, bare.rsplit(".", 1)[-1]):
+        if name in consts and name_re.match(consts[name]):
+            return {key: consts[name], "constant": name}
+    details: dict[str, Any] = {f"{key}_expression": redact_text(expr).text[:120]}
+    m_env = TS_ENV_RE.match(expr)
+    m_cfg = TS_CONFIG_GET_RE.search(expr)
+    if m_env:
+        details["property"] = m_env.group(1) or m_env.group(2)
+        m_def = TS_DEFAULT_RE.search(expr)
+        # process.env.X ?? 'défaut' : le défaut nomme le topic tant que l'environnement ne le remplace pas.
+        if m_def and name_re.match(m_def.group(2)):
+            details = {key: m_def.group(2), "property": details["property"], "default_only": True}
+    elif m_cfg:
+        details["property"] = m_cfg.group(1)
+    elif re.fullmatch(r"[\w.]+", bare):
+        details["property_hint"] = re.sub(r"(?<!^)(?=[A-Z])", "-", bare.rsplit(".", 1)[-1]).replace("_", "-").lower()
+    return details
+
+
+def _ts_list(expr: str) -> list[str]:
+    expr = expr.strip()
+    if expr.startswith("[") and expr.endswith("]"):
+        return [a for a in (split_call_args("(" + expr[1:-1] + ")", 0) or []) if a]
+    return [expr]
+
+
+def extract_typescript_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """kafkajs : ``producer.send({ topic })``, ``sendBatch({ topicMessages })``, ``consumer.subscribe({ topic | topics })``
+    et ``kafka.consumer({ groupId })``."""
+    if not TS_IMPORT_RE.search(text):
+        return []
+    code = blank_java_comments(text)
+    consts = _ts_constants(code)
+    out: list[dict[str, Any]] = []
+
+    def add(kind: str, pos: int, details: dict[str, Any]) -> None:
+        ln = text[:pos].count("\n") + 1
+        out.append({"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details})
+
+    def first_object(pos: int) -> dict[str, str]:
+        args = split_call_args(code, pos)
+        return _ts_props(args[0]) if args else {}
+
+    for m in TS_SEND_RE.finditer(code):
+        receiver = m.group(1).lower()
+        if "producer" not in receiver and "transaction" not in receiver:
+            continue
+        props = first_object(m.end() - 1)
+        if m.group(2) == "send":
+            topics = [props["topic"]] if "topic" in props else []
+        else:
+            topics = [_ts_props(o).get("topic", "") for o in _ts_list(props.get("topicMessages", ""))]
+        for t in topics:
+            if t:
+                add("kafka_producer", m.start(), {"call": f"producer.{m.group(2)}",
+                                                  **_ts_details(t, consts, TOPIC_NAME_RE, "topic")})
+            else:
+                add("kafka_producer", m.start(), {"call": f"producer.{m.group(2)}", "topic_expression": "?"})
+    for m in TS_SUBSCRIBE_RE.finditer(code):
+        if "consumer" not in m.group(1).lower():
+            continue
+        props = first_object(m.end() - 1)
+        sources = _ts_list(props["topics"]) if "topics" in props else [props["topic"]] if "topic" in props else []
+        for src in sources:
+            add("kafka_consumer", m.start(), {"call": "consumer.subscribe",
+                                              **_ts_details(src, consts, TOPIC_NAME_RE, "topic")})
+    for m in TS_CONSUMER_FACTORY_RE.finditer(code):
+        props = first_object(m.end() - 1)
+        if "groupId" in props:
+            add("kafka_consumer_group", m.start(), {"call": "groupId",
+                                                    **_ts_details(props["groupId"], consts, GROUP_NAME_RE, "group")})
+    out.sort(key=lambda e: e["start_line"])
+    return out

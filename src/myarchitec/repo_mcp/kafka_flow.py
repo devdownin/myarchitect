@@ -20,7 +20,15 @@ from typing import Any
 from myarchitec.common.workspace import prepare_output_dir
 
 from .db_access import declared_drivers, scan_file_for_database, summarize_database
-from .kafka_topics import GROUP_NAME_RE, PLACEHOLDER_RE, TOPIC_NAME_RE, normalize_property
+from .kafka_topics import (
+    BINDING_DESTINATION_RE,
+    BINDING_GROUP_RE,
+    FUNCTIONAL_BINDING_RE,
+    GROUP_NAME_RE,
+    PLACEHOLDER_RE,
+    TOPIC_NAME_RE,
+    normalize_property,
+)
 from .spec_surfaces import _scan_root, new_buckets, resolve_messaging, scan_roots
 
 LISTENER_TOPICS_RE = re.compile(r"\btopics\s*=\s*(\{[^}]*\}?|\"[^\"]*\"|[^,)]+)")
@@ -118,6 +126,54 @@ class _Groups:
         return default if default and GROUP_NAME_RE.match(default) else None
 
 
+class _Functions:
+    """Spring Cloud Stream, style fonctionnel : quels bindings ``<fonction>-in-<n>`` / ``-out-<n>`` sont actifs.
+
+    Un binding n'est lu comme une lecture ou un envoi que si sa fonction est active : nommée dans
+    ``spring.cloud.function.definition`` du service, ou, sans définition, seul ``@Bean`` fonctionnel du
+    service — la détection automatique de Spring Cloud Stream ne lie rien quand il y en a plusieurs. Sinon
+    le topic reste « configuré » : sa destination est écrite, rien ne dit qu'elle est utilisée.
+    """
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self.defined: dict[str, set[str]] = {}
+        self.beans: dict[str, dict[str, dict[str, Any]]] = {}
+        self.groups: dict[tuple[str, str], str] = {}
+        for e in events:
+            d, svc, kind = e.get("details", {}), e.get("service", ""), e.get("kind")
+            if kind == "scs_function_definition":
+                # Une définition illisible (« ${…} ») laisse le service sans fonction active connue.
+                self.defined.setdefault(svc, set()).update(d.get("functions", []))
+            elif kind == "scs_function_bean":
+                self.beans.setdefault(svc, {})[d["function"]] = d
+            elif kind == "kafka_group_config" and d.get("group"):
+                m = BINDING_GROUP_RE.search(d.get("property", ""))
+                if m:
+                    self.groups[(svc, m.group(1))] = d["group"]
+
+    def active(self, service: str) -> set[str]:
+        if service in self.defined:
+            return self.defined[service]
+        beans = self.beans.get(service, {})
+        return set(beans) if len(beans) == 1 else set()
+
+    def binding(self, e: dict[str, Any]) -> tuple[str, str | None, str] | None:
+        """``(rôle, type de message, binding)`` pour la destination d'un binding fonctionnel actif."""
+        service = e.get("service", "")
+        m = BINDING_DESTINATION_RE.search(e.get("details", {}).get("property", ""))
+        mb = FUNCTIONAL_BINDING_RE.match(m.group(1)) if m else None
+        if not m or not mb or mb.group(1) not in self.active(service):
+            return None
+        bean = self.beans.get(service, {}).get(mb.group(1), {})
+        types = bean.get("inputs" if mb.group(2) == "in" else "outputs", [])
+        index = int(mb.group(3))
+        return ("consumes" if mb.group(2) == "in" else "produces",
+                types[index] if index < len(types) else None, m.group(1))
+
+    def group(self, service: str, binding: str) -> str | None:
+        return self.groups.get((service, binding))
+
+
 def build_kafka_flow(
     events: list[dict[str, Any]],
     databases: dict[str, list[dict[str, Any]]],
@@ -139,6 +195,7 @@ def build_kafka_flow(
     edge_types: dict[tuple[str, str, str], set[str]] = {}
     unresolved: list[dict[str, Any]] = []
     groups = _Groups(events)
+    functions = _Functions(events)
     configured: list[tuple[str, str, str]] = []
 
     def edge(service: str, topic: str, kind: str, site: str, message_type: str | None = None) -> None:
@@ -215,6 +272,14 @@ def build_kafka_flow(
                     edge_groups.setdefault((service, t), set()).add(group)
             for p in problems:
                 miss(e, "consumes", p)
+        elif kind == "kafka_topic_config" and (bound := functions.binding(e)):
+            role, value_type, binding = bound
+            if d.get("topic"):
+                edge(service, d["topic"], role, _site(e), value_type)
+                if role == "consumes" and (g := functions.group(service, binding)):
+                    edge_groups.setdefault((service, d["topic"]), set()).add(g)
+            else:
+                miss(e, role, f"destination du binding {binding} « {d.get('topic_expression', '?')} » non résolue")
         elif kind == "kafka_topic_config" and d.get("topic") and d.get("source") != "java_default":
             configured.append((service, d["topic"], _site(e)))
 

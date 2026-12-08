@@ -71,7 +71,7 @@ exécuter (`src/myarchitec/repo_mcp/kafka_topics.py`) :
 | `kafka_group_config` | `application*.yml\|yaml\|properties` : `spring.kafka.consumer.group-id`, `*.group.id`, `bindings.*.group`, `spring.kafka.streams.application-id` | `property`, `group` ou `group_expression` |
 | `kafka_client` | fichier qui instancie un client Kafka | `client` |
 
-**C# et Python** (`kafka_polyglot.py`) donnent les mêmes entrées :
+**C#, Python et TypeScript/JavaScript** (`kafka_polyglot.py`) donnent les mêmes entrées :
 
 - **C#, Confluent.Kafka** (`using Confluent.Kafka;`) : `producer.Produce/ProduceAsync(topic, …)`,
   `consumer.Subscribe/Assign(…)` (tableaux, listes, `TopicPartition`), `GroupId = …` ; le type vient de
@@ -81,6 +81,20 @@ exécuter (`src/myarchitec/repo_mcp/kafka_topics.py`) :
   send_and_wait / produce`, `consumer.subscribe / assign`, topics passés à `KafkaConsumer(…)` /
   `AIOKafkaConsumer(…)`, `group_id=…` et `{"group.id": …}`. `os.getenv("X", "défaut")` donne le défaut
   marqué `default_only` ; `os.environ[...]` et `settings.x` restent des expressions.
+- **TypeScript / JavaScript, kafkajs** (`from 'kafkajs'`, `require('kafkajs')`, ou l'API compatible de
+  `@confluentinc/kafka-javascript`) : `producer.send({ topic })`, `sendBatch({ topicMessages })`,
+  `transaction.send(…)`, `consumer.subscribe({ topic | topics })` (une expression régulière reste un motif)
+  et `kafka.consumer({ groupId })`. Les constantes (`const X = '…'`, membres d'un objet ou d'un `enum`) sont
+  lues ; `process.env.X ?? 'défaut'` donne le défaut marqué `default_only`. Sans import de kafkajs, aucun
+  `send` n'est lu comme un envoi Kafka.
+
+**Spring Cloud Stream, style fonctionnel.** La destination de `spring.cloud.stream.bindings.<fonction>-in-<n>`
+devient une lecture et celle de `-out-<n>` un envoi, avec le groupe `bindings.<binding>.group` et le type
+d'entrée ou de sortie du `@Bean` `Function` / `Consumer` / `Supplier` (`Message<…>`, `KStream<…>`, `Flux<…>`
+déballés) — **si la fonction est active** : nommée dans `spring.cloud.function.definition` du service
+(une composition `a|b` se lie sous `ab`), ou, sans définition, seul `@Bean` fonctionnel du service. Sinon
+la destination reste une arête « configure » : écrite, rien ne dit qu'elle est utilisée. Une destination
+illisible d'un binding actif va dans `unresolved`.
 
 Le récepteur doit se nommer producteur ou consommateur, comme en Java.
 

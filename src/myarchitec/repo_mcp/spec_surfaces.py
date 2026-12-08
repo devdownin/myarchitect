@@ -18,9 +18,11 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
-from .kafka_polyglot import extract_csharp_kafka, extract_python_kafka
+from .kafka_polyglot import extract_csharp_kafka, extract_python_kafka, extract_typescript_kafka
 from .kafka_topics import (
     extract_config_class_topic_defaults,
+    extract_function_beans,
+    extract_function_definitions,
     extract_java_consumer_groups,
     extract_java_consumer_topics,
     extract_java_producer_topics,
@@ -335,6 +337,8 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
         buckets["messaging_and_events"].extend(extract_java_producer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_consumer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_consumer_groups(text, path.stem, rel))
+        if "@Bean" in text:
+            buckets["messaging_and_events"].extend(extract_function_beans(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1
@@ -519,6 +523,7 @@ def _extract_ts_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any
     if ".test." in path.name or ".spec." in path.name:
         return
     text = path.read_text(encoding="utf-8", errors="replace")
+    buckets["messaging_and_events"].extend(extract_typescript_kafka(text, path.stem, rel))
     for pat, kind in ((TS_ROUTE_RE, "ui_route"), (TS_OBJ_ROUTE_RE, "ui_route")):
         for m in pat.finditer(text):
             ln = text[: m.start()].count("\n") + 1
@@ -568,9 +573,11 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
         if path.suffix.lower() == ".properties":
             buckets["messaging_and_events"].extend(extract_properties_topics(text, rel))
             buckets["messaging_and_events"].extend(extract_properties_groups(text, rel))
+            buckets["messaging_and_events"].extend(extract_function_definitions(text, rel, properties=True))
             return
         buckets["messaging_and_events"].extend(extract_yaml_topics(text, rel))
         buckets["messaging_and_events"].extend(extract_yaml_groups(text, rel))
+        buckets["messaging_and_events"].extend(extract_function_definitions(text, rel))
 
     if low.startswith("application") and path.suffix.lower() in (".yml", ".yaml"):
         try:
@@ -653,6 +660,9 @@ def _scan_root(
             _extract_python_file(f, rel_prefixed, buckets)
         elif ext in (".ts", ".tsx"):
             _extract_ts_file(f, rel_prefixed, buckets)
+        elif ext in (".js", ".mjs", ".cjs") and ".test." not in f.name and ".spec." not in f.name:
+            js = f.read_text(encoding="utf-8", errors="replace")
+            buckets["messaging_and_events"].extend(extract_typescript_kafka(js, f.stem, rel_prefixed))
         elif ext in (".yml", ".yaml", ".sql") or (ext == ".properties" and is_application_config(f)):
             _extract_yaml_and_sql(f, rel_prefixed, buckets)
         elif ext == ".json" and f.name.lower().startswith("appsettings"):

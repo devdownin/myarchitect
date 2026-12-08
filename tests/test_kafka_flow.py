@@ -492,6 +492,108 @@ dlq_consumer.subscribe([settings.orders_topic])
     assert topic["producers"] == ["Billing"] and topic["consumers"] == ["notifier"]
 
 
+def test_typescript_kafkajs(tmp_path: Path) -> None:
+    repo = tmp_path / "ts"
+    _write(repo, "notifier/package.json", '{"name": "notifier"}\n')
+    _write(
+        repo,
+        "notifier/src/worker.ts",
+        """import { Kafka } from 'kafkajs';
+const ALERTS = 'alerts.sent';
+export const Topics = { Orders: 'orders.created', Dlq: 'notifier.dlq' };
+const kafka = new Kafka({ clientId: 'n', brokers: ['k:9092'] });
+const consumer = kafka.consumer({ groupId: 'notifier-js' });
+const producer = kafka.producer();
+await consumer.subscribe({ topics: [Topics.Orders, 'invoices.issued'], fromBeginning: true });
+await consumer.subscribe({ topic: /audit\\..*/ });
+// await producer.send({ topic: 'commented.out', messages });
+await producer.send({ topic: ALERTS, messages: [{ value: 'x' }] });
+await producer.send({ topic: process.env.RETRY_TOPIC ?? 'notifier.retry', messages });
+await producer.sendBatch({ topicMessages: [{ topic: Topics.Dlq, messages }, { topic: this.target, messages }] });
+""",
+    )
+    _write(repo, "web/src/app.ts", "const producer = { send: (x) => x };\nproducer.send({ topic: 'not.kafka' });\n")
+    graph = extract_kafka_flow(repo)
+    notifier = _service(graph, "notifier")
+    assert notifier["consumes"] == ["invoices.issued", "orders.created"]
+    assert notifier["produces"] == ["alerts.sent", "notifier.dlq", "notifier.retry"]
+    assert [g["group"] for g in notifier["consumer_groups"]] == ["notifier-js"]
+    groups = {(e["topic"]): e.get("groups") for e in graph["edges"] if e["kind"] == "consumes"}
+    assert groups["orders.created"] == ["notifier-js"]
+    # Sans import de kafkajs, un « producer.send » n'est pas un envoi Kafka.
+    assert "not.kafka" not in [t["name"] for t in graph["topics"]]
+    reasons = sorted(u["reason"] for u in graph["unresolved"])
+    assert reasons == ["motif « /audit\\..*/ »", "« this.target » non résolu"]
+
+
+def test_spring_cloud_stream_fonctionnel(tmp_path: Path) -> None:
+    repo = tmp_path / "scs"
+    _write(repo, "billing/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "billing/src/main/java/shop/Billing.java",
+        """package shop;
+import java.util.function.Function;
+import java.util.function.Consumer;
+public class Billing {
+    @Bean
+    public Function<Message<OrderCreated>, InvoiceIssued> invoice() { return o -> null; }
+    @Bean
+    public Consumer<PaymentReceived> settle() { return p -> {}; }
+    @Bean
+    public Consumer<String> legacy() { return s -> {}; }
+}
+""",
+    )
+    _write(
+        repo,
+        "billing/src/main/resources/application.yml",
+        """spring:
+  cloud:
+    function:
+      definition: invoice;settle
+    stream:
+      bindings:
+        invoice-in-0:
+          destination: orders.created
+          group: billing
+        invoice-out-0:
+          destination: invoices.issued
+        settle-in-0:
+          destination: ${PAYMENTS_TOPIC}
+        legacy-in-0:
+          destination: legacy.events
+""",
+    )
+    _write(repo, "audit/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "audit/src/main/java/shop/Audit.java",
+        "package shop;\npublic class Audit {\n    @Bean\n    public Consumer<AuditEvent> record() { return e -> {}; }\n}\n",
+    )
+    _write(
+        repo,
+        "audit/src/main/resources/application.properties",
+        "spring.cloud.stream.bindings.record-in-0.destination=invoices.issued\n",
+    )
+    graph = extract_kafka_flow(repo)
+    billing, audit = _service(graph, "billing"), _service(graph, "audit")
+    assert billing["consumes"] == ["orders.created"]
+    assert billing["produces"] == ["invoices.issued"]
+    # « legacy » n'est pas dans la définition : sa destination est écrite, rien ne dit qu'elle est lue.
+    assert billing["configures"] == ["legacy.events"]
+    # Sans définition, la seule fonction du service est liée automatiquement.
+    assert audit["consumes"] == ["invoices.issued"]
+    edges = {(e["service"], e["topic"], e["kind"]): e for e in graph["edges"]}
+    assert edges[("billing", "orders.created", "consumes")]["groups"] == ["billing"]
+    assert edges[("billing", "orders.created", "consumes")]["message_types"] == ["OrderCreated"]
+    assert edges[("billing", "invoices.issued", "produces")]["message_types"] == ["InvoiceIssued"]
+    assert edges[("audit", "invoices.issued", "consumes")]["message_types"] == ["AuditEvent"]
+    assert [u["reason"] for u in graph["unresolved"]] == [
+        "destination du binding settle-in-0 « ${PAYMENTS_TOPIC} » non résolue"
+    ]
+
+
 def test_import_du_croisement_cluster_en_constats_candidats(tmp_path: Path) -> None:
     """Le résultat réel de kafka_topology_crosscheck sur le dépôt « shop » et un vrai cluster Kafka."""
     import json

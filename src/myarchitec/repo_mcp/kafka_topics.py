@@ -250,7 +250,7 @@ CLIENT_DECL_RE = re.compile(
 )
 UNINFORMATIVE_TYPES = {"String", "Object", "byte[]", "Bytes", "?", "GenericRecord", "JsonNode", "Void"}
 WRAPPER_TYPES = ("ConsumerRecord", "ConsumerRecords", "Message", "List", "Collection", "ProducerRecord",
-                 "Mono", "Flux", "Optional")
+                 "Mono", "Flux", "Optional", "KStream", "KTable", "GlobalKTable")
 
 
 def _generic_args(code: str, open_idx: int) -> tuple[list[str], int] | None:
@@ -733,4 +733,87 @@ def extract_properties_groups(text: str, rel: str) -> list[dict[str, Any]]:
         m = re.match(r"^([^=:\s]+)\s*[=:]\s*(.*)$", s)
         if m and _is_group_key(m.group(1).split(".")):
             out.extend(_group_config_entry(m.group(1), m.group(2), rel, ln))
+    return out
+
+
+# --- Spring Cloud Stream, style fonctionnel ------------------------------------------------------
+
+FUNCTION_DEFINITION_PROPS = {"springcloudfunctiondefinition", "springcloudstreamfunctiondefinition"}
+FUNCTION_BEAN_RE = re.compile(
+    r"@Bean\b(?:\s*\([^)]*\))?(?:\s+@\w+(?:\([^)]*\))?)*\s+(?:(?:public|protected|private|static)\s+)*"
+    r"(?:java\.util\.function\.)?(Function|Consumer|Supplier|BiFunction|BiConsumer)\s*<"
+)
+BINDING_DESTINATION_RE = re.compile(r"(?:^|\.)bindings\.([^.]+)\.destination$", re.I)
+BINDING_GROUP_RE = re.compile(r"(?:^|\.)bindings\.([^.]+)\.group$", re.I)
+FUNCTIONAL_BINDING_RE = re.compile(r"^(.+)-(in|out)-(\d+)$")
+
+
+def _function_definition_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+    """``spring.cloud.function.definition: process;audit|enrich`` → ``process``, ``auditenrich``.
+
+    Une composition ``a|b`` est liée sous le nom accolé de ses parties : c'est celui de ses bindings.
+    """
+    base = {"kind": "scs_function_definition", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
+    raw = raw.strip()
+    parts = [d.strip() for d in raw.split(";") if d.strip()]
+    if not parts or not all(re.fullmatch(r"[A-Za-z_$][\w$]*(?:\s*\|\s*[A-Za-z_$][\w$]*)*", d) for d in parts):
+        return [{**base, "details": {"property": prop, "definition_expression": redact_text(raw).text[:120]}}]
+    functions = ["".join(x.strip() for x in d.split("|")) for d in parts]
+    return [{**base, "details": {"property": prop, "functions": functions}}]
+
+
+def extract_function_definitions(text: str, rel: str, properties: bool = False) -> list[dict[str, Any]]:
+    """``spring.cloud.function.definition`` d'un ``application*.yml`` ou ``.properties``."""
+    out: list[dict[str, Any]] = []
+    if properties:
+        for ln, line in enumerate(text.splitlines(), 1):
+            m = re.match(r"^\s*([^#!=:\s][^=:\s]*)\s*[=:]\s*(.*)$", line)
+            if m and normalize_property(m.group(1).replace(".", "")) in FUNCTION_DEFINITION_PROPS:
+                out.extend(_function_definition_entry(m.group(1), m.group(2), rel, ln))
+        return out
+
+    def walk(node: yaml.Node, path: list[str]) -> None:
+        if isinstance(node, yaml.MappingNode):
+            for k_node, v_node in node.value:
+                if isinstance(k_node, yaml.ScalarNode):
+                    walk(v_node, [*path, str(k_node.value)])
+        elif (isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str")
+              and normalize_property("".join(path).replace(".", "")) in FUNCTION_DEFINITION_PROPS):
+            out.extend(_function_definition_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+
+    try:
+        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            if doc is not None:
+                walk(doc, [])
+    except yaml.YAMLError:
+        return out
+    return out
+
+
+def extract_function_beans(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Les ``@Bean`` ``Function``/``Consumer``/``Supplier`` : ce que Spring Cloud Stream lie à des topics.
+
+    Le type d'entrée et de sortie, quand il dit quelque chose, devient le type de message du binding.
+    """
+    code = blank_java_comments(text)
+    out: list[dict[str, Any]] = []
+    for m in FUNCTION_BEAN_RE.finditer(code):
+        parsed = _generic_args(code, m.end() - 1)
+        if not parsed:
+            continue
+        args, end = parsed
+        m_name = re.match(r"\s*(\w+)\s*\(", code[end:])
+        if not m_name:
+            continue
+        shape = m.group(1)
+        inputs = {"Function": args[:1], "BiFunction": args[:2], "Consumer": args[:1], "BiConsumer": args[:2]}.get(shape, [])
+        outputs = {"Function": args[1:2], "BiFunction": args[2:3], "Supplier": args[:1]}.get(shape, [])
+        ln = text[: m.start()].count("\n") + 1
+        out.append({
+            "kind": "scs_function_bean", "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln,
+            "details": {
+                "function": m_name.group(1), "shape": shape,
+                "inputs": [message_type(a) for a in inputs], "outputs": [message_type(a) for a in outputs],
+            },
+        })
     return out
