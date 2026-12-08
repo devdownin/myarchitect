@@ -1100,7 +1100,9 @@ window.__MYARCHITEC_AUDIT_META__ = {audit_meta_json};
 </html>
 """
 
-    leaked = contains_unredacted_secret(page)
+    # Contrôle sur le texte déséchappé : `&quot;****…&quot;` (extrait déjà masqué puis échappé HTML)
+    # ne doit pas être pris pour un secret en clair, et un secret échappé ne doit pas passer inaperçu.
+    leaked = contains_unredacted_secret(html.unescape(page))
     if leaked:
         raise AuditError(
             ErrorCode.SECRET_EXPOSURE_BLOCKED,
@@ -1175,7 +1177,9 @@ def build_specs_html_dashboard(
 </html>
 """
 
-    leaked = contains_unredacted_secret(page)
+    # Contrôle sur le texte déséchappé : `&quot;****…&quot;` (extrait déjà masqué puis échappé HTML)
+    # ne doit pas être pris pour un secret en clair, et un secret échappé ne doit pas passer inaperçu.
+    leaked = contains_unredacted_secret(html.unescape(page))
     if leaked:
         raise AuditError(
             ErrorCode.SECRET_EXPOSURE_BLOCKED,

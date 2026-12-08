@@ -84,3 +84,21 @@ def test_bootstrap_without_pre_evaluation_keeps_blank_matrix(tmp_path: Path) -> 
     data = json.loads(Path(boot["files"]["audit_results"]).read_text(encoding="utf-8"))
     assert data["findings"] == []
     assert all(e["status"] == "not_verifiable" for e in data["compliance_matrix"])
+
+
+def test_html_dashboard_accepts_masked_quoted_secret(tmp_path: Path) -> None:
+    """Un extrait déjà masqué entre guillemets (`password: "****…"`) ne bloque pas le dashboard HTML."""
+    from myarchitec.report_mcp.report_generator import generate_report
+
+    src = _make_repo(tmp_path, with_cycle=False)
+    (src / "k8s").mkdir()
+    (src / "k8s" / "db.yml").write_text(
+        'env:\n  - name: DB_PASSWORD\n    password: "petclinic-prod-pass"\n', encoding="utf-8"
+    )
+    out = tmp_path / "out"
+    boot = bootstrap_audit_workspace(source_path=src, output_dir=out, render_png=False)
+    data = json.loads(Path(boot["files"]["audit_results"]).read_text(encoding="utf-8"))
+    assert any("Secret" in f["title"] for f in data["findings"])
+    report = generate_report(boot["files"]["audit_results"], out, source_path=src, formats=("html",))
+    page = Path(report["generated_files"]["html"]).read_text(encoding="utf-8")
+    assert "petclinic-prod-pass" not in page
