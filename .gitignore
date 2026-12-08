@@ -21,6 +21,8 @@ audit-output/
 .env.*
 !.env.example
 !.env.*.example
+env.*.cmd
+!env.*.example.cmd
 
 # IDE
 .idea/

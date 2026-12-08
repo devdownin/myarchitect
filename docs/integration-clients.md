@@ -111,7 +111,7 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 [`devdownin/Kex-anHarness`](https://github.com/devdownin/Kex-anHarness) (`ghcr.io/devdownin/kex-agent-ai:latest` / `compagnonsdudev/kex-agent-ai:latest`) consomme les serveurs MCP via **Streamable HTTP** (`spring.ai.mcp.client.streamable-http.connections.*`) ou `stdio`, et expose à la fois une **console experte** (`/`) et un **espace utilisateur** (`/app`).
 
 ### Option A — Déploiement clé en main avec Docker Compose (recommandé)
-1. Copier [`.env.kex-anharness.example`](../.env.kex-anharness.example) vers `.env` puis renseigner `KEX_AGENT_API_KEY`, `AUDIT_TARGET`, optionnellement `MYARCHITEC_MCP_AUTH_TOKEN` (recommandé hors `127.0.0.1`), et l'un des 3 modes LLM natifs de `Kex-anHarness` :
+1. Copier [`.env.kex-anharness.example`](../.env.kex-anharness.example) vers `.env` (ou [`env.kex-anharness.example.cmd`](../env.kex-anharness.example.cmd) vers `env.kex-anharness.cmd` puis `call env.kex-anharness.cmd` sous Windows `cmd.exe`), puis renseigner `KEX_AGENT_API_KEY`, `AUDIT_TARGET`, optionnellement `MYARCHITEC_MCP_AUTH_TOKEN` (recommandé hors `127.0.0.1`), et l'un des 3 modes LLM natifs de `Kex-anHarness` :
    - **Anthropic (défaut) :** `KEX_AGENT_LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` ;
    - **OpenRouter :** `KEX_AGENT_LLM_PROVIDER=openai` + `OPENROUTER_API_KEY` (+ `OPENROUTER_MODEL`) ;
    - **Ollama local :** `SPRING_PROFILES_ACTIVE=ollama` (+ `OLLAMA_BASE_URL`, `OLLAMA_MODEL`).

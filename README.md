@@ -198,6 +198,7 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
   - Mode agent interactif complet avec **[`Kex-anHarness`](https://github.com/devdownin/Kex-anHarness)** (`myarchitec-mcp` en Streamable HTTP sur `:8090` avec Bearer auth optionnel et `/reports/`, Console `/` & Espace utilisateur `/app` sur `:8081`, règles `governed-only` + `read-cache` dans [`compose/kex-myarchitec.yml`](compose/kex-myarchitec.yml), overlays optionnels [`compose/spectrallm-overlay.yml`](compose/spectrallm-overlay.yml) et [`compose/repowise-sidecar.yml`](compose/repowise-sidecar.yml) — ce dernier sous licence **`AGPL-3.0-or-later`** en conteneur isolé opt-in) :
     ```powershell
     Copy-Item .env.kex-anharness.example .env   # renseigner KEX_AGENT_API_KEY, fournisseur LLM et AUDIT_TARGET
+    # Ou sous Windows CMD : copy env.kex-anharness.example.cmd env.kex-anharness.cmd && call env.kex-anharness.cmd
     docker compose -f docker-compose.kex-anharness.yml up
 
     # Optionnel : activer le sidecar isolé Repowise (AGPL-3.0-or-later) :

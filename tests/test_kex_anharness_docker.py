@@ -308,11 +308,25 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert "EXPOSE 8090" in dockerfile
 
     env_example = (root / ".env.kex-anharness.example").read_text(encoding="utf-8")
+    assert "MYARCHITEC_IMAGE" in env_example
     assert "KEX_ANHARNESS_IMAGE" in env_example
     assert "MYARCHITEC_MCP_AUTH_TOKEN" in env_example
     assert "KEX_AGENT_LLM_PROVIDER" in env_example
     assert "OPENROUTER_API_KEY" in env_example
     assert contains_unredacted_secret(env_example) == []
+
+    env_cmd = (root / "env.kex-anharness.example.cmd").read_text(encoding="utf-8")
+    assert "setlocal" not in env_cmd.lower()
+    for key in (
+        "MYARCHITEC_IMAGE",
+        "KEX_ANHARNESS_IMAGE",
+        "KEX_AGENT_PORT",
+        "MYARCHITEC_MCP_AUTH_TOKEN",
+        "KEX_AGENT_LLM_PROVIDER",
+        "OPENROUTER_API_KEY",
+    ):
+        assert f'set "{key}=' in env_cmd
+    assert contains_unredacted_secret(env_cmd) == []
 
     gov_raw = (root / "compose" / "kex-myarchitec.yml").read_text(encoding="utf-8")
     assert contains_unredacted_secret(gov_raw) == []
