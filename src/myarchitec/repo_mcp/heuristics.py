@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +25,75 @@ class HeuristicRule:
     file_extensions: tuple[str, ...]
     pattern: re.Pattern[str]
     exclude_test_paths: bool = True
+    # Filtre contextuel optionnel (lignes du fichier, n° de ligne 1-based, chemin relatif) -> True si l'indice est confirmé.
+    confirm: Callable[[list[str], int, str], bool] | None = None
+
+
+_JAVA_TYPE_DECL_RE = re.compile(r"^\s*(?:public\s+|protected\s+|private\s+|abstract\s+|sealed\s+|non-sealed\s+|static\s+)*(@?interface|class|record|enum)\s+\w+")
+_ANNOTATION_LINE_RE = re.compile(r"^\s*@\w+(?:\.\w+)*(?:\(.*\))?\s*$")
+
+
+def _enclosing_is_interface(lines: list[str], idx: int) -> bool:
+    """Vrai si la dernière déclaration de type avant la ligne `idx` est une interface Java."""
+    for line in reversed(lines[: idx - 1]):
+        m = _JAVA_TYPE_DECL_RE.match(line)
+        if m:
+            return m.group(1) == "interface"
+    return False
+
+
+def _confirm_transactional_private_or_final(lines: list[str], idx: int, rel_path: str) -> bool:
+    """JAVA-003 : ne retient @Transactional que s'il annote une méthode `private` ou `final`.
+
+    Les annotations de classe, les méthodes publiques et les méthodes d'interface (implicitement
+    publiques) sont ignorées : ce sont les principaux faux positifs de la règle regex.
+    """
+    if _enclosing_is_interface(lines, idx):
+        return False
+    for line in lines[idx - 1 : idx + 6]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//") or stripped.startswith("*"):
+            continue
+        # Retire l'annotation @Transactional(...) en tête de ligne puis les autres annotations isolées.
+        stripped = re.sub(r"^@Transactional\b(?:\([^)]*\))?\s*", "", stripped)
+        if not stripped or _ANNOTATION_LINE_RE.match(stripped):
+            continue
+        if _JAVA_TYPE_DECL_RE.match(stripped):
+            return False
+        if "(" in stripped:
+            signature = stripped.split("(", 1)[0]
+            tokens = set(signature.split())
+            if rel_path.endswith(".kt"):
+                return "private" in tokens
+            return "private" in tokens or "final" in tokens
+        return False
+    return False
+
+
+_POM_SECTION_RE = re.compile(r"<(dependencies|dependencyManagement|build|properties|profiles|modules|reporting)>")
+
+
+def _confirm_not_own_project_version(lines: list[str], idx: int, rel_path: str) -> bool:
+    """OBS-001 : ignore la version SNAPSHOT du projet lui-même (pom.xml / Gradle `version =`).
+
+    Une version `-SNAPSHOT` du projet audité est normale en développement ; seule une
+    *dépendance* (ou un parent) non épinglée est un indice d'obsolescence/reproductibilité.
+    """
+    line = lines[idx - 1]
+    name = rel_path.rsplit("/", 1)[-1].lower()
+    if name.endswith((".gradle", ".gradle.kts")) or name.endswith(".kts"):
+        return not re.match(r"^\s*version\s*=", line)
+    if name == "pom.xml" and "<version>" in line:
+        in_parent = False
+        for prev in lines[: idx - 1]:
+            if "<parent>" in prev:
+                in_parent = True
+            if "</parent>" in prev:
+                in_parent = False
+            if _POM_SECTION_RE.search(prev):
+                return True  # La version est dans une section de dépendances/plugins/propriétés.
+        return in_parent  # Hors <parent> et avant toute section : version propre du projet.
+    return True
 
 
 RULES: tuple[HeuristicRule, ...] = (
@@ -54,6 +123,7 @@ RULES: tuple[HeuristicRule, ...] = (
         requirements=("STD-011",),
         file_extensions=(".java", ".kt"),
         pattern=re.compile(r"@Transactional\b"),
+        confirm=_confirm_transactional_private_or_final,
     ),
     HeuristicRule(
         rule_id="JAVA-004",
@@ -266,6 +336,7 @@ RULES: tuple[HeuristicRule, ...] = (
         pattern=re.compile(
             r"-SNAPSHOT\b|<version>\s*(?:LATEST|RELEASE)\s*</version>|Version\s*=\s*\"[^\"]*\*[^\"]*\""
         ),
+        confirm=_confirm_not_own_project_version,
     ),
     # Packs thématiques (IA/MCP, Supply Chain/NIS2, Frontend/RGAA)
     HeuristicRule(
@@ -409,6 +480,8 @@ def run_heuristics_scan(
 
                 for idx, line in enumerate(lines, start=1):
                     if rule.pattern.search(line):
+                        if rule.confirm is not None and not rule.confirm(lines, idx, rel_posix):
+                            continue
                         rule_totals[rule.rule_id] += 1
                         bucket = rule_matches.setdefault(rule.rule_id, [])
                         if len(bucket) < max_matches_per_rule:
@@ -423,7 +496,9 @@ def run_heuristics_scan(
 
             # Dockerfile sans USER & FinOps Java sans borne mémoire conteneur
             name_lower = path.name.lower()
-            if name_lower == "dockerfile" or name_lower.startswith("dockerfile."):
+            # Les Dockerfile d'environnement de développement (.devcontainer) ne sont pas des images livrées.
+            is_dev_container = rel_posix.startswith(".devcontainer/") or "/.devcontainer/" in rel_posix
+            if (name_lower == "dockerfile" or name_lower.startswith("dockerfile.")) and not is_dev_container:
                 if not re.search(r"^\s*USER\s+\S+", text, re.M):
                     extra_totals["CONTAINER-002"] += 1
                     if len(extra_findings["CONTAINER-002"]) < max_matches_per_rule:
