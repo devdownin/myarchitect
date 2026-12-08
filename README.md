@@ -185,6 +185,11 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 - **Analyse AST précise, séquences critiques, hotspots & EOL :** `analyze_ast` (`tree-sitter` Java/C#), `architecture_map` (diagrammes de séquence `sequence-*.mmd`/`.png`), `analyze_debt_hotspots` (graphique à bulles `debt-hotspots.png`) et `eol_assessment` (Java, Spring Boot, .NET) sont intégrés directement dans `bootstrap_audit`.
 - **Mode CI/CD sans LLM :** `myarchitec pre-audit` (et les workflows [`.github/workflows/ci.yml`](.github/workflows/ci.yml) & [`.github/workflows/architecture-pre-audit.yml`](.github/workflows/architecture-pre-audit.yml)) permet de bloquer une PR en cas de cycles, secrets ou régression (`--baseline`).
 - **Exécution conteneurisée (Docker) & intégration `Kex-anHarness` :**
+  - Image officielle publiée sur **GitHub Container Registry (GHCR)** par la CI (sur `main` et les tags `v*`) :
+    ```powershell
+    docker pull ghcr.io/devdownin/myarchitect:latest
+    docker run --rm ghcr.io/devdownin/myarchitect:latest doctor
+    ```
   - Mode pré-audit isolé **air-gapped** (sans LLM, cible `:ro`, réseau coupé) via [`docker-compose.audit.yml`](docker-compose.audit.yml) :
     ```powershell
     $env:AUDIT_TARGET="C:\repos\order-service"

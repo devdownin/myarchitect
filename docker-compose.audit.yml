@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: myarchitec:latest
+    image: ${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}
     network_mode: none
     read_only: true
     tmpfs:

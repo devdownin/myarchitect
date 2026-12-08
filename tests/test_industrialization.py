@@ -254,11 +254,27 @@ def test_docker_and_github_workflows_are_valid() -> None:
     svc = compose["services"]["myarchitec-pre-audit"]
     assert svc["network_mode"] == "none"
     assert svc["read_only"] is True
+    assert "ghcr.io/devdownin/myarchitect:latest" in svc["image"]
 
     ci_yml = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     assert "permissions" in ci_yml
     assert "concurrency" in ci_yml
-    assert {"test-linux", "test-windows", "docker-validate"} <= set(ci_yml["jobs"].keys())
+    ci_triggers = ci_yml.get("on") or ci_yml.get(True) or {}
+    assert "workflow_dispatch" in ci_triggers
+    assert "v*" in (ci_triggers.get("push") or {}).get("tags", [])
+    assert {"test-linux", "test-windows", "docker-validate", "docker-publish"} <= set(ci_yml["jobs"].keys())
+
+    pub = ci_yml["jobs"]["docker-publish"]
+    assert {"test-linux", "test-windows", "docker-validate"} <= set(pub["needs"])
+    assert pub["permissions"]["packages"] == "write"
+    assert "pull_request" in str(pub["if"])
+    steps = pub["steps"]
+    login_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/login-action@"))
+    assert login_step["with"]["registry"] == "ghcr.io"
+    meta_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/metadata-action@"))
+    assert "ghcr.io/${{ github.repository }}" in str(meta_step["with"]["images"])
+    push_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/build-push-action@"))
+    assert push_step["with"]["push"] is True
 
     pre_yml = yaml.safe_load(
         (root / ".github" / "workflows" / "architecture-pre-audit.yml").read_text(encoding="utf-8")
