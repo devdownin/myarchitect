@@ -102,3 +102,21 @@ def test_html_dashboard_accepts_masked_quoted_secret(tmp_path: Path) -> None:
     report = generate_report(boot["files"]["audit_results"], out, source_path=src, formats=("html",))
     page = Path(report["generated_files"]["html"]).read_text(encoding="utf-8")
     assert "petclinic-prod-pass" not in page
+
+
+def test_docx_section5_groups_unverifiable_requirements(tmp_path: Path) -> None:
+    """Section 5 : seules les exigences évaluées par domaine, les non vérifiables dans « À instruire »."""
+    import docx
+
+    from myarchitec.report_mcp.report_generator import generate_report
+
+    src = _make_repo(tmp_path, with_cycle=False)
+    out = tmp_path / "out"
+    boot = bootstrap_audit_workspace(source_path=src, output_dir=out, render_png=False)
+    report = generate_report(boot["files"]["audit_results"], out, source_path=src, formats=("docx",))
+    document = docx.Document(report["generated_files"]["docx"])
+    headings = [p.text for p in document.paragraphs if p.style.name.startswith("Heading")]
+    assert any(h.startswith("À instruire — ") for h in headings)
+    body = "\n".join(p.text for p in document.paragraphs)
+    assert "Initialisé par bootstrap_audit" not in body
+    assert "Preuves citées par les constats" in body
