@@ -218,6 +218,9 @@ def test_cli_pre_audit_gates_and_clean_repo(tmp_path: Path, capsys) -> None:
     assert payload_dirty["metrics"]["package_cycles"] >= 1
     assert payload_dirty["metrics"]["secret_alerts"] >= 1
     assert Path(payload_dirty["summary_path"]).is_file()
+    assert Path(payload_dirty["files"]["docx"]).is_file()
+    assert Path(payload_dirty["files"]["html"]).is_file()
+    assert Path(payload_dirty["files"]["md"]).is_file()
 
     # Dépôt sain sans cycle ni secret
     clean = tmp_path / "clean-repo"
@@ -230,6 +233,8 @@ def test_cli_pre_audit_gates_and_clean_repo(tmp_path: Path, capsys) -> None:
             str(clean),
             "--out",
             str(out_clean),
+            "--audience",
+            "executive",
             "--fail-on-cycles",
             "--fail-on-secrets",
             "--json",
@@ -238,6 +243,16 @@ def test_cli_pre_audit_gates_and_clean_repo(tmp_path: Path, capsys) -> None:
     assert exit_clean == 0
     payload_clean = json.loads(capsys.readouterr().out)
     assert payload_clean["gates_passed"] is True
+    assert Path(payload_clean["files"]["docx"]).name.startswith("audit-executive-")
+    assert Path(payload_clean["files"]["html"]).is_file()
+    assert Path(payload_clean["files"]["md"]).is_file()
+
+    out_norep = tmp_path / "out-norep"
+    exit_norep = cli_main(["pre-audit", str(clean), "--out", str(out_norep), "--no-report", "--json"])
+    assert exit_norep == 0
+    payload_norep = json.loads(capsys.readouterr().out)
+    assert "docx" not in payload_norep["files"]
+    assert "html" not in payload_norep["files"]
 
 
 def test_docker_and_github_workflows_are_valid() -> None:

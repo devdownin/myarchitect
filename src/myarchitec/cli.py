@@ -44,6 +44,7 @@ from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.dossier import build_project_dossier
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
+from myarchitec.report_mcp.report_generator import generate_report
 from myarchitec.report_mcp.requirements import (
     default_referential_path,
     list_requirement_packs,
@@ -400,8 +401,11 @@ def run_pre_audit(
     arch_doc_paths: list[str] | tuple[str, ...] = (),
     packs: str | list[str] | tuple[str, ...] | None = None,
     pre_evaluate: bool = True,
+    render_report: bool = True,
+    audience: Literal["full", "executive"] = "full",
+    convert_pdf: bool = False,
 ) -> dict[str, Any]:
-    """Exécute la pré-collecte déterministe CI/CD et évalue les portes qualité."""
+    """Exécute la pré-collecte déterministe CI/CD, génère Word/HTML/MD par défaut et évalue les portes qualité."""
     boot = bootstrap_audit_workspace(
         source_path=source_path,
         output_dir=output_dir,
@@ -410,6 +414,7 @@ def run_pre_audit(
         run_tools=allow_exec,
         allow_exec=allow_exec,
         allow_build=allow_build,
+        render_png=render_report,
         arch_doc_paths=arch_doc_paths,
         profiles=packs,
         pre_evaluate=pre_evaluate,
@@ -449,10 +454,35 @@ def run_pre_audit(
     if fail_on_regression and baseline is not None and regressions_count > 0:
         gate_failures.append(f"{regressions_count} régression(s) par rapport à la baseline.")
 
+    files: dict[str, Any] = dict(boot["files"])
+    limitations: list[str] = list(overview.get("limitations", []))
+    report_result: dict[str, Any] | None = None
+    if render_report:
+        src_for_report: Path | None = None
+        try:
+            candidate = Path(source_path).expanduser()
+            if candidate.is_dir():
+                src_for_report = candidate.resolve()
+        except OSError:
+            src_for_report = None
+        report_result = generate_report(
+            audit_results_path=boot["files"]["audit_results"],
+            output_dir=boot["output_dir"],
+            source_path=src_for_report,
+            referential_path=referential_path,
+            formats=("docx", "md", "html"),
+            convert_pdf=convert_pdf,
+            baseline_results_path=baseline,
+            audience=audience,
+        )
+        files.update(report_result.get("generated_files") or {})
+        limitations.extend(report_result.get("limitations") or [])
+
     summary = {
         "audit_id": boot["audit_id"],
         "output_dir": boot["output_dir"],
-        "files": boot["files"],
+        "files": files,
+        "report": report_result,
         "gates_passed": len(gate_failures) == 0,
         "gate_failures": gate_failures,
         "metrics": {
@@ -468,7 +498,7 @@ def run_pre_audit(
             "regressions": regressions_count,
         },
         "comparison": diff_result,
-        "limitations": overview.get("limitations", []),
+        "limitations": limitations,
     }
     summary_path = Path(boot["output_dir"]) / "pre-audit-summary.json"
     summary_path.write_text(
@@ -560,7 +590,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_pre = sub.add_parser(
         "pre-audit",
-        help="Exécute le pré-audit déterministe sans LLM (adapté aux pipelines CI/CD).",
+        help="Exécute le pré-audit déterministe sans LLM et génère les livrables Word/HTML/MD par défaut.",
     )
     p_pre.add_argument("source", help="Chemin local ou URL Git du dépôt à analyser.")
     p_pre.add_argument("--out", default="./audit-output", help="Dossier de sortie.")
@@ -604,7 +634,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Ne pas pré-remplir la matrice avec les indices déterministes (tout reste non vérifiable).",
     )
-    p_pre.add_argument("--open", action="store_true", help="Ouvre le dossier de sortie après exécution.")
+    p_pre.add_argument(
+        "--no-report",
+        action="store_true",
+        help="Désactive la génération des livrables Word (.docx), HTML et Markdown.",
+    )
+    p_pre.add_argument(
+        "--audience",
+        choices=["full", "executive"],
+        default="full",
+        help="Profil Word : full (13 sections, défaut) ou executive (synthèse CODIR/CAT).",
+    )
+    p_pre.add_argument(
+        "--convert-pdf",
+        action="store_true",
+        help="Convertit aussi le rapport Word en PDF via LibreOffice.",
+    )
+    p_pre.add_argument(
+        "--open",
+        action="store_true",
+        help="Ouvre audit-dashboard.html (ou le dossier de sortie) après exécution.",
+    )
     p_pre.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_mcp = sub.add_parser(
@@ -1124,6 +1174,9 @@ def main(argv: list[str] | None = None) -> int:
                 pre_evaluate=not args.no_pre_evaluate,
                 arch_doc_paths=args.arch_doc or (),
                 packs=args.packs,
+                render_report=not args.no_report,
+                audience=args.audience,
+                convert_pdf=args.convert_pdf,
             )
         except AuditError as exc:
             if args.json:
@@ -1133,12 +1186,24 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         if args.open:
-            _open_in_browser(Path(summary["output_dir"]))
+            html_out = summary.get("files", {}).get("html")
+            open_target = Path(html_out) if html_out and Path(html_out).is_file() else Path(summary["output_dir"])
+            _open_in_browser(open_target)
 
         if args.json:
             print(json.dumps(summary, indent=2, ensure_ascii=False))
         else:
             m = summary["metrics"]
+            files_out = summary.get("files") or {}
+            deliverable_lines = ""
+            if files_out.get("docx"):
+                deliverable_lines += f"\n- Word (.docx) : {files_out['docx']}"
+            if files_out.get("html"):
+                deliverable_lines += f"\n- Portail HTML : {files_out['html']}"
+            if files_out.get("md"):
+                deliverable_lines += f"\n- Markdown : {files_out['md']}"
+            if files_out.get("pdf"):
+                deliverable_lines += f"\n- PDF : {files_out['pdf']}"
             print(
                 f"Pre-audit {summary['audit_id']} -> {summary['output_dir']}\n"
                 f"- Packs : {', '.join(m.get('active_packs') or ['custom'])} ({m.get('requirements_count', 0)} exigences, {m.get('cat_blocking_count', 0)} bloquantes CAT)\n"
@@ -1147,6 +1212,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"- Indices heuristiques : {m['heuristics_total_hits']}\n"
                 f"- Pré-évaluation : {m.get('pre_evaluated_requirements', 0)} exigence(s), {m.get('candidate_findings', 0)} constat(s) candidat(s) à confirmer\n"
                 f"- Portes qualité : {'OK' if summary['gates_passed'] else 'ÉCHEC: ' + '; '.join(summary['gate_failures'])}"
+                f"{deliverable_lines}"
             )
         return 0 if summary["gates_passed"] else 2
 
