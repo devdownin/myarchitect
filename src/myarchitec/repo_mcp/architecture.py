@@ -23,6 +23,7 @@ from .diagram_renderer import (
     render_sequence_diagram_png,
 )
 from .inventory import collect_repository_inventory
+from .kafka_flow import extract_kafka_flow
 from .sequence import extract_critical_sequences
 
 JAVA_ENTRY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -346,6 +347,29 @@ def build_architecture_map(
                 if seq_png is not None:
                     artifacts["png_files"].append(str(seq_png))
 
+    # Flux Kafka : lus dans le code, pas déduits du manifeste — un module peut employer spring-kafka
+    # par un parent ou une BOM que l'inventaire ne voit pas. Sans aucun échange, ni fichier ni section.
+    kafka_flow: dict[str, Any] | None = None
+    try:
+        kafka_flow = extract_kafka_flow(
+            source_path,
+            ref=ref,
+            extra_excludes=extra_excludes,
+            output_dir=output_dir,
+            render_png=render_png,
+            write_if_empty=False,
+        )
+    except Exception as exc:  # le graphe ne doit pas faire tomber la cartographie
+        artifacts.setdefault("limitations", []).append(f"Graphe des flux Kafka non produit : {exc}")
+    if kafka_flow is not None and not kafka_flow["has_kafka"]:
+        kafka_flow = None
+    if kafka_flow is not None:
+        flow_artifacts = kafka_flow.pop("artifacts", {})
+        artifacts["mmd_files"].extend(flow_artifacts.get("mmd_files", []))
+        artifacts["png_files"].extend(flow_artifacts.get("png_files", []))
+        if flow_artifacts.get("json_files"):
+            artifacts["json_files"] = flow_artifacts["json_files"]
+
     return {
         "source": descriptor.model_dump(mode="json"),
         "architectural_style_observation": style_hypothesis,
@@ -361,6 +385,8 @@ def build_architecture_map(
             "context": context_mmd,
             "containers": containers_mmd,
             "sequences": {flow["slug"]: flow["mermaid"] for flow in critical_flows},
+            **({"kafka_flow": kafka_flow["mermaid"]} if kafka_flow else {}),
         },
+        "kafka_flow": kafka_flow,
         "artifacts": artifacts,
     }

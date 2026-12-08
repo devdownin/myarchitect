@@ -237,8 +237,13 @@ def extract_kafka_flow(
     extra_excludes: Sequence[str] = (),
     output_dir: str | Path | None = None,
     render_png: bool = False,
+    write_if_empty: bool = True,
 ) -> dict[str, Any]:
-    """Lit le dépôt et rend le graphe des flux Kafka, avec les accès base de données par service."""
+    """Lit le dépôt et rend le graphe des flux Kafka, avec les accès base de données par service.
+
+    ``write_if_empty=False`` n'écrit aucun fichier quand le code ne contient aucun échange Kafka :
+    c'est ce que veut un rapport, où un graphe vide serait une section sans objet.
+    """
     buckets = new_buckets()
     databases: dict[str, list[dict[str, Any]]] = {}
     drivers: dict[str, list[str]] = {}
@@ -272,7 +277,8 @@ def extract_kafka_flow(
         "artifacts": {"mmd_files": [], "png_files": [], "json_files": []},
     }
 
-    if output_dir is not None:
+    graph["has_kafka"] = bool(graph["edges"] or graph["unresolved"])
+    if output_dir is not None and (write_if_empty or graph["has_kafka"]):
         import json
 
         out = prepare_output_dir(Path(output_dir))
@@ -291,3 +297,45 @@ def extract_kafka_flow(
             if png is not None:
                 graph["artifacts"]["png_files"].append(str(png))
     return graph
+
+
+KAFKA_FLOW_FILE = ("work", "kafka-flow.json")
+KAFKA_FLOW_TITLE = "Flux Kafka — producteurs, topics, consommateurs et bases de données"
+
+
+def load_kafka_flow(output_dir: str | Path) -> dict[str, Any] | None:
+    """Le graphe écrit par ``architecture_map`` / ``kafka_flow_graph`` dans ce dossier d'audit, s'il existe."""
+    import json
+
+    path = Path(output_dir).joinpath(*KAFKA_FLOW_FILE)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("services"), list) else None
+
+
+def kafka_flow_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]], str]:
+    """En-têtes, lignes par service et phrase de couverture, partagés par les rapports Word, Markdown et HTML."""
+    headers = ["Service", "Produit", "Consomme", "Base de données", "Appels sans nom"]
+    rows: list[list[str]] = []
+    for s in graph.get("services", []):
+        db = s.get("database", {})
+        rows.append(
+            [
+                s["name"],
+                ", ".join(s.get("produces", [])) or "—",
+                ", ".join(s.get("consumes", [])) or "—",
+                database_label(db) if db.get("detected") else "aucun accès lu",
+                str(s.get("unresolved", 0)),
+            ]
+        )
+    cov = graph.get("coverage", {})
+    topics = len(graph.get("topics", []))
+    sentence = f"{len(rows)} service(s), {topics} topic(s) nommé(s)."
+    if not cov.get("complete", True):
+        sentence += " Relevé partiel : " + " ; ".join(cov.get("reasons", [])) + "."
+    sentence += " " + cov.get("note", "Un graphe statique partiel ne prouve ni l'absence d'un flux ni celle d'une base.")
+    return headers, rows, sentence

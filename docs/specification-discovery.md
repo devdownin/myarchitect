@@ -106,9 +106,15 @@ base de données** (`db_access.py`) :
 Sorties : `evidence/diagrams/kafka-flow.mmd` (Mermaid, services/topics/bases), `kafka-flow.png`
 (producteurs | topics | consommateurs, la base sous chaque service) et `work/kafka-flow.json`.
 
+`architecture_map` (donc `bootstrap_audit` / `pre-audit`) produit le même graphe dès que le code contient
+un échange Kafka — et rien sinon. Les rapports le reprennent : Word (« 4. Architecture existante » : le
+diagramme, puis la section « Flux Kafka par service », tableau service / produit / consomme / base / appels
+sans nom), `architecture-overview.md` et `audit-dashboard.html` (section et lien « Flux Kafka »), ainsi
+que le Word des spécifications lié à un audit.
+
 ## 4. Restitution Word, HTML, OpenAPI 3.1 & Structurizr DSL
 
-- **Document Word exécutif (`specifications-<project_slug>-<YYYY-MM-DD>.docx`)** : généré via [`docx_theme.py`](../src/myarchitec/report_mcp/docx_theme.py) et [`spec_charts.py`](../src/myarchitec/report_mcp/spec_charts.py) à `240 DPI` (`spec-coverage-dashboard.png`, `functional-map.png`, `actor-surface-matrix.png`, `tech-landscape.png` et rendu PNG natif de tous les diagrammes Mermaid). Si un `audit-results.json` est lié, les diagrammes `dependency-graph.png` / `sequence-*.png` sont intégrés et le `<project_slug>` de l'audit est conservé.
+- **Document Word exécutif (`specifications-<project_slug>-<YYYY-MM-DD>.docx`)** : généré via [`docx_theme.py`](../src/myarchitec/report_mcp/docx_theme.py) et [`spec_charts.py`](../src/myarchitec/report_mcp/spec_charts.py) à `240 DPI` (`spec-coverage-dashboard.png`, `functional-map.png`, `actor-surface-matrix.png`, `tech-landscape.png` et rendu PNG natif de tous les diagrammes Mermaid). Si un `audit-results.json` est lié, les diagrammes `dependency-graph.png` / `kafka-flow.png` / `sequence-*.png` sont intégrés et le `<project_slug>` de l'audit est conservé.
 - **Portail HTML unifié (`audit-dashboard.html` & `specs-dashboard.html`)** : 100 % offline, onglets interactifs, recherche temps réel, Lightbox unifiée, échappement anti-XSS et blocage `SECRET_EXPOSURE_BLOCKED`.
 - **Exports d'interopérabilité SI :**
   - `openapi-inferred.yaml` (OpenAPI `3.1.0` YAML avec paramètres `{id}`, `requestBody`, `bearerAuth` et `x-myarchitec-evidence`).

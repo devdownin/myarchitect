@@ -27,6 +27,7 @@ from myarchitec.common.labels import (
 )
 from myarchitec.common.models import AuditResults, ComplianceStatus
 from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.repo_mcp.kafka_flow import kafka_flow_table, load_kafka_flow
 
 from .docx_theme import clean_md_inline
 from .spec_charts import parse_spec_metrics
@@ -57,6 +58,7 @@ _DIAGRAM_LABELS = {
     "context": "Diagramme de contexte (C4)",
     "containers": "Vue conteneurs & modules (C4)",
     "dependency-graph": "Graphe des dépendances internes",
+    "kafka-flow": "Flux Kafka — producteurs, topics, consommateurs et bases de données",
 }
 
 
@@ -1086,6 +1088,18 @@ def build_html_dashboard(
                 f'<img src="{uri}" alt="{_esc(label)}" onclick="openLightbox(this.src, this.alt)" /></div>'
             )
 
+    kafka_flow = load_kafka_flow(output_dir)
+    kafka_html = ""
+    if kafka_flow is not None:
+        k_headers, k_rows, k_sentence = kafka_flow_table(kafka_flow)
+        kafka_html = (
+            '<section id="sec-kafka">'
+            f'<h2>Flux Kafka par service <span class="count-pill">{len(k_rows)} service(s)</span></h2>'
+            f"<p>{_esc(k_sentence)}</p>"
+            f'{_render_html_table(k_headers, k_rows, table_id="kafkaFlowTable")}'
+            "</section>"
+        )
+
     domains = sorted({c.domain for c in results.compliance_matrix})
     domain_options = "".join(f'<option value="{_esc(d)}">{_esc(d)}</option>' for d in domains)
     all_tags = sorted({t.lower() for c in results.compliance_matrix for t in c.tags if t})
@@ -1366,6 +1380,7 @@ def build_html_dashboard(
   <a href="#sec-strengths">Points forts</a>
   <a href="#sec-visuals">Indicateurs</a>
   {'<a href="#sec-architecture">Architecture</a>' if diagram_cards else ''}
+  {'<a href="#sec-kafka">Flux Kafka</a>' if kafka_html else ''}
   <a href="#sec-matrix">Matrice ({stats.total})</a>
   <a href="#sec-findings" class="tech-only">Constats ({len(results.findings)})</a>
   <a href="#sec-remediation">Remédiation ({len(results.remediation_plan)})</a>
@@ -1409,6 +1424,7 @@ def build_html_dashboard(
       <h2>Architecture existante <span class="count-pill">{len(diagram_cards)} diagramme(s)</span></h2>
       <div class="vis-grid">{''.join(diagram_cards)}</div>
     </section>''' if diagram_cards else ''}
+    {kafka_html}
 
     <section id="sec-matrix">
       <h2>Matrice de conformité ({stats.total} exigences) <span class="count-pill" id="matrixCount"></span></h2>

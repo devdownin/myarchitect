@@ -202,3 +202,58 @@ def test_cli_kafka_flow(tmp_path: Path, capsys) -> None:
     assert "- orders : produit ['orders.created'], consomme — ; BDD : PostgreSQL, JPA" in out
     assert "- notifier : produit —, consomme ['invoices.issued', 'orders.created'] ; BDD : aucun accès lu" in out
     assert (tmp_path / "out" / "evidence" / "diagrams" / "kafka-flow.mmd").is_file()
+
+
+def test_architecture_map_integre_le_graphe(tmp_path: Path) -> None:
+    from myarchitec.repo_mcp.architecture import build_architecture_map
+
+    out = tmp_path / "out"
+    amap = build_architecture_map(make_shop(tmp_path / "shop"), output_dir=out)
+    assert amap["kafka_flow"]["topics"] and "artifacts" not in amap["kafka_flow"]
+    assert amap["diagrams_mermaid"]["kafka_flow"] == amap["kafka_flow"]["mermaid"]
+    assert any(f.endswith("kafka-flow.mmd") for f in amap["artifacts"]["mmd_files"])
+    assert (out / "work" / "kafka-flow.json").is_file()
+
+
+def test_architecture_map_sans_kafka_n_ecrit_rien(tmp_path: Path) -> None:
+    from myarchitec.repo_mcp.architecture import build_architecture_map
+
+    repo = tmp_path / "plain"
+    _write(repo, "pom.xml", POM.format(name="plain", deps=""))
+    _write(repo, "src/main/java/a/A.java", "package a;\npublic class A { void f() { } }\n")
+    out = tmp_path / "out"
+    amap = build_architecture_map(repo, output_dir=out)
+    assert amap["kafka_flow"] is None
+    assert "kafka_flow" not in amap["diagrams_mermaid"]
+    assert not (out / "work" / "kafka-flow.json").exists()
+    assert not (out / "evidence" / "diagrams" / "kafka-flow.mmd").exists()
+
+
+def test_rapports_word_markdown_html(tmp_path: Path) -> None:
+    from docx import Document
+
+    from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+    from myarchitec.report_mcp.report_generator import generate_report
+    from myarchitec.report_mcp.spec_docx_generator import _find_audit_diagrams
+
+    out = tmp_path / "out"
+    bootstrap_audit_workspace(make_shop(tmp_path / "shop"), out, project_name="Shop", render_png=True)
+    files = generate_report(out / "audit-results.json", out, skip_validation=True)["generated_files"]
+
+    doc = Document(files["docx"])
+    texts = [p.text for p in doc.paragraphs]
+    assert "Flux Kafka par service" in texts
+    assert any("source : kafka-flow.png" in t for t in texts)
+    table = next(t for t in doc.tables if t.rows[0].cells[0].text == "Service")
+    rows = {r.cells[0].text: [c.text for c in r.cells] for r in table.rows[1:]}
+    assert rows["orders"] == ["orders", "orders.created", "—", "PostgreSQL / JPA", "0"]
+    assert rows["notifier"][3] == "aucun accès lu"
+
+    md = Path(files["md"]).read_text(encoding="utf-8")
+    assert "## Flux Kafka par service" in md and "| orders | orders.created | — | PostgreSQL / JPA | 0 |" in md
+
+    html = Path(files["html"]).read_text(encoding="utf-8")
+    assert 'id="sec-kafka"' in html and 'href="#sec-kafka"' in html and 'id="kafkaFlowTable"' in html
+
+    captions = [c for _, c in _find_audit_diagrams(out / "audit-results.json")]
+    assert any(c.startswith("Flux Kafka") for c in captions)
