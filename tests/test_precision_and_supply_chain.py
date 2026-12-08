@@ -381,3 +381,24 @@ def test_eol_catalog_sync_and_workflows_and_dockerfile(tmp_path: Path) -> None:
     dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
     for binary in ("gitleaks", "trivy", "syft", "osv-scanner", "hadolint", "trufflehog"):
         assert binary in dockerfile
+
+
+def test_db_002_ignores_add_column_with_default_before_not_null(tmp_path: Path) -> None:
+    repo = tmp_path / "db-default-order"
+    mig_dir = repo / "src" / "main" / "resources" / "db" / "migration"
+    mig_dir.mkdir(parents=True)
+    (mig_dir / "V9__skill_reads.sql").write_text(
+        "\n".join(
+            [
+                "ALTER TABLE kex_agent_learning ADD COLUMN reads INTEGER DEFAULT 0 NOT NULL;",
+                "ALTER TABLE orders ADD COLUMN status VARCHAR(32) NOT NULL DEFAULT 'NEW';",
+                "ALTER TABLE orders ADD COLUMN tenant_id UUID NOT NULL;",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    res = analyze_context_signals(repo)
+    db002_issues = [i for i in res["database_migrations"]["issues"] if i["rule_id"] == "DB-002"]
+    assert len(db002_issues) == 1
+    assert "tenant_id" in db002_issues[0]["message"]

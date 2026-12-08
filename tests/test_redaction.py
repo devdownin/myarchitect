@@ -97,3 +97,28 @@ def test_redact_text_ignores_unquoted_code_call_expressions() -> None:
     assert res_real.redaction_count == 2
     assert "S3cr3tVal!" not in res_real.text
     assert "abcdef1234567890" not in res_real.text
+
+
+def test_redact_text_ignores_multiline_yaml_keys_and_url_paths() -> None:
+    openapi_yaml = "\n".join(
+        [
+            "paths:",
+            "  /api/agent/mcp/servers/{connection}/secret:",
+            "    patch:",
+            "      summary: Rotate server secret",
+            "  /api/v1/token:",
+            "    post:",
+            "      summary: Issue token",
+        ]
+    )
+    res = redact_text(openapi_yaml)
+    assert res.redaction_count == 0
+    assert res.text == openapi_yaml
+    assert contains_unredacted_secret(openapi_yaml) == []
+
+    mixed = openapi_yaml + '\nsecret: S3cr3tToken99\napi_key: "abcdef123456"'
+    res_mixed = redact_text(mixed)
+    assert res_mixed.redaction_count == 2
+    assert "S3cr3tToken99" not in res_mixed.text
+    assert "abcdef123456" not in res_mixed.text
+    assert contains_unredacted_secret(res_mixed.text) == []

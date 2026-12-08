@@ -44,8 +44,8 @@ CONNECTION_URI_SECRET_RE = re.compile(
 )
 SECRET_ASSIGNMENT_RE = re.compile(
     r"(?i)"
-    r"(\b(?:password|passwd|pwd|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
-    r"""\s*[:=]\s*["']?)"""
+    r"((?<!/)\b(?:password|passwd|pwd|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
+    r"""[ \t]*[:=][ \t]*["']?)"""
     r"""([^\s"',;}{)\]]+)"""
     r"""(["']?)"""
 )

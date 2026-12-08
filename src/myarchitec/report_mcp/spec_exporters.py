@@ -196,11 +196,22 @@ def export_structurizr_dsl(
         for br in app.get("brokers", []):
             lines.append(f'        {src_cid} -> {_safe_dsl_id(f"ext_br_{br}")} "Publie / consomme"')
 
-    for link in (inter.get("compose_dependencies") or []):
-        f_id = container_ids.get(str(link.get("from")))
-        t_id = container_ids.get(str(link.get("to")))
-        if f_id and t_id and f_id != t_id:
-            lines.append(f'        {f_id} -> {t_id} "Dépend de (Compose)"')
+    seen_dsl_edges: set[tuple[str, str]] = set()
+    for link in inter.get("compose_dependencies") or []:
+        if not isinstance(link, dict):
+            continue
+        src_name = link.get("source") or link.get("from")
+        if not src_name:
+            continue
+        targets = link.get("depends_on") if "depends_on" in link else ([link["to"]] if link.get("to") else [])
+        if isinstance(targets, str):
+            targets = [targets]
+        f_id = container_ids.get(str(src_name))
+        for dst_name in targets or []:
+            t_id = container_ids.get(str(dst_name))
+            if f_id and t_id and f_id != t_id and (f_id, t_id) not in seen_dsl_edges:
+                seen_dsl_edges.add((f_id, t_id))
+                lines.append(f'        {f_id} -> {t_id} "Dépend de (Compose)"')
 
     lines.extend(
         [

@@ -47,7 +47,8 @@ CROSS_CUTTING_PATTERNS: tuple[tuple[str, str, str, re.Pattern[str], tuple[str, .
 DESTRUCTIVE_SQL_RE = re.compile(r"(?i)\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+TABLE)\b")
 DESTRUCTIVE_EF_RE = re.compile(r"\b(DropTable|DropColumn)\s*\(")
 ADD_NOT_NULL_NO_DEFAULT_RE = re.compile(
-    r"(?is)\bALTER\s+TABLE\s+([A-Za-z0-9_.\"`]+)\s+ADD\s+(?:COLUMN\s+)?([A-Za-z0-9_\"`]+)\s+[^;]*?\bNOT\s+NULL\b(?![^;]*\bDEFAULT\b)"
+    r"(?is)\bALTER\s+TABLE\s+([A-Za-z0-9_.\"`]+)\s+ADD\s+(?:COLUMN\s+)?([A-Za-z0-9_\"`]+)\s+"
+    r"(?:(?!\bDEFAULT\b)[^;])*?\bNOT\s+NULL\b(?![^;]*\bDEFAULT\b)"
 )
 SQL_CREATE_OR_ALTER_TABLE_RE = re.compile(
     r"(?i)\b(?:CREATE|ALTER)\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[A-Za-z0-9_\"`]+\.)?([A-Za-z0-9_\"`]+)"

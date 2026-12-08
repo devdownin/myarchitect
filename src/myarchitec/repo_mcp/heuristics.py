@@ -346,7 +346,9 @@ RULES: tuple[HeuristicRule, ...] = (
         requirements=("AI-001",),
         file_extensions=(".py", ".ts", ".js"),
         pattern=re.compile(
-            r"subprocess\.(?:run|Popen|call)\s*\([^)]*shell\s*=\s*True|\b(?:eval|exec)\s*\("
+            r"subprocess\.(?:run|Popen|call)\s*\([^)]*shell\s*=\s*True"
+            r"|\bchild_process\.(?:exec|execSync)\s*\("
+            r"|(?<!\.)\b(?:eval|exec)\s*\("
         ),
         exclude_test_paths=True,
     ),

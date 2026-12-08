@@ -57,8 +57,26 @@ def _build_context_mermaid(
     for br in brokers[:8]:
         bid = _safe_id(f"br_{br}")
         lines.append(f'    APP --> {bid}[["{br}"]]')
-    for link in (inter.get("compose_dependencies") or [])[:12]:
-        lines.append(f"    {_safe_id(str(link['from']))} --> {_safe_id(str(link['to']))}")
+    compose_edges: list[tuple[str, str]] = []
+    seen_edges: set[tuple[str, str]] = set()
+    for link in inter.get("compose_dependencies") or []:
+        if not isinstance(link, dict):
+            continue
+        src = link.get("source") or link.get("from")
+        if not src:
+            continue
+        targets = link.get("depends_on") if "depends_on" in link else ([link["to"]] if link.get("to") else [])
+        if isinstance(targets, str):
+            targets = [targets]
+        for dst in targets or []:
+            if not dst:
+                continue
+            edge = (str(src), str(dst))
+            if edge not in seen_edges:
+                seen_edges.add(edge)
+                compose_edges.append(edge)
+    for src, dst in compose_edges[:12]:
+        lines.append(f"    {_safe_id(src)} --> {_safe_id(dst)}")
     return "\n".join(lines)
 
 

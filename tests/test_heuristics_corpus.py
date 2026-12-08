@@ -23,6 +23,8 @@ EXPECTED: dict[str, dict[str, int]] = {
     "gradle-snapshot": {"OBS-001": 1},
     # Dockerfile livré sans USER = vrai positif ; Dockerfile .devcontainer ignoré.
     "dockerfiles": {"CONTAINER-002": 1, "ECO-H01": 1},
+    # JS RegExp.exec() ignoré ; child_process.exec / eval / subprocess shell=True détectés.
+    "ai-exec": {"AI-H01": 3},
 }
 
 
@@ -45,6 +47,14 @@ def test_transactional_hits_point_to_private_and_final_methods(tmp_path: Path) -
     java003 = next(h for h in result["heuristics"] if h["rule_id"] == "JAVA-003")
     assert {m["line"] for m in java003["matches"]} == {13, 17}
     assert all(m["path"].endswith("OwnerService.java") for m in java003["matches"])
+
+
+def test_ai_h01_ignores_regex_exec_method_calls(tmp_path: Path) -> None:
+    result = _scan("ai-exec", tmp_path)
+    ai_h01 = next(h for h in result["heuristics"] if h["rule_id"] == "AI-H01")
+    matched_paths = {m["path"] for m in ai_h01["matches"]}
+    assert "safe_regex.js" not in matched_paths
+    assert {"unsafe_exec.js", "unsafe_shell.py"} <= matched_paths
 
 
 def test_eol_assessment_deduplicates_maven_and_gradle() -> None:
