@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
 
 
@@ -31,18 +32,19 @@ def _newest_matching(folder: Path, pattern: str, root: Path) -> str | None:
     return None
 
 
+def _score_display(summary: dict[str, Any]) -> str:
+    try:
+        value, label = format_score(summary)
+    except (TypeError, ValueError):
+        return ""
+    if value == "N/S":
+        return label
+    return f"{value} ({label.removeprefix('Maturité : ')})"
+
+
 def _compute_cat_status(matrix: Sequence[dict[str, Any]]) -> tuple[str, int, int]:
-    cat_entries = [e for e in matrix if isinstance(e, dict) and e.get("gate") == "blocking_cat"]
-    nc = sum(1 for e in cat_entries if e.get("status") == "non_compliant")
-    partial = sum(1 for e in cat_entries if e.get("status") == "partially_compliant")
-    nv = sum(1 for e in cat_entries if e.get("status") == "not_verifiable")
-    if nc > 0:
-        verdict = "NO-GO CAT"
-    elif partial > 0 or nv > 0:
-        verdict = "GO SOUS RÉSERVE CAT"
-    else:
-        verdict = "GO CAT"
-    return verdict, len(cat_entries), nc
+    cat = compute_cat_verdict(e for e in matrix if isinstance(e, dict))
+    return cat.verdict, len(cat.entries), len(cat.non_compliant)
 
 
 def _iter_results_files(root: Path, max_depth: int = 3) -> list[Path]:
@@ -111,6 +113,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "maturity_score": float(mat.get("score_0_100") or 0.0),
                 "maturity_level": raw_level,
                 "maturity_level_fr": level_fr,
+                "score_display": _score_display(summary),
                 "not_verifiable_rate": float(summary.get("not_verifiable_rate") or 0.0),
                 "findings_critical": int(fbs.get("critical") or 0),
                 "findings_high": int(fbs.get("high") or 0),
@@ -184,6 +187,8 @@ def _cat_badge(verdict: str | None) -> str:
         return '<span class="pill pill-bad">NO-GO CAT</span>'
     if verdict == "GO SOUS RÉSERVE CAT":
         return '<span class="pill pill-warn">GO SOUS RÉSERVE CAT</span>'
+    if verdict == CAT_UNDETERMINED:
+        return f'<span class="pill pill-nv">{CAT_UNDETERMINED}</span>'
     return '<span class="pill pill-ok">GO CAT</span>'
 
 
@@ -218,7 +223,7 @@ def render_reports_gallery_html(
                 )
 
         if p["kind"] == "audit":
-            score_txt = f"{p['maturity_score']:.1f}/100 ({p['maturity_level_fr']})"
+            score_txt = p.get("score_display") or f"{p['maturity_score']:.1f}/100 ({p['maturity_level_fr']})"
             meta_txt = (
                 f"ID : {p['audit_id'] or '-'} · Date : {p['audit_date'] or '-'} · "
                 f"Critiques : {p['findings_critical']} · Élevés : {p['findings_high']}"
@@ -290,6 +295,7 @@ def render_reports_gallery_html(
   .pill-warn {{ background: #FEF3C7; color: #92400E; }}
   .pill-bad {{ background: #FEE2E2; color: #991B1B; }}
   .pill-muted {{ background: #F1F5F9; color: #475569; }}
+  .pill-nv {{ background: #E2E8F0; color: #334155; border: 1px solid #94A3B8; }}
   details {{ background: #fff; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px 16px; }}
   summary {{ cursor: pointer; font-weight: 600; color: #1B365D; }}
 </style>

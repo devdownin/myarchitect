@@ -124,7 +124,7 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 #### Phase 1 — Cadrage et manifeste
 - Entrées : chemin local ou URL Git distante (`https://`, `ssh://`, `git@...`) ou dossier local sans Git, branche/tag/commit (ou empreinte SHA-256 pour un dossier sans Git), périmètre, contexte métier, langue, classification (défaut : `Confidentiel – usage interne`), autorisation d'exécution (`allow_exec`, `allow_build`).
 - Charger le référentiel via `load_requirements` (`profiles=["default"]` pour `STD-001` à `STD-035`, `profiles=["auto"]` dans `bootstrap_audit` pour activer les packs thématiques pertinents, `profiles=["all"]` pour les 52 exigences, ou un référentiel client `.md`/`.json`/`.yaml`/`.csv`, filtrable par `tags` et `gate`).
-- Tenir compte des exigences marquées `gate="blocking_cat"` : les livrables HTML (`audit-dashboard.html`) et Word (`.docx`) calculent automatiquement le verdict **Go/No-Go CAT** (`GO CAT`, `GO SOUS RÉSERVE CAT`, `NO-GO CAT`).
+- Tenir compte des exigences marquées `gate="blocking_cat"` : les livrables HTML (`audit-dashboard.html`) et Word (`.docx`) calculent automatiquement le verdict **Go/No-Go CAT** (`GO CAT`, `GO SOUS RÉSERVE CAT`, `NON STATUABLE CAT` si une exigence bloquante reste non vérifiable, `NO-GO CAT`).
 - Si un dossier d'architecture (`VAP*.docx`, `DAT*.docx`/`.md`) accompagne le projet, passer ses chemins via `arch_doc_paths` à `bootstrap_audit` / `analyze_vap_dat`.
 - **Critère d'arrêt** : poser des questions uniquement si la source est inaccessible/vide (`REPO_INACCESSIBLE`), si la référence Git demandée est introuvable (`COMMIT_NOT_FOUND` — ne jamais substituer silencieusement), ou si le périmètre est bloquant.
 

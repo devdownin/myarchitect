@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import MaxNLocator  # noqa: E402
 import numpy as np  # noqa: E402
 
+from myarchitec.common.governance import format_score, is_score_significant  # noqa: E402
 from myarchitec.common.labels import MATURITY_LEVEL_FR, SEVERITY_FR  # noqa: E402
 from myarchitec.common.models import (  # noqa: E402
     AuditResults,
@@ -50,6 +51,9 @@ def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
     mat = results.summary.overall_maturity
     score = float(mat.score_0_100)
     nv_rate = float(results.summary.not_verifiable_rate) * 100.0
+    significant = is_score_significant(
+        results.summary.not_verifiable_rate, results.summary.compliance_stats.evaluable
+    )
 
     fig, ax = plt.subplots(figsize=(6.4, 3.8), subplot_kw={"aspect": "equal"})
     ax.set_xlim(-1.25, 1.25)
@@ -69,7 +73,7 @@ def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
             end_deg,
             start_deg,
             width=0.28,
-            facecolor=color,
+            facecolor=color if significant else "#CBD5E1",
             edgecolor="white",
             linewidth=2.0,
             alpha=0.88,
@@ -77,26 +81,28 @@ def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
         ax.add_patch(wedge)
 
     # Marqueur radial sur la bande de jauge (n'écrase jamais le score central)
+    # Masqué lorsque la couverture est insuffisante : un score non significatif n'est pas positionné.
     angle_rad = math.radians(180.0 - (score / 100.0) * 180.0)
     r_inner, r_outer, r_dot = 0.66, 1.02, 0.86
-    ax.plot(
-        [r_inner * math.cos(angle_rad), r_outer * math.cos(angle_rad)],
-        [r_inner * math.sin(angle_rad), r_outer * math.sin(angle_rad)],
-        color=PRIMARY,
-        linewidth=3.4,
-        solid_capstyle="round",
-        zorder=5,
-    )
-    ax.add_patch(
-        patches.Circle(
-            (r_dot * math.cos(angle_rad), r_dot * math.sin(angle_rad)),
-            0.052,
-            facecolor="white",
-            edgecolor=PRIMARY,
-            linewidth=2.6,
-            zorder=6,
+    if significant:
+        ax.plot(
+            [r_inner * math.cos(angle_rad), r_outer * math.cos(angle_rad)],
+            [r_inner * math.sin(angle_rad), r_outer * math.sin(angle_rad)],
+            color=PRIMARY,
+            linewidth=3.4,
+            solid_capstyle="round",
+            zorder=5,
         )
-    )
+        ax.add_patch(
+            patches.Circle(
+                (r_dot * math.cos(angle_rad), r_dot * math.sin(angle_rad)),
+                0.052,
+                facecolor="white",
+                edgecolor=PRIMARY,
+                linewidth=2.6,
+                zorder=6,
+            )
+        )
 
     # Labels extrêmes et repères
     for val in (0, 40, 70, 90, 100):
@@ -106,11 +112,17 @@ def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
         ax.text(tx, ty, str(val), ha="center", va="center", fontsize=8.5, color=SLATE, fontweight="bold")
 
     level_fr = MATURITY_LEVEL_FR[mat.level]
-    ax.text(0, 0.34, f"{score:.1f}/100", ha="center", va="center", fontsize=23, fontweight="bold", color=PRIMARY)
-    ax.text(0, 0.12, f"Maturité : {level_fr}", ha="center", va="center", fontsize=11.5, fontweight="bold", color=SECONDARY)
+    score_val, score_lbl = format_score(results.summary)
+    if not significant:
+        level_fr = score_lbl
+    ax.text(0, 0.34, score_val, ha="center", va="center", fontsize=23, fontweight="bold", color=PRIMARY)
+    ax.text(
+        0, 0.12, level_fr if not significant else f"Maturité : {level_fr}",
+        ha="center", va="center", fontsize=11.5 if significant else 10, fontweight="bold", color=SECONDARY,
+    )
 
     sub_parts = [f"Non vérifiable : {nv_rate:.1f} %"]
-    if mat.is_indicative:
+    if mat.is_indicative and significant:
         sub_parts.append("Score indicatif (>25 % NV)")
     if mat.capped_by_critical_finding:
         sub_parts.append("Plafonné par CRITIQUE ouvert")

@@ -201,6 +201,12 @@
           "title": "Gate",
           "type": "string"
         },
+        "weight": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Weight",
+          "type": "number"
+        },
         "human_review": {
           "$ref": "#/$defs/HumanReview"
         }

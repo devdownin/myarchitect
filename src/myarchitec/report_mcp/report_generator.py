@@ -12,6 +12,7 @@ from docx import Document
 from docx.enum.section import WD_ORIENT
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.governance import compute_cat_verdict, format_score, is_score_significant
 from myarchitec.common.labels import (
     COMPLIANCE_STATUS_FR,
     CONFIDENCE_FR,
@@ -97,18 +98,18 @@ def _friendly_diagram_title(stem: str) -> str:
     return f"Diagramme — {stem}"
 
 
+def _maturity_sentence(summary: Any, level_fr: str) -> str:
+    """Phrase de maturité : masque le score lorsqu'il n'est pas significatif (couverture insuffisante)."""
+    mat = summary.overall_maturity
+    if not is_score_significant(summary.not_verifiable_rate, summary.compliance_stats.evaluable):
+        _, label = format_score(summary)
+        return f"Maturité globale : {label} — score non publié"
+    return f"Maturité globale : {level_fr} ({mat.score_0_100}/100)"
+
+
 def _compute_cat_verdict(results: AuditResults) -> tuple[str, list[Any], list[Any], list[Any], list[Any]]:
-    cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
-    cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
-    cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
-    cat_nv = [c for c in cat_entries if c.status.value == "not_verifiable"]
-    if cat_nc:
-        verdict = "NO-GO CAT"
-    elif cat_partial or cat_nv:
-        verdict = "GO SOUS RÉSERVE CAT"
-    else:
-        verdict = "GO CAT"
-    return verdict, cat_entries, cat_nc, cat_partial, cat_nv
+    cat = compute_cat_verdict(results.compliance_matrix)
+    return cat.verdict, cat.entries, cat.non_compliant, cat.partial, cat.not_verifiable
 
 
 def _build_executive_docx(
@@ -158,7 +159,7 @@ def _build_executive_docx(
     _add_kpi_cards(
         doc,
         [
-            (f"{mat.score_0_100:.1f}/100", f"Maturité : {level_fr}", "1B365D"),
+            (*format_score(summary), "1B365D"),
             (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
             (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
             (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
@@ -168,11 +169,11 @@ def _build_executive_docx(
     cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
     indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
     capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
-    is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc)
+    is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc) or bool(cat_nv)
     _add_callout_box(
         doc,
         f"Verdict exécutif — {cat_verdict}",
-        f"Maturité globale : {level_fr} ({mat.score_0_100}/100){indicative_note}{capped_note}. "
+        f"{_maturity_sentence(summary, level_fr)}{indicative_note}{capped_note}. "
         f"Exigences bloquantes CAT : {len(cat_entries)} "
         f"({len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
         f"Constats ouverts : {len(results.findings)} (Critique: {fbs.critical}, Élevée: {fbs.high}).",
@@ -364,31 +365,22 @@ def _build_docx(
     _add_kpi_cards(
         doc,
         [
-            (f"{mat.score_0_100:.1f}/100", f"Maturité : {level_fr}", "1B365D"),
+            (*format_score(summary), "1B365D"),
             (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
             (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
             (f"{quick_wins_count}", "Quick Win P0/P1" if quick_wins_count <= 1 else "Quick Wins P0/P1", "16A34A"),
         ],
     )
 
-    cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
-    cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
-    cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
-    cat_nv = [c for c in cat_entries if c.status.value == "not_verifiable"]
-    if cat_nc:
-        cat_verdict = "NO-GO CAT"
-    elif cat_partial or cat_nv:
-        cat_verdict = "GO SOUS RÉSERVE CAT"
-    else:
-        cat_verdict = "GO CAT"
+    cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
 
     indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
     capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
-    is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc)
+    is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc) or bool(cat_nv)
     _add_callout_box(
         doc,
         "Verdict exécutif",
-        f"Maturité globale : {level_fr} ({mat.score_0_100}/100){indicative_note}{capped_note}. "
+        f"{_maturity_sentence(summary, level_fr)}{indicative_note}{capped_note}. "
         f"Verdict CAT (Go/No-Go) : {cat_verdict} ({len(cat_entries)} bloquante(s) CAT : "
         f"{len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
         f"Taux d'exigences non vérifiables : {summary.not_verifiable_rate * 100:.1f} %. "
@@ -876,7 +868,7 @@ def _build_markdown_overview(results: AuditResults, output_dir: Path, md_path: P
         f"- **Repository :** `{meta.repository}` (`{meta.branch or '-'}` @ `{meta.commit or meta.directory_sha256 or '-'}`)",
         f"- **Date :** {meta.audit_date.isoformat()}",
         f"- **Référentiel :** {meta.referential} (v{meta.referential_version})",
-        f"- **Maturité :** **{MATURITY_LEVEL_FR[mat.level]}** ({mat.score_0_100}/100) · Non vérifiable : {summary.not_verifiable_rate * 100:.1f} %",
+        f"- **Maturité :** {_maturity_sentence(summary, MATURITY_LEVEL_FR[mat.level]).removeprefix('Maturité globale : ')} · Non vérifiable : {summary.not_verifiable_rate * 100:.1f} %",
         "",
         "## Répartition de conformité",
         "",

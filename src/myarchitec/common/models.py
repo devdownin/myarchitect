@@ -404,6 +404,7 @@ class ComplianceEntry(StrictModel):
     finding_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     gate: Literal["blocking_cat", "recommended", "advisory"] = "recommended"
+    weight: float = Field(default=1.0, gt=0.0)
     human_review: HumanReview = Field(default_factory=HumanReview)
 
     @model_validator(mode="after")

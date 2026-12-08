@@ -140,7 +140,7 @@ def test_human_review_yaml_export_and_apply(tmp_path: Path) -> None:
         justification="Secret exposé.",
         finding_ids=["F-001"],
     )
-    for rid in ("STD-001", "STD-002", "STD-003"):
+    for rid in ("STD-001", "STD-002", "STD-003", "STD-004", "STD-005", "STD-006"):
         set_compliance_entry(
             audit_results_path=results_path,
             req_id=rid,

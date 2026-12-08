@@ -99,9 +99,22 @@ def compute_maturity(
 
     not_verifiable_rate = round(not_verifiable / applicable, 4) if applicable > 0 else 0.0
 
-    if evaluable > 0:
-        points = compliant * 1.0 + partial * 0.5
-        score = round(100.0 * points / evaluable, 1)
+    # Score pondéré par le poids (`weight`) de chaque exigence évaluée :
+    # compliant = 1, partially_compliant = 0.5, non_compliant = 0.
+    status_points = {
+        ComplianceStatus.COMPLIANT: 1.0,
+        ComplianceStatus.PARTIALLY_COMPLIANT: 0.5,
+        ComplianceStatus.NON_COMPLIANT: 0.0,
+    }
+    weighted_points = 0.0
+    weighted_total = 0.0
+    for entry in compliance_matrix:
+        if entry.status in status_points:
+            w = float(getattr(entry, "weight", 1.0) or 1.0)
+            weighted_points += w * status_points[entry.status]
+            weighted_total += w
+    if weighted_total > 0:
+        score = round(100.0 * weighted_points / weighted_total, 1)
     else:
         score = 0.0
 
@@ -133,7 +146,7 @@ def compute_maturity(
         overall_maturity=OverallMaturity(
             score_0_100=score,
             level=level,
-            method="weighted_requirements_v1.2 (compliant=1, partial=0.5, non_compliant=0; critical_cap=medium)",
+            method="weighted_requirements_v1.2 (weight × [compliant=1, partial=0.5, non_compliant=0]; critical_cap=medium)",
             is_indicative=is_indicative,
             capped_by_critical_finding=capped,
         ),
