@@ -127,6 +127,11 @@ def _create_enterprise_repo(tmp_path: Path) -> Path:
       <artifactId>spring-boot-starter-batch</artifactId>
       <version>2.7.18</version>
     </dependency>
+    <dependency>
+      <groupId>com.acme</groupId>
+      <artifactId>set-commons</artifactId>
+      <version>0.9.0-SNAPSHOT</version>
+    </dependency>
   </dependencies>
 </project>
 """,

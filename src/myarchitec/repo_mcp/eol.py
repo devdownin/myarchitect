@@ -71,7 +71,7 @@ def evaluate_eol_status(
     """Évalue la fin de support des runtimes, frameworks (Java, Spring Boot, .NET, Angular, Node.js) et risques legacy."""
     ref_dt = reference_date or date.fromisoformat(EOL_CATALOG_DATE)
     items: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str]] = set()
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
 
     def _add(
         tech: str,
@@ -82,21 +82,31 @@ def evaluate_eol_status(
         req_id: str = "STD-034",
         related_req_ids: list[str] | None = None,
     ) -> None:
-        key = (tech, version, path)
-        if key in seen:
+        # Une même technologie/version déclarée dans plusieurs manifestes (ex. pom.xml + build.gradle)
+        # n'est comptée qu'une fois ; les chemins sont regroupés dans `evidence_paths`.
+        key = (tech, version)
+        existing = by_key.get(key)
+        if existing is not None:
+            if path not in existing["evidence_paths"]:
+                existing["evidence_paths"].append(path)
             return
-        seen.add(key)
-        items.append(
-            {
-                "technology": tech,
-                "version": version,
-                "status": status,
-                "eol_date": eol_date,
-                "req_id": req_id,
-                "related_req_ids": related_req_ids or ["STD-034", "STD-021"],
-                "evidence_path": path,
-            }
-        )
+        item: dict[str, Any] = {
+            "technology": tech,
+            "version": version,
+            "status": status,
+            "eol_date": eol_date,
+            "req_id": req_id,
+            "related_req_ids": related_req_ids or ["STD-034", "STD-021"],
+            "evidence_path": path,
+            "evidence_paths": [path],
+        }
+        if status == "unknown":
+            item["note"] = (
+                f"Version absente du catalogue EOL {EOL_CATALOG_VERSION} : statut à vérifier "
+                "(mettre à jour le catalogue via `python -m myarchitec.repo_mcp.eol_sync --write`)."
+            )
+        by_key[key] = item
+        items.append(item)
 
     modules = inventory_data.get("modules", {})
 
