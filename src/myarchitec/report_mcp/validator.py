@@ -11,6 +11,12 @@ from pydantic import ValidationError
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.export_schemas import default_schemas_dir
+from myarchitec.common.governance import (
+    MIN_SIGNIFICANT_COVERAGE,
+    compute_cat_verdict,
+    evaluated_coverage,
+    is_score_significant,
+)
 from myarchitec.common.labels import compute_maturity
 from myarchitec.common.models import AuditResults
 from myarchitec.common.redaction import contains_unredacted_secret
@@ -191,6 +197,32 @@ def validate_results(
                     f"Incohérence dans summary.{key} : les compteurs ne correspondent pas aux données calculées.",
                     {"found": current_summary[key], "expected": recalculated_summary[key]},
                 )
+
+    # Avertissements de gouvernance (non bloquants) : couverture, porte CAT, pré-évaluation non revue
+    cat = compute_cat_verdict(parsed.compliance_matrix)
+    if cat.not_verifiable:
+        warnings.append(
+            f"Porte CAT non statuable : {len(cat.not_verifiable)} exigence(s) bloquante(s) non vérifiable(s) "
+            f"({', '.join(e.req_id for e in cat.not_verifiable[:8])}{'…' if len(cat.not_verifiable) > 8 else ''})."
+        )
+    if not is_score_significant(comp.not_verifiable_rate, comp.compliance_stats.evaluable):
+        coverage = evaluated_coverage(comp.not_verifiable_rate, comp.compliance_stats.evaluable)
+        warnings.append(
+            f"Couverture d'évaluation {coverage * 100:.0f} % < {MIN_SIGNIFICANT_COVERAGE * 100:.0f} % : "
+            "score de maturité non significatif."
+        )
+    pending_auto = sum(
+        1
+        for e in parsed.compliance_matrix
+        if e.origin == "deterministic"
+        and e.status.value != "not_verifiable"
+        and e.human_review.status.value == "pending"
+    ) + sum(1 for f in parsed.findings if f.origin == "deterministic" and f.human_review.status.value == "pending")
+    if pending_auto:
+        warnings.append(
+            f"{pending_auto} statut(s)/constat(s) issus de la pré-évaluation déterministe restent à confirmer "
+            "(origin=deterministic, revue humaine en attente)."
+        )
 
     # Vérification des preuves dans le repo source
     proofs_checked = 0

@@ -306,6 +306,7 @@ def run_pre_audit(
     fail_on_regression: bool = False,
     arch_doc_paths: list[str] | tuple[str, ...] = (),
     packs: str | list[str] | tuple[str, ...] | None = None,
+    pre_evaluate: bool = True,
 ) -> dict[str, Any]:
     """Exécute la pré-collecte déterministe CI/CD et évalue les portes qualité."""
     boot = bootstrap_audit_workspace(
@@ -318,6 +319,7 @@ def run_pre_audit(
         allow_build=allow_build,
         arch_doc_paths=arch_doc_paths,
         profiles=packs,
+        pre_evaluate=pre_evaluate,
     )
     overview = boot["overview"]
     module_cycles = overview.get("module_cycles", [])
@@ -368,6 +370,8 @@ def run_pre_audit(
             "package_cycles": len(package_cycles),
             "secret_alerts": sec_hits,
             "heuristics_total_hits": overview.get("heuristics_total_hits", 0),
+            "pre_evaluated_requirements": overview.get("pre_evaluated_requirements", 0),
+            "candidate_findings": overview.get("candidate_findings", 0),
             "regressions": regressions_count,
         },
         "comparison": diff_result,
@@ -478,6 +482,11 @@ def main(argv: list[str] | None = None) -> int:
         "--fail-on-regression",
         action="store_true",
         help="Échoue (code 2) si régression par rapport à --baseline.",
+    )
+    p_pre.add_argument(
+        "--no-pre-evaluate",
+        action="store_true",
+        help="Ne pas pré-remplir la matrice avec les indices déterministes (tout reste non vérifiable).",
     )
     p_pre.add_argument("--open", action="store_true", help="Ouvre le dossier de sortie après exécution.")
     p_pre.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -976,6 +985,7 @@ def main(argv: list[str] | None = None) -> int:
                 fail_on_cycles=args.fail_on_cycles,
                 fail_on_secrets=args.fail_on_secrets,
                 fail_on_regression=args.fail_on_regression,
+                pre_evaluate=not args.no_pre_evaluate,
                 arch_doc_paths=args.arch_doc or (),
                 packs=args.packs,
             )
@@ -999,6 +1009,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"- Cycles : {m['module_cycles']} module(s), {m['package_cycles']} package(s)\n"
                 f"- Alertes secrets : {m['secret_alerts']}\n"
                 f"- Indices heuristiques : {m['heuristics_total_hits']}\n"
+                f"- Pré-évaluation : {m.get('pre_evaluated_requirements', 0)} exigence(s), {m.get('candidate_findings', 0)} constat(s) candidat(s) à confirmer\n"
                 f"- Portes qualité : {'OK' if summary['gates_passed'] else 'ÉCHEC: ' + '; '.join(summary['gate_failures'])}"
             )
         return 0 if summary["gates_passed"] else 2

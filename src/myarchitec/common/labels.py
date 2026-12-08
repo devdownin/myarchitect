@@ -60,6 +60,19 @@ HUMAN_REVIEW_FR: dict[HumanReviewStatus, str] = {
     HumanReviewStatus.WAIVED: "Dérogation accordée",
 }
 
+ORIGIN_FR: dict[str, str] = {
+    "deterministic": "Pré-évaluation automatique",
+    "tool": "Outil externe",
+    "auditor": "Auditeur",
+    "human": "Revue humaine",
+}
+
+
+def review_with_origin(review_fr: str, origin: str) -> str:
+    """Libellé de revue humaine suffixé de « (auto) » pour un élément issu de la pré-évaluation."""
+    return f"{review_fr} (auto)" if origin == "deterministic" else review_fr
+
+
 MATURITY_LEVEL_FR: dict[MaturityLevel, str] = {
     MaturityLevel.LOW: "Faible",
     MaturityLevel.MEDIUM: "Moyenne",

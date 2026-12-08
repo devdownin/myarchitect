@@ -21,6 +21,7 @@ from myarchitec.common.labels import (
     INFO_LEVEL_FR,
     MATURITY_LEVEL_FR,
     SEVERITY_FR,
+    review_with_origin,
 )
 from myarchitec.common.models import AuditResults, Severity
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
@@ -622,7 +623,7 @@ def _build_docx(
                 f"[{SEVERITY_FR[c.severity]}]",
                 CONFIDENCE_FR[c.confidence],
                 ", ".join(c.finding_ids) or "-",
-                HUMAN_REVIEW_FR[c.human_review.status],
+                review_with_origin(HUMAN_REVIEW_FR[c.human_review.status], c.origin),
             ]
             for c in results.compliance_matrix
         ],
@@ -650,7 +651,7 @@ def _build_docx(
                     CONFIDENCE_FR[f.confidence],
                     INFO_LEVEL_FR[f.info_level],
                     f.priority.value,
-                    HUMAN_REVIEW_FR[f.human_review.status],
+                    review_with_origin(HUMAN_REVIEW_FR[f.human_review.status], f.origin),
                 ]
             ],
             semantic_cols={1, 2},

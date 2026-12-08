@@ -103,7 +103,7 @@ def test_remote_git_url_resolution_and_audit(tmp_path: Path) -> None:
 def test_human_review_yaml_export_and_apply(tmp_path: Path) -> None:
     _, src = _create_bare_remote_repo(tmp_path)
     out = tmp_path / "out-review"
-    boot = bootstrap_audit_workspace(source_path=src, output_dir=out)
+    boot = bootstrap_audit_workspace(source_path=src, output_dir=out, pre_evaluate=False)
     results_path = Path(boot["files"]["audit_results"])
 
     upsert_finding_entry(

@@ -1,0 +1,235 @@
+"""Pré-évaluation déterministe de la matrice de conformité à partir des sorties de découverte.
+
+Objectif : que `bootstrap_audit` / `myarchitec pre-audit` produisent une base exploitable
+(constats candidats et statuts provisoires) au lieu d'une matrice 100 % « non vérifiable ».
+
+Principes :
+- chaque constat candidat porte des preuves `fichier:ligne` **vérifiées** sur la source ;
+- tout ce qui est produit ici est marqué `origin="deterministic"`, reste `human_review=pending`
+  et a une confiance plafonnée (`low` pour un indice regex, `medium` pour un fait structurel) ;
+- seules les exigences encore `not_verifiable` sont modifiées.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from myarchitec.common.errors import AuditError
+from myarchitec.common.models import (
+    ComplianceEntry,
+    ComplianceStatus,
+    Confidence,
+    Finding,
+    FindingProof,
+    Priority,
+    Severity,
+)
+
+from .evidence import verify_source_slice
+
+MAX_PROOFS_PER_FINDING = 3
+
+# Indices structurels (faible risque de faux positif) : confiance `medium`.
+# Les autres indices (regex, AST) restent en confiance `low`.
+STRUCTURAL_RULES = {"JAVA-006", "SC-H02", "K8S-001", "CONTAINER-002", "SEC-001"}
+
+_SEVERITY_PRIORITY = {
+    Severity.CRITICAL: Priority.P0,
+    Severity.HIGH: Priority.P1,
+    Severity.MEDIUM: Priority.P2,
+    Severity.LOW: Priority.P3,
+    Severity.INFO: Priority.P3,
+}
+
+_SEVERITY_ORDER = [Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
+
+
+def _cap_severity(sev: Severity, cap: Severity) -> Severity:
+    return sev if _SEVERITY_ORDER.index(sev) <= _SEVERITY_ORDER.index(cap) else cap
+
+
+def _verified_proofs(
+    source_root: Path | None,
+    matches: Iterable[dict[str, Any]],
+) -> list[FindingProof]:
+    proofs: list[FindingProof] = []
+    if source_root is None:
+        return proofs
+    for match in matches:
+        path = match.get("path")
+        start = match.get("line") or match.get("start_line")
+        end = match.get("end_line") or start
+        excerpt = str(match.get("excerpt") or "").strip()
+        if not path or not start or not excerpt:
+            continue
+        try:
+            verify_source_slice(
+                source_root=source_root,
+                rel_path=str(path),
+                start_line=int(start),
+                end_line=int(end),
+                excerpt=excerpt,
+            )
+        except AuditError:
+            # Extrait synthétique (ex. « Aucune directive USER détectée ») : repli sur la ligne réelle.
+            try:
+                real = (source_root / str(path)).read_text(encoding="utf-8", errors="replace").splitlines()
+                line_txt = real[int(start) - 1].strip() if 0 < int(start) <= len(real) else ""
+            except OSError:
+                line_txt = ""
+            if not line_txt:
+                continue
+            try:
+                verify_source_slice(source_root, str(path), int(start), int(start), line_txt)
+            except AuditError:
+                continue
+            excerpt, end = line_txt, start
+        proofs.append(
+            FindingProof(path=str(path), start_line=int(start), end_line=int(end), excerpt=excerpt[:240])
+        )
+        if len(proofs) >= MAX_PROOFS_PER_FINDING:
+            break
+    return proofs
+
+
+def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalise les indices heuristiques et AST en une liste homogène regroupée par règle."""
+    signals: list[dict[str, Any]] = []
+    for h in heuristics.get("heuristics") or []:
+        if int(h.get("total_occurrences") or 0) <= 0:
+            continue
+        signals.append(
+            {
+                "rule_id": h["rule_id"],
+                "title": h.get("title") or h["rule_id"],
+                "requirements": list(h.get("requirements") or []),
+                "occurrences": int(h["total_occurrences"]),
+                "matches": list(h.get("matches") or []),
+                "domain_hint": h.get("stack"),
+            }
+        )
+    by_rule: dict[str, dict[str, Any]] = {}
+    for issue in ast_analysis.get("issues") or []:
+        rid = issue.get("rule_id")
+        req = issue.get("req_id")
+        if not rid or not req:
+            continue
+        bucket = by_rule.setdefault(
+            rid,
+            {
+                "rule_id": rid,
+                "title": issue.get("message") or rid,
+                "requirements": [req],
+                "occurrences": 0,
+                "matches": [],
+                "domain_hint": "ast",
+            },
+        )
+        bucket["occurrences"] += 1
+        if req not in bucket["requirements"]:
+            bucket["requirements"].append(req)
+        bucket["matches"].append(issue)
+    for bucket in by_rule.values():
+        if bucket["occurrences"] > 1:
+            bucket["title"] = f"{bucket['rule_id']} : {bucket['occurrences']} occurrence(s) détectée(s) par AST"
+        signals.append(bucket)
+    return signals
+
+
+def pre_evaluate(
+    matrix: list[ComplianceEntry],
+    *,
+    source_root: Path | None,
+    heuristics: dict[str, Any],
+    ast_analysis: dict[str, Any],
+    dep_graph: dict[str, Any],
+) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
+    """Retourne (matrice mise à jour, constats candidats, points forts détectés)."""
+    by_req = {e.req_id: e for e in matrix}
+    findings: list[Finding] = []
+    strengths: list[str] = []
+    linked: dict[str, list[str]] = {}
+    rules_for_req: dict[str, list[str]] = {}
+    confidence_for_req: dict[str, Confidence] = {}
+
+    for sig in _signals(heuristics, ast_analysis):
+        reqs = [r for r in sig["requirements"] if r in by_req]
+        if not reqs:
+            continue
+        proofs = _verified_proofs(source_root, sig["matches"])
+        if not proofs:
+            continue
+        structural = sig["rule_id"] in STRUCTURAL_RULES
+        confidence = Confidence.MEDIUM if structural else Confidence.LOW
+        primary = by_req[reqs[0]]
+        severity = _cap_severity(primary.severity, Severity.HIGH if structural else Severity.MEDIUM)
+        fid = f"F-AUTO-{len(findings) + 1:03d}"
+        findings.append(
+            Finding(
+                finding_id=fid,
+                title=f"[Indice automatique] {sig['title']}",
+                domain=primary.domain,
+                severity=severity,
+                confidence=confidence,
+                status="partially_compliant",
+                related_requirements=reqs,
+                info_level="fact" if structural else "deduction",
+                observation=(
+                    f"Règle {sig['rule_id']} déclenchée {sig['occurrences']} fois. "
+                    "Indice déterministe à confirmer par lecture du contexte (faux positifs possibles)."
+                ),
+                proofs=proofs,
+                occurrences=sig["occurrences"],
+                affected_components=sorted({p.path for p in proofs}),
+                impact="À qualifier par l'auditeur après lecture du code concerné.",
+                recommendation="Confirmer ou contester l'indice ; si confirmé, corriger les occurrences listées.",
+                priority=_SEVERITY_PRIORITY[severity],
+                acceptance_criteria=f"La règle {sig['rule_id']} ne se déclenche plus ou l'écart est justifié.",
+                origin="deterministic",
+            )
+        )
+        for req in reqs:
+            linked.setdefault(req, []).append(fid)
+            rules_for_req.setdefault(req, []).append(sig["rule_id"])
+            prev = confidence_for_req.get(req, Confidence.MEDIUM)
+            confidence_for_req[req] = Confidence.LOW if Confidence.LOW in (prev, confidence) else Confidence.MEDIUM
+
+    updated: list[ComplianceEntry] = []
+    for entry in matrix:
+        if entry.status != ComplianceStatus.NOT_VERIFIABLE:
+            updated.append(entry)
+            continue
+        data = entry.model_dump(mode="json")
+        if entry.req_id in linked:
+            data.update(
+                status=ComplianceStatus.PARTIALLY_COMPLIANT.value,
+                confidence=confidence_for_req[entry.req_id].value,
+                finding_ids=linked[entry.req_id],
+                justification=(
+                    "Pré-évaluation déterministe : indices "
+                    f"{', '.join(sorted(set(rules_for_req[entry.req_id])))} à confirmer par l'auditeur."
+                ),
+                origin="deterministic",
+            )
+        elif entry.req_id == "STD-001" and _no_cycles(dep_graph):
+            data.update(
+                status=ComplianceStatus.COMPLIANT.value,
+                confidence=Confidence.MEDIUM.value,
+                justification=(
+                    "Pré-évaluation déterministe : aucun cycle détecté (Tarjan) entre modules "
+                    "ni entre packages/namespaces."
+                ),
+                origin="deterministic",
+            )
+            strengths.append("Aucune dépendance circulaire entre modules ni entre packages (algorithme de Tarjan).")
+        updated.append(ComplianceEntry.model_validate(data))
+    return updated, findings, strengths
+
+
+def _no_cycles(dep_graph: dict[str, Any]) -> bool:
+    mod = dep_graph.get("module_graph") or {}
+    pkg = dep_graph.get("package_graph") or {}
+    has_graph = len(pkg.get("nodes") or []) > 1 or len(mod.get("nodes") or []) > 1
+    return has_graph and not (mod.get("cycles") or []) and not (pkg.get("cycles") or [])

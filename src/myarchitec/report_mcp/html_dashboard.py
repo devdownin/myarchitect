@@ -306,6 +306,7 @@ _BASE_CSS = """
   .badge-muted {{ background: #F1F5F9; color: #475569; }}
   .badge-nv {{ background: #E2E8F0; color: #334155; border: 1px solid #94A3B8; }}
   .badge-info {{ background: #DBEAFE; color: #1E40AF; }}
+  .badge-auto {{ background: #E0F2FE; color: #075985; border: 1px dashed #38BDF8; margin-left: 4px; }}
   .badge-cat {{ background: #EDE9FE; color: #5B21B6; border: 1px solid #C4B5FD; margin-left: 4px; }}
   .tag-list {{ margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }}
   .tag-pill {{ display: inline-block; background: #EFF6FF; color: #1E40AF; border: 1px solid #BFDBFE; border-radius: 10px; padding: 1px 7px; font-size: 0.72rem; font-weight: 600; }}
@@ -780,6 +781,8 @@ def build_html_dashboard(
         conf_fr = CONFIDENCE_FR[c.confidence]
         rev_fr = HUMAN_REVIEW_FR[c.human_review.status]
         cat_badge_html = ' <span class="badge badge-cat">CAT</span>' if c.gate == "blocking_cat" else ""
+        if c.origin == "deterministic" and c.status != ComplianceStatus.NOT_VERIFIABLE:
+            cat_badge_html += ' <span class="badge badge-auto" title="Pré-évaluation automatique à confirmer">AUTO</span>'
         diff_badge_html = ""
         if baseline_results is not None:
             b_e = base_reqs.get(c.req_id)
@@ -861,13 +864,18 @@ def build_html_dashboard(
             "</div>"
         )
 
+        auto_f_badge = (
+            ' <span class="badge badge-auto" title="Pré-évaluation automatique à confirmer">AUTO</span>'
+            if f.origin == "deterministic"
+            else ""
+        )
         finding_cards.append(
             f'<details class="finding-card" data-finding-id="{_esc(f.finding_id)}" '
             f'data-title="{_esc(f.title)}" data-severity="{_esc(f.severity.value)}" '
             f'data-domain="{_esc(f.domain)}" data-review="{_esc(f.human_review.status.value)}">'
             f'<summary>'
             f'<span class="badge {_badge_class(f.severity.value)}">{_esc(sev_fr)}</span> '
-            f'<strong>{_esc(f.finding_id)}</strong> — {_esc(f.title)}{new_f_badge} '
+            f'<strong>{_esc(f.finding_id)}</strong> — {_esc(f.title)}{new_f_badge}{auto_f_badge} '
             f'<span class="meta-pill">{_esc(f.priority.value)} · {_esc(f.domain)} · {_esc(rev_fr)}</span>'
             f"</summary>"
             f'<div class="finding-body">'
