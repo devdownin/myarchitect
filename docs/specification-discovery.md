@@ -148,7 +148,7 @@ base de données** (`db_access.py`) :
   passe à faux.
 
 **Constats d'audit tirés du graphe** (`report_mcp/kafka_findings.py`). `bootstrap_audit` passe le graphe
-à la pré-évaluation, qui en tire trois indices, devenus constats candidats `origin: deterministic`,
+à la pré-évaluation, qui en tire sept indices, devenus constats candidats `origin: deterministic`,
 `human_review: pending`, preuves vérifiées sur la source :
 
 | Règle | Exigence | Motif | Confiance |
@@ -156,6 +156,14 @@ base de données** (`db_access.py`) :
 | `KAFKA-001` | STD-002 | plusieurs services pointent la même base (schéma, hôte, port, base de l'URL ; identifiants retirés) | `medium` ; `low` si une URL n'est qu'un défaut `${VAR:…}` |
 | `KAFKA-002` | STD-014 | une DLQ/DLT produite ou configurée sans lecture dans le dépôt (le consommateur peut être externe) | `low` |
 | `KAFKA-003` | STD-013 | un service consomme un topic qu'il produit (boucle à justifier, lectures idempotentes) | `medium` |
+| `KAFKA-004` | STD-015 | des topics produits qu'aucun code du dépôt ne lit (contrat d'événement sans consommateur connu) | `low` |
+| `KAFKA-005` | STD-014 | un service lit sans produire ni configurer de file de rejets ou de reprise (une file implicite `.DLT` reste possible) | `low` |
+| `KAFKA-006` | STD-014 | une chaîne de reprise (`…retry…`) sans file de rejets finale dans le service | `low` |
+| `KAFKA-007` | STD-013 | des lectures sans groupe lu, dans un service où aucun groupe n'est resté illisible | `low` |
+
+De `KAFKA-004` à `KAFKA-007`, ce sont des absences dans le code lu : un relevé partiel ne les prouve pas.
+Un indice par service, jamais un par site, et l'observation cite les lectures non résolues qui pourraient
+les démentir.
 
 **Types des messages et catalogue des événements.** Chaque envoi, lecture ou écouteur porte
 `message_type` quand le code le dit : génériques du client (`KafkaTemplate<String, OrderCreated>`,

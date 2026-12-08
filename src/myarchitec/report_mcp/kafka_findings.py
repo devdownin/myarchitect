@@ -10,7 +10,17 @@ Trois motifs se voient dans le graphe seul ; chacun devient un indice au format 
 - ``KAFKA-002`` une file de rejets (DLQ/DLT) produite ou configurée que le code lu ne consomme pas
   (STD-014). Le consommateur peut être externe : l'indice le dit ;
 - ``KAFKA-003`` un service consomme un topic qu'il produit lui-même (STD-013) : boucle à justifier
-  (reprise, ordre, idempotence).
+  (reprise, ordre, idempotence) ;
+- ``KAFKA-004`` des topics qu'un service produit et qu'aucun code lu ne consomme (STD-015) : contrat
+  d'événement sans consommateur connu ;
+- ``KAFKA-005`` un service qui lit sans aucune file de rejets ni de reprise visible (STD-014) — Spring peut
+  en créer une implicite (``DeadLetterPublishingRecoverer``, ``@RetryableTopic``) : l'indice le dit ;
+- ``KAFKA-006`` une chaîne de reprise (``…retry…``) sans file de rejets finale dans le service (STD-014) ;
+- ``KAFKA-007`` des lectures sans groupe lu dans un service où aucun groupe n'est resté illisible (STD-013) :
+  un groupe anonyme perd ses messages au redémarrage et ne se répartit pas.
+
+Hors ``KAFKA-001`` et ``KAFKA-003``, ce sont des absences dans le code lu : un relevé partiel ne les prouve
+pas, d'où leur confiance basse et la mention des lectures non résolues.
 """
 
 from __future__ import annotations
@@ -19,6 +29,7 @@ from collections import defaultdict
 import re
 from typing import Any
 
+RETRY_RE = re.compile(r"(?:^|[._-])retry(?:[._-]?\d+(?:ms|s|m)?)?(?:$|[._-])", re.I)
 DLQ_RE = re.compile(r"(?:^|[._-])(?:dlq|dlt|dead[._-]?letters?|deadletters?)(?:$|[._-])", re.I)
 
 # Un fait lu dans la structure (même URL, même topic des deux côtés) : confiance `medium`.
@@ -100,4 +111,93 @@ def kafka_flow_signals(flow: dict[str, Any] | None) -> list[dict[str, Any]]:
             ),
             "matches": [_site(s, e["topic"]) for s in writer.get("sites", []) + e.get("sites", [])],
         })
+    signals.extend(_absence_signals(flow))
+    return signals
+
+
+def _unresolved(flow: dict[str, Any], role: str, service: str | None = None) -> int:
+    return sum(1 for u in flow.get("unresolved", [])
+               if u.get("role") == role and (service is None or u.get("service") == service))
+
+
+def _absence_signals(flow: dict[str, Any]) -> list[dict[str, Any]]:
+    """KAFKA-004 à 007 : ce que le code lu ne montre pas. Un indice par service, jamais un par site."""
+    signals: list[dict[str, Any]] = []
+    edges = flow.get("edges", [])
+    topics = {t["name"]: t for t in flow.get("topics", [])}
+    sites_of = defaultdict(list)
+    for e in edges:
+        sites_of[(e["service"], e["topic"], e["kind"])].extend(e.get("sites", []))
+    reads_unresolved = _unresolved(flow, "consumes")
+    caveat = (f" {reads_unresolved} lecture(s) sans nom de topic lisible pourraient en viser." if reads_unresolved else "")
+
+    for service in flow.get("services", []):
+        name = service["name"]
+        orphans = [t for t in service.get("produces", [])
+                   if not topics.get(t, {}).get("consumers") and not DLQ_RE.search(t) and not RETRY_RE.search(t)]
+        if orphans:
+            signals.append({
+                "rule_id": "KAFKA-004",
+                "title": f"Topics produits sans consommateur dans le code lu : {name}",
+                "requirements": ["STD-015"],
+                "occurrences": len(orphans),
+                "structural": False,
+                "observation": (
+                    f"{name} produit {', '.join(orphans)} et aucun code du dépôt ne les lit.{caveat} "
+                    "Le consommateur peut vivre dans un autre dépôt : le contrat de ces événements (schéma, "
+                    "version, propriétaire) doit alors être écrit quelque part."
+                ),
+                "matches": [_site(s, t) for t in orphans for s in sites_of[(name, t, "produces")][:2]],
+            })
+
+        reads = service.get("consumes", [])
+        writes = set(service.get("produces", [])) | set(service.get("configures", []))
+        dlqs = [t for t in writes if DLQ_RE.search(t)]
+        retries = [t for t in writes | set(reads) if RETRY_RE.search(t)]
+        if reads and not dlqs and not retries:
+            signals.append({
+                "rule_id": "KAFKA-005",
+                "title": f"Lectures sans file de rejets visible : {name}",
+                "requirements": ["STD-014"],
+                "occurrences": len(reads),
+                "structural": False,
+                "observation": (
+                    f"{name} lit {', '.join(reads)} et ne produit ni ne configure aucune file de rejets ou de "
+                    "reprise dans le code lu. Une file implicite (`DeadLetterPublishingRecoverer`, "
+                    "`@RetryableTopic`, suffixe `.DLT`) peut exister : à vérifier dans la configuration du "
+                    "gestionnaire d'erreurs, faute de quoi un message illisible bloque ou se perd."
+                ),
+                "matches": [_site(s, t) for t in reads for s in sites_of[(name, t, "consumes")][:1]],
+            })
+        elif retries and not dlqs:
+            signals.append({
+                "rule_id": "KAFKA-006",
+                "title": f"Chaîne de reprise sans file de rejets finale : {name}",
+                "requirements": ["STD-014"],
+                "occurrences": len(retries),
+                "structural": False,
+                "observation": (
+                    f"{name} emploie {', '.join(sorted(retries))} mais aucune file de rejets n'est lue dans le "
+                    "service : un message qui échoue à chaque reprise doit finir quelque part, supervisé."
+                ),
+                "matches": [_site(s, t) for t in sorted(retries) for k in ("produces", "consumes", "configures")
+                            for s in sites_of[(name, t, k)][:1]],
+            })
+
+        groupless = [e for e in edges if e["service"] == name and e["kind"] == "consumes" and not e.get("groups")]
+        if groupless and not _unresolved(flow, "groupe", name):
+            signals.append({
+                "rule_id": "KAFKA-007",
+                "title": f"Lectures sans groupe de consommateurs lu : {name}",
+                "requirements": ["STD-013"],
+                "occurrences": len(groupless),
+                "structural": False,
+                "observation": (
+                    f"{name} lit {', '.join(e['topic'] for e in groupless)} sans qu'aucun groupe ne soit lu "
+                    "pour ces lectures. Sans groupe, Kafka (ou Spring Cloud Stream, groupe anonyme) ne "
+                    "répartit pas les partitions et repart de la fin au redémarrage. Le groupe peut venir "
+                    "de l'environnement : à confirmer."
+                ),
+                "matches": [_site(s, e["topic"]) for e in groupless for s in e.get("sites", [])[:1]],
+            })
     return signals

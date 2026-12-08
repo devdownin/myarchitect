@@ -372,6 +372,57 @@ public class Retry {
     assert all("s3cret" not in p["excerpt"] for p in shared["proofs"])
 
 
+def test_constats_d_absence_tires_du_graphe(tmp_path: Path) -> None:
+    from myarchitec.report_mcp.kafka_findings import kafka_flow_signals
+
+    def svc(name: str, produces=(), consumes=(), configures=()) -> dict:
+        return {"name": name, "produces": list(produces), "consumes": list(consumes),
+                "configures": list(configures), "database": {}}
+
+    def edge(service: str, topic: str, kind: str, groups=None) -> dict:
+        row = {"service": service, "topic": topic, "kind": kind, "sites": [f"{service}/App.java:3"]}
+        if kind == "consumes":
+            row["groups"] = groups or []
+        return row
+
+    flow = {
+        "services": [
+            svc("orders", produces=["orders.created", "orders.audit"]),
+            svc("billing", produces=["billing.retry-5s"], consumes=["orders.created", "billing.retry-5s"]),
+            svc("ledger", consumes=["orders.created"], configures=["ledger.dlq"]),
+        ],
+        "topics": [
+            {"name": "orders.created", "producers": ["orders"], "consumers": ["billing", "ledger"]},
+            {"name": "orders.audit", "producers": ["orders"], "consumers": []},
+            {"name": "billing.retry-5s", "producers": ["billing"], "consumers": ["billing"]},
+            {"name": "ledger.dlq", "producers": [], "consumers": [], "configured_by": ["ledger"]},
+        ],
+        "edges": [
+            edge("orders", "orders.created", "produces"), edge("orders", "orders.audit", "produces"),
+            edge("billing", "orders.created", "consumes", ["billing"]),
+            edge("billing", "billing.retry-5s", "produces"), edge("billing", "billing.retry-5s", "consumes", ["billing"]),
+            edge("ledger", "orders.created", "consumes"),
+        ],
+        "unresolved": [],
+    }
+    signals = {(s["rule_id"], s["title"].rsplit(" : ", 1)[-1]): s for s in kafka_flow_signals(flow)}
+    rules = sorted(k for k in signals if k[0] >= "KAFKA-004")
+    assert rules == [("KAFKA-004", "orders"), ("KAFKA-006", "billing"), ("KAFKA-007", "ledger")]
+    assert "orders.audit" in signals[("KAFKA-004", "orders")]["observation"]
+    assert "orders.created" not in signals[("KAFKA-004", "orders")]["observation"].split("et aucun")[0]
+    assert all(not s["structural"] for k, s in signals.items() if k[0] >= "KAFKA-004")
+
+    # Un groupe resté illisible dans le service : l'absence de groupe ne se conclut plus.
+    flow["unresolved"] = [{"service": "ledger", "role": "groupe", "reason": "x"}]
+    assert ("KAFKA-007", "ledger") not in {(s["rule_id"], s["title"].rsplit(" : ", 1)[-1])
+                                          for s in kafka_flow_signals(flow)}
+
+    # Sur « shop » : notifier lit sans aucune file de rejets ni de reprise.
+    shop_signals = kafka_flow_signals(extract_kafka_flow(make_shop(tmp_path / "shop")))
+    assert [s["title"] for s in shop_signals if s["rule_id"] == "KAFKA-005"] == [
+        "Lectures sans file de rejets visible : notifier"]
+
+
 def test_types_des_messages_et_catalogue_des_evenements(tmp_path: Path) -> None:
     repo = tmp_path / "events"
     _write(repo, "pom.xml", POM.format(name="events", deps=""))
