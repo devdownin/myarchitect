@@ -291,6 +291,7 @@ def bootstrap_audit_workspace(
             justification="Initialisé par bootstrap_audit : en attente d'évaluation par l'auditeur.",
             tags=list(req.get("tags") or []),
             gate=req.get("gate", "recommended"),
+            weight=float(req.get("weight") or 1.0),
         )
         for req in catalog["requirements"]
     ]

@@ -11,12 +11,12 @@ import re
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.governance import cat_counts_text, compute_cat_verdict, format_score
 from myarchitec.common.labels import (
     COMPLIANCE_STATUS_FR,
     CONFIDENCE_FR,
     FINDING_STATUS_FR,
     HUMAN_REVIEW_FR,
-    MATURITY_LEVEL_FR,
     SEVERITY_FR,
 )
 from myarchitec.common.models import AuditResults, ComplianceStatus
@@ -247,6 +247,7 @@ _BASE_CSS = """
   body.dark-mode .cat-banner-go {{ background: #052E16; border-color: #166534; }}
   body.dark-mode .cat-banner-warn {{ background: #451A03; border-color: #92400E; }}
   body.dark-mode .cat-banner-nogo {{ background: #450A0A; border-color: #991B1B; }}
+  body.dark-mode .cat-banner-nv {{ background: #1E293B; border-color: #475569; }}
   * {{ box-sizing: border-box; }}
   html {{ scroll-behavior: smooth; }}
   body {{ margin: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }}
@@ -303,6 +304,7 @@ _BASE_CSS = """
   .badge-warn {{ background: #FEF3C7; color: #92400E; }}
   .badge-bad {{ background: #FEE2E2; color: #991B1B; }}
   .badge-muted {{ background: #F1F5F9; color: #475569; }}
+  .badge-nv {{ background: #E2E8F0; color: #334155; border: 1px solid #94A3B8; }}
   .badge-info {{ background: #DBEAFE; color: #1E40AF; }}
   .badge-cat {{ background: #EDE9FE; color: #5B21B6; border: 1px solid #C4B5FD; margin-left: 4px; }}
   .tag-list {{ margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }}
@@ -311,6 +313,7 @@ _BASE_CSS = """
   .cat-banner-go {{ background: #F0FDF4; border-color: #86EFAC; }}
   .cat-banner-warn {{ background: #FFFBEB; border-color: #FCD34D; }}
   .cat-banner-nogo {{ background: #FEF2F2; border-color: #FCA5A5; }}
+  .cat-banner-nv {{ background: #F1F5F9; border-color: #94A3B8; }}
   .diff-banner {{ border-radius: 8px; padding: 10px 16px; margin-bottom: 18px; background: var(--card); border: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; font-size: 0.88rem; }}
   .finding-card {{ border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; background: var(--card); }}
   .finding-card summary {{ padding: 12px 14px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
@@ -734,6 +737,7 @@ def build_html_dashboard(
         else set()
     )
     curr_f_keys = {(f.title.strip().lower(), f.domain.strip().lower()) for f in results.findings}
+    score_val, score_lbl = format_score(results.summary)
     score_delta_html = ""
     diff_banner_html = ""
     if baseline_results is not None:
@@ -752,28 +756,20 @@ def build_html_dashboard(
             "</div>"
         )
 
-    cat_entries = [c for c in results.compliance_matrix if c.gate == "blocking_cat"]
-    cat_nc = [c for c in cat_entries if c.status.value == "non_compliant"]
-    cat_partial = [c for c in cat_entries if c.status.value == "partially_compliant"]
-    cat_nv = [c for c in cat_entries if c.status.value == "not_verifiable"]
-    if cat_nc:
-        cat_verdict = "NO-GO CAT"
-        cat_banner_cls = "cat-banner-nogo"
-        cat_badge_cls = "badge-bad"
-    elif cat_partial or cat_nv:
-        cat_verdict = "GO SOUS RÉSERVE CAT"
-        cat_banner_cls = "cat-banner-warn"
-        cat_badge_cls = "badge-warn"
-    else:
-        cat_verdict = "GO CAT"
-        cat_banner_cls = "cat-banner-go"
-        cat_badge_cls = "badge-ok"
+    cat = compute_cat_verdict(results.compliance_matrix)
+    cat_verdict = cat.verdict
+    cat_banner_cls = {
+        "ok": "cat-banner-go",
+        "warn": "cat-banner-warn",
+        "undetermined": "cat-banner-nv",
+        "bad": "cat-banner-nogo",
+    }[cat.level]
+    cat_badge_cls = {"ok": "badge-ok", "warn": "badge-warn", "undetermined": "badge-nv", "bad": "badge-bad"}[cat.level]
     cat_banner_html = (
         f'<div class="cat-banner {cat_banner_cls}" id="catGovernanceBanner">'
         f'<div><strong>Porte Go/No-Go CAT :</strong> '
         f'<span class="badge {cat_badge_cls}">{_esc(cat_verdict)}</span></div>'
-        f'<div>{len(cat_entries)} exigence(s) bloquante(s) CAT — '
-        f'{len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)</div>'
+        f'<div>{_esc(cat_counts_text(cat))}</div>'
         f"</div>"
     )
 
@@ -977,8 +973,8 @@ def build_html_dashboard(
   <div id="tabAudit" class="tab-panel active">
     <div class="kpi-grid" id="sec-kpis">
       <div class="kpi">
-        <div class="val">{mat.score_0_100:.1f}/100 {score_delta_html}</div>
-        <div class="lbl">Maturité : {_esc(MATURITY_LEVEL_FR[mat.level])}{' (indicatif)' if mat.is_indicative else ''}</div>
+        <div class="val">{_esc(score_val)} {score_delta_html}</div>
+        <div class="lbl">{_esc(score_lbl)}{' (indicatif)' if mat.is_indicative and score_val != 'N/S' else ''}</div>
       </div>
       <div class="kpi">
         <div class="val">{fbs.critical + fbs.high}</div>

@@ -197,7 +197,8 @@ def test_bootstrap_and_incremental_state_workflow(tmp_path: Path) -> None:
     assert up_f["finding"]["finding_id"] == "F-001"
     assert "AKIAIOSFODNN7EXAMPLE" not in up_f["finding"]["proofs"][0]["excerpt"]
 
-    # 2. Mettre à jour STD-019 en non_compliant + STD-001..003 en compliant (score 75 -> GOOD, plafonné à MEDIUM)
+    # 2. Mettre à jour STD-019 (poids 2.0) en non_compliant + STD-001..006 en compliant
+    #    (score pondéré 6.2 / 8.2 = 75.6 -> GOOD, plafonné à MEDIUM par le constat critique)
     set_compliance_entry(
         audit_results_path=results_path,
         req_id="STD-019",
@@ -206,7 +207,7 @@ def test_bootstrap_and_incremental_state_workflow(tmp_path: Path) -> None:
         justification="Clé AWS codée en dur.",
         finding_ids=["F-001"],
     )
-    for ok_req in ("STD-001", "STD-002"):
+    for ok_req in ("STD-001", "STD-002", "STD-004", "STD-005", "STD-006"):
         set_compliance_entry(
             audit_results_path=results_path,
             req_id=ok_req,
@@ -221,7 +222,7 @@ def test_bootstrap_and_incremental_state_workflow(tmp_path: Path) -> None:
         confidence="high",
         justification="Domaine isolé.",
     )
-    assert comp_after_crit["summary"]["overall_maturity"]["score_0_100"] == 75.0
+    assert comp_after_crit["summary"]["overall_maturity"]["score_0_100"] == 75.6
     assert comp_after_crit["summary"]["overall_maturity"]["level"] == MaturityLevel.MEDIUM.value
     assert comp_after_crit["summary"]["overall_maturity"]["capped_by_critical_finding"] is True
 

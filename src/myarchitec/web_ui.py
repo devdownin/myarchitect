@@ -109,6 +109,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .pill-warn { background: #FEF3C7; color: #92400E; }
   .pill-bad { background: #FEE2E2; color: #991B1B; }
   .pill-muted { background: #F1F5F9; color: #475569; }
+  .pill-nv { background: #E2E8F0; color: #334155; border: 1px solid #94A3B8; }
   .btn { display: inline-block; padding: 6px 11px; border-radius: 6px; border: 1px solid #CBD5E1; background: #fff; color: var(--primary); text-decoration: none; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
   .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -251,6 +252,7 @@ function badgeForCat(v) {
   if (!v) return '<span class="pill pill-muted">Specs uniquement</span>';
   if (v === 'NO-GO CAT') return '<span class="pill pill-bad">NO-GO CAT</span>';
   if (v === 'GO SOUS RÉSERVE CAT') return '<span class="pill pill-warn">GO SOUS RÉSERVE CAT</span>';
+  if (v === 'NON STATUABLE CAT') return '<span class="pill pill-nv">NON STATUABLE CAT</span>';
   return '<span class="pill pill-ok">GO CAT</span>';
 }
 function renderGallery(projects) {
@@ -273,7 +275,7 @@ function renderGallery(projects) {
       links.push('<button type="button" class="btn" onclick="exportProjectJira(\\'' + escHtml(p.results_rel_path) + '\\')">Export Jira CSV</button>');
       links.push('<button type="button" class="btn" onclick="buildExecDocx(\\'' + escHtml(p.rel_dir) + '\\')">Générer Synthèse CODIR</button>');
     }
-    const score = p.kind === 'audit' ? (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')') : 'Dossier Spécifications';
+    const score = p.kind === 'audit' ? (p.score_display || (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')')) : 'Dossier Spécifications';
     const meta = p.kind === 'audit'
       ? ('ID : ' + p.audit_id + ' · Date : ' + (p.audit_date || '-') + ' · Critiques : ' + p.findings_critical + ' · Élevés : ' + p.findings_high)
       : ('Dossier : ' + p.rel_dir);
