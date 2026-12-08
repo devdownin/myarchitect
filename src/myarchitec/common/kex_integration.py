@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Literal
 import urllib.error
+import urllib.parse
 import urllib.request
+
+from myarchitec.common.paths import resolve_project_root
 
 KEX_SKILL_MAX_CHARS = 3000
 
@@ -204,3 +208,165 @@ def export_compact_skill_file(
     else:
         dest.write_text(skill["procedure_markdown"] + "\n", encoding="utf-8")
     return {"exported_path": str(dest), "kind": kind, "char_count": skill["char_count"], "within_budget": skill["within_budget"]}
+
+
+def _parse_flat_frontmatter(markdown: str) -> dict[str, str]:
+    """Parse un frontmatter YAML plat (`clé: valeur`) aligné sur `McpSkillImporter.frontmatter`."""
+    lines = markdown.splitlines()
+    if len(lines) < 2 or lines[0].strip() != "---":
+        return {}
+    values: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return values
+        if ":" in line and not line.startswith(" "):
+            key, raw_val = line.split(":", 1)
+            val = raw_val.strip()
+            if len(val) >= 2 and (
+                (val.startswith('"') and val.endswith('"'))
+                or (val.startswith("'") and val.endswith("'"))
+            ):
+                val = val[1:-1]
+            values[key.strip()] = val
+    return {}
+
+
+def _render_kex_skill_markdown(name: str, description: str, body: str) -> str:
+    """Formate un `SKILL.md` LF avec frontmatter plat compatible `McpSkillImporter`."""
+    clean_desc = " ".join(description.split())
+    return f"---\nname: {name}\ndescription: {clean_desc}\n---\n\n{body.strip()}\n"
+
+
+def build_kex_skills_catalog(
+    repo_root: Path | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Construit le catalogue `kex://skills` et le dictionnaire des `SKILL.md` associés."""
+    root = repo_root or resolve_project_root(__file__, 3)
+    audit_compact = build_kex_compact_skill()
+    spec_compact = build_kex_spec_skill()
+
+    raw_skills: list[tuple[str, str]] = [
+        (
+            audit_compact["name"],
+            _render_kex_skill_markdown(
+                audit_compact["name"],
+                audit_compact["description"],
+                audit_compact["procedure_markdown"],
+            ),
+        ),
+        (
+            spec_compact["name"],
+            _render_kex_skill_markdown(
+                spec_compact["name"],
+                spec_compact["description"],
+                spec_compact["procedure_markdown"],
+            ),
+        ),
+    ]
+
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for skill_dir in sorted(skills_dir.glob("spec-*")):
+            skill_md = skill_dir / "SKILL.md"
+            if skill_md.is_file():
+                normalized = skill_md.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+                raw_skills.append((skill_dir.name, normalized))
+
+    entries: list[dict[str, Any]] = []
+    contents: dict[str, str] = {}
+    for name, markdown in raw_skills:
+        frontmatter = _parse_flat_frontmatter(markdown)
+        if frontmatter.get("name") != name or not frontmatter.get("description"):
+            raise ValueError(f"Frontmatter YAML invalide pour la compétence MyArchitec `{name}`.")
+        raw_bytes = markdown.encode("utf-8")
+        digest = f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
+        uri = f"skill://{name}/SKILL.md"
+        entries.append(
+            {
+                "uri": uri,
+                "frontmatter": frontmatter,
+                "resources": [
+                    {
+                        "uri": uri,
+                        "digest": digest,
+                        "size": len(raw_bytes),
+                    }
+                ],
+            }
+        )
+        contents[name] = markdown
+
+    return entries, contents
+
+
+def _default_http_post(url: str, headers: dict[str, str], timeout_sec: int) -> tuple[int, str]:
+    req = urllib.request.Request(url, data=b"", headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            return int(resp.status), resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        return int(exc.code), body
+
+
+def import_kex_skills(
+    kex_url: str = "http://127.0.0.1:8081",
+    api_key: str = "",
+    connection_name: str = "myarchitec",
+    names: list[str] | None = None,
+    timeout_sec: int = 15,
+    post_fn: Callable[[str, dict[str, str], int], tuple[int, str]] | None = None,
+) -> dict[str, Any]:
+    """Déclenche l'import serveur des compétences MCP MyArchitec dans Kex-anHarness."""
+    base = kex_url.rstrip("/")
+    poster = post_fn or _default_http_post
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    url = f"{base}/api/agent/skills/import/{urllib.parse.quote(connection_name, safe='')}"
+    if names:
+        url += "?" + urllib.parse.urlencode([("name", name) for name in names])
+
+    try:
+        status, raw = poster(url, headers, timeout_sec)
+        parsed: dict[str, Any] = {}
+        try:
+            loaded = json.loads(raw) if raw else {}
+            if isinstance(loaded, dict):
+                parsed = loaded
+        except ValueError:
+            parsed = {}
+
+        if status != 200:
+            detail = str(parsed.get("detail") or parsed.get("message") or raw or f"HTTP {status}").strip()
+            return {
+                "ok": False,
+                "status_code": status,
+                "connection_name": connection_name,
+                "outcomes": [],
+                "proposed_count": 0,
+                "error": f"POST /api/agent/skills/import/{connection_name} a répondu HTTP {status}: {detail}",
+            }
+
+        outcomes = parsed.get("outcomes") if isinstance(parsed.get("outcomes"), list) else []
+        proposed_count = sum(
+            1 for item in outcomes if isinstance(item, dict) and item.get("status") == "PROPOSED"
+        )
+        return {
+            "ok": True,
+            "status_code": status,
+            "connection_name": str(parsed.get("connection") or connection_name),
+            "outcomes": outcomes,
+            "proposed_count": proposed_count,
+            "error": None,
+        }
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        return {
+            "ok": False,
+            "status_code": 0,
+            "connection_name": connection_name,
+            "outcomes": [],
+            "proposed_count": 0,
+            "error": f"Impossible de joindre Kex-anHarness ({base}): {exc}",
+        }

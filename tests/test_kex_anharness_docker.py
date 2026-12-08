@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import http.client
 import json
 from pathlib import Path
+import re
 import socket
 import threading
 import time
@@ -17,8 +20,10 @@ import yaml
 
 from myarchitec.common.kex_integration import (
     KEX_SKILL_MAX_CHARS,
+    _parse_flat_frontmatter,
     build_kex_compact_skill,
     build_kex_spec_skill,
+    import_kex_skills,
     probe_kex_integration,
 )
 from myarchitec.common.mcp_transport import build_http_app, build_transport_security
@@ -352,3 +357,86 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL"] == "http://myarchitec-mcp:8090"
     assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT"] == "/mcp"
     assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_PROTOCOL"] == "LEGACY"
+
+
+def test_unified_mcp_publishes_kex_skills_catalogue_and_templates() -> None:
+    srv = create_unified_server(profile="read-only")
+
+    resource_uris = {str(r.uri) for r in asyncio.run(srv.list_resources())}
+    assert "kex://skills" in resource_uris
+
+    template_uris = {str(t.uri_template) for t in asyncio.run(srv.list_resource_templates())}
+    assert "skill://{name}/SKILL.md" in template_uris
+
+    cat_contents = asyncio.run(srv.read_resource("kex://skills"))
+    assert len(cat_contents) == 1
+    entries = json.loads(str(cat_contents[0].content))
+    expected_names = {
+        "software-architecture-audit",
+        "software-specification-discovery",
+        "spec-api-events-analyst",
+        "spec-data-analyst",
+        "spec-dotnet",
+        "spec-functional-analyst",
+        "spec-java-spring",
+        "spec-polyglot-web-python",
+    }
+    assert {e["frontmatter"]["name"] for e in entries} == expected_names
+
+    name_re = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+    for entry in entries:
+        fm = entry["frontmatter"]
+        name = fm["name"]
+        assert name_re.match(name)
+        uri = entry["uri"]
+        assert uri == f"skill://{name}/SKILL.md"
+        manifest_file = entry["resources"][0]
+        assert manifest_file["uri"] == uri
+
+        skill_contents = asyncio.run(srv.read_resource(uri))
+        assert len(skill_contents) == 1
+        markdown = str(skill_contents[0].content)
+        assert len(markdown.strip()) <= KEX_SKILL_MAX_CHARS
+
+        raw_bytes = markdown.encode("utf-8")
+        assert manifest_file["size"] == len(raw_bytes)
+        assert manifest_file["digest"] == f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
+        assert _parse_flat_frontmatter(markdown) == fm
+
+
+def test_import_kex_skills_helper(capsys) -> None:
+    secret_api_key = "kex-import-secret-123"
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def fake_post(url: str, headers: dict[str, str], timeout: int) -> tuple[int, str]:
+        seen.append((url, headers))
+        assert url == "http://127.0.0.1:8081/api/agent/skills/import/myarchitec"
+        assert headers.get("Authorization") == f"Bearer {secret_api_key}"
+        return 200, json.dumps(
+            {
+                "connection": "myarchitec",
+                "outcomes": [
+                    {"name": "software-architecture-audit", "status": "PROPOSED", "detail": "En revue", "skillId": "s1"},
+                    {"name": "spec-java-spring", "status": "KNOWN", "detail": "Déjà en revue"},
+                ],
+            }
+        )
+
+    res = import_kex_skills(
+        kex_url="http://127.0.0.1:8081",
+        api_key=secret_api_key,
+        connection_name="myarchitec",
+        post_fn=fake_post,
+    )
+    assert res["ok"] is True
+    assert res["proposed_count"] == 1
+    assert len(seen) == 1
+    assert secret_api_key not in json.dumps(res)
+
+    from myarchitec.cli import main as cli_main
+
+    try:
+        cli_main(["kex-probe", "--help"])
+    except SystemExit as exc:
+        assert exc.code == 0
+    assert "--import-skills" in capsys.readouterr().out

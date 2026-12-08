@@ -94,9 +94,11 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
    - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur, avec l'ensemble `./skills:/app/skills:ro` monté en lecture seule).
    - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`, `/reports/specs/specs-dashboard.html`, `/reports/dossier-index.md`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré ; dès que `specs/` est présent, `audit-dashboard.html` inclut les onglets Spécifications fonctionnelles & techniques.
    - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `apply_human_review`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, outils Repowise) utilisent le `read-cache` (5–15 min).
-   - **Sonde & compétences condensées (`<= 3 000` car.) :**
+   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **8 compétences MyArchitec** (`software-architecture-audit`, `software-specification-discovery` et les 6 `spec-*`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de `Kex-anHarness`, cliquez sur **Découvrir les compétences** puis **Proposer à Kex** (revue humaine `PENDING`), ou lancez l'import via CLI :
+   - **Sonde, import & compétences condensées (`<= 3 000` car.) :**
      ```powershell
      myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
+     myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY --import-skills
      myarchitec kex-probe --skill-only --export-skill ./audit-skill-kex.md
      myarchitec kex-probe --skill-only --skill-kind specs --export-skill ./specs-skill-kex.md
      ```
@@ -110,7 +112,7 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
 
 ## 6. Prompts & Resources MCP natifs
 
-Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides en **5 Resources** (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`) ainsi que **4 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`).
+Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides en Resources natives (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://referential/packs`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`), le catalogue Kex Agent Skills (`kex://skills` et le modèle d'URI `skill://{name}/SKILL.md` avec les 8 compétences calibrées `<= 3 000` car.) ainsi que **4 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`).
 
 ---
 

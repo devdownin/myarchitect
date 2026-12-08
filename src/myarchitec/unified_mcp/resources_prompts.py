@@ -7,6 +7,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
+from myarchitec.common.kex_integration import build_kex_skills_catalog
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.report_mcp.requirements import list_requirement_packs
 
@@ -85,6 +86,33 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     )
     def spec_discovery_skill_resource() -> str:
         return _read_asset("skills/software-specification-discovery/SKILL.md")
+
+    @server.resource(
+        "kex://skills",
+        name="kex_skills_catalogue",
+        title="Catalogue Agent Skills MyArchitec (Kex-anHarness)",
+        description=(
+            "Manifeste JSON des 8 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
+            "pour import natif dans Kex-anHarness."
+        ),
+        mime_type="application/json",
+    )
+    def kex_skills_catalogue_resource() -> str:
+        entries, _ = build_kex_skills_catalog(_repo_root())
+        return json.dumps(entries, indent=2, ensure_ascii=False)
+
+    @server.resource(
+        "skill://{name}/SKILL.md",
+        name="kex_skill_markdown",
+        title="Contenu SKILL.md d'une compétence MyArchitec",
+        description="Retourne le texte UTF-8 exact d'une compétence référencée dans kex://skills.",
+        mime_type="text/markdown",
+    )
+    def kex_skill_markdown_resource(name: str) -> str:
+        _, contents = build_kex_skills_catalog(_repo_root())
+        if name not in contents:
+            raise ValueError(f"Compétence MyArchitec introuvable : {name}")
+        return contents[name]
 
     @server.prompt(
         name="audit-readonly",

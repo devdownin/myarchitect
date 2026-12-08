@@ -19,6 +19,7 @@ from myarchitec.common.kex_integration import (
     build_kex_compact_skill,
     build_kex_spec_skill,
     export_compact_skill_file,
+    import_kex_skills,
     probe_kex_integration,
 )
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
@@ -545,6 +546,12 @@ def main(argv: list[str] | None = None) -> int:
         default=False,
         help="Exporte/affiche uniquement la compétence condensée sans interroger Kex-anHarness.",
     )
+    p_kex.add_argument(
+        "--import-skills",
+        action="store_true",
+        default=False,
+        help="Déclenche aussi POST /api/agent/skills/import/{connection} dans Kex-anHarness (revue PENDING).",
+    )
     p_kex.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_spec = sub.add_parser(
@@ -944,13 +951,27 @@ def main(argv: list[str] | None = None) -> int:
         )
         if exported:
             res_probe["exported"] = exported
+        if args.import_skills:
+            imp_res = import_kex_skills(
+                args.kex_url,
+                args.api_key,
+                connection_name=args.connection,
+            )
+            res_probe["skills_import"] = imp_res
+            res_probe["ok"] = bool(res_probe["ok"] and imp_res["ok"])
+            if imp_res.get("error"):
+                res_probe["errors"].append(imp_res["error"])
         if args.json:
             print(json.dumps(res_probe, indent=2, ensure_ascii=False))
         else:
+            skills_msg = ""
+            if "skills_import" in res_probe:
+                imp = res_probe["skills_import"]
+                skills_msg = f", skills_proposées={imp['proposed_count']}/{len(imp['outcomes'])}"
             print(
                 f"Kex-anHarness ({res_probe['kex_url']}) -> connexion '{res_probe['connection_name']}': "
                 f"trouvée={res_probe['server_found']}, initialisée={res_probe['initialized']}, "
-                f"outils={res_probe['tools_count']}"
+                f"outils={res_probe['tools_count']}{skills_msg}"
             )
             for err in res_probe["errors"]:
                 print(f"  - {err}", file=sys.stderr)
