@@ -42,6 +42,26 @@ def _score_display(summary: dict[str, Any]) -> str:
     return f"{value} ({label.removeprefix('Maturité : ')})"
 
 
+def _count_open_review_items(data: dict[str, Any]) -> int:
+    """Compte les exigences/indices AUTO encore en attente d'instruction humaine."""
+    count = 0
+    for c in data.get("compliance_matrix") or []:
+        if not isinstance(c, dict):
+            continue
+        review_status = str(((c.get("human_review") or {}).get("status")) or "pending")
+        is_nv = str(c.get("status") or "") == "not_verifiable"
+        is_auto = str(c.get("origin") or "") == "deterministic"
+        if (is_nv or is_auto) and review_status == "pending":
+            count += 1
+    for f in data.get("findings") or []:
+        if not isinstance(f, dict):
+            continue
+        review_status = str(((f.get("human_review") or {}).get("status")) or "pending")
+        if str(f.get("origin") or "") == "deterministic" and review_status == "pending":
+            count += 1
+    return count
+
+
 def _compute_cat_status(matrix: Sequence[dict[str, Any]]) -> tuple[str, int, int]:
     cat = compute_cat_verdict(e for e in matrix if isinstance(e, dict))
     return cat.verdict, len(cat.entries), len(cat.non_compliant)
@@ -122,6 +142,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "cat_verdict": cat_verdict,
                 "cat_blocking_count": cat_total,
                 "cat_nc_count": cat_nc,
+                "review_open_count": _count_open_review_items(data),
                 "html_rel": _rel_posix(proj_dir / "audit-dashboard.html", root),
                 "specs_html_rel": _rel_posix(specs_dir / "specs-dashboard.html", root),
                 "docx_rel": _newest_matching(proj_dir, "audit-architecture-*.docx", root),
@@ -166,6 +187,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "cat_verdict": None,
                 "cat_blocking_count": 0,
                 "cat_nc_count": 0,
+                "review_open_count": 0,
                 "html_rel": _rel_posix(spec_html, root),
                 "specs_html_rel": _rel_posix(spec_html, root),
                 "docx_rel": None,

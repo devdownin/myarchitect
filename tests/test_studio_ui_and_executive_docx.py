@@ -256,6 +256,20 @@ def test_studio_gallery_api_wizard_jobs_compare_and_path_security(tmp_path: Path
         assert "MyArchitec Studio" in html_body
         assert 'id="panelWizard"' in html_body
         assert 'id="panelGallery"' in html_body
+        for expected_ui in (
+            'id="btnDarkMode"',
+            "myarchitec-dark-mode",
+            'id="studioModeBadge"',
+            'id="portfolioKpi"',
+            'id="galSearch"',
+            'id="rvSearch"',
+            'id="btnRvUndo"',
+            'id="btnRvExportYaml"',
+            'id="jobsHistoryWrap"',
+            'id="intClientTabs"',
+            'id="intTargetDir"',
+        ):
+            assert expected_ui in html_body
         assert "https://cdn" not in html_body
         assert "<script src=" not in html_body
 
@@ -268,6 +282,7 @@ def test_studio_gallery_api_wizard_jobs_compare_and_path_security(tmp_path: Path
 
         st_pr, projects = _http_json(f"{base_url}/api/projects")
         assert st_pr == 200 and len(projects["projects"]) == 2
+        assert all("review_open_count" in p for p in projects["projects"])
 
         # 3. Recommandation auto des packs
         st_rec, rec = _http_json(
@@ -455,8 +470,101 @@ def test_studio_review_queue_decisions_and_job_restore(tmp_path: Path) -> None:
         assert entry["human_review"]["status"] == "validated"
         assert saved["findings"][0]["human_review"]["status"] == "contested"
 
+        st_yml, yml_data = _http_json(
+            f"{base_url}/api/review/export-yaml",
+            method="POST",
+            body={"results_rel_path": rel},
+        )
+        assert st_yml == 200 and yml_data["download_url"].endswith("/human-review.yml")
+        with urllib.request.urlopen(f"{base_url}{yml_data['download_url']}", timeout=5) as yresp:
+            assert yresp.status == 200
+            assert "STD-099" in yresp.read().decode("utf-8")
+
+        st_u1, u1 = _http_json(
+            f"{base_url}/api/review/undo",
+            method="POST",
+            body={"results_rel_path": rel},
+        )
+        assert st_u1 == 200 and u1["undo_available"] is True
+        reverted_finding = json.loads(res_path.read_text(encoding="utf-8"))["findings"][0]
+        assert reverted_finding.get("human_review", {}).get("status", "pending") == "pending"
+
+        st_u2, u2 = _http_json(
+            f"{base_url}/api/review/undo",
+            method="POST",
+            body={"results_rel_path": rel},
+        )
+        assert st_u2 == 200 and u2["undo_available"] is False
+        reverted_req = next(
+            c for c in json.loads(res_path.read_text(encoding="utf-8"))["compliance_matrix"] if c["req_id"] == "STD-099"
+        )
+        assert reverted_req["status"] == "not_verifiable"
+
+        st_u3, _ = _http_json(
+            f"{base_url}/api/review/undo",
+            method="POST",
+            body={"results_rel_path": rel},
+        )
+        assert st_u3 == 400
+
         st_esc, _ = _http_json(f"{base_url}/api/review/queue?results_rel_path=../secret.json")
         assert st_esc == 403
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_studio_integrations_apply_endpoint(tmp_path: Path) -> None:
+    reports_root = tmp_path / "reports"
+    reports_root.mkdir()
+    proj_dir = tmp_path / "sample-repo"
+    proj_dir.mkdir()
+    app = create_studio_app(reports_dir=reports_root, allow_exec=False)
+    server, thread, port = _start_studio_server(app)
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        st_bad_cli, _ = _http_json(
+            f"{base_url}/api/integrations/apply",
+            method="POST",
+            body={"client": "unknown", "scope": "project", "target_dir": str(proj_dir)},
+        )
+        assert st_bad_cli == 400
+
+        st_bad_dir, _ = _http_json(
+            f"{base_url}/api/integrations/apply",
+            method="POST",
+            body={"client": "gemini", "scope": "project", "target_dir": str(tmp_path / "missing")},
+        )
+        assert st_bad_dir == 400
+
+        st_dry, dry_res = _http_json(
+            f"{base_url}/api/integrations/apply",
+            method="POST",
+            body={
+                "client": "gemini",
+                "scope": "project",
+                "target_dir": str(proj_dir),
+                "write_instructions": True,
+                "dry_run": True,
+            },
+        )
+        assert st_dry == 200 and dry_res["dry_run"] is True
+        assert not (proj_dir / ".gemini" / "settings.json").exists()
+
+        st_ok, ok_res = _http_json(
+            f"{base_url}/api/integrations/apply",
+            method="POST",
+            body={
+                "client": "gemini",
+                "scope": "project",
+                "target_dir": str(proj_dir),
+                "write_instructions": True,
+                "dry_run": False,
+            },
+        )
+        assert st_ok == 200 and ok_res["dry_run"] is False
+        assert (proj_dir / ".gemini" / "settings.json").is_file()
+        assert (proj_dir / "GEMINI.md").is_file()
     finally:
         server.should_exit = True
         thread.join(timeout=5)

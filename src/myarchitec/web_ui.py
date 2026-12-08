@@ -34,6 +34,7 @@ from myarchitec.report_mcp.requirements import (
     load_requirements_catalog,
     recommend_packs_for_inventory,
 )
+from myarchitec.report_mcp.review import export_human_review_sheet
 from myarchitec.report_mcp.review_queue import apply_review_decision, build_review_queue
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.studio_gallery import (
@@ -97,21 +98,33 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     --primary: #1B365D; --secondary: #2B4C7E; --bg: #F8FAFC; --card: #FFFFFF;
     --border: #E2E8F0; --text: #1E293B; --muted: #64748B; --even: #F1F5F9;
   }
+  body.dark-mode {
+    --bg: #0F172A; --card: #1E293B; --border: #334155; --text: #F1F5F9;
+    --muted: #94A3B8; --even: #0B1220;
+  }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
-  header { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 20px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+  header { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 18px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
   header h1 { margin: 0; font-size: 1.45rem; }
   header .sub { font-size: 0.88rem; opacity: 0.9; margin-top: 3px; }
-  .nav-tabs { background: #fff; border-bottom: 1px solid var(--border); padding: 0 30px; display: flex; gap: 8px; flex-wrap: wrap; }
-  .tab-btn { background: none; border: none; border-bottom: 3px solid transparent; padding: 12px 16px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.92rem; }
+  .nav-tabs { background: var(--card); border-bottom: 1px solid var(--border); padding: 0 30px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn { background: none; border: none; border-bottom: 3px solid transparent; padding: 12px 14px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.92rem; display: inline-flex; align-items: center; gap: 6px; }
   .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+  body.dark-mode .tab-btn.active { color: #93C5FD; border-bottom-color: #60A5FA; }
+  .tab-badge { display: none; padding: 1px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: #E2E8F0; color: #1E293B; }
+  .tab-badge.show { display: inline-block; }
+  .tab-badge.warn { background: #FEF3C7; color: #92400E; }
+  body.dark-mode .tab-badge { background: #334155; color: #E2E8F0; }
+  body.dark-mode .tab-badge.warn { background: #78350F; color: #FDE68A; }
   main { max-width: 1320px; margin: 22px auto; padding: 0 22px; }
   .panel { display: none; }
   .panel.active { display: block; }
   section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
-  h2 { margin-top: 0; font-size: 1.15rem; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; }
+  h2 { margin-top: 0; font-size: 1.15rem; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  body.dark-mode h2, body.dark-mode .card-head h3, body.dark-mode .step-box h3, body.dark-mode .rv-card h3 { color: #93C5FD; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
-  .card { background: #fff; border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  body.dark-mode .card { border-left-color: #60A5FA; }
   .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .card-head h3 { margin: 0; font-size: 1.05rem; color: var(--primary); }
   .pill { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.74rem; font-weight: 700; white-space: nowrap; }
@@ -121,23 +134,45 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .pill-muted { background: #F1F5F9; color: #475569; }
   .pill-nv { background: #E2E8F0; color: #334155; border: 1px solid #94A3B8; }
   .btn { display: inline-block; padding: 6px 11px; border-radius: 6px; border: 1px solid #CBD5E1; background: #fff; color: var(--primary); text-decoration: none; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+  body.dark-mode .btn { background: #0F172A; border-color: #475569; color: #E2E8F0; }
   .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  body.dark-mode .btn-primary { background: #2563EB; border-color: #2563EB; color: #fff; }
+  .btn-warn { background: #FEF3C7; border-color: #F59E0B; color: #92400E; }
+  body.dark-mode .btn-warn { background: #78350F; border-color: #F59E0B; color: #FEF3C7; }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .kpi-card { background: var(--even); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+  .kpi-card .k-val { font-size: 1.35rem; font-weight: 700; color: var(--primary); line-height: 1.2; }
+  body.dark-mode .kpi-card .k-val { color: #93C5FD; }
+  .kpi-card .k-lbl { font-size: 0.76rem; color: var(--muted); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .chip-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip-btn { background: var(--even); border: 1px solid var(--border); border-radius: 999px; padding: 5px 11px; font-size: 0.78rem; font-weight: 600; color: var(--text); cursor: pointer; }
+  .chip-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  body.dark-mode .chip-btn.active { background: #2563EB; border-color: #2563EB; }
+  .menu-more { position: relative; display: inline-block; }
+  .menu-more summary { list-style: none; }
+  .menu-more summary::-webkit-details-marker { display: none; }
+  .menu-more-panel { position: absolute; right: 0; top: calc(100% + 4px); min-width: 220px; z-index: 30; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px; box-shadow: 0 10px 24px rgba(15,23,42,.18); display: flex; flex-direction: column; gap: 4px; }
+  .menu-more-panel .btn { width: 100%; text-align: left; }
+  .empty-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; grid-column: 1 / -1; }
   .wizard-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
   .step-box { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--even); }
   .step-box h3 { margin: 0 0 10px 0; font-size: 0.96rem; color: var(--primary); }
   label.fld { display: block; font-size: 0.84rem; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
-  input[type=text], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.88rem; background: #fff; font-family: inherit; }
+  input[type=text], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.88rem; background: #fff; color: #1E293B; font-family: inherit; }
+  body.dark-mode input[type=text], body.dark-mode select, body.dark-mode textarea { background: #0F172A; border-color: #475569; color: #F1F5F9; }
   .pack-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-  .pack-chip { background: #fff; border: 1px solid #CBD5E1; border-radius: 6px; padding: 4px 8px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; }
+  .pack-chip { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; }
   .progress-wrap { width: 100%; height: 12px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin: 10px 0; }
+  body.dark-mode .progress-wrap { background: #334155; }
   .progress-bar { height: 100%; background: linear-gradient(90deg, #1B365D, #16A34A); width: 0%; transition: width 0.3s ease; }
-  pre.logbox { background: #0F172A; color: #E2E8F0; padding: 12px; border-radius: 8px; font-size: 0.8rem; max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
+  pre.logbox { background: #0F172A; color: #E2E8F0; padding: 12px; border-radius: 8px; font-size: 0.8rem; max-height: 240px; overflow-y: auto; white-space: pre-wrap; }
   table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
   th { background: var(--primary); color: #fff; text-align: left; padding: 8px 10px; }
   td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
   .row-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .tab-btn:focus-visible, .btn:focus-visible, .dec:focus-visible, .q-item:focus-visible { outline: 3px solid #FACC15; outline-offset: 2px; }
+  .tab-btn:focus-visible, .btn:focus-visible, .dec:focus-visible, .q-item:focus-visible, .chip-btn:focus-visible { outline: 3px solid #FACC15; outline-offset: 2px; }
   #toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 1000; max-width: min(420px, 92vw); }
   .toast { background: #0F172A; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 0.86rem; box-shadow: 0 8px 20px rgba(15,23,42,.25); }
   .toast.err { background: #991B1B; }
@@ -146,26 +181,36 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .cov-bar span { display: block; height: 100%; }
   .seg-c { background: #16A34A; } .seg-p { background: #F59E0B; } .seg-n { background: #DC2626; } .seg-a { background: #94A3B8; }
   .seg-v { background: repeating-linear-gradient(45deg, #E2E8F0 0 4px, #CBD5E1 4px 8px); }
-  .rv-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
-  .q-list { border: 1px solid var(--border); border-radius: 8px; max-height: 560px; overflow-y: auto; background: #fff; }
+  .rv-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+  .q-list { border: 1px solid var(--border); border-radius: 8px; max-height: 560px; overflow-y: auto; background: var(--card); }
   .q-item { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid var(--border); padding: 8px 10px; cursor: pointer; font: inherit; font-size: 0.82rem; color: var(--text); }
   .q-item.cur { background: #EEF2FF; font-weight: 600; }
+  body.dark-mode .q-item.cur { background: #1E3A8A; color: #fff; }
   .q-item .mk { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid #CBD5E1; font-size: 0.7rem; display: flex; align-items: center; justify-content: center; }
   .q-item.done .mk { background: #16A34A; border-color: #16A34A; color: #fff; }
   .q-sep { padding: 6px 10px; font-size: 0.72rem; font-weight: 700; color: var(--muted); background: var(--even); border-bottom: 1px solid var(--border); }
-  .rv-card { border: 1px solid var(--border); border-radius: 8px; padding: 16px; background: #fff; }
+  .rv-card { border: 1px solid var(--border); border-radius: 8px; padding: 16px; background: var(--card); }
   .rv-card h3 { margin: 0 0 4px 0; color: var(--primary); font-size: 1.02rem; }
   .muted { color: var(--muted); font-size: 0.82rem; }
   .rv-label { font-size: 0.76rem; font-weight: 700; color: var(--muted); margin: 12px 0 4px 0; }
   .ev { background: #0F172A; color: #E2E8F0; border-radius: 6px; padding: 8px 10px; font: 0.78rem/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-x: auto; margin: 4px 0; }
   .dec-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .dec { padding: 8px 12px; border-radius: 6px; border: 1px solid #CBD5E1; background: #fff; color: var(--primary); font-weight: 600; cursor: pointer; font-size: 0.84rem; }
+  body.dark-mode .dec { background: #0F172A; border-color: #475569; color: #E2E8F0; }
   .dec kbd { border: 1px solid #CBD5E1; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 0.72rem; margin-right: 6px; background: #F8FAFC; color: #334155; }
   .dec.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  body.dark-mode .dec.primary { background: #2563EB; border-color: #2563EB; }
   .dec:disabled { opacity: 0.5; cursor: not-allowed; }
   .fid-list { display: flex; flex-wrap: wrap; gap: 6px; }
-  .fid-list label { border: 1px solid #CBD5E1; border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; background: #fff; }
+  .fid-list label { border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; background: var(--card); }
   .cmp-table { margin-top: 10px; }
+  .cmp-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 8px; }
+  .cmp-bar-wrap { height: 10px; background: #CBD5E1; border-radius: 999px; overflow: hidden; margin-top: 4px; }
+  body.dark-mode .cmp-bar-wrap { background: #334155; }
+  .cmp-bar-fill { height: 100%; background: var(--primary); }
+  body.dark-mode .cmp-bar-fill { background: #38BDF8; }
+  .snippet-det { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-top: 8px; background: var(--even); }
+  .snippet-det summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 700; color: var(--muted); }
   @media (max-width: 820px) { .rv-head, .rv-grid { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .progress-bar { transition: none; } }
 </style>
@@ -177,20 +222,40 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="sub">Lanceur guidé d'audit & spécifications · Galerie multi-projets · Gouvernance CAT</div>
   </div>
   <div class="row-inline">
+    <span id="studioModeBadge" class="pill pill-muted">Mode lecture seule</span>
+    <button type="button" class="btn" id="btnDarkMode" onclick="toggleDarkMode()" aria-pressed="false">Mode sombre</button>
     <a class="btn" href="/reports/">Index brut /reports/</a>
   </div>
 </header>
 <nav class="nav-tabs" role="tablist">
-  <button class="tab-btn active" id="tabGallery" role="tab" aria-selected="true" aria-controls="panelGallery" onclick="showTab('panelGallery', this)">Galerie & Comparaison</button>
+  <button class="tab-btn active" id="tabGallery" role="tab" aria-selected="true" aria-controls="panelGallery" onclick="showTab('panelGallery', this)">Galerie &amp; Comparaison <span class="tab-badge" id="badgeGallery"></span></button>
   <button class="tab-btn" id="tabWizard" role="tab" aria-selected="false" aria-controls="panelWizard" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
-  <button class="tab-btn" id="tabReview" role="tab" aria-selected="false" aria-controls="panelReview" onclick="showTab('panelReview', this)">Instruction</button>
-  <button class="tab-btn" id="tabPacks" role="tab" aria-selected="false" aria-controls="panelPacks" onclick="showTab('panelPacks', this)">Référentiel & Packs (8)</button>
+  <button class="tab-btn" id="tabReview" role="tab" aria-selected="false" aria-controls="panelReview" onclick="showTab('panelReview', this)">Instruction <span class="tab-badge warn" id="badgeReview"></span></button>
+  <button class="tab-btn" id="tabPacks" role="tab" aria-selected="false" aria-controls="panelPacks" onclick="showTab('panelPacks', this)">Référentiel &amp; Packs <span class="tab-badge" id="badgePacks"></span></button>
   <button class="tab-btn" id="tabIntegrations" role="tab" aria-selected="false" aria-controls="panelIntegrations" onclick="showTab('panelIntegrations', this)">Connecter IA (Gemini / Claude / ChatGPT)</button>
 </nav>
 <main>
   <div id="panelGallery" class="panel active" role="tabpanel">
     <section>
-      <h2>Projets audités & spécifications <button type="button" class="btn" onclick="refreshGallery()">Actualiser</button></h2>
+      <h2><span>Projets audités &amp; spécifications</span> <button type="button" class="btn" onclick="refreshGallery()">Actualiser</button></h2>
+      <div id="portfolioKpi" class="kpi-row"></div>
+      <div class="toolbar" style="margin-bottom:14px;">
+        <input type="text" id="galSearch" placeholder="Rechercher un projet, ID d'audit ou verdict..." oninput="applyGalleryFilters()" style="flex:1;min-width:220px;" />
+        <div id="galFilterChips" class="chip-group" role="group" aria-label="Filtrer par verdict CAT">
+          <button type="button" class="chip-btn active" data-gal-filter="all" onclick="setGalleryFilter('all')">Tous</button>
+          <button type="button" class="chip-btn" data-gal-filter="GO" onclick="setGalleryFilter('GO')">GO CAT</button>
+          <button type="button" class="chip-btn" data-gal-filter="RESERVE" onclick="setGalleryFilter('RESERVE')">Sous réserve</button>
+          <button type="button" class="chip-btn" data-gal-filter="NOGO" onclick="setGalleryFilter('NOGO')">NO-GO / Non statuable</button>
+          <button type="button" class="chip-btn" data-gal-filter="OPEN" onclick="setGalleryFilter('OPEN')">À instruire</button>
+        </div>
+        <select id="galSort" onchange="applyGalleryFilters()" style="width:auto;min-width:190px;" aria-label="Trier la galerie">
+          <option value="date-desc">Plus récents d'abord</option>
+          <option value="score-asc">Score croissant</option>
+          <option value="score-desc">Score décroissant</option>
+          <option value="open-desc">Reste à instruire</option>
+          <option value="name-asc">Nom A → Z</option>
+        </select>
+      </div>
       <div id="galleryGrid" class="grid"></div>
     </section>
     <section>
@@ -219,7 +284,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="step-box">
           <h3>Étape 1 — Cible & Dossier</h3>
           <label class="fld" for="wizSource">Chemin local ou URL Git du dépôt</label>
-          <input type="text" id="wizSource" placeholder="C:\\repos\\mon-app ou https://github.com/org/repo" />
+          <input type="text" id="wizSource" list="recentSources" placeholder="C:\\repos\\mon-app ou https://github.com/org/repo" />
+          <datalist id="recentSources"></datalist>
           <label class="fld" for="wizRef">Branche / Tag / Commit (optionnel)</label>
           <input type="text" id="wizRef" placeholder="main" />
           <label class="fld" for="wizOutSubdir">Sous-dossier dans audit-output (optionnel)</label>
@@ -255,7 +321,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
               <input type="checkbox" id="wizAllowExec" /> Outils externes isolés (--allow-exec)
             </label>
           </div>
-          <div id="wizPackPreview" style="margin-top:8px;font-size:0.82rem;color:#475569;"></div>
+          <div id="wizPackPreview" style="margin-top:8px;font-size:0.82rem;color:var(--muted);"></div>
         </div>
 
         <div class="step-box">
@@ -268,30 +334,45 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
       </div>
     </section>
+    <section>
+      <h2><span>Historique récent des jobs</span> <button type="button" class="btn" onclick="loadJobsHistory()">Actualiser</button></h2>
+      <div id="jobsHistoryWrap"><p class="muted">Chargement de l'historique...</p></div>
+    </section>
   </div>
 
   <div id="panelReview" class="panel" role="tabpanel">
     <section>
       <h2>Instruction des exigences et des indices AUTO</h2>
       <div class="row-inline">
-        <div style="flex:2;min-width:240px;">
+        <div style="flex:2;min-width:220px;">
           <label class="fld" for="rvAudit">Audit</label>
-          <select id="rvAudit" onchange="loadReviewQueue(this.value)"></select>
+          <select id="rvAudit" onchange="onReviewAuditSelect(this.value)"></select>
         </div>
-        <div style="flex:1;min-width:180px;">
+        <div style="flex:1;min-width:160px;">
           <label class="fld" for="rvReviewer">Relecteur</label>
           <input type="text" id="rvReviewer" placeholder="Nom / rôle" oninput="saveReviewer()" />
         </div>
-        <div style="padding-top:24px;">
+        <div style="padding-top:24px;" class="row-inline">
+          <button type="button" class="btn" id="btnRvUndo" onclick="undoLastDecision()" disabled title="Annuler la dernière décision">Annuler</button>
+          <button type="button" class="btn" id="btnRvExportYaml" onclick="exportReviewYaml()" title="Exporter human-review.yml">Exporter YAML</button>
           <button type="button" class="btn" id="btnRvRegen" onclick="regenerateDeliverables()">Regénérer les livrables</button>
         </div>
       </div>
       <div id="rvHead" class="rv-head" style="margin-top:14px;"></div>
+      <div class="toolbar" style="margin-top:14px;">
+        <input type="text" id="rvSearch" placeholder="Filtrer par ID, titre ou domaine..." oninput="setReviewSearch(this.value)" style="flex:1;min-width:200px;" />
+        <div id="rvFilterChips" class="chip-group" role="group" aria-label="Filtrer la file d'instruction">
+          <button type="button" class="chip-btn active" data-rv-filter="all" onclick="setReviewFilter('all')">Tous</button>
+          <button type="button" class="chip-btn" data-rv-filter="open" onclick="setReviewFilter('open')">À traiter</button>
+          <button type="button" class="chip-btn" data-rv-filter="cat" onclick="setReviewFilter('cat')">Bloquantes CAT</button>
+          <button type="button" class="chip-btn" data-rv-filter="findings" onclick="setReviewFilter('findings')">Indices AUTO</button>
+        </div>
+      </div>
       <div class="rv-grid">
         <div class="q-list" id="rvQueue" role="listbox" aria-label="File d'instruction"></div>
         <div id="rvCard" class="rv-card" aria-live="polite"><p class="muted">Choisissez un audit pour commencer.</p></div>
       </div>
-      <p class="muted" style="margin-top:10px;">Ordre : exigences bloquantes CAT, puis criticité, puis indices AUTO. Chaque décision est enregistrée dans <code>audit-results.json</code> (verdict et couverture recalculés). Raccourcis : C conforme · P partiel · N non conforme · A non applicable · V valider · E écarter · S passer.</p>
+      <p class="muted" style="margin-top:10px;">Ordre : exigences bloquantes CAT, puis criticité, puis indices AUTO. Raccourcis : ↑/k précédent · ↓/j suivant · C conforme · P partiel · N non conforme · A non applicable · V valider · E écarter · S passer.</p>
     </section>
   </div>
 
@@ -321,8 +402,49 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <button type="button" class="btn btn-primary" onclick="loadIntegrations()">Actualiser</button>
         </div>
       </div>
+      <div id="intClientTabs" class="chip-group" style="margin-bottom:14px;" role="group" aria-label="Choisir un assistant IA">
+        <button type="button" class="chip-btn active" data-int-client="all" onclick="setIntClientTab('all')">Tous &amp; Tout-en-un</button>
+        <button type="button" class="chip-btn" data-int-client="gemini" onclick="setIntClientTab('gemini')">Gemini CLI</button>
+        <button type="button" class="chip-btn" data-int-client="claude" onclick="setIntClientTab('claude')">Claude Code / Desktop</button>
+        <button type="button" class="chip-btn" data-int-client="chatgpt" onclick="setIntClientTab('chatgpt')">ChatGPT (HTTP)</button>
+        <button type="button" class="chip-btn" data-int-client="codex" onclick="setIntClientTab('codex')">Codex CLI</button>
+      </div>
       <div id="intAllInOne" class="step-box" style="margin-bottom:16px;"></div>
       <div id="intGrid" class="grid"></div>
+      <div id="intApplyBox" class="step-box" style="margin-top:16px;">
+        <h3>Appliquer directement la configuration dans un dossier local</h3>
+        <div class="row-inline">
+          <div style="min-width:170px;">
+            <label class="fld" for="intClientApply">Client cible</label>
+            <select id="intClientApply">
+              <option value="all">Tous (Gemini + Claude + Codex + ChatGPT)</option>
+              <option value="gemini">Gemini CLI</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex CLI</option>
+              <option value="chatgpt">ChatGPT bundle</option>
+            </select>
+          </div>
+          <div style="min-width:150px;">
+            <label class="fld" for="intScope">Portée</label>
+            <select id="intScope">
+              <option value="project">Projet (dossier local)</option>
+              <option value="user">Profil utilisateur (~/.gemini, ~/.claude…)</option>
+            </select>
+          </div>
+          <div style="flex:2;min-width:220px;">
+            <label class="fld" for="intTargetDir">Dossier cible du projet</label>
+            <input type="text" id="intTargetDir" placeholder="C:\\repos\\mon-projet" />
+          </div>
+        </div>
+        <div class="row-inline" style="margin-top:10px;">
+          <label style="font-size:0.84rem;">
+            <input type="checkbox" id="intWriteInstr" checked /> Écrire aussi les instructions système (<code>GEMINI.md</code>, <code>CLAUDE.md</code>, <code>AGENTS.md</code>)
+          </label>
+          <button type="button" class="btn" onclick="applyIntegrationSetup(true)">Prévisualiser (dry-run)</button>
+          <button type="button" class="btn btn-primary" onclick="applyIntegrationSetup(false)">Appliquer</button>
+        </div>
+        <div id="intApplyResult" style="margin-top:10px;"></div>
+      </div>
     </section>
   </div>
 </main>
@@ -334,13 +456,41 @@ const STUDIO_BOOT = __STUDIO_BOOT_JSON__;
 function escHtml(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-function showTab(panelId, btn) {
+const TAB_HASH = {
+  panelGallery: 'gallery', panelWizard: 'wizard', panelReview: 'review',
+  panelPacks: 'packs', panelIntegrations: 'integrations'
+};
+const HASH_TAB = {
+  gallery: 'panelGallery', wizard: 'panelWizard', review: 'panelReview',
+  packs: 'panelPacks', integrations: 'panelIntegrations'
+};
+function syncUrlHash(panelId) {
+  const slug = TAB_HASH[panelId] || 'gallery';
+  let h = '#' + slug;
+  if (panelId === 'panelReview' && RV.path) h += '&audit=' + encodeURIComponent(RV.path);
+  if (location.hash !== h) history.replaceState(null, '', h);
+}
+function showTab(panelId, btn, skipHash) {
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
   const target = document.getElementById(panelId);
   if (target) target.classList.add('active');
   const tabBtn = btn || document.querySelector('.tab-btn[aria-controls="' + panelId + '"]');
   if (tabBtn) { tabBtn.classList.add('active'); tabBtn.setAttribute('aria-selected', 'true'); }
+  if (!skipHash) syncUrlHash(panelId);
+}
+function applyDarkMode(isDark) {
+  document.body.classList.toggle('dark-mode', Boolean(isDark));
+  const btn = document.getElementById('btnDarkMode');
+  if (btn) {
+    btn.textContent = isDark ? 'Mode clair' : 'Mode sombre';
+    btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+  }
+}
+function toggleDarkMode() {
+  const next = !document.body.classList.contains('dark-mode');
+  applyDarkMode(next);
+  try { localStorage.setItem('myarchitec-dark-mode', next ? '1' : '0'); } catch (e) {}
 }
 function toast(msg, isErr) {
   const box = document.getElementById('toasts');
@@ -351,6 +501,31 @@ function toast(msg, isErr) {
   box.appendChild(el);
   setTimeout(() => el.remove(), isErr ? 7000 : 3500);
 }
+async function copyTextSafe(txt, okMsg) {
+  if (!txt) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast(okMsg || 'Copié dans le presse-papiers.');
+  } catch (e) {
+    toast('Copie impossible automatiquement.', true);
+  }
+}
+function setTabBadge(id, val, showAlways) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (!val && !showAlways) { el.classList.remove('show'); el.textContent = ''; return; }
+  el.textContent = String(val);
+  el.classList.add('show');
+}
 function badgeForCat(v) {
   if (!v) return '<span class="pill pill-muted">Specs uniquement</span>';
   if (v === 'NO-GO CAT') return '<span class="pill pill-bad">NO-GO CAT</span>';
@@ -358,39 +533,105 @@ function badgeForCat(v) {
   if (v === 'NON STATUABLE CAT') return '<span class="pill pill-nv">NON STATUABLE CAT</span>';
   return '<span class="pill pill-ok">GO CAT</span>';
 }
-function renderGallery(projects) {
+
+let GALLERY_PROJECTS = [];
+let GAL_FILTER = 'all';
+
+function renderPortfolioKpi(projects) {
+  const wrap = document.getElementById('portfolioKpi');
+  const audits = projects.filter(p => p.kind === 'audit');
+  const specsCount = projects.length - audits.length;
+  const openItems = audits.reduce((acc, p) => acc + Number(p.review_open_count || 0), 0);
+  const blocking = audits.filter(p => p.cat_verdict === 'NO-GO CAT' || p.cat_verdict === 'NON STATUABLE CAT').length;
+  const scored = audits.filter(p => typeof p.maturity_score === 'number');
+  const avgScore = scored.length ? (scored.reduce((a, p) => a + p.maturity_score, 0) / scored.length).toFixed(1) : '—';
+  setTabBadge('badgeGallery', projects.length, projects.length > 0);
+  setTabBadge('badgeReview', openItems > 0 ? openItems : '', false);
+  if (!projects.length) { wrap.innerHTML = ''; return; }
+  wrap.innerHTML = ''
+    + '<div class="kpi-card"><div class="k-val">' + audits.length + (specsCount ? ' + ' + specsCount + ' specs' : '') + '</div><div class="k-lbl">Dossiers publiés</div></div>'
+    + '<div class="kpi-card"><div class="k-val">' + (avgScore === '—' ? '—' : avgScore + '/100') + '</div><div class="k-lbl">Maturité moyenne</div></div>'
+    + '<div class="kpi-card"><div class="k-val">' + blocking + '</div><div class="k-lbl">Dossiers NO-GO / Non statuables</div></div>'
+    + '<div class="kpi-card"><div class="k-val">' + openItems + '</div><div class="k-lbl">Éléments à instruire</div></div>';
+}
+function setGalleryFilter(f) {
+  GAL_FILTER = f || 'all';
+  document.querySelectorAll('#galFilterChips .chip-btn').forEach(b => b.classList.toggle('active', b.dataset.galFilter === GAL_FILTER));
+  applyGalleryFilters();
+}
+function applyGalleryFilters() {
   const grid = document.getElementById('galleryGrid');
+  if (!GALLERY_PROJECTS.length) {
+    grid.innerHTML = '<div class="empty-guide">'
+      + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un audit guidé depuis un chemin local ou une URL Git avec détection automatique des packs YAML.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\')">Nouvel Audit</button></div>'
+      + '<div class="step-box"><h3>2. Connecter un assistant IA</h3><p class="muted">Configurez Gemini CLI, Claude Code, Codex ou ChatGPT sur ce serveur MCP en une commande.</p><button type="button" class="btn" onclick="showTab(\\'panelIntegrations\\')">Connecter IA</button></div>'
+      + '<div class="step-box"><h3>3. Explorer les 8 packs</h3><p class="muted">Consultez les exigences STD, Cloud, Kubernetes, IA/LLM, FinOps, Data, Mobile et DevSecOps.</p><button type="button" class="btn" onclick="showTab(\\'panelPacks\\')">Voir les packs</button></div>'
+      + '</div>';
+    return;
+  }
+  const q = (document.getElementById('galSearch')?.value || '').trim().toLowerCase();
+  const sortKey = document.getElementById('galSort')?.value || 'date-desc';
+  let list = GALLERY_PROJECTS.filter(p => {
+    if (GAL_FILTER === 'GO' && p.cat_verdict !== 'GO CAT') return false;
+    if (GAL_FILTER === 'RESERVE' && p.cat_verdict !== 'GO SOUS RÉSERVE CAT') return false;
+    if (GAL_FILTER === 'NOGO' && p.cat_verdict !== 'NO-GO CAT' && p.cat_verdict !== 'NON STATUABLE CAT') return false;
+    if (GAL_FILTER === 'OPEN' && !(Number(p.review_open_count || 0) > 0)) return false;
+    if (!q) return true;
+    const hay = [p.project, p.audit_id, p.cat_verdict, p.rel_dir, p.audit_date].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  list.sort((a, b) => {
+    if (sortKey === 'score-asc') return (a.maturity_score ?? 999) - (b.maturity_score ?? 999);
+    if (sortKey === 'score-desc') return (b.maturity_score ?? -1) - (a.maturity_score ?? -1);
+    if (sortKey === 'open-desc') return (b.review_open_count || 0) - (a.review_open_count || 0);
+    if (sortKey === 'name-asc') return String(a.project || '').localeCompare(String(b.project || ''));
+    return String(b.audit_date || '').localeCompare(String(a.audit_date || ''));
+  });
+  if (!list.length) {
+    grid.innerHTML = '<p class="muted">Aucun dossier ne correspond aux filtres sélectionnés.</p>';
+    return;
+  }
+  grid.innerHTML = list.map(p => {
+    const primary = [];
+    if (p.html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">Portail HTML</a>');
+    else if (p.specs_html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
+    if (p.results_rel_path) {
+      const openN = Number(p.review_open_count || 0);
+      primary.push('<button type="button" class="btn btn-primary" data-review="' + escHtml(p.results_rel_path) + '">Instruire' + (openN > 0 ? ' (' + openN + ')' : '') + '</button>');
+    }
+    const secondary = [];
+    if (p.docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet (.docx)</a>');
+    if (p.exec_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
+    else if (p.results_rel_path) secondary.push('<button type="button" class="btn" data-exec-dir="' + escHtml(p.rel_dir) + '">Générer Synthèse CODIR</button>');
+    if (p.specs_html_rel && p.specs_html_rel !== p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
+    if (p.results_rel_path) secondary.push('<button type="button" class="btn" data-jira="' + escHtml(p.results_rel_path) + '">Export Jira CSV</button>');
+    secondary.push('<button type="button" class="btn" data-copy-proj="' + escHtml(p.results_rel_path || p.rel_dir) + '">Copier résumé Markdown</button>');
+    const score = p.kind === 'audit' ? (p.score_display || (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')')) : 'Dossier Spécifications';
+    const openPill = p.kind === 'audit' && p.review_open_count > 0 ? ' <span class="pill pill-warn">' + p.review_open_count + ' à instruire</span>' : '';
+    const meta = p.kind === 'audit'
+      ? ('ID : ' + p.audit_id + ' · Date : ' + (p.audit_date || '-') + ' · Critiques : ' + p.findings_critical + ' · Élevés : ' + p.findings_high)
+      : ('Dossier : ' + p.rel_dir);
+    return '<article class="card"><div class="card-head"><h3>' + escHtml(p.project) + '</h3>' + badgeForCat(p.cat_verdict) + '</div>'
+      + '<div style="font-weight:700;">' + escHtml(score) + openPill + '</div>'
+      + '<div class="muted">' + escHtml(meta) + '</div>'
+      + '<div class="row-inline" style="margin-top:6px;">' + primary.join('')
+      + '<details class="menu-more"><summary class="btn">Plus ▾</summary><div class="menu-more-panel">' + secondary.join('') + '</div></details>'
+      + '</div></article>';
+  }).join('');
+}
+function renderGallery(projects) {
+  GALLERY_PROJECTS = projects || [];
   const baseSel = document.getElementById('cmpBase');
   const currSel = document.getElementById('cmpCurr');
-  if (!projects || !projects.length) {
-    grid.innerHTML = '<p>Aucun audit trouvé pour le moment. Utilisez l’onglet <strong>Nouvel Audit</strong> pour démarrer.</p>';
+  renderPortfolioKpi(GALLERY_PROJECTS);
+  applyGalleryFilters();
+  if (!GALLERY_PROJECTS.length) {
     baseSel.innerHTML = '';
     currSel.innerHTML = '';
     document.getElementById('rvAudit').innerHTML = '<option value="">Aucun audit</option>';
     return;
   }
-  grid.innerHTML = projects.map(p => {
-    const links = [];
-    if (p.html_rel) links.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">Portail HTML</a>');
-    if (p.docx_rel) links.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet</a>');
-    if (p.results_rel_path) links.push('<button type="button" class="btn btn-primary" data-review="' + escHtml(p.results_rel_path) + '">Instruire</button>');
-    if (p.exec_docx_rel) links.push('<a class="btn" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR</a>');
-    else if (p.results_rel_path) links.push('<button type="button" class="btn" onclick="buildExecDocx(\\'' + escHtml(p.rel_dir) + '\\')">Générer Synthèse CODIR</button>');
-    if (p.specs_html_rel && p.specs_html_rel !== p.html_rel) links.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
-    if (p.results_rel_path) {
-      links.push('<button type="button" class="btn" onclick="exportProjectJira(\\'' + escHtml(p.results_rel_path) + '\\')">Export Jira CSV</button>');
-    }
-    const score = p.kind === 'audit' ? (p.score_display || (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')')) : 'Dossier Spécifications';
-    const meta = p.kind === 'audit'
-      ? ('ID : ' + p.audit_id + ' · Date : ' + (p.audit_date || '-') + ' · Critiques : ' + p.findings_critical + ' · Élevés : ' + p.findings_high)
-      : ('Dossier : ' + p.rel_dir);
-    return '<article class="card"><div class="card-head"><h3>' + escHtml(p.project) + '</h3>' + badgeForCat(p.cat_verdict) + '</div>'
-      + '<div style="font-weight:700;">' + escHtml(score) + '</div>'
-      + '<div style="font-size:0.82rem;color:#64748B;">' + escHtml(meta) + '</div>'
-      + '<div class="row-inline" style="margin-top:6px;">' + links.join('') + '</div></article>';
-  }).join('');
-
-  const auditItems = projects.filter(p => p.results_rel_path);
+  const auditItems = GALLERY_PROJECTS.filter(p => p.results_rel_path);
   const opts = auditItems.map(p => '<option value="' + escHtml(p.results_rel_path) + '">' + escHtml(p.project + ' (' + (p.audit_date || p.audit_id) + ')') + '</option>').join('');
   baseSel.innerHTML = opts;
   currSel.innerHTML = opts;
@@ -399,6 +640,16 @@ function renderGallery(projects) {
   const prev = rvSel.value;
   rvSel.innerHTML = '<option value="">— Choisir un audit —</option>' + opts;
   if (prev) rvSel.value = prev;
+}
+function copyProjectSummary(key) {
+  const p = GALLERY_PROJECTS.find(x => (x.results_rel_path || x.rel_dir) === key);
+  if (!p) return;
+  const md = [
+    '*' + p.project + '* — ' + (p.cat_verdict || 'Spécifications'),
+    p.kind === 'audit' ? ('Score : ' + (p.score_display || p.maturity_score + '/100') + ' | Critiques : ' + p.findings_critical + ' | Élevés : ' + p.findings_high + ' | À instruire : ' + (p.review_open_count || 0)) : ('Dossier : ' + p.rel_dir),
+    p.audit_date ? ('Date : ' + p.audit_date + ' · ID : ' + (p.audit_id || '-')) : ''
+  ].filter(Boolean).join('\\n');
+  copyTextSafe(md, 'Résumé Markdown copié pour Slack / Teams.');
 }
 async function refreshGallery() {
   const resp = await fetch('/api/projects');
@@ -422,9 +673,13 @@ async function runCompare() {
   const rd = data.requirements_diff || {};
   const fd = data.findings_diff || {};
   const sign = (md.score_delta || 0) > 0 ? '+' : '';
+  const basePct = Math.max(0, Math.min(100, Number(md.baseline_score || 0)));
+  const currPct = Math.max(0, Math.min(100, Number(md.current_score || 0)));
   outEl.innerHTML = '<div class="step-box"><strong>Delta maturité :</strong> ' + sign + (md.score_delta || 0) + ' pts (' + (md.baseline_score || 0) + ' → ' + (md.current_score || 0) + ') · '
     + '<strong>Améliorées :</strong> ' + (rd.improved || []).length + ' · <strong>Régressées :</strong> ' + (rd.regressed || []).length
-    + ' · <strong>Constats résolus :</strong> ' + (fd.resolved || []).length + ' · <strong>Nouveaux :</strong> ' + (fd.new || []).length + '</div>'
+    + ' · <strong>Constats résolus :</strong> ' + (fd.resolved || []).length + ' · <strong>Nouveaux :</strong> ' + (fd.new || []).length
+    + '<div class="cmp-bars"><div><div class="muted">Baseline : ' + basePct + '/100</div><div class="cmp-bar-wrap"><div class="cmp-bar-fill" style="width:' + basePct + '%;opacity:0.6;"></div></div></div>'
+    + '<div><div class="muted">Courant : ' + currPct + '/100</div><div class="cmp-bar-wrap"><div class="cmp-bar-fill" style="width:' + currPct + '%;"></div></div></div></div></div>'
     + compareTable('Exigences régressées', rd.regressed || [], r => [r.req_id, r.baseline_status + ' → ' + r.current_status])
     + compareTable('Exigences améliorées', rd.improved || [], r => [r.req_id, r.baseline_status + ' → ' + r.current_status])
     + compareTable('Nouveaux constats', fd.new || [], f => [f.finding_id, f.title + ' (' + f.severity + ')'])
@@ -463,9 +718,35 @@ async function buildExecDocx(relDir) {
     toast(data.message || 'Erreur lancement génération synthèse', true);
   }
 }
+function loadRecentSources() {
+  const dl = document.getElementById('recentSources');
+  if (!dl) return;
+  try {
+    const arr = JSON.parse(localStorage.getItem('myarchitec-recent-sources') || '[]');
+    dl.innerHTML = Array.isArray(arr) ? arr.map(s => '<option value="' + escHtml(s) + '"></option>').join('') : '';
+  } catch (e) { dl.innerHTML = ''; }
+}
+function saveRecentSource(src) {
+  if (!src) return;
+  try {
+    const prev = JSON.parse(localStorage.getItem('myarchitec-recent-sources') || '[]');
+    const next = [src].concat((Array.isArray(prev) ? prev : []).filter(x => x !== src)).slice(0, 8);
+    localStorage.setItem('myarchitec-recent-sources', JSON.stringify(next));
+    loadRecentSources();
+  } catch (e) {}
+}
 function togglePackBoxes() {
   const v = document.getElementById('wizPackStrategy').value;
   document.getElementById('wizPackCustom').style.display = (v === 'custom') ? 'flex' : 'none';
+}
+let LAST_RECOMMENDED_PACKS = [];
+function applyRecommendedPacks() {
+  if (!LAST_RECOMMENDED_PACKS.length) return;
+  document.getElementById('wizPackStrategy').value = 'custom';
+  togglePackBoxes();
+  const wanted = new Set(LAST_RECOMMENDED_PACKS);
+  document.querySelectorAll('#wizPackCustom input[type="checkbox"]').forEach(cb => { cb.checked = wanted.has(cb.value); });
+  toast('Packs recommandés appliqués en sélection personnalisée.');
 }
 async function previewRecommendedPacks() {
   const src = document.getElementById('wizSource').value.trim();
@@ -480,7 +761,10 @@ async function previewRecommendedPacks() {
   });
   const data = await resp.json();
   if (!resp.ok) { box.textContent = 'Erreur : ' + (data.message || data.error); return; }
-  box.textContent = 'Recommandés : ' + data.recommended_packs.join(', ') + ' (' + data.requirements_count + ' exigences, ' + data.cat_blocking_count + ' CAT)';
+  LAST_RECOMMENDED_PACKS = data.recommended_packs || [];
+  box.innerHTML = 'Recommandés : ' + LAST_RECOMMENDED_PACKS.map(p => '<span class="pill pill-ok">' + escHtml(p) + '</span>').join(' ')
+    + ' (' + data.requirements_count + ' exigences, ' + data.cat_blocking_count + ' CAT) '
+    + (LAST_RECOMMENDED_PACKS.length ? '<button type="button" class="btn" style="padding:2px 8px;font-size:0.74rem;margin-left:6px;" onclick="applyRecommendedPacks()">Appliquer en sélection</button>' : '');
 }
 function selectedProfiles() {
   const s = document.getElementById('wizPackStrategy').value;
@@ -503,6 +787,7 @@ async function startAuditJob() {
     document.getElementById('wizSource').focus();
     return;
   }
+  saveRecentSource(src);
   document.getElementById('btnStartJob').disabled = true;
   document.getElementById('jobLinks').innerHTML = '';
   const resp = await fetch('/api/jobs', {
@@ -532,12 +817,15 @@ async function pollJob(jobId) {
   const job = await resp.json();
   document.getElementById('jobStatusTxt').textContent = 'Statut : ' + job.status + ' — ' + (job.phase || '');
   document.getElementById('jobProgress').style.width = (job.progress || 0) + '%';
-  document.getElementById('jobLogs').textContent = (job.logs || []).join('\\n');
+  const logsEl = document.getElementById('jobLogs');
+  logsEl.textContent = (job.logs || []).join('\\n');
+  logsEl.scrollTop = logsEl.scrollHeight;
   if (job.status === 'running') {
     setTimeout(() => pollJob(jobId), 800);
     return;
   }
   document.getElementById('btnStartJob').disabled = false;
+  loadJobsHistory();
   if (job.status === 'done') {
     const links = [];
     (job.artifact_urls || []).forEach(item => {
@@ -550,14 +838,39 @@ async function pollJob(jobId) {
     document.getElementById('jobStatusTxt').textContent = 'Échec : ' + job.error;
   }
 }
+async function loadJobsHistory() {
+  const wrap = document.getElementById('jobsHistoryWrap');
+  if (!wrap) return;
+  try {
+    const resp = await fetch('/api/jobs');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const list = (data.jobs || []).slice().reverse().slice(0, 10);
+    if (!list.length) { wrap.innerHTML = '<p class="muted">Aucun job enregistré pour le moment.</p>'; return; }
+    wrap.innerHTML = '<table><thead><tr><th>Job</th><th>Mode</th><th>Statut</th><th>Phase</th><th>Livrables</th></tr></thead><tbody>'
+      + list.map(j => {
+        const pillCls = j.status === 'done' ? 'pill-ok' : (j.status === 'running' ? 'pill-warn' : 'pill-bad');
+        const urls = (j.artifact_urls || []).map(u => '<a class="btn" style="padding:2px 7px;font-size:0.75rem;" target="_blank" href="/reports/' + encodeURI(u.rel_path) + '">' + escHtml(u.label) + '</a>').join(' ');
+        return '<tr><td><code>' + escHtml(j.job_id) + '</code></td><td>' + escHtml(j.mode) + '</td>'
+          + '<td><span class="pill ' + pillCls + '">' + escHtml(j.status) + '</span></td>'
+          + '<td>' + escHtml((j.phase || '') + (j.error ? ' · ' + j.error : '')) + '</td>'
+          + '<td>' + (urls || '—') + '</td></tr>';
+      }).join('')
+      + '</tbody></table>';
+  } catch (e) {}
+}
 function renderPacksCatalog(packs) {
+  setTabBadge('badgePacks', packs.length, packs.length > 0);
   const box = document.getElementById('wizPackCustom');
   box.innerHTML = packs.map(p => '<label class="pack-chip"><input type="checkbox" value="' + escHtml(p.name) + '"' + (p.default ? ' checked' : '') + ' /> ' + escHtml(p.name + ' (' + p.count + ')') + '</label>').join('');
   document.getElementById('packsTableWrap').innerHTML = '<table><thead><tr><th>Pack</th><th>Intitulé</th><th>Exigences</th><th>Bloquantes CAT</th><th>Tags</th></tr></thead><tbody>'
     + packs.map(p => '<tr><td><strong>' + escHtml(p.name) + '</strong>' + (p.default ? ' <span class="pill pill-ok">défaut</span>' : '') + '</td><td>' + escHtml(p.title) + '</td><td>' + p.count + '</td><td>' + p.blocking_cat_count + '</td><td>' + escHtml(p.tags.join(', ')) + '</td></tr>').join('')
     + '</tbody></table>';
 }
-const RV = { path: '', items: [], findings: [], idx: 0, summary: null };
+const RV = {
+  path: '', items: [], findings: [], idx: 0, summary: null,
+  filter: 'all', search: '', undoAvailable: false, pendingExportCount: 0
+};
 const STATUS_FR = {
   compliant: 'Conforme', partially_compliant: 'Partiellement conforme', non_compliant: 'Non conforme',
   not_verifiable: 'Non vérifiable', not_applicable: 'Non applicable'
@@ -567,25 +880,76 @@ function saveReviewer() {
   try { localStorage.setItem('myarchitec-reviewer', document.getElementById('rvReviewer').value.trim()); } catch (e) {}
 }
 function openReview(path) {
-  showTab('panelReview');
+  RV.pendingExportCount = 0;
   document.getElementById('rvAudit').value = path;
+  RV.path = path;
+  showTab('panelReview');
   loadReviewQueue(path);
+}
+function onReviewAuditSelect(path) {
+  RV.pendingExportCount = 0;
+  loadReviewQueue(path);
+  syncUrlHash('panelReview');
 }
 async function loadReviewQueue(path) {
   RV.path = path;
   RV.items = [];
   RV.summary = null;
+  RV.undoAvailable = false;
+  updateReviewActionButtons();
   if (!path) { renderReview(); return; }
   const resp = await fetch('/api/review/queue?results_rel_path=' + encodeURIComponent(path));
   const data = await resp.json();
   if (!resp.ok) { toast(data.message || 'Impossible de charger la file.', true); renderReview(); return; }
+  RV.undoAvailable = Boolean(data.undo_available);
   applyQueue(data, true);
+}
+function updateReviewActionButtons() {
+  const undoBtn = document.getElementById('btnRvUndo');
+  if (undoBtn) undoBtn.disabled = !RV.undoAvailable || !RV.path;
+  const expBtn = document.getElementById('btnRvExportYaml');
+  if (expBtn) expBtn.disabled = !RV.path;
+  const regBtn = document.getElementById('btnRvRegen');
+  if (regBtn) {
+    regBtn.classList.toggle('btn-warn', RV.pendingExportCount > 0);
+    regBtn.textContent = RV.pendingExportCount > 0
+      ? ('Regénérer les livrables (' + RV.pendingExportCount + ')')
+      : 'Regénérer les livrables';
+  }
+}
+function setReviewFilter(f) {
+  RV.filter = f || 'all';
+  document.querySelectorAll('#rvFilterChips .chip-btn').forEach(b => b.classList.toggle('active', b.dataset.rvFilter === RV.filter));
+  const vis = visibleReviewIndices();
+  if (vis.length && !vis.includes(RV.idx)) RV.idx = vis[0];
+  renderReview();
+}
+function setReviewSearch(val) {
+  RV.search = (val || '').trim().toLowerCase();
+  const vis = visibleReviewIndices();
+  if (vis.length && !vis.includes(RV.idx)) RV.idx = vis[0];
+  renderReview();
+}
+function visibleReviewIndices() {
+  const out = [];
+  RV.items.forEach((it, i) => {
+    if (RV.filter === 'open' && it.done) return;
+    if (RV.filter === 'cat' && !(it.kind === 'requirement' && it.gate === 'blocking_cat')) return;
+    if (RV.filter === 'findings' && it.kind !== 'finding') return;
+    if (RV.search) {
+      const hay = [it.id, it.title, it.domain].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(RV.search)) return;
+    }
+    out.push(i);
+  });
+  return out;
 }
 function applyQueue(data, jumpToFirstOpen) {
   const prevId = RV.items[RV.idx] ? RV.items[RV.idx].id : null;
   RV.items = data.items || [];
   RV.findings = data.findings || [];
   RV.summary = data.summary;
+  if (typeof data.undo_available === 'boolean') RV.undoAvailable = data.undo_available;
   let idx = RV.items.findIndex(it => !it.done);
   if (!jumpToFirstOpen && prevId) {
     const after = RV.items.findIndex(it => it.id === prevId);
@@ -593,6 +957,7 @@ function applyQueue(data, jumpToFirstOpen) {
     if (nextOpen >= 0) idx = nextOpen;
   }
   RV.idx = idx >= 0 ? idx : 0;
+  updateReviewActionButtons();
   renderReview();
 }
 function renderReviewHead() {
@@ -612,9 +977,12 @@ function renderReviewHead() {
 function renderReviewQueue() {
   const box = document.getElementById('rvQueue');
   if (!RV.items.length) { box.innerHTML = RV.path ? '<p class="muted" style="padding:10px;">Rien à instruire pour cet audit.</p>' : ''; return; }
+  const vis = visibleReviewIndices();
+  if (!vis.length) { box.innerHTML = '<p class="muted" style="padding:10px;">Aucun élément ne correspond à ce filtre.</p>'; return; }
   let html = '';
   let lastGroup = '';
-  RV.items.forEach((it, i) => {
+  vis.forEach(i => {
+    const it = RV.items[i];
     const group = it.kind === 'finding' ? 'Indices AUTO à confirmer' : (it.gate === 'blocking_cat' ? 'Bloquantes CAT' : 'Autres exigences');
     if (group !== lastGroup) { html += '<div class="q-sep">' + group + '</div>'; lastGroup = group; }
     html += '<button type="button" role="option" aria-selected="' + (i === RV.idx) + '" class="q-item' + (it.done ? ' done' : '') + (i === RV.idx ? ' cur' : '') + '" data-idx="' + i + '">'
@@ -623,6 +991,14 @@ function renderReviewQueue() {
   box.innerHTML = html;
   const cur = box.querySelector('.q-item.cur');
   if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+function moveReviewStep(delta) {
+  const vis = visibleReviewIndices();
+  if (!vis.length) return;
+  const pos = vis.indexOf(RV.idx);
+  const nextPos = pos < 0 ? 0 : Math.max(0, Math.min(vis.length - 1, pos + delta));
+  RV.idx = vis[nextPos];
+  renderReview();
 }
 function renderReviewCard() {
   const card = document.getElementById('rvCard');
@@ -671,8 +1047,7 @@ async function submitDecision(decision) {
   const it = RV.items[RV.idx];
   if (!it) return;
   if (decision === 'skip') {
-    RV.idx = Math.min(RV.idx + 1, RV.items.length - 1);
-    renderReview();
+    moveReviewStep(1);
     return;
   }
   const noteEl = document.getElementById('rvNote');
@@ -702,9 +1077,34 @@ async function submitDecision(decision) {
     renderReviewCard();
     return;
   }
+  RV.pendingExportCount += 1;
   toast(it.id + ' enregistré.');
   applyQueue(data, false);
   refreshGallery();
+}
+async function undoLastDecision() {
+  if (!RV.path || !RV.undoAvailable) return;
+  const resp = await fetch('/api/review/undo', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ results_rel_path: RV.path })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Annulation impossible.', true); return; }
+  RV.pendingExportCount = Math.max(0, RV.pendingExportCount - 1);
+  toast('Dernière décision annulée.');
+  applyQueue(data, true);
+  refreshGallery();
+}
+async function exportReviewYaml() {
+  if (!RV.path) { toast('Choisissez un audit.', true); return; }
+  const resp = await fetch('/api/review/export-yaml', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ results_rel_path: RV.path })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Échec export YAML.', true); return; }
+  toast('Fiche human-review.yml exportée.');
+  if (data.download_url) window.location.href = data.download_url;
 }
 async function regenerateDeliverables() {
   if (!RV.path) { toast('Choisissez un audit.', true); return; }
@@ -715,6 +1115,8 @@ async function regenerateDeliverables() {
   });
   const data = await resp.json();
   if (!resp.ok) { toast(data.message || 'Erreur de régénération.', true); return; }
+  RV.pendingExportCount = 0;
+  updateReviewActionButtons();
   toast('Régénération lancée (suivi dans l’onglet Nouvel Audit).');
   pollJob(data.job_id);
 }
@@ -722,73 +1124,162 @@ async function resumeRunningJobs() {
   try {
     const resp = await fetch('/api/jobs');
     const data = await resp.json();
+    loadJobsHistory();
     const running = (data.jobs || []).find(j => j.status === 'running');
     if (running) { toast('Reprise du suivi du job ' + running.job_id + '.'); pollJob(running.job_id); }
   } catch (e) {}
 }
 const _INT_COPY_STORE = {};
 let _INT_COPY_SEQ = 0;
-function makeCopyBlock(label, text) {
+let INT_DATA = null;
+let INT_CLIENT_TAB = 'all';
+function makeCopyBlock(label, text, collapsible) {
   const id = 'copy_' + (++_INT_COPY_SEQ);
   _INT_COPY_STORE[id] = text;
-  return '<div class="rv-label">' + escHtml(label)
-    + ' <button type="button" class="btn" style="padding:2px 8px;font-size:0.74rem;margin-left:6px;" onclick="copyIntSnippet(\\'' + id + '\\')">Copier</button></div>'
+  const copyBtn = '<button type="button" class="btn" style="padding:2px 8px;font-size:0.74rem;" data-copy-id="' + id + '">Copier</button>';
+  if (collapsible) {
+    return '<details class="snippet-det"><summary><span>' + escHtml(label) + '</span>' + copyBtn + '</summary>'
+      + '<pre class="ev" style="margin-top:6px;">' + escHtml(text) + '</pre></details>';
+  }
+  return '<div class="rv-label">' + escHtml(label) + ' ' + copyBtn + '</div>'
     + '<pre class="ev">' + escHtml(text) + '</pre>';
 }
 async function copyIntSnippet(id) {
   const txt = _INT_COPY_STORE[id] || '';
-  if (!txt) return;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(txt);
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = txt;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    toast('Copié dans le presse-papiers.');
-  } catch (e) {
-    toast('Copie impossible automatiquement.', true);
+  copyTextSafe(txt, 'Copié dans le presse-papiers.');
+}
+function setIntClientTab(client) {
+  INT_CLIENT_TAB = client || 'all';
+  document.querySelectorAll('#intClientTabs .chip-btn').forEach(b => b.classList.toggle('active', b.dataset.intClient === INT_CLIENT_TAB));
+  renderIntegrationsView();
+}
+function renderIntegrationsView() {
+  const data = INT_DATA;
+  if (!data) return;
+  const allBox = document.getElementById('intAllInOne');
+  if (INT_CLIENT_TAB === 'all') {
+    allBox.style.display = 'block';
+    allBox.innerHTML = '<strong>Installation multi-clients en 1 commande (Claude + Gemini + Codex + ChatGPT) :</strong>'
+      + makeCopyBlock('Commande CLI tout-en-un', data.all_in_one_command || '', false);
+  } else {
+    allBox.style.display = 'none';
+    allBox.innerHTML = '';
   }
+  const order = INT_CLIENT_TAB === 'all' ? ['gemini', 'claude', 'chatgpt', 'codex'] : [INT_CLIENT_TAB];
+  document.getElementById('intGrid').innerHTML = order.map(key => {
+    const item = data[key];
+    if (!item) return '';
+    let blocks = '';
+    if (item.cli_command) blocks += makeCopyBlock('Configuration projet (' + (item.config_file || '') + ')', item.cli_command, false);
+    if (item.cli_user_command) blocks += makeCopyBlock('Profil global utilisateur', item.cli_user_command, false);
+    if (item.cli_desktop_command) blocks += makeCopyBlock('Claude Desktop (' + (item.desktop_config_file || '') + ')', item.cli_desktop_command, false);
+    if (item.server_command) blocks += makeCopyBlock('Serveur Streamable HTTP', item.server_command, false);
+    if (item.config_json) blocks += makeCopyBlock('JSON MCP', item.config_json, true);
+    if (item.config_toml) blocks += makeCopyBlock('TOML MCP', item.config_toml, true);
+    if (item.instructions_markdown) blocks += makeCopyBlock('Instructions système (' + (item.instructions_file || '') + ')', item.instructions_markdown, true);
+    const hint = item.https_tunnel_hint ? '<p class="muted">' + escHtml(item.https_tunnel_hint) + '</p>' : '';
+    return '<article class="card"><div class="card-head"><h3>' + escHtml(item.title) + '</h3><span class="pill pill-ok">' + escHtml(key.toUpperCase()) + '</span></div>'
+      + hint + blocks + '</article>';
+  }).join('');
 }
 async function loadIntegrations() {
   const profile = document.getElementById('intProfile')?.value || 'read-only';
   const httpUrl = document.getElementById('intHttpUrl')?.value.trim() || 'http://127.0.0.1:8090/mcp';
   const resp = await fetch('/api/integrations?profile=' + encodeURIComponent(profile) + '&http_url=' + encodeURIComponent(httpUrl));
   if (!resp.ok) return;
-  const data = await resp.json();
-  document.getElementById('intAllInOne').innerHTML =
-    '<strong>Installation multi-clients en 1 commande (Claude + Gemini + Codex + ChatGPT) :</strong>'
-    + makeCopyBlock('Commande CLI tout-en-un', data.all_in_one_command || '');
-  const order = ['gemini', 'claude', 'chatgpt', 'codex'];
-  document.getElementById('intGrid').innerHTML = order.map(key => {
-    const item = data[key];
-    if (!item) return '';
-    let blocks = '';
-    if (item.cli_command) blocks += makeCopyBlock('Configuration projet (' + (item.config_file || '') + ')', item.cli_command);
-    if (item.cli_user_command) blocks += makeCopyBlock('Profil global utilisateur', item.cli_user_command);
-    if (item.cli_desktop_command) blocks += makeCopyBlock('Claude Desktop (' + (item.desktop_config_file || '') + ')', item.cli_desktop_command);
-    if (item.server_command) blocks += makeCopyBlock('Serveur Streamable HTTP', item.server_command);
-    if (item.config_json) blocks += makeCopyBlock('JSON MCP', item.config_json);
-    if (item.config_toml) blocks += makeCopyBlock('TOML MCP', item.config_toml);
-    if (item.instructions_markdown) blocks += makeCopyBlock('Instructions système (' + (item.instructions_file || '') + ')', item.instructions_markdown);
-    const hint = item.https_tunnel_hint ? '<p class="muted">' + escHtml(item.https_tunnel_hint) + '</p>' : '';
-    return '<article class="card"><div class="card-head"><h3>' + escHtml(item.title) + '</h3><span class="pill pill-ok">' + escHtml(key.toUpperCase()) + '</span></div>'
-      + hint + blocks + '</article>';
-  }).join('');
+  INT_DATA = await resp.json();
+  renderIntegrationsView();
 }
+async function applyIntegrationSetup(dryRun) {
+  const client = document.getElementById('intClientApply')?.value || 'all';
+  const scope = document.getElementById('intScope')?.value || 'project';
+  const targetDir = document.getElementById('intTargetDir')?.value.trim() || '';
+  const profile = document.getElementById('intProfile')?.value || 'read-only';
+  const httpUrl = document.getElementById('intHttpUrl')?.value.trim() || 'http://127.0.0.1:8090/mcp';
+  const writeInstr = Boolean(document.getElementById('intWriteInstr')?.checked);
+  const resBox = document.getElementById('intApplyResult');
+  if (scope === 'project' && !targetDir) {
+    toast('Indiquez le dossier cible du projet.', true);
+    document.getElementById('intTargetDir')?.focus();
+    return;
+  }
+  const resp = await fetch('/api/integrations/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client, scope, target_dir: targetDir, profile, http_url: httpUrl,
+      write_instructions: writeInstr, dry_run: Boolean(dryRun)
+    })
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    resBox.innerHTML = '<p style="color:#991B1B;">' + escHtml(data.message || data.error || 'Échec application') + '</p>';
+    toast(data.message || 'Échec application intégration.', true);
+    return;
+  }
+  const files = []
+    .concat(data.config_path ? [data.config_path] : [])
+    .concat(data.written_files || [])
+    .concat(data.instructions_written || []);
+  const uniq = Array.from(new Set(files));
+  resBox.innerHTML = '<div><strong>' + (data.dry_run ? 'Prévisualisation (dry-run)' : 'Configuration appliquée') + ' :</strong></div>'
+    + (uniq.length ? '<ul>' + uniq.map(f => '<li><code>' + escHtml(f) + '</code></li>').join('') + '</ul>' : '<p class="muted">Aucun fichier généré.</p>');
+  toast(data.dry_run ? 'Prévisualisation prête.' : 'Configuration appliquée dans le dossier cible.');
+}
+function applyHashNavigation() {
+  const raw = (location.hash || '').replace(/^#/, '');
+  if (!raw) return;
+  const parts = raw.split('&');
+  const slug = parts[0];
+  const panelId = HASH_TAB[slug];
+  if (!panelId) return;
+  showTab(panelId, null, true);
+  if (panelId === 'panelReview') {
+    const auditPair = parts.find(x => x.startsWith('audit='));
+    if (auditPair) {
+      const path = decodeURIComponent(auditPair.slice(6));
+      if (path && RV.path !== path) openReview(path);
+    }
+  }
+}
+window.addEventListener('hashchange', applyHashNavigation);
 window.addEventListener('DOMContentLoaded', () => {
+  try {
+    if (localStorage.getItem('myarchitec-dark-mode') === '1') applyDarkMode(true);
+  } catch (e) {}
+  const modeBadge = document.getElementById('studioModeBadge');
+  if (modeBadge) {
+    if (STUDIO_BOOT.allow_exec) {
+      modeBadge.textContent = 'Outils isolés autorisés (--allow-exec)';
+      modeBadge.className = 'pill pill-warn';
+    } else {
+      modeBadge.textContent = 'Mode lecture seule';
+      modeBadge.className = 'pill pill-muted';
+    }
+  }
   if (STUDIO_BOOT.allow_exec) document.getElementById('wizExecWrap').style.display = 'flex';
+  loadRecentSources();
   renderPacksCatalog(STUDIO_BOOT.packs || []);
   renderGallery(STUDIO_BOOT.projects || []);
   loadIntegrations();
   try { document.getElementById('rvReviewer').value = localStorage.getItem('myarchitec-reviewer') || ''; } catch (e) {}
   document.getElementById('galleryGrid').addEventListener('click', ev => {
     const b = ev.target.closest('[data-review]');
-    if (b) openReview(b.dataset.review);
+    if (b) { openReview(b.dataset.review); return; }
+    const ex = ev.target.closest('[data-exec-dir]');
+    if (ex) { buildExecDocx(ex.dataset.execDir); return; }
+    const jr = ev.target.closest('[data-jira]');
+    if (jr) { exportProjectJira(jr.dataset.jira); return; }
+    const cp = ev.target.closest('[data-copy-proj]');
+    if (cp) { copyProjectSummary(cp.dataset.copyProj); }
+  });
+  document.getElementById('panelIntegrations').addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-copy-id]');
+    if (btn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyIntSnippet(btn.dataset.copyId);
+    }
   });
   document.getElementById('rvQueue').addEventListener('click', ev => {
     const b = ev.target.closest('.q-item');
@@ -801,12 +1292,15 @@ window.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown', ev => {
     if (!document.getElementById('panelReview').classList.contains('active')) return;
     if (ev.target.closest('input, textarea, select') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === 'ArrowDown' || ev.key.toLowerCase() === 'j') { ev.preventDefault(); moveReviewStep(1); return; }
+    if (ev.key === 'ArrowUp' || ev.key.toLowerCase() === 'k') { ev.preventDefault(); moveReviewStep(-1); return; }
     const map = { c: 'compliant', p: 'partially_compliant', n: 'non_compliant', a: 'not_applicable', v: 'confirm', e: 'dismiss', s: 'skip' };
     const dec = map[ev.key.toLowerCase()];
     if (!dec) return;
     const btn = document.querySelector('#rvCard .dec[data-dec="' + dec + '"]');
     if (btn && !btn.disabled) { ev.preventDefault(); submitDecision(dec); }
   });
+  applyHashNavigation();
   resumeRunningJobs();
 });
 </script>
@@ -1113,6 +1607,12 @@ def create_studio_app(
             raise FileNotFoundError("Fichier audit-results.json introuvable.")
         return target
 
+    review_lock = threading.Lock()
+    review_undo_stack: dict[str, list[str]] = {}
+
+    def _undo_available(r_file: Path) -> bool:
+        return bool(review_undo_stack.get(str(r_file.resolve())))
+
     async def api_review_queue(request: Request) -> Response:
         raw_rel = str(request.query_params.get("results_rel_path") or "").strip()
         try:
@@ -1122,11 +1622,11 @@ def create_studio_app(
         except FileNotFoundError as exc:
             return JSONResponse({"error": "not_found", "message": str(exc)}, status_code=404)
         try:
-            return JSONResponse(build_review_queue(r_file))
+            payload = build_review_queue(r_file)
+            payload["undo_available"] = _undo_available(r_file)
+            return JSONResponse(payload)
         except AuditError as exc:
             return _audit_error_response(exc)
-
-    review_lock = threading.Lock()
 
     async def api_review_decision(request: Request) -> Response:
         data = await request.json()
@@ -1140,9 +1640,108 @@ def create_studio_app(
         try:
             # Lecture-modification-écriture d'audit-results.json : une décision à la fois.
             with review_lock:
-                return JSONResponse(apply_review_decision(r_file, data))
+                snapshot = r_file.read_text(encoding="utf-8")
+                payload = apply_review_decision(r_file, data)
+                key = str(r_file.resolve())
+                stack = review_undo_stack.setdefault(key, [])
+                stack.append(snapshot)
+                if len(stack) > 20:
+                    del stack[:-20]
+                payload["undo_available"] = True
+                return JSONResponse(payload)
         except AuditError as exc:
             return _audit_error_response(exc)
+
+    async def api_review_undo(request: Request) -> Response:
+        data = await request.json()
+        raw_rel = str(data.get("results_rel_path") or "").strip()
+        try:
+            r_file = _results_file_from(raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": "not_found", "message": str(exc)}, status_code=404)
+        try:
+            with review_lock:
+                key = str(r_file.resolve())
+                stack = review_undo_stack.get(key) or []
+                if not stack:
+                    return JSONResponse(
+                        {"error": "nothing_to_undo", "message": "Aucune décision à annuler."},
+                        status_code=400,
+                    )
+                prev_raw = stack.pop()
+                tmp = r_file.with_suffix(".undo.tmp")
+                tmp.write_text(prev_raw, encoding="utf-8")
+                tmp.replace(r_file)
+                payload = build_review_queue(r_file)
+                payload["undo_available"] = bool(stack)
+                return JSONResponse(payload)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    async def api_review_export_yaml(request: Request) -> Response:
+        data = await request.json()
+        raw_rel = str(data.get("results_rel_path") or "").strip()
+        try:
+            r_file = _results_file_from(raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": "not_found", "message": str(exc)}, status_code=404)
+        try:
+            with review_lock:
+                res = export_human_review_sheet(audit_results_path=r_file)
+            out_file = Path(str(res.get("review_sheet_path") or res.get("output_path") or "")).resolve()
+            rel_out = out_file.relative_to(root).as_posix()
+            res["download_url"] = f"/reports/{rel_out}"
+            return JSONResponse(res)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    async def api_integrations_apply(request: Request) -> Response:
+        from myarchitec.cli import run_setup
+
+        data = await request.json()
+        client = str(data.get("client") or "").strip()
+        allowed_clients = {"generic", "claude", "claude-desktop", "gemini", "codex", "chatgpt", "kex-anharness", "all"}
+        if client not in allowed_clients:
+            return JSONResponse(
+                {"error": "invalid_input", "message": f"Client inconnu : {client!r}."},
+                status_code=400,
+            )
+        scope: Literal["project", "user"] = "user" if str(data.get("scope") or "project") == "user" else "project"
+        raw_target = str(data.get("target_dir") or "").strip()
+        if scope == "project":
+            if not raw_target or not Path(raw_target).expanduser().resolve().is_dir():
+                return JSONResponse(
+                    {"error": "invalid_input", "message": "Dossier cible inexistant pour l'installation projet."},
+                    status_code=400,
+                )
+        raw_profile = str(data.get("profile") or "read-only").strip()
+        profile: Literal["read-only", "full"] = "full" if raw_profile == "full" else "read-only"
+        raw_mode = str(data.get("mode") or "unified").strip()
+        mode: Literal["unified", "split"] = "split" if raw_mode == "split" else "unified"
+        raw_transport = data.get("transport")
+        transport: Literal["stdio", "http"] | None = (
+            raw_transport if raw_transport in ("stdio", "http") else None
+        )
+        http_url = str(data.get("http_url") or "http://127.0.0.1:8090/mcp").strip() or "http://127.0.0.1:8090/mcp"
+        write_instructions = bool(data.get("write_instructions", False))
+        dry_run = bool(data.get("dry_run", False))
+
+        res = run_setup(
+            client=client,  # type: ignore[arg-type]
+            mode=mode,
+            profile=profile,
+            target_dir=raw_target or ".",
+            scope=scope,
+            transport=transport,
+            http_url=http_url,
+            write_instructions=write_instructions,
+            dry_run=dry_run,
+        )
+        return JSONResponse(res)
 
     async def api_export_issues(request: Request) -> Response:
         data = await request.json()
@@ -1195,6 +1794,7 @@ def create_studio_app(
         Route("/api/packs", api_packs, methods=["GET"]),
         Route("/api/packs/recommend", api_packs_recommend, methods=["POST"]),
         Route("/api/integrations", api_integrations, methods=["GET"]),
+        Route("/api/integrations/apply", api_integrations_apply, methods=["POST"]),
         Route("/api/jobs", api_jobs_list, methods=["GET"]),
         Route("/api/jobs", api_jobs_create, methods=["POST"]),
         Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),
@@ -1202,6 +1802,8 @@ def create_studio_app(
         Route("/api/export-issues", api_export_issues, methods=["POST"]),
         Route("/api/review/queue", api_review_queue, methods=["GET"]),
         Route("/api/review/decision", api_review_decision, methods=["POST"]),
+        Route("/api/review/undo", api_review_undo, methods=["POST"]),
+        Route("/api/review/export-yaml", api_review_export_yaml, methods=["POST"]),
         Route("/reports", reports_index, methods=["GET"]),
         Route("/reports/", reports_index, methods=["GET"]),
         Route("/reports/{file_path:path}", reports_file, methods=["GET"]),
