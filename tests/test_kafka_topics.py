@@ -7,9 +7,12 @@ from pathlib import Path
 from myarchitec.repo_mcp.kafka_topics import (
     blank_java_comments,
     extract_config_class_topic_defaults,
+    extract_java_consumer_topics,
     extract_java_producer_topics,
     extract_properties_topics,
     extract_yaml_topics,
+    method_start,
+    resolve_code_topics,
     resolve_producer_topics,
     split_call_args,
 )
@@ -217,3 +220,95 @@ def test_integration_extract_spec_surfaces(tmp_path: Path) -> None:
     assert cancel["topic"] == "orders.cancel"
     refund = next(e["details"] for e in events if e["details"].get("property") == "app.kafka.refund-topic" and e["kind"] == "kafka_producer")
     assert refund["topic"] == "orders.refund"
+
+
+CONSUMER = """\
+package demo;
+
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.streams.StreamsBuilder;
+
+public class OrderReader {
+    private static final String STOCK = "stock.levels";
+
+    void subscribeLiterals(Consumer<String, String> consumer) {
+        consumer.subscribe(List.of("orders.created", STOCK));
+        consumer.subscribe(Collections.singletonList(cfg.getAuditTopic()));
+        consumer.subscribe(Pattern.compile("orders\\..*"));
+        consumer.assign(List.of(new TopicPartition("payments.settled", 0)));
+        flux.subscribe(v -> {});
+    }
+
+    void readHistory() {
+        String topic = explorerConfig.getAuditHistoryTopic();
+        try (Consumer<byte[], byte[]> consumer = createConsumer()) {
+            List<PartitionInfo> infos = consumer.partitionsFor(topic);
+            List<TopicPartition> partitions = infos.stream()
+                .map(info -> new TopicPartition(info.topic(), info.partition())).toList();
+            consumer.assign(partitions);
+        }
+    }
+
+    void readGiven(Map<TopicPartition, Long> offsets) {
+        consumer.assign(new ArrayList<>(offsets.keySet()));
+    }
+
+    void topology(StreamsBuilder builder) {
+        builder.stream("clicks.raw").to("clicks.clean");
+        builder.table(List.of("users.profile"));
+    }
+}
+"""
+
+
+def test_consommateurs_java() -> None:
+    entries = extract_java_consumer_topics(CONSUMER, "OrderReader", "src/main/java/demo/OrderReader.java")
+    assert all(e["kind"] == "kafka_consumer" for e in entries)
+    by_topic = {e["details"].get("topic"): e["details"] for e in entries if "topic" in e["details"]}
+    assert set(by_topic) == {"orders.created", "stock.levels", "payments.settled", "clicks.raw", "users.profile"}
+    assert by_topic["stock.levels"]["constant"] == "STOCK"
+    assert by_topic["clicks.raw"]["call"] == "StreamsBuilder.stream"
+    details = [e["details"] for e in entries]
+    assert {"call": "consumer.subscribe", "topic_pattern": "orders\\..*"} in details
+    assert {"call": "consumer.subscribe", "topic_expression": "cfg.getAuditTopic()", "property_hint": "audit-topic"} in details
+    # La variable de partitions mène à partitionsFor(topic), puis à son affectation locale.
+    history = next(d for d in details if d.get("variable") == "topic")
+    assert history == {
+        "call": "consumer.assign",
+        "topic_expression": "explorerConfig.getAuditHistoryTopic()",
+        "property_hint": "audit-history-topic",
+        "variable": "topic",
+    }
+    # Des partitions reçues en paramètre ne nomment rien : l'expression reste telle quelle.
+    assert {"call": "consumer.assign", "topic_expression": "new ArrayList<>(offsets.keySet())"} in details
+    # flux.subscribe n'est pas un consommateur Kafka.
+    assert len([d for d in details if d["call"] == "consumer.subscribe"]) == 4
+
+
+def test_kafka_streams_sortie_est_un_producteur() -> None:
+    entries = extract_java_producer_topics(CONSUMER, "OrderReader", "OrderReader.java")
+    assert [e["details"] for e in entries] == [{"call": "KStream.to", "topic": "clicks.clean"}]
+
+
+def test_sans_import_kafka_aucune_lecture() -> None:
+    assert extract_java_consumer_topics("class A { void f() { consumer.subscribe(List.of(\"x\")); } }", "A", "A.java") == []
+
+
+def test_debut_de_methode() -> None:
+    code = "class A {\n  void f() {\n    if (x) { y(); }\n    z();\n  }\n}"
+    assert code[method_start(code, code.index("z();"))] == "{"
+    assert method_start(code, code.index("z();")) == code.index("{", code.index("f()"))
+
+
+def test_resolution_des_lectures_et_ancien_nom() -> None:
+    assert resolve_producer_topics is resolve_code_topics
+    entries = [
+        *extract_java_consumer_topics(CONSUMER, "OrderReader", "OrderReader.java"),
+        *extract_yaml_topics("explorer:\n  audit-history-topic: internal.audit.history\n", "application.yml"),
+    ]
+    resolve_code_topics(entries, lambda p: "")
+    history = next(e["details"] for e in entries if e["details"].get("variable") == "topic")
+    assert history["topic"] == "internal.audit.history"
+    pattern = next(e["details"] for e in entries if "topic_pattern" in e["details"])
+    assert "topic" not in pattern

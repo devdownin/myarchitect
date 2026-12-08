@@ -64,11 +64,13 @@ exécuter (`src/myarchitec/repo_mcp/kafka_topics.py`) :
 | `kind` | Source | `details` |
 |---|---|---|
 | `kafka_listener` | `@KafkaListener(...)` | `annotation` |
-| `kafka_producer` | `KafkaTemplate.send(topic, …)`, `new ProducerRecord<>(topic, …)`, `setDefaultTopic`, `@SendTo` | `call`, puis `topic` ou `topic_expression` |
+| `kafka_producer` | `KafkaTemplate.send(topic, …)`, `new ProducerRecord<>(topic, …)`, `setDefaultTopic`, `@SendTo`, `KStream.to` (littéral) | `call`, puis `topic` ou `topic_expression` |
+| `kafka_consumer` | `consumer.subscribe(…)` / `consumer.assign(…)` (collections, `TopicPartition`, ou la variable remontée jusqu'à `partitionsFor(…)` dans la méthode), `StreamsBuilder.stream/table/globalTable` | `call`, puis `topic`, `topic_expression` ou `topic_pattern` |
 | `kafka_topic_config` | `application*.yml\|yaml\|properties` (clé finissant par `topic`/`topics`, `bindings.*.destination`), défaut d'un champ `…Topic` d'une classe `@ConfigurationProperties` (`source: java_default`) | `property`, `topic` ou `topic_expression` |
 | `kafka_client` | fichier qui instancie un client Kafka | `client` |
 
-Un argument non littéral n'est jamais deviné : il reste `topic_expression`, avec `property` (champ
+Une variable locale est remplacée par sa dernière affectation dans la méthode (`variable` garde son
+nom). Un argument non littéral n'est jamais deviné : il reste `topic_expression`, avec `property` (champ
 `@Value("${…}")`) ou `property_hint` (accesseur `getXxxTopic()` → `xxx-topic`). Il reçoit `topic` et
 `resolved_via` seulement si **une seule** valeur de configuration du même service correspond — la
 valeur d'un fichier l'emportant sur le défaut de la classe ; plusieurs valeurs donnent `candidates`.

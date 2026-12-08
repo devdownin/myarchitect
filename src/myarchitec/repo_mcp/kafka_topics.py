@@ -46,6 +46,18 @@ TOPIC_FIELD_DEFAULT_RE = re.compile(
     re.MULTILINE,
 )
 GETTER_TOPIC_RE = re.compile(r"\bget(\w*Topics?)\s*\(\s*\)$")
+CONSUMER_CALL_RE = re.compile(r"\b(\w+)\s*(?:\(\s*\))?\s*\.\s*(subscribe|assign)\s*\(")
+STREAMS_SOURCE_RE = re.compile(r"\b(\w+)\s*\.\s*(stream|table|globalTable)\s*\(")
+STREAMS_SINK_RE = re.compile(r"\.\s*(to|through|repartition)\s*\(")
+STREAMS_IMPORT_RE = re.compile(r"^\s*import\s+org\.apache\.kafka\.streams\.", re.MULTILINE)
+COLLECTION_RE = re.compile(
+    r"^(?:List|Set|Collections|Arrays|Stream|ImmutableList|ImmutableSet)\s*\.\s*"
+    r"(?:<[^>]*>\s*)?(?:of|copyOf|asList|singletonList|singleton)\s*\("
+)
+PATTERN_RE = re.compile(r'^Pattern\s*\.\s*compile\s*\(\s*"((?:[^"\\]|\\.)*)"')
+TOPIC_PARTITION_RE = re.compile(r"\bnew\s+TopicPartition\s*\(")
+PARTITIONS_FOR_RE = re.compile(r"\.\s*partitionsFor\s*\(")
+IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
 
 MAX_ARGS_SCAN = 4000
@@ -111,6 +123,42 @@ def split_call_args(text: str, open_idx: int) -> list[str] | None:
             start = i + 1
         i += 1
     return None
+
+
+def method_start(code: str, pos: int) -> int:
+    """Le début du corps de méthode qui contient ``pos`` : la dernière accolade ouverte au niveau 1 → 2.
+
+    Approché (une classe imbriquée élargit la fenêtre à elle), mais assez pour borner la recherche
+    d'une variable locale à la méthode où elle est lue.
+    """
+    depth, start, i = 0, 0, 0
+    while i < pos:
+        c = code[i]
+        if c in "\"'":
+            q = c
+            i += 1
+            while i < pos and code[i] != q and code[i] != "\n":
+                i += 2 if code[i] == "\\" else 1
+        elif c == "{":
+            depth += 1
+            if depth == 2:
+                start = i
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return start
+
+
+def _local_hop(code: str, window_start: int, pos: int, expr: str) -> tuple[str, str | None]:
+    """Une variable locale est remplacée par ce qui lui a été affecté en dernier avant ``pos``."""
+    expr = " ".join(expr.split())
+    if not IDENT_RE.match(expr):
+        return expr, None
+    window = code[window_start:pos]
+    assigned = None
+    for m in re.finditer(r"\b(?:final\s+)?(?:String|var)\s+" + expr + r"\s*=\s*([^;]+);", window):
+        assigned = " ".join(m.group(1).split())
+    return (assigned, expr) if assigned else (expr, None)
 
 
 def _kebab(camel: str) -> str:
@@ -181,20 +229,98 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
             elif m.group(1).strip():
                 found.append((m.start(), "@SendTo", m.group(1).strip()))
 
+    if STREAMS_IMPORT_RE.search(code):
+        for m in STREAMS_SINK_RE.finditer(code):
+            args = split_call_args(code, m.end() - 1)
+            if args and LITERAL_RE.match(args[0]):
+                found.append((m.start(), f"KStream.{m.group(1)}", args[0]))
+
+    return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields)
+
+
+def _entries(
+    kind: str,
+    found: list[tuple[int, str, str]],
+    code: str,
+    text: str,
+    symbol: str,
+    rel: str,
+    consts: dict[str, str],
+    value_fields: dict[str, str],
+) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     for pos, call, expr in sorted(found):
         ln = text[:pos].count("\n") + 1
+        m_pat = PATTERN_RE.match(expr)
+        if m_pat:
+            details: dict[str, Any] = {"call": call, "topic_pattern": m_pat.group(1)}
+        else:
+            resolved, variable = _local_hop(code, method_start(code, pos), pos, expr)
+            details = {"call": call, **_topic_details(resolved, consts, value_fields)}
+            if variable and resolved != variable:
+                details["variable"] = variable
         entries.append(
-            {
-                "kind": "kafka_producer",
-                "symbol": symbol,
-                "path": rel,
-                "start_line": ln,
-                "end_line": ln,
-                "details": {"call": call, **_topic_details(expr, consts, value_fields)},
-            }
+            {"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details}
         )
     return entries
+
+
+def _consumer_sources(code: str, pos: int, arg: str) -> list[str]:
+    """Ce que lit un ``subscribe``/``assign`` : les topics de sa collection, ou d'où vient sa variable."""
+    arg = " ".join(arg.split())
+    if PATTERN_RE.match(arg):
+        return [arg]
+    m_coll = COLLECTION_RE.match(arg)
+    if m_coll:
+        elements = split_call_args(arg, m_coll.end() - 1) or []
+        out: list[str] = []
+        for el in elements:
+            m_tp = TOPIC_PARTITION_RE.match(el)
+            tp_args = split_call_args(el, m_tp.end() - 1) if m_tp else None
+            out.append(tp_args[0] if tp_args else el)
+        if out:
+            return out
+    # Une variable de partitions : le topic est celui de partitionsFor(…) ou de new TopicPartition(…)
+    # dans la même méthode. pi.topic() reprend le topic de partitionsFor : il n'en nomme pas d'autre.
+    start = method_start(code, pos)
+    window = code[start:pos]
+    sources: list[str] = []
+    for rx in (PARTITIONS_FOR_RE, TOPIC_PARTITION_RE):
+        for m in rx.finditer(window):
+            args = split_call_args(window, m.end() - 1)
+            if args and args[0] and not re.search(r"\.\s*topic\s*\(\s*\)$", args[0]) and args[0] not in sources:
+                sources.append(args[0])
+    return sources or [arg]
+
+
+def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Les lectures Kafka d'un fichier Java : ``subscribe``/``assign`` d'un consommateur, sources Streams."""
+    if not KAFKA_IMPORT_RE.search(text):
+        return []
+    code = blank_java_comments(text)
+    consts = {m.group(1): m.group(2) for m in STRING_CONST_RE.finditer(code)}
+    value_fields = {m.group(2): m.group(1) for m in VALUE_FIELD_RE.finditer(code)}
+    found: list[tuple[int, str, str]] = []
+    for m in CONSUMER_CALL_RE.finditer(code):
+        # Flux.subscribe, Observable.subscribe… : seul un récepteur nommé consommateur est lu.
+        if not re.search(r"consumer", m.group(1), re.I):
+            continue
+        args = split_call_args(code, m.end() - 1)
+        if not args or not args[0]:
+            continue
+        for src in _consumer_sources(code, m.start(), args[0]):
+            found.append((m.start(), f"consumer.{m.group(2)}", src))
+    if STREAMS_IMPORT_RE.search(code):
+        for m in STREAMS_SOURCE_RE.finditer(code):
+            if not re.search(r"builder", m.group(1), re.I):
+                continue
+            args = split_call_args(code, m.end() - 1)
+            if args and args[0]:
+                arg = " ".join(args[0].split())
+                m_coll = COLLECTION_RE.match(arg)
+                for src in (split_call_args(arg, m_coll.end() - 1) or [arg]) if m_coll else [arg]:
+                    found.append((m.start(), f"StreamsBuilder.{m.group(2)}", src))
+    return _entries("kafka_consumer", found, code, text, symbol, rel, consts, value_fields)
 
 
 def extract_config_class_topic_defaults(text: str, rel: str) -> list[dict[str, Any]]:
@@ -291,8 +417,8 @@ def extract_properties_topics(text: str, rel: str) -> list[dict[str, Any]]:
     return out
 
 
-def resolve_producer_topics(entries: list[dict[str, Any]], service_of: Callable[[str], str]) -> None:
-    """Relie les envois non littéraux à la valeur de configuration qui les nomme, dans le même service.
+def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str], str]) -> None:
+    """Relie les envois et lectures non littéraux à la valeur de configuration qui les nomme, dans le même service.
 
     N'écrit ``topic`` que si une seule valeur correspond : deux candidats, c'est une ambiguïté à
     montrer (``candidates``), pas un choix à faire à la place du lecteur.
@@ -317,7 +443,7 @@ def resolve_producer_topics(entries: list[dict[str, Any]], service_of: Callable[
 
     for e in entries:
         d = e.get("details", {})
-        if e.get("kind") != "kafka_producer" or "topic" in d:
+        if e.get("kind") not in ("kafka_producer", "kafka_consumer") or "topic" in d or "topic_pattern" in d:
             continue
         svc = service_of(e["path"])
         if "property" in d:
@@ -337,3 +463,7 @@ def resolve_producer_topics(entries: list[dict[str, Any]], service_of: Callable[
 
 def is_application_config(path: Path) -> bool:
     return path.name.lower().startswith("application") and path.suffix.lower() in (".yml", ".yaml", ".properties")
+
+
+# Ancien nom, gardé pour les appelants existants.
+resolve_producer_topics = resolve_code_topics

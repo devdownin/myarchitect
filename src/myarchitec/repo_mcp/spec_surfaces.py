@@ -20,11 +20,12 @@ from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .kafka_topics import (
     extract_config_class_topic_defaults,
+    extract_java_consumer_topics,
     extract_java_producer_topics,
     extract_properties_topics,
     extract_yaml_topics,
     is_application_config,
-    resolve_producer_topics,
+    resolve_code_topics,
 )
 from .topology import discover_project_topology
 
@@ -313,6 +314,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                 }
             )
         buckets["messaging_and_events"].extend(extract_java_producer_topics(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_java_consumer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1
@@ -639,7 +641,7 @@ def extract_specification_surfaces(
             files_scanned += _scan_root(Path(root), "", extra_excludes, buckets)
 
     multi = topology["topology"] == "multi_microservices"
-    resolve_producer_topics(
+    resolve_code_topics(
         buckets["messaging_and_events"],
         lambda p: p.split("/", 1)[0] if multi else "",
     )
