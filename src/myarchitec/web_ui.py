@@ -33,6 +33,7 @@ from myarchitec.report_mcp.requirements import (
     load_requirements_catalog,
     recommend_packs_for_inventory,
 )
+from myarchitec.report_mcp.review_queue import apply_review_decision, build_review_queue
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.studio_gallery import (
     render_reports_gallery_html,
@@ -63,6 +64,14 @@ def _safe_subdir_within_root(root: Path, subdir: str) -> Path:
         return ensure_within_root(root, candidate)
     except AuditError as exc:
         raise PermissionError(exc.message) from exc
+
+
+def _audit_error_response(exc: AuditError, status_code: int = 400) -> JSONResponse:
+    """Erreur à plat (`error` = code, `message` lisible) pour l'affichage direct dans le Studio."""
+    return JSONResponse(
+        {"error": exc.code.value, "message": exc.message, "details": exc.details},
+        status_code=status_code,
+    )
 
 
 def _safe_file_within_root(root: Path, raw_rel: str) -> Path:
@@ -117,7 +126,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .step-box { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--even); }
   .step-box h3 { margin: 0 0 10px 0; font-size: 0.96rem; color: var(--primary); }
   label.fld { display: block; font-size: 0.84rem; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
-  input[type=text], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.88rem; background: #fff; }
+  input[type=text], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.88rem; background: #fff; font-family: inherit; }
   .pack-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
   .pack-chip { background: #fff; border: 1px solid #CBD5E1; border-radius: 6px; padding: 4px 8px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; }
   .progress-wrap { width: 100%; height: 12px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin: 10px 0; }
@@ -127,6 +136,37 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   th { background: var(--primary); color: #fff; text-align: left; padding: 8px 10px; }
   td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
   .row-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .tab-btn:focus-visible, .btn:focus-visible, .dec:focus-visible, .q-item:focus-visible { outline: 3px solid #FACC15; outline-offset: 2px; }
+  #toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 1000; max-width: min(420px, 92vw); }
+  .toast { background: #0F172A; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 0.86rem; box-shadow: 0 8px 20px rgba(15,23,42,.25); }
+  .toast.err { background: #991B1B; }
+  .rv-head { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: center; }
+  .cov-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: #E2E8F0; margin: 8px 0 6px 0; }
+  .cov-bar span { display: block; height: 100%; }
+  .seg-c { background: #16A34A; } .seg-p { background: #F59E0B; } .seg-n { background: #DC2626; } .seg-a { background: #94A3B8; }
+  .seg-v { background: repeating-linear-gradient(45deg, #E2E8F0 0 4px, #CBD5E1 4px 8px); }
+  .rv-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+  .q-list { border: 1px solid var(--border); border-radius: 8px; max-height: 560px; overflow-y: auto; background: #fff; }
+  .q-item { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid var(--border); padding: 8px 10px; cursor: pointer; font: inherit; font-size: 0.82rem; color: var(--text); }
+  .q-item.cur { background: #EEF2FF; font-weight: 600; }
+  .q-item .mk { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid #CBD5E1; font-size: 0.7rem; display: flex; align-items: center; justify-content: center; }
+  .q-item.done .mk { background: #16A34A; border-color: #16A34A; color: #fff; }
+  .q-sep { padding: 6px 10px; font-size: 0.72rem; font-weight: 700; color: var(--muted); background: var(--even); border-bottom: 1px solid var(--border); }
+  .rv-card { border: 1px solid var(--border); border-radius: 8px; padding: 16px; background: #fff; }
+  .rv-card h3 { margin: 0 0 4px 0; color: var(--primary); font-size: 1.02rem; }
+  .muted { color: var(--muted); font-size: 0.82rem; }
+  .rv-label { font-size: 0.76rem; font-weight: 700; color: var(--muted); margin: 12px 0 4px 0; }
+  .ev { background: #0F172A; color: #E2E8F0; border-radius: 6px; padding: 8px 10px; font: 0.78rem/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-x: auto; margin: 4px 0; }
+  .dec-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .dec { padding: 8px 12px; border-radius: 6px; border: 1px solid #CBD5E1; background: #fff; color: var(--primary); font-weight: 600; cursor: pointer; font-size: 0.84rem; }
+  .dec kbd { border: 1px solid #CBD5E1; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 0.72rem; margin-right: 6px; background: #F8FAFC; color: #334155; }
+  .dec.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .dec:disabled { opacity: 0.5; cursor: not-allowed; }
+  .fid-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fid-list label { border: 1px solid #CBD5E1; border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; background: #fff; }
+  .cmp-table { margin-top: 10px; }
+  @media (max-width: 820px) { .rv-head, .rv-grid { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .progress-bar { transition: none; } }
 </style>
 </head>
 <body>
@@ -139,13 +179,14 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     <a class="btn" href="/reports/">Index brut /reports/</a>
   </div>
 </header>
-<nav class="nav-tabs">
-  <button class="tab-btn active" onclick="showTab('panelGallery', this)">Galerie & Comparaison</button>
-  <button class="tab-btn" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
-  <button class="tab-btn" onclick="showTab('panelPacks', this)">Référentiel & Packs (8)</button>
+<nav class="nav-tabs" role="tablist">
+  <button class="tab-btn active" id="tabGallery" role="tab" aria-selected="true" aria-controls="panelGallery" onclick="showTab('panelGallery', this)">Galerie & Comparaison</button>
+  <button class="tab-btn" id="tabWizard" role="tab" aria-selected="false" aria-controls="panelWizard" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
+  <button class="tab-btn" id="tabReview" role="tab" aria-selected="false" aria-controls="panelReview" onclick="showTab('panelReview', this)">Instruction</button>
+  <button class="tab-btn" id="tabPacks" role="tab" aria-selected="false" aria-controls="panelPacks" onclick="showTab('panelPacks', this)">Référentiel & Packs (8)</button>
 </nav>
 <main>
-  <div id="panelGallery" class="panel active">
+  <div id="panelGallery" class="panel active" role="tabpanel">
     <section>
       <h2>Projets audités & spécifications <button type="button" class="btn" onclick="refreshGallery()">Actualiser</button></h2>
       <div id="galleryGrid" class="grid"></div>
@@ -169,7 +210,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     </section>
   </div>
 
-  <div id="panelWizard" class="panel">
+  <div id="panelWizard" class="panel" role="tabpanel">
     <section>
       <h2>Assistant d'audit en 3 étapes</h2>
       <div class="wizard-steps">
@@ -227,13 +268,39 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     </section>
   </div>
 
-  <div id="panelPacks" class="panel">
+  <div id="panelReview" class="panel" role="tabpanel">
+    <section>
+      <h2>Instruction des exigences et des indices AUTO</h2>
+      <div class="row-inline">
+        <div style="flex:2;min-width:240px;">
+          <label class="fld" for="rvAudit">Audit</label>
+          <select id="rvAudit" onchange="loadReviewQueue(this.value)"></select>
+        </div>
+        <div style="flex:1;min-width:180px;">
+          <label class="fld" for="rvReviewer">Relecteur</label>
+          <input type="text" id="rvReviewer" placeholder="Nom / rôle" oninput="saveReviewer()" />
+        </div>
+        <div style="padding-top:24px;">
+          <button type="button" class="btn" id="btnRvRegen" onclick="regenerateDeliverables()">Regénérer les livrables</button>
+        </div>
+      </div>
+      <div id="rvHead" class="rv-head" style="margin-top:14px;"></div>
+      <div class="rv-grid">
+        <div class="q-list" id="rvQueue" role="listbox" aria-label="File d'instruction"></div>
+        <div id="rvCard" class="rv-card" aria-live="polite"><p class="muted">Choisissez un audit pour commencer.</p></div>
+      </div>
+      <p class="muted" style="margin-top:10px;">Ordre : exigences bloquantes CAT, puis criticité, puis indices AUTO. Chaque décision est enregistrée dans <code>audit-results.json</code> (verdict et couverture recalculés). Raccourcis : C conforme · P partiel · N non conforme · A non applicable · V valider · E écarter · S passer.</p>
+    </section>
+  </div>
+
+  <div id="panelPacks" class="panel" role="tabpanel">
     <section>
       <h2>Catalogue modulaire des packs YAML</h2>
       <div id="packsTableWrap"></div>
     </section>
   </div>
 </main>
+<div id="toasts" aria-live="polite"></div>
 
 <script>
 const STUDIO_BOOT = __STUDIO_BOOT_JSON__;
@@ -243,10 +310,20 @@ function escHtml(s) {
 }
 function showTab(panelId, btn) {
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
   const target = document.getElementById(panelId);
   if (target) target.classList.add('active');
-  if (btn) btn.classList.add('active');
+  const tabBtn = btn || document.querySelector('.tab-btn[aria-controls="' + panelId + '"]');
+  if (tabBtn) { tabBtn.classList.add('active'); tabBtn.setAttribute('aria-selected', 'true'); }
+}
+function toast(msg, isErr) {
+  const box = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' err' : '');
+  el.setAttribute('role', isErr ? 'alert' : 'status');
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), isErr ? 7000 : 3500);
 }
 function badgeForCat(v) {
   if (!v) return '<span class="pill pill-muted">Specs uniquement</span>';
@@ -263,17 +340,19 @@ function renderGallery(projects) {
     grid.innerHTML = '<p>Aucun audit trouvé pour le moment. Utilisez l’onglet <strong>Nouvel Audit</strong> pour démarrer.</p>';
     baseSel.innerHTML = '';
     currSel.innerHTML = '';
+    document.getElementById('rvAudit').innerHTML = '<option value="">Aucun audit</option>';
     return;
   }
   grid.innerHTML = projects.map(p => {
     const links = [];
-    if (p.html_rel) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">Portail HTML</a>');
+    if (p.html_rel) links.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">Portail HTML</a>');
     if (p.docx_rel) links.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet</a>');
+    if (p.results_rel_path) links.push('<button type="button" class="btn btn-primary" data-review="' + escHtml(p.results_rel_path) + '">Instruire</button>');
     if (p.exec_docx_rel) links.push('<a class="btn" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR</a>');
+    else if (p.results_rel_path) links.push('<button type="button" class="btn" onclick="buildExecDocx(\\'' + escHtml(p.rel_dir) + '\\')">Générer Synthèse CODIR</button>');
     if (p.specs_html_rel && p.specs_html_rel !== p.html_rel) links.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
     if (p.results_rel_path) {
       links.push('<button type="button" class="btn" onclick="exportProjectJira(\\'' + escHtml(p.results_rel_path) + '\\')">Export Jira CSV</button>');
-      links.push('<button type="button" class="btn" onclick="buildExecDocx(\\'' + escHtml(p.rel_dir) + '\\')">Générer Synthèse CODIR</button>');
     }
     const score = p.kind === 'audit' ? (p.score_display || (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')')) : 'Dossier Spécifications';
     const meta = p.kind === 'audit'
@@ -290,6 +369,10 @@ function renderGallery(projects) {
   baseSel.innerHTML = opts;
   currSel.innerHTML = opts;
   if (auditItems.length > 1) baseSel.selectedIndex = 1;
+  const rvSel = document.getElementById('rvAudit');
+  const prev = rvSel.value;
+  rvSel.innerHTML = '<option value="">— Choisir un audit —</option>' + opts;
+  if (prev) rvSel.value = prev;
 }
 async function refreshGallery() {
   const resp = await fetch('/api/projects');
@@ -301,6 +384,7 @@ async function runCompare() {
   const c = document.getElementById('cmpCurr').value;
   const outEl = document.getElementById('cmpResult');
   if (!b || !c) { outEl.innerHTML = '<p>Sélectionnez deux audits à comparer.</p>'; return; }
+  if (b === c) { outEl.innerHTML = '<p>Choisissez deux audits différents : la baseline et l’audit courant sont identiques.</p>'; return; }
   const resp = await fetch('/api/compare', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -314,7 +398,17 @@ async function runCompare() {
   const sign = (md.score_delta || 0) > 0 ? '+' : '';
   outEl.innerHTML = '<div class="step-box"><strong>Delta maturité :</strong> ' + sign + (md.score_delta || 0) + ' pts (' + (md.baseline_score || 0) + ' → ' + (md.current_score || 0) + ') · '
     + '<strong>Améliorées :</strong> ' + (rd.improved || []).length + ' · <strong>Régressées :</strong> ' + (rd.regressed || []).length
-    + ' · <strong>Constats résolus :</strong> ' + (fd.resolved || []).length + ' · <strong>Nouveaux :</strong> ' + (fd.new || []).length + '</div>';
+    + ' · <strong>Constats résolus :</strong> ' + (fd.resolved || []).length + ' · <strong>Nouveaux :</strong> ' + (fd.new || []).length + '</div>'
+    + compareTable('Exigences régressées', rd.regressed || [], r => [r.req_id, r.baseline_status + ' → ' + r.current_status])
+    + compareTable('Exigences améliorées', rd.improved || [], r => [r.req_id, r.baseline_status + ' → ' + r.current_status])
+    + compareTable('Nouveaux constats', fd.new || [], f => [f.finding_id, f.title + ' (' + f.severity + ')'])
+    + compareTable('Constats résolus', fd.resolved || [], f => [f.finding_id, f.title + ' (' + f.severity + ')']);
+}
+function compareTable(title, rows, cols) {
+  if (!rows.length) return '';
+  return '<table class="cmp-table"><thead><tr><th colspan="2">' + escHtml(title) + ' (' + rows.length + ')</th></tr></thead><tbody>'
+    + rows.map(r => { const c = cols(r); return '<tr><td>' + escHtml(c[0]) + '</td><td>' + escHtml(c[1]) + '</td></tr>'; }).join('')
+    + '</tbody></table>';
 }
 async function exportProjectJira(resultsRelPath) {
   const resp = await fetch('/api/export-issues', {
@@ -326,7 +420,7 @@ async function exportProjectJira(resultsRelPath) {
   if (resp.ok && data.download_url) {
     window.location.href = data.download_url;
   } else {
-    alert(data.message || 'Échec export Jira CSV');
+    toast(data.message || 'Échec export Jira CSV', true);
   }
 }
 async function buildExecDocx(relDir) {
@@ -337,10 +431,10 @@ async function buildExecDocx(relDir) {
   });
   const data = await resp.json();
   if (resp.ok && data.job_id) {
-    showTab('panelWizard', document.querySelectorAll('.tab-btn')[1]);
+    showTab('panelWizard');
     pollJob(data.job_id);
   } else {
-    alert(data.message || 'Erreur lancement génération synthèse');
+    toast(data.message || 'Erreur lancement génération synthèse', true);
   }
 }
 function togglePackBoxes() {
@@ -378,7 +472,11 @@ async function startAuditJob() {
   const vapLines = document.getElementById('wizVapDocs').value.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
   const allowExecEl = document.getElementById('wizAllowExec');
   const runTools = allowExecEl ? allowExecEl.checked : false;
-  if (mode !== 'dossier' && !src) { alert('Indiquez un chemin local ou une URL Git.'); return; }
+  if (mode !== 'dossier' && !src) {
+    toast('Indiquez un chemin local ou une URL Git.', true);
+    document.getElementById('wizSource').focus();
+    return;
+  }
   document.getElementById('btnStartJob').disabled = true;
   document.getElementById('jobLinks').innerHTML = '';
   const resp = await fetch('/api/jobs', {
@@ -421,6 +519,7 @@ async function pollJob(jobId) {
     });
     document.getElementById('jobLinks').innerHTML = links.join('');
     refreshGallery();
+    toast('Job ' + jobId + ' terminé.');
   } else if (job.error) {
     document.getElementById('jobStatusTxt').textContent = 'Échec : ' + job.error;
   }
@@ -432,10 +531,202 @@ function renderPacksCatalog(packs) {
     + packs.map(p => '<tr><td><strong>' + escHtml(p.name) + '</strong>' + (p.default ? ' <span class="pill pill-ok">défaut</span>' : '') + '</td><td>' + escHtml(p.title) + '</td><td>' + p.count + '</td><td>' + p.blocking_cat_count + '</td><td>' + escHtml(p.tags.join(', ')) + '</td></tr>').join('')
     + '</tbody></table>';
 }
+const RV = { path: '', items: [], findings: [], idx: 0, summary: null };
+const STATUS_FR = {
+  compliant: 'Conforme', partially_compliant: 'Partiellement conforme', non_compliant: 'Non conforme',
+  not_verifiable: 'Non vérifiable', not_applicable: 'Non applicable'
+};
+const SEV_FR = { critical: 'Critique', high: 'Élevée', medium: 'Moyenne', low: 'Faible', info: 'Information' };
+function saveReviewer() {
+  try { localStorage.setItem('myarchitec-reviewer', document.getElementById('rvReviewer').value.trim()); } catch (e) {}
+}
+function openReview(path) {
+  showTab('panelReview');
+  document.getElementById('rvAudit').value = path;
+  loadReviewQueue(path);
+}
+async function loadReviewQueue(path) {
+  RV.path = path;
+  RV.items = [];
+  RV.summary = null;
+  if (!path) { renderReview(); return; }
+  const resp = await fetch('/api/review/queue?results_rel_path=' + encodeURIComponent(path));
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Impossible de charger la file.', true); renderReview(); return; }
+  applyQueue(data, true);
+}
+function applyQueue(data, jumpToFirstOpen) {
+  const prevId = RV.items[RV.idx] ? RV.items[RV.idx].id : null;
+  RV.items = data.items || [];
+  RV.findings = data.findings || [];
+  RV.summary = data.summary;
+  let idx = RV.items.findIndex(it => !it.done);
+  if (!jumpToFirstOpen && prevId) {
+    const after = RV.items.findIndex(it => it.id === prevId);
+    const nextOpen = RV.items.findIndex((it, i) => i > after && !it.done);
+    if (nextOpen >= 0) idx = nextOpen;
+  }
+  RV.idx = idx >= 0 ? idx : 0;
+  renderReview();
+}
+function renderReviewHead() {
+  const s = RV.summary;
+  const head = document.getElementById('rvHead');
+  if (!s) { head.innerHTML = ''; return; }
+  const st = s.stats || {};
+  const tot = st.total || 1;
+  const seg = (cls, n) => n ? '<span class="' + cls + '" style="width:' + (100 * n / tot).toFixed(2) + '%"></span>' : '';
+  head.innerHTML = '<div><div class="muted">Couverture de l’évaluation</div><strong style="font-size:1.3rem;color:var(--primary);">' + Number(s.coverage_pct).toFixed(0) + ' %</strong> <span class="muted">· ' + escHtml(s.score_label) + '</span>'
+    + '<div class="cov-bar">' + seg('seg-c', st.compliant) + seg('seg-p', st.partially_compliant) + seg('seg-n', st.non_compliant) + seg('seg-a', st.not_applicable) + seg('seg-v', st.not_verifiable) + '</div>'
+    + '<div class="muted">' + (st.not_verifiable || 0) + ' exigence(s) encore à instruire sur ' + (st.total || 0) + '</div></div>'
+    + '<div><div class="muted">Porte CAT</div>' + badgeForCat(s.cat_verdict) + (s.cat_not_verifiable ? ' <span class="muted">' + s.cat_not_verifiable + ' CAT non vérifiable(s)</span>' : '')
+    + '<div class="progress-wrap" aria-label="Avancement de la file"><div class="progress-bar" style="width:' + (s.queue_total ? (100 * s.queue_done / s.queue_total) : 0).toFixed(1) + '%"></div></div>'
+    + '<div class="muted">' + s.queue_done + ' / ' + s.queue_total + ' élément(s) traités</div></div>';
+}
+function renderReviewQueue() {
+  const box = document.getElementById('rvQueue');
+  if (!RV.items.length) { box.innerHTML = RV.path ? '<p class="muted" style="padding:10px;">Rien à instruire pour cet audit.</p>' : ''; return; }
+  let html = '';
+  let lastGroup = '';
+  RV.items.forEach((it, i) => {
+    const group = it.kind === 'finding' ? 'Indices AUTO à confirmer' : (it.gate === 'blocking_cat' ? 'Bloquantes CAT' : 'Autres exigences');
+    if (group !== lastGroup) { html += '<div class="q-sep">' + group + '</div>'; lastGroup = group; }
+    html += '<button type="button" role="option" aria-selected="' + (i === RV.idx) + '" class="q-item' + (it.done ? ' done' : '') + (i === RV.idx ? ' cur' : '') + '" data-idx="' + i + '">'
+      + '<span class="mk">' + (it.done ? '✓' : '') + '</span><span>' + escHtml(it.id) + ' · ' + escHtml(it.title) + '</span></button>';
+  });
+  box.innerHTML = html;
+  const cur = box.querySelector('.q-item.cur');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+function renderReviewCard() {
+  const card = document.getElementById('rvCard');
+  const it = RV.items[RV.idx];
+  if (!it) { card.innerHTML = '<p class="muted">' + (RV.path ? 'File vide.' : 'Choisissez un audit pour commencer.') + '</p>'; return; }
+  const doneNote = it.done ? '<p class="muted">Déjà traité' + (it.review.reviewer ? ' par ' + escHtml(it.review.reviewer) : '') + (it.review.comment ? ' : « ' + escHtml(it.review.comment) + ' »' : '') + '. Une nouvelle décision remplace la précédente.</p>' : '';
+  if (it.kind === 'finding') {
+    const proofs = (it.proofs || []).map(p => '<div class="ev">' + escHtml(p.path + (p.start_line ? ':' + p.start_line : '')) + '\\n' + escHtml(p.excerpt || '') + '</div>').join('');
+    card.innerHTML = '<div class="muted">' + escHtml(it.id) + ' · ' + escHtml(it.domain) + ' · criticité ' + escHtml(SEV_FR[it.severity] || it.severity) + ' · indice AUTO</div>'
+      + '<h3>' + escHtml(it.title) + '</h3>' + doneNote
+      + '<div class="rv-label">Observation</div><div>' + escHtml(it.observation) + '</div>'
+      + (proofs ? '<div class="rv-label">Preuves</div>' + proofs : '')
+      + '<div class="rv-label">Recommandation</div><div>' + escHtml(it.recommendation) + '</div>'
+      + '<label class="rv-label" for="rvNote" style="display:block;">Commentaire (obligatoire pour écarter)</label><textarea id="rvNote" rows="2"></textarea>'
+      + '<div class="dec-row">'
+      + '<button type="button" class="dec primary" data-dec="confirm"><kbd>V</kbd>Confirmer le constat</button>'
+      + '<button type="button" class="dec" data-dec="dismiss"><kbd>E</kbd>Écarter (faux positif)</button>'
+      + '<button type="button" class="dec" data-dec="skip"><kbd>S</kbd>Passer</button></div>';
+    return;
+  }
+  const linked = new Set(it.finding_ids || []);
+  const fids = RV.findings.map(f => '<label><input type="checkbox" class="rv-fid" value="' + escHtml(f.finding_id) + '"' + (linked.has(f.finding_id) ? ' checked' : '') + ' /> ' + escHtml(f.finding_id) + ' · ' + escHtml(f.title) + '</label>').join('');
+  const isAuto = it.origin === 'deterministic' && it.status !== 'not_verifiable';
+  card.innerHTML = '<div class="muted">' + escHtml(it.id) + ' · ' + escHtml(it.domain) + (it.gate === 'blocking_cat' ? ' · <strong>bloquante CAT</strong>' : '') + ' · criticité ' + escHtml(SEV_FR[it.severity] || it.severity) + '</div>'
+    + '<h3>' + escHtml(it.title) + '</h3>' + doneNote
+    + '<div class="rv-label">Statut actuel</div><div>' + escHtml(STATUS_FR[it.status] || it.status) + (isAuto ? ' <span class="pill pill-warn">pré-évalué AUTO</span>' : '') + '</div>'
+    + '<div class="rv-label">Ce que l’outil a relevé</div><div>' + escHtml(it.justification || '—') + '</div>'
+    + ((it.linked_findings || []).length ? '<div class="rv-label">Constats liés</div><div>' + it.linked_findings.map(f => escHtml(f.finding_id + ' · ' + f.title)).join('<br>') + '</div>' : '')
+    + '<label class="rv-label" for="rvNote" style="display:block;">Justification de votre décision</label><textarea id="rvNote" rows="3" placeholder="Preuve consultée, contexte, dérogation…"></textarea>'
+    + '<div class="row-inline" style="margin-top:8px;"><label class="muted" for="rvConf">Confiance</label><select id="rvConf" style="width:auto;"><option value="high">Élevée</option><option value="medium" selected>Moyenne</option><option value="low">Faible</option></select></div>'
+    + '<div class="rv-label">Constats à rattacher (obligatoire si partiel ou non conforme)</div><div class="fid-list">' + (fids || '<span class="muted">Aucun constat dans cet audit : un statut partiel ou non conforme nécessite d’abord un constat (via l’agent).</span>') + '</div>'
+    + '<div class="dec-row">'
+    + (isAuto ? '<button type="button" class="dec primary" data-dec="confirm"><kbd>V</kbd>Valider la pré-évaluation</button>' : '')
+    + '<button type="button" class="dec" data-dec="compliant"><kbd>C</kbd>Conforme</button>'
+    + '<button type="button" class="dec" data-dec="partially_compliant"' + (RV.findings.length ? '' : ' disabled') + '><kbd>P</kbd>Partiel</button>'
+    + '<button type="button" class="dec" data-dec="non_compliant"' + (RV.findings.length ? '' : ' disabled') + '><kbd>N</kbd>Non conforme</button>'
+    + '<button type="button" class="dec" data-dec="not_applicable"><kbd>A</kbd>Non applicable</button>'
+    + '<button type="button" class="dec" data-dec="skip"><kbd>S</kbd>Passer</button></div>';
+}
+function renderReview() {
+  renderReviewHead();
+  renderReviewQueue();
+  renderReviewCard();
+}
+async function submitDecision(decision) {
+  const it = RV.items[RV.idx];
+  if (!it) return;
+  if (decision === 'skip') {
+    RV.idx = Math.min(RV.idx + 1, RV.items.length - 1);
+    renderReview();
+    return;
+  }
+  const noteEl = document.getElementById('rvNote');
+  const note = noteEl ? noteEl.value.trim() : '';
+  const needsNote = (it.kind === 'requirement' && decision !== 'confirm') || (it.kind === 'finding' && decision === 'dismiss');
+  if (needsNote && !note) {
+    toast('Ajoutez une justification avant de décider.', true);
+    if (noteEl) noteEl.focus();
+    return;
+  }
+  const body = {
+    results_rel_path: RV.path, kind: it.kind, id: it.id, decision,
+    justification: note, reviewer: document.getElementById('rvReviewer').value.trim()
+  };
+  if (it.kind === 'requirement') {
+    const conf = document.getElementById('rvConf');
+    body.confidence = conf ? conf.value : 'medium';
+    body.finding_ids = Array.from(document.querySelectorAll('.rv-fid:checked')).map(cb => cb.value);
+  }
+  document.querySelectorAll('#rvCard .dec').forEach(b => { b.disabled = true; });
+  const resp = await fetch('/api/review/decision', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    toast(data.message || 'Décision refusée.', true);
+    renderReviewCard();
+    return;
+  }
+  toast(it.id + ' enregistré.');
+  applyQueue(data, false);
+  refreshGallery();
+}
+async function regenerateDeliverables() {
+  if (!RV.path) { toast('Choisissez un audit.', true); return; }
+  const relDir = RV.path.includes('/') ? RV.path.slice(0, RV.path.lastIndexOf('/')) : '.';
+  const resp = await fetch('/api/jobs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'dossier', output_subdir: relDir, audience: 'full' })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Erreur de régénération.', true); return; }
+  toast('Régénération lancée (suivi dans l’onglet Nouvel Audit).');
+  pollJob(data.job_id);
+}
+async function resumeRunningJobs() {
+  try {
+    const resp = await fetch('/api/jobs');
+    const data = await resp.json();
+    const running = (data.jobs || []).find(j => j.status === 'running');
+    if (running) { toast('Reprise du suivi du job ' + running.job_id + '.'); pollJob(running.job_id); }
+  } catch (e) {}
+}
 window.addEventListener('DOMContentLoaded', () => {
   if (STUDIO_BOOT.allow_exec) document.getElementById('wizExecWrap').style.display = 'flex';
   renderPacksCatalog(STUDIO_BOOT.packs || []);
   renderGallery(STUDIO_BOOT.projects || []);
+  try { document.getElementById('rvReviewer').value = localStorage.getItem('myarchitec-reviewer') || ''; } catch (e) {}
+  document.getElementById('galleryGrid').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-review]');
+    if (b) openReview(b.dataset.review);
+  });
+  document.getElementById('rvQueue').addEventListener('click', ev => {
+    const b = ev.target.closest('.q-item');
+    if (b) { RV.idx = Number(b.dataset.idx); renderReview(); }
+  });
+  document.getElementById('rvCard').addEventListener('click', ev => {
+    const b = ev.target.closest('.dec');
+    if (b && !b.disabled) submitDecision(b.dataset.dec);
+  });
+  document.addEventListener('keydown', ev => {
+    if (!document.getElementById('panelReview').classList.contains('active')) return;
+    if (ev.target.closest('input, textarea, select') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const map = { c: 'compliant', p: 'partially_compliant', n: 'non_compliant', a: 'not_applicable', v: 'confirm', e: 'dismiss', s: 'skip' };
+    const dec = map[ev.key.toLowerCase()];
+    if (!dec) return;
+    const btn = document.querySelector('#rvCard .dec[data-dec="' + dec + '"]');
+    if (btn && !btn.disabled) { ev.preventDefault(); submitDecision(dec); }
+  });
+  resumeRunningJobs();
 });
 </script>
 </body>
@@ -453,6 +744,37 @@ def create_studio_app(
 
     jobs_lock = threading.Lock()
     jobs: dict[str, dict[str, Any]] = {}
+    jobs_file = root / ".myarchitec-studio" / "jobs.json"
+
+    def _persist_jobs_locked() -> None:
+        """Écrit les 30 derniers jobs sur disque (appelé sous `jobs_lock`)."""
+        try:
+            jobs_file.parent.mkdir(parents=True, exist_ok=True)
+            recent = list(jobs.values())[-30:]
+            tmp = jobs_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(recent, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(jobs_file)
+        except OSError:
+            pass
+
+    def _restore_jobs() -> None:
+        """Recharge l'historique : un job resté « running » a été interrompu par l'arrêt du Studio."""
+        if not jobs_file.is_file():
+            return
+        try:
+            saved = json.loads(jobs_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for job in saved if isinstance(saved, list) else []:
+            if not isinstance(job, dict) or not job.get("job_id"):
+                continue
+            if job.get("status") == "running":
+                job["status"] = "interrupted"
+                job["phase"] = "Interrompu"
+                job["error"] = "Studio arrêté pendant l'exécution : relancez le job."
+            jobs[str(job["job_id"])] = job
+
+    _restore_jobs()
 
     def _update_job(job_id: str, **updates: Any) -> None:
         with jobs_lock:
@@ -463,6 +785,7 @@ def create_studio_app(
             job.update(updates)
             if log_msg:
                 job["logs"].append(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {log_msg}")
+            _persist_jobs_locked()
 
     def _artifact_links_for_dir(target_dir: Path) -> list[dict[str, str]]:
         candidates: list[tuple[Path | None, str]] = [
@@ -618,7 +941,7 @@ def create_studio_app(
                 }
             )
         except AuditError as exc:
-            return JSONResponse(exc.to_dict(), status_code=400)
+            return _audit_error_response(exc)
 
     async def api_jobs_list(_request: Request) -> Response:
         with jobs_lock:
@@ -663,6 +986,7 @@ def create_studio_app(
         }
         with jobs_lock:
             jobs[job_id] = job_record
+            _persist_jobs_locked()
 
         worker_params = {
             "mode": mode,
@@ -690,7 +1014,44 @@ def create_studio_app(
         try:
             return JSONResponse(compare_audit_results(b_file, c_file))
         except AuditError as exc:
-            return JSONResponse(exc.to_dict(), status_code=400)
+            return _audit_error_response(exc)
+
+    def _results_file_from(raw_rel: str) -> Path:
+        target = _safe_file_within_root(root, raw_rel)
+        if target.suffix.lower() != ".json" or not target.is_file():
+            raise FileNotFoundError("Fichier audit-results.json introuvable.")
+        return target
+
+    async def api_review_queue(request: Request) -> Response:
+        raw_rel = str(request.query_params.get("results_rel_path") or "").strip()
+        try:
+            r_file = _results_file_from(raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": "not_found", "message": str(exc)}, status_code=404)
+        try:
+            return JSONResponse(build_review_queue(r_file))
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    review_lock = threading.Lock()
+
+    async def api_review_decision(request: Request) -> Response:
+        data = await request.json()
+        raw_rel = str(data.get("results_rel_path") or "").strip()
+        try:
+            r_file = _results_file_from(raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": "not_found", "message": str(exc)}, status_code=404)
+        try:
+            # Lecture-modification-écriture d'audit-results.json : une décision à la fois.
+            with review_lock:
+                return JSONResponse(apply_review_decision(r_file, data))
+        except AuditError as exc:
+            return _audit_error_response(exc)
 
     async def api_export_issues(request: Request) -> Response:
         data = await request.json()
@@ -711,7 +1072,7 @@ def create_studio_app(
             res["download_url"] = f"/reports/{rel_out}"
             return JSONResponse(res)
         except AuditError as exc:
-            return JSONResponse(exc.to_dict(), status_code=400)
+            return _audit_error_response(exc)
 
     async def reports_index(_request: Request) -> Response:
         body = render_reports_gallery_html(root, url_prefix="/reports", studio_link=True)
@@ -747,6 +1108,8 @@ def create_studio_app(
         Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),
         Route("/api/compare", api_compare, methods=["POST"]),
         Route("/api/export-issues", api_export_issues, methods=["POST"]),
+        Route("/api/review/queue", api_review_queue, methods=["GET"]),
+        Route("/api/review/decision", api_review_decision, methods=["POST"]),
         Route("/reports", reports_index, methods=["GET"]),
         Route("/reports/", reports_index, methods=["GET"]),
         Route("/reports/{file_path:path}", reports_file, methods=["GET"]),
