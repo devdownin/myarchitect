@@ -20,10 +20,14 @@ from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .kafka_topics import (
     extract_config_class_topic_defaults,
+    extract_java_consumer_groups,
     extract_java_consumer_topics,
     extract_java_producer_topics,
+    extract_properties_groups,
     extract_properties_topics,
+    extract_yaml_groups,
     extract_yaml_topics,
+    listener_group,
     is_application_config,
     resolve_code_topics,
 )
@@ -267,7 +271,15 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                     "path": rel,
                                     "start_line": ms,
                                     "end_line": min(me, ms + 5),
-                                    "details": {"annotation": redact_text(m_kafka.group(1)).text[:120]},
+                                    "details": {
+                                        "annotation": redact_text(m_kafka.group(1)).text[:120],
+                                        # Lu sur l'annotation entière : la coupe à 120 caractères le perdrait.
+                                        **(
+                                            {"group_id": g}
+                                            if (g := listener_group(m_kafka.group(1)))
+                                            else {}
+                                        ),
+                                    },
                                 }
                             )
 
@@ -315,6 +327,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
             )
         buckets["messaging_and_events"].extend(extract_java_producer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_consumer_topics(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_java_consumer_groups(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1
@@ -545,8 +558,10 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
     if is_application_config(path) and "/src/test/" not in f"/{rel}":
         if path.suffix.lower() == ".properties":
             buckets["messaging_and_events"].extend(extract_properties_topics(text, rel))
+            buckets["messaging_and_events"].extend(extract_properties_groups(text, rel))
             return
         buckets["messaging_and_events"].extend(extract_yaml_topics(text, rel))
+        buckets["messaging_and_events"].extend(extract_yaml_groups(text, rel))
 
     if low.startswith("application") and path.suffix.lower() in (".yml", ".yaml"):
         try:

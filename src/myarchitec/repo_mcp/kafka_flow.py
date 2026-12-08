@@ -20,7 +20,7 @@ from typing import Any
 from myarchitec.common.workspace import prepare_output_dir
 
 from .db_access import declared_drivers, scan_file_for_database, summarize_database
-from .kafka_topics import PLACEHOLDER_RE, TOPIC_NAME_RE, normalize_property
+from .kafka_topics import GROUP_NAME_RE, PLACEHOLDER_RE, TOPIC_NAME_RE, normalize_property
 from .spec_surfaces import _scan_root, new_buckets, resolve_messaging, scan_roots
 
 LISTENER_TOPICS_RE = re.compile(r"\btopics\s*=\s*(\{[^}]*\}?|\"[^\"]*\"|[^,)]+)")
@@ -66,6 +66,58 @@ def _listener_topics(
     return topics, problems
 
 
+def _is_streams_property(prop: str) -> bool:
+    return "streams" in prop.lower() and "application" in prop.lower()
+
+
+class _Groups:
+    """Les groupes de consommateurs de chaque service : configuration, code, écouteurs.
+
+    Ne nomme un groupe que s'il est lu sans ambiguïté ; un ``${…}`` sans valeur ou un identifiant
+    calculé reste une expression, que l'appelant range parmi les appels non résolus.
+    """
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self.config: dict[tuple[str, str], set[str]] = {}
+        self.declared: dict[str, dict[str, list[str]]] = {}
+        self.by_path: dict[tuple[str, str, str], set[str]] = {}
+        for e in events:
+            d = e.get("details", {})
+            if e.get("kind") == "kafka_group_config" and d.get("group"):
+                svc = e.get("service", "")
+                self.config.setdefault((svc, normalize_property(d["property"])), set()).add(d["group"])
+                self.declare(svc, d["group"], _site(e))
+
+    def declare(self, service: str, group: str, site: str) -> None:
+        sites = self.declared.setdefault(service, {}).setdefault(group, [])
+        if site not in sites:
+            sites.append(site)
+
+    def _single(self, service: str, streams: bool) -> str | None:
+        values = {
+            g for (svc, prop), gs in self.config.items() if svc == service
+            and _is_streams_property(prop) == streams and "bindings" not in prop for g in gs
+        }
+        return next(iter(values)) if len(values) == 1 else None
+
+    def default(self, service: str) -> str | None:
+        """``spring.kafka.consumer.group-id`` et ses pareils, quand une seule valeur est lue."""
+        return self._single(service, streams=False)
+
+    def streams_id(self, service: str) -> str | None:
+        return self._single(service, streams=True)
+
+    def resolve(self, service: str, raw: str) -> str | None:
+        m_ph = PLACEHOLDER_RE.match(raw)
+        if not m_ph:
+            return raw if GROUP_NAME_RE.match(raw) else None
+        values = self.config.get((service, normalize_property(m_ph.group(1))), set())
+        if len(values) == 1:
+            return next(iter(values))
+        default = m_ph.group(2)
+        return default if default and GROUP_NAME_RE.match(default) else None
+
+
 def build_kafka_flow(
     events: list[dict[str, Any]],
     databases: dict[str, list[dict[str, Any]]],
@@ -79,7 +131,9 @@ def build_kafka_flow(
             config.setdefault((e.get("service", ""), normalize_property(d["property"])), set()).add(d["topic"])
 
     edges: dict[tuple[str, str, str], list[str]] = {}
+    edge_groups: dict[tuple[str, str], set[str]] = {}
     unresolved: list[dict[str, Any]] = []
+    groups = _Groups(events)
     configured: list[tuple[str, str, str]] = []
 
     def edge(service: str, topic: str, kind: str, site: str) -> None:
@@ -94,6 +148,33 @@ def build_kafka_flow(
         )
 
     for e in events:
+        d = e.get("details", {})
+        service = e.get("service", "")
+        if e.get("kind") == "kafka_consumer_group":
+            name = d.get("group")
+            if not name and d.get("property"):
+                name = groups.resolve(service, "${" + d["property"] + "}")
+            if name:
+                groups.declare(service, name, _site(e))
+                groups.by_path.setdefault((service, e["path"], d.get("call", "")), set()).add(name)
+            else:
+                miss(e, "groupe", f"identifiant de groupe « {d.get('group_expression', '?')} » non résolu")
+        elif e.get("kind") == "kafka_group_config" and not d.get("group"):
+            miss(e, "groupe", f"groupe « {d.get('group_expression', '?')} » non résolu ({d.get('property')})")
+
+    def consumer_group(e: dict[str, Any]) -> str | None:
+        """Le groupe sous lequel lit un appel : le sien s'il est écrit, sinon celui du service."""
+        service, d = e.get("service", ""), e.get("details", {})
+        if str(d.get("call", "")).startswith("StreamsBuilder"):
+            in_file = groups.by_path.get((service, e["path"], "application.id"), set())
+            return next(iter(in_file)) if len(in_file) == 1 else groups.streams_id(service)
+        in_file = set().union(
+            *(v for (svc, path, call), v in groups.by_path.items()
+              if svc == service and path == e["path"] and call != "application.id")
+        )
+        return next(iter(in_file)) if len(in_file) == 1 else groups.default(service)
+
+    for e in events:
         kind = e.get("kind")
         d = e.get("details", {})
         service = e.get("service", "")
@@ -101,6 +182,8 @@ def build_kafka_flow(
             role = "produces" if kind == "kafka_producer" else "consumes"
             if d.get("topic"):
                 edge(service, d["topic"], role, _site(e))
+                if role == "consumes" and (g := consumer_group(e)):
+                    edge_groups.setdefault((service, d["topic"]), set()).add(g)
             elif d.get("topic_pattern"):
                 miss(e, role, f"motif « {d['topic_pattern']} »")
             else:
@@ -110,8 +193,19 @@ def build_kafka_flow(
                 miss(e, role, reason)
         elif kind == "kafka_listener":
             topics, problems = _listener_topics(e, config)
+            group = None
+            if d.get("group_id"):
+                group = groups.resolve(service, d["group_id"])
+                if group:
+                    groups.declare(service, group, _site(e))
+                else:
+                    problems.append(f"groupe « {d['group_id']} » non résolu")
+            else:
+                group = groups.default(service)
             for t in topics:
                 edge(service, t, "consumes", _site(e))
+                if group:
+                    edge_groups.setdefault((service, t), set()).add(group)
             for p in problems:
                 miss(e, "consumes", p)
         elif kind == "kafka_topic_config" and d.get("topic") and d.get("source") != "java_default":
@@ -122,7 +216,9 @@ def build_kafka_flow(
             edge(service, topic, "configures", site)
 
     clients = {e.get("service", "") for e in events if e.get("kind") == "kafka_client"}
-    services = sorted({s for s, _, _ in edges} | {u["service"] for u in unresolved} | clients | set(databases))
+    services = sorted(
+        {s for s, _, _ in edges} | {u["service"] for u in unresolved} | clients | set(databases) | set(groups.declared)
+    )
     topics_all = sorted({t for _, t, _ in edges})
     topics = topics_all[:MAX_TOPICS]
 
@@ -152,19 +248,30 @@ def build_kafka_flow(
                 "produces": sorted({t for ss, t, k in edges if ss == s and k == "produces"}),
                 "consumes": sorted({t for ss, t, k in edges if ss == s and k == "consumes"}),
                 "configures": sorted({t for ss, t, k in edges if ss == s and k == "configures"}),
+                "consumer_groups": [
+                    {"group": g, "sites": sites} for g, sites in sorted(groups.declared.get(s, {}).items())
+                ],
                 "unresolved": sum(1 for u in unresolved if u["service"] == s),
                 "database": summarize_database(databases.get(s, []), (drivers or {}).get(s)),
             }
         )
 
-    edge_rows = [
-        {"service": s, "topic": t, "kind": k, "sites": sites}
-        for (s, t, k), sites in sorted(edges.items())
-        if t in topics
-    ]
+    edge_rows = []
+    for (s, t, k), sites in sorted(edges.items()):
+        if t not in topics:
+            continue
+        row: dict[str, Any] = {"service": s, "topic": t, "kind": k, "sites": sites}
+        if k == "consumes":
+            # Vide : le groupe n'a pas été lu, ce qui ne veut pas dire que la lecture n'en a pas.
+            row["groups"] = sorted(edge_groups.get((s, t), set()))
+        edge_rows.append(row)
     reasons = []
-    if unresolved:
-        reasons.append(f"{len(unresolved)} appel(s) Kafka sans nom de topic lisible")
+    unnamed_topics = sum(1 for u in unresolved if u["role"] != "groupe")
+    unnamed_groups = len(unresolved) - unnamed_topics
+    if unnamed_topics:
+        reasons.append(f"{unnamed_topics} appel(s) Kafka sans nom de topic lisible")
+    if unnamed_groups:
+        reasons.append(f"{unnamed_groups} groupe(s) de consommateurs sans identifiant lisible")
     if len(topics_all) > MAX_TOPICS:
         reasons.append(f"{len(topics_all) - MAX_TOPICS} topic(s) au-delà du plafond de {MAX_TOPICS}")
     result = {
@@ -175,7 +282,10 @@ def build_kafka_flow(
         "coverage": {
             "complete": not reasons,
             "reasons": reasons,
-            "note": "Un graphe statique partiel ne prouve ni l'absence d'un flux ni celle d'une base.",
+            "note": (
+                "Un graphe statique partiel ne prouve ni l'absence d'un flux ni celle d'une base ; "
+                "un groupe non lu n'est pas une lecture sans groupe."
+            ),
         },
     }
     result["mermaid"] = render_mermaid(result)
@@ -225,7 +335,10 @@ def render_mermaid(graph: dict[str, Any]) -> str:
         if e["kind"] == "produces":
             lines.append(f"    {sid} -->|produit| {tid}")
         elif e["kind"] == "consumes":
-            lines.append(f"    {tid} -->|consomme| {sid}")
+            if e.get("groups"):
+                lines.append(f'    {tid} -->|"consomme · {_label(", ".join(e["groups"][:2]))}"| {sid}')
+            else:
+                lines.append(f"    {tid} -->|consomme| {sid}")
         else:
             lines.append(f"    {sid} -.-|configure| {tid}")
     return "\n".join(lines) + "\n"
@@ -277,7 +390,7 @@ def extract_kafka_flow(
         "artifacts": {"mmd_files": [], "png_files": [], "json_files": []},
     }
 
-    graph["has_kafka"] = bool(graph["edges"] or graph["unresolved"])
+    graph["has_kafka"] = bool(graph["edges"] or [u for u in graph["unresolved"] if u["role"] != "groupe"])
     if output_dir is not None and (write_if_empty or graph["has_kafka"]):
         import json
 
@@ -319,7 +432,7 @@ def load_kafka_flow(output_dir: str | Path) -> dict[str, Any] | None:
 
 def kafka_flow_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]], str]:
     """En-têtes, lignes par service et phrase de couverture, partagés par les rapports Word, Markdown et HTML."""
-    headers = ["Service", "Produit", "Consomme", "Base de données", "Appels sans nom"]
+    headers = ["Service", "Produit", "Consomme", "Groupes", "Base de données", "Appels sans nom"]
     rows: list[list[str]] = []
     for s in graph.get("services", []):
         db = s.get("database", {})
@@ -328,6 +441,7 @@ def kafka_flow_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]],
                 s["name"],
                 ", ".join(s.get("produces", [])) or "—",
                 ", ".join(s.get("consumes", [])) or "—",
+                ", ".join(g["group"] for g in s.get("consumer_groups", [])) or "—",
                 database_label(db) if db.get("detected") else "aucun accès lu",
                 str(s.get("unresolved", 0)),
             ]

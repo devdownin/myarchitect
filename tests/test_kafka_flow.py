@@ -58,7 +58,7 @@ public class BillingListener {
     _write(
         root,
         "billing/src/main/resources/application.yml",
-        "billing:\n  input-topic: orders.created\n  dead-letter-topic: billing.dlq\nspring:\n  datasource:\n    url: ${DB_URL:jdbc:mysql://db/billing}\n",
+        "billing:\n  input-topic: orders.created\n  dead-letter-topic: billing.dlq\nspring:\n  kafka:\n    consumer:\n      group-id: billing\n  datasource:\n    url: ${DB_URL:jdbc:mysql://db/billing}\n",
     )
     _write(root, "notifier/pom.xml", POM.format(name="notifier", deps=""))
     _write(
@@ -68,6 +68,7 @@ public class BillingListener {
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 public class Notifier {
     void run(KafkaConsumer<String, String> consumer) {
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "notifier");
         consumer.subscribe(List.of("invoices.issued", "orders.created"));
         consumer.subscribe(topicsFromCaller);
     }
@@ -109,9 +110,16 @@ def test_graphe_services_topics_bases(tmp_path: Path) -> None:
     assert reasons == ["motif de topics (topicPattern)", "« topicsFromCaller » non résolu"]
     assert graph["coverage"]["complete"] is False
 
+    # Le groupe relie le code au cluster : celui de la configuration du service, celui posé dans le code.
+    assert billing["consumer_groups"] == [{"group": "billing", "sites": ["billing/src/main/resources/application.yml:7"]}]
+    assert [g["group"] for g in notifier["consumer_groups"]] == ["notifier"]
+    consumes = {(e["service"], e["topic"]): e["groups"] for e in graph["edges"] if e["kind"] == "consumes"}
+    assert consumes[("billing", "orders.created")] == ["billing"]
+    assert consumes[("notifier", "invoices.issued")] == ["notifier"]
+
     mmd = graph["mermaid"]
     assert "svc_orders -->|produit| topic_orders_created" in mmd
-    assert "topic_orders_created -->|consomme| svc_billing" in mmd
+    assert 'topic_orders_created -->|"consomme · billing"| svc_billing' in mmd
     assert "svc_billing -.-|configure| topic_billing_dlq" in mmd
     assert 'db_orders[("PostgreSQL / JPA")]' in mmd
     assert "db_notifier" not in mmd
@@ -184,6 +192,57 @@ def test_graphe_sans_lecture_de_fichiers() -> None:
     assert all(e["topic"] != "z.default" for e in graph["edges"])
 
 
+def test_groupes_de_consommateurs() -> None:
+    from myarchitec.repo_mcp.kafka_topics import (
+        extract_java_consumer_groups,
+        extract_properties_groups,
+        extract_yaml_groups,
+        listener_group,
+    )
+
+    assert listener_group('topics = "a", groupId = "g1"') == "g1"
+    assert listener_group('id = "l1", topics = "a"') == "l1"
+    assert listener_group('id = "l1", idIsGroup = false, topics = "a"') is None
+    assert listener_group('topics = "a"') is None
+
+    java = """import org.apache.kafka.clients.consumer.ConsumerConfig;
+class C {
+    static final String GROUP = "orders-reader";
+    void f() {
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP);
+        props.put("group.id", prefix + session);
+        props.put(StreamsConfig.APPLICATION_ID_CONFIG, "stream-app");
+        group.groupId();
+    }
+}
+"""
+    found = [(e["start_line"], e["details"]) for e in extract_java_consumer_groups(java, "C", "C.java")]
+    assert found == [
+        (5, {"call": "group.id", "group": "orders-reader", "constant": "GROUP"}),
+        (6, {"call": "group.id", "group_expression": "prefix + session"}),
+        (7, {"call": "application.id", "group": "stream-app"}),
+    ]
+
+    yml = "spring:\n  kafka:\n    consumer:\n      group-id: ${GROUP:shop}\n    streams:\n      application-id: shop-streams\n  cloud:\n    stream:\n      bindings:\n        in:\n          group: binder\napp:\n  kafka:\n    group.id: ${G}\n"
+    groups = [(e["start_line"], e["details"].get("group") or e["details"]["group_expression"]) for e in extract_yaml_groups(yml, "a.yml")]
+    assert groups == [(4, "shop"), (6, "shop-streams"), (11, "binder"), (14, "${G}")]
+    assert extract_properties_groups("spring.kafka.consumer.group-id=p1\nother.id=x\n", "a.properties")[0]["details"]["group"] == "p1"
+
+    # Un identifiant calculé n'est pas deviné : il rend le relevé partiel.
+    events = [
+        {"kind": "kafka_listener", "service": "a", "path": "A.java", "start_line": 3,
+         "details": {"annotation": 'topics = "t.one", groupId = "${app.group}"', "group_id": "${app.group}"}},
+        {"kind": "kafka_group_config", "service": "a", "path": "a.yml", "start_line": 2,
+         "details": {"property": "app.group", "group": "resolved-g"}},
+        {"kind": "kafka_consumer_group", "service": "b", "path": "B.java", "start_line": 7,
+         "details": {"call": "group.id", "group_expression": "prefix + session"}},
+    ]
+    graph = build_kafka_flow(events, {})
+    assert graph["edges"][0]["groups"] == ["resolved-g"]
+    assert [u["reason"] for u in graph["unresolved"]] == ["identifiant de groupe « prefix + session » non résolu"]
+    assert "1 groupe(s) de consommateurs sans identifiant lisible" in graph["coverage"]["reasons"]
+
+
 def test_outil_mcp_declare() -> None:
     server = create_unified_server("read-only")
     import asyncio
@@ -246,11 +305,11 @@ def test_rapports_word_markdown_html(tmp_path: Path) -> None:
     assert any("source : kafka-flow.png" in t for t in texts)
     table = next(t for t in doc.tables if t.rows[0].cells[0].text == "Service")
     rows = {r.cells[0].text: [c.text for c in r.cells] for r in table.rows[1:]}
-    assert rows["orders"] == ["orders", "orders.created", "—", "PostgreSQL / JPA", "0"]
-    assert rows["notifier"][3] == "aucun accès lu"
+    assert rows["orders"] == ["orders", "orders.created", "—", "—", "PostgreSQL / JPA", "0"]
+    assert rows["notifier"][3:5] == ["notifier", "aucun accès lu"]
 
     md = Path(files["md"]).read_text(encoding="utf-8")
-    assert "## Flux Kafka par service" in md and "| orders | orders.created | — | PostgreSQL / JPA | 0 |" in md
+    assert "## Flux Kafka par service" in md and "| orders | orders.created | — | — | PostgreSQL / JPA | 0 |" in md
 
     html = Path(files["html"]).read_text(encoding="utf-8")
     assert 'id="sec-kafka"' in html and 'href="#sec-kafka"' in html and 'id="kafkaFlowTable"' in html

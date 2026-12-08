@@ -467,3 +467,138 @@ def is_application_config(path: Path) -> bool:
 
 # Ancien nom, gardé pour les appelants existants.
 resolve_producer_topics = resolve_code_topics
+
+
+# --- Groupes de consommateurs -------------------------------------------------------------------
+#
+# Un service du code ne se relie à ce qu'un cluster montre que par son groupe : le cluster connaît
+# des groupes, pas des classes. Un identifiant calculé (préfixe + session, par exemple) reste une
+# expression : le deviner donnerait un nom qu'aucun cluster ne porte.
+
+GROUP_NAME_RE = re.compile(r"^[A-Za-z0-9._:-]{1,249}$")
+GROUP_KEY_RE = re.compile(
+    r"(ConsumerConfig\s*\.\s*GROUP_ID_CONFIG|StreamsConfig\s*\.\s*APPLICATION_ID_CONFIG"
+    r'|"group\.id"|"application\.id")\s*,'
+)
+GROUP_SETTER_RE = re.compile(r"\.\s*(?:set)?[gG]roupId\s*\(")
+LISTENER_GROUP_RE = re.compile(r'\bgroupId\s*=\s*"([^"]*)"')
+LISTENER_ID_RE = re.compile(r'(?<![\w.])id\s*=\s*"([^"]*)"')
+
+
+def listener_group(annotation: str) -> str | None:
+    """Le groupe d'un ``@KafkaListener`` : ``groupId``, sinon ``id`` tant que ``idIsGroup`` n'est pas faux."""
+    m = LISTENER_GROUP_RE.search(annotation)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    if re.search(r"\bidIsGroup\s*=\s*false\b", annotation):
+        return None
+    m_id = LISTENER_ID_RE.search(annotation)
+    return m_id.group(1).strip() if m_id and m_id.group(1).strip() else None
+
+
+def _group_details(expr: str, consts: dict[str, str], value_fields: dict[str, str]) -> dict[str, Any]:
+    expr = " ".join(expr.split())
+    m_lit = LITERAL_RE.match(expr)
+    if m_lit and GROUP_NAME_RE.match(m_lit.group(1)):
+        return {"group": m_lit.group(1)}
+    ident = expr.rsplit(".", 1)[-1] if re.fullmatch(r"[\w.]+", expr) else ""
+    if ident and ident in consts and GROUP_NAME_RE.match(consts[ident]):
+        return {"group": consts[ident], "constant": ident}
+    details: dict[str, Any] = {"group_expression": redact_text(expr).text[:120]}
+    if ident and ident in value_fields:
+        details["property"] = value_fields[ident]
+    return details
+
+
+def extract_java_consumer_groups(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Les ``group.id`` / ``application.id`` posés dans le code : ``props.put(…)``, ``.groupId(…)``."""
+    if not KAFKA_IMPORT_RE.search(text):
+        return []
+    code = blank_java_comments(text)
+    consts = {m.group(1): m.group(2) for m in STRING_CONST_RE.finditer(code)}
+    value_fields = {m.group(2): m.group(1) for m in VALUE_FIELD_RE.finditer(code)}
+    out: list[dict[str, Any]] = []
+
+    def add(pos: int, call: str, expr: str) -> None:
+        ln = text[:pos].count("\n") + 1
+        details = {"call": call, **_group_details(expr, consts, value_fields)}
+        out.append({"kind": "kafka_consumer_group", "symbol": symbol, "path": rel,
+                    "start_line": ln, "end_line": ln, "details": details})
+
+    for m in GROUP_KEY_RE.finditer(code):
+        open_idx = code.rfind("(", 0, m.start())
+        args = split_call_args(code, open_idx) if open_idx >= 0 else []
+        if len(args) >= 2 and args[1]:
+            call = "application.id" if "APPLICATION" in m.group(1) or "application" in m.group(1) else "group.id"
+            add(m.start(), call, args[1])
+    for m in GROUP_SETTER_RE.finditer(code):
+        args = split_call_args(code, m.end() - 1)
+        if args and args[0]:
+            add(m.start(), "groupId", args[0])
+    return out
+
+
+def _is_group_key(path: list[str]) -> bool:
+    # Une clé YAML peut porter des points (``group.id: x``) : elle est redécoupée.
+    low = [q for p in path for q in p.lower().split(".")]
+    if not low:
+        return False
+    leaf = low[-1]
+    if leaf in ("group-id", "groupid", "group_id") or low[-2:] == ["group", "id"]:
+        return True
+    if leaf == "group" and "bindings" in low:  # Spring Cloud Stream : bindings.<canal>.group
+        return True
+    return "streams" in low and (leaf in ("application-id", "applicationid") or low[-2:] == ["application", "id"])
+
+
+def _group_config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+    raw = raw.strip()
+    base = {"kind": "kafka_group_config", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
+    m_ph = PLACEHOLDER_RE.match(raw)
+    if m_ph:
+        default = (m_ph.group(2) or "").strip()
+        if default and GROUP_NAME_RE.match(default):
+            return [{**base, "details": {"property": prop, "group": default, "placeholder": raw, "default_only": True}}]
+        return [{**base, "details": {"property": prop, "group_expression": redact_text(raw).text[:120]}}]
+    if GROUP_NAME_RE.match(raw):
+        return [{**base, "details": {"property": prop, "group": raw}}]
+    if "${" in raw:
+        return [{**base, "details": {"property": prop, "group_expression": redact_text(raw).text[:120]}}]
+    return []
+
+
+def _walk_yaml_groups(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]]) -> None:
+    if isinstance(node, yaml.MappingNode):
+        for k_node, v_node in node.value:
+            if isinstance(k_node, yaml.ScalarNode):
+                _walk_yaml_groups(v_node, [*path, str(k_node.value)], rel, out)
+    elif isinstance(node, yaml.SequenceNode):
+        for idx, item in enumerate(node.value):
+            _walk_yaml_groups(item, [*path, f"[{idx}]"], rel, out)
+    elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and _is_group_key(path):
+        out.extend(_group_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+
+
+def extract_yaml_groups(text: str, rel: str) -> list[dict[str, Any]]:
+    """Les groupes d'un ``application*.yml`` : ``spring.kafka.consumer.group-id``, ``bindings.*.group``…"""
+    out: list[dict[str, Any]] = []
+    try:
+        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            if doc is not None:
+                _walk_yaml_groups(doc, [], rel, out)
+    except yaml.YAMLError:
+        return out
+    return out
+
+
+def extract_properties_groups(text: str, rel: str) -> list[dict[str, Any]]:
+    """Les groupes d'un ``application*.properties``."""
+    out: list[dict[str, Any]] = []
+    for ln, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s[0] in "#!":
+            continue
+        m = re.match(r"^([^=:\s]+)\s*[=:]\s*(.*)$", s)
+        if m and _is_group_key(m.group(1).split(".")):
+            out.extend(_group_config_entry(m.group(1), m.group(2), rel, ln))
+    return out
