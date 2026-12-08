@@ -372,6 +372,35 @@ _BASE_CSS = """
   .cov-legend i {{ display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }}
   .seg-c {{ background: #16A34A; }} .seg-p {{ background: #F59E0B; }} .seg-n {{ background: #DC2626; }} .seg-a {{ background: #94A3B8; }}
   .seg-v {{ background: repeating-linear-gradient(45deg, #E2E8F0 0 4px, #CBD5E1 4px 8px); }}
+  .chips {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }}
+  .chip {{ background: var(--card); color: var(--primary); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-weight: 600; font-size: 0.82rem; cursor: pointer; }}
+  .chip.active {{ background: var(--primary); color: #fff; border-color: var(--primary); }}
+  body.dark-mode .chip.active {{ color: #0F172A; }}
+  #matrixTable tbody tr {{ cursor: pointer; }}
+  #matrixTable tbody tr:hover td {{ background: rgba(59, 130, 246, 0.06); }}
+  #matrixTable tbody tr.row-open td {{ background: rgba(59, 130, 246, 0.12); }}
+  #matrixTable tbody tr:focus-visible {{ outline: 2px solid var(--primary); outline-offset: -2px; }}
+  .col-just {{ display: none; }}
+  .req-detail[hidden] {{ display: none !important; }}
+  .drawer {{ position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18); z-index: 900; transform: translateX(105%); transition: transform 0.2s ease; display: flex; flex-direction: column; }}
+  .drawer.open {{ transform: none; }}
+  .drawer-head {{ padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }}
+  .drawer-head h3 {{ margin: 0; font-size: 1rem; color: var(--primary); }}
+  .drawer-body {{ padding: 14px 16px; overflow-y: auto; flex: 1; font-size: 0.88rem; }}
+  .drawer-body dt {{ font-size: 0.76rem; color: var(--muted); font-weight: 600; margin-top: 10px; }}
+  .drawer-body dd {{ margin: 2px 0 0 0; }}
+  .drawer-body .review-controls {{ flex-direction: column; align-items: stretch; }}
+  .drawer-body .review-note {{ min-height: 34px; }}
+  @media (prefers-reduced-motion: reduce) {{ .drawer {{ transition: none; }} }}
+  .hbars {{ display: grid; gap: 6px; text-align: left; font-size: 0.8rem; }}
+  .hbar {{ display: grid; grid-template-columns: minmax(100px, 48%) minmax(0, 1fr) 2.6em; gap: 8px; align-items: center; background: none; border: none; padding: 2px 4px; border-radius: 4px; cursor: pointer; color: var(--text); font: inherit; text-align: left; }}
+  .hbar:hover, .hbar:focus-visible {{ background: var(--even); outline: none; }}
+  .hbar .lbl {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .hbar .trk {{ display: flex; height: 12px; border-radius: 4px; overflow: hidden; background: var(--code-bg); }}
+  .hbar .trk span {{ display: block; height: 100%; }}
+  .hbar .num {{ text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }}
+  .sev-critical {{ background: #7F1D1D; }} .sev-high {{ background: #DC2626; }} .sev-medium {{ background: #F59E0B; }} .sev-low {{ background: #60A5FA; }} .sev-info {{ background: #94A3B8; }}
+  .vis-hint {{ font-size: 0.76rem; color: var(--muted); margin-top: 8px; }}
   .empty-state {{ padding: 14px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); }}
   .tab-btn:focus-visible, .btn-sm:focus-visible, .btn-cta:focus-visible, .btn-toolbar:focus-visible {{ outline: 3px solid #FACC15; outline-offset: 2px; }}
   @media (max-width: 800px) {{ .next-steps {{ grid-template-columns: 1fr; }} }}
@@ -386,6 +415,8 @@ _BASE_CSS = """
   @media print {{
     .filters, .btn-print, .btn-toolbar, .btn-sm, .btn-copy, .review-bar, .review-controls, .sidebar-nav, .tab-bar {{ display: none !important; }}
     .layout-shell {{ display: block; }}
+    .col-just {{ display: table-cell; }}
+    .drawer {{ display: none !important; }}
     .tab-panel {{ display: block !important; }}
     section {{ break-inside: avoid; }}
     details {{ open: true; }}
@@ -420,6 +451,81 @@ function focusMatrix(preset) {{
   }}
   const sec = document.getElementById('sec-matrix');
   if (sec) sec.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+}}
+function setMatrixChip(preset) {{
+  document.querySelectorAll('#matrixChips .chip').forEach(c => {{
+    const on = c.dataset.preset === preset;
+    c.classList.toggle('active', on);
+    c.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }});
+  resetMatrixFilters();
+  const st = document.getElementById('matrixStatus');
+  const cat = document.getElementById('catOnly');
+  if (preset === 'nv' && st) st.value = 'not_verifiable';
+  if (preset === 'cat' && cat) cat.checked = true;
+  if (preset === 'auto') {{
+    let visible = 0;
+    const rows = document.querySelectorAll('#matrixTable tbody tr');
+    rows.forEach(tr => {{
+      const show = tr.dataset.origin === 'deterministic' && tr.dataset.status !== 'not_verifiable';
+      tr.style.display = show ? '' : 'none';
+      if (show) visible += 1;
+    }});
+    const cnt = document.getElementById('matrixCount');
+    if (cnt) cnt.textContent = 'Affichées : ' + visible + ' / ' + rows.length;
+    return;
+  }}
+  filterMatrix();
+}}
+function filterByDomain(domain) {{
+  setMatrixChip('all');
+  const dom = document.getElementById('matrixDomain');
+  if (dom) dom.value = domain;
+  filterMatrix();
+  const sec = document.getElementById('sec-matrix');
+  if (sec) sec.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+}}
+function filterBySeverity(sev) {{
+  resetFindingFilters();
+  const el = document.getElementById('findingSeverity');
+  if (el) el.value = sev;
+  filterFindings();
+  const sec = document.getElementById('sec-findings');
+  if (sec) sec.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+}}
+let _openReqRow = null;
+function closeReqDrawer() {{
+  const drawer = document.getElementById('reqDrawer');
+  if (!drawer) return;
+  if (_openReqRow) {{
+    const detail = drawer.querySelector('.req-detail');
+    const home = _openReqRow.querySelector('.req-detail-home');
+    if (detail && home) {{ detail.hidden = true; home.appendChild(detail); }}
+    _openReqRow.classList.remove('row-open');
+    _openReqRow.focus();
+  }}
+  _openReqRow = null;
+  drawer.classList.remove('open');
+  drawer.setAttribute('aria-hidden', 'true');
+}}
+function openReqDrawer(tr) {{
+  const drawer = document.getElementById('reqDrawer');
+  if (!drawer || !tr) return;
+  if (_openReqRow === tr) {{ closeReqDrawer(); return; }}
+  if (_openReqRow) closeReqDrawer();
+  const detail = tr.querySelector('.req-detail');
+  if (!detail) return;
+  document.getElementById('reqDrawerTitle').textContent = tr.dataset.reqId + ' · ' + (tr.dataset.reqTitle || '');
+  document.getElementById('reqDrawerMeta').textContent = tr.dataset.domain + (tr.dataset.gate === 'blocking_cat' ? ' · bloquante CAT' : '');
+  const body = document.getElementById('reqDrawerBody');
+  detail.hidden = false;
+  body.appendChild(detail);
+  tr.classList.add('row-open');
+  _openReqRow = tr;
+  drawer.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+  const firstCtrl = detail.querySelector('select, input, textarea');
+  if (firstCtrl) firstCtrl.focus();
 }}
 function focusFindings(preset) {{
   resetFindingFilters();
@@ -567,7 +673,7 @@ function exportTableCsv(tableId, filename) {{
     const cols = [];
     tr.querySelectorAll('th, td').forEach(cell => {{
       const clone = cell.cloneNode(true);
-      clone.querySelectorAll('.review-controls, .tag-list').forEach(el => el.remove());
+      clone.querySelectorAll('.review-controls, .tag-list, .req-detail-home').forEach(el => el.remove());
       const val = (clone.textContent || '').replace(/\\s+/g, ' ').trim().replace(/"/g, '""');
       cols.push('"' + val + '"');
     }});
@@ -652,8 +758,8 @@ function exportReviewYaml() {{
 
   document.querySelectorAll('#matrixTable tbody tr').forEach(tr => {{
     const rid = tr.dataset.reqId;
-    const sel = tr.querySelector('.review-select');
-    const noteEl = tr.querySelector('.review-note');
+    const sel = document.querySelector('.review-select[data-target-type="requirement"][data-target-id="' + rid + '"]');
+    const noteEl = document.querySelector('.review-note[data-target-type="requirement"][data-target-id="' + rid + '"]');
     if (!rid || !sel) return;
     const status = sel.value || 'pending';
     const note = noteEl ? noteEl.value.trim() : '';
@@ -740,6 +846,22 @@ window.addEventListener('DOMContentLoaded', () => {{
     }}
   }} catch (e) {{}}
   updateReviewCounter();
+  const mt = document.getElementById('matrixTable');
+  if (mt) {{
+    mt.addEventListener('click', ev => {{
+      if (ev.target.closest('select, input, textarea, button, a')) return;
+      const tr = ev.target.closest('tbody tr');
+      if (tr && tr.dataset.reqId) openReqDrawer(tr);
+    }});
+    mt.addEventListener('keydown', ev => {{
+      const tr = ev.target.closest('tbody tr');
+      if (tr && tr.dataset.reqId && (ev.key === 'Enter' || ev.key === ' ') && ev.target === tr) {{
+        ev.preventDefault();
+        openReqDrawer(tr);
+      }}
+    }});
+  }}
+  document.addEventListener('keydown', ev => {{ if (ev.key === 'Escape') closeReqDrawer(); }});
   if (document.getElementById('matrixTable')) filterMatrix();
   if (document.getElementById('findingsList')) filterFindings();
   if (document.getElementById('remediationTable')) filterRemediation();
@@ -830,6 +952,70 @@ def _build_next_steps_html(results: AuditResults, cat: Any, score_is_ns: bool) -
     )
 
 
+_STATUS_SEGMENTS: tuple[tuple[ComplianceStatus, str, str], ...] = (
+    (ComplianceStatus.COMPLIANT, "seg-c", "conforme"),
+    (ComplianceStatus.PARTIALLY_COMPLIANT, "seg-p", "partiel"),
+    (ComplianceStatus.NON_COMPLIANT, "seg-n", "non conforme"),
+    (ComplianceStatus.NOT_APPLICABLE, "seg-a", "N/A"),
+    (ComplianceStatus.NOT_VERIFIABLE, "seg-v", "à instruire"),
+)
+
+
+def _compliance_by_domain_card(results: AuditResults) -> str:
+    """Barres empilées HTML par domaine (libellés lisibles, clic = filtre de la matrice)."""
+    by_domain: dict[str, dict[ComplianceStatus, int]] = {}
+    for c in results.compliance_matrix:
+        by_domain.setdefault(c.domain, {}).setdefault(c.status, 0)
+        by_domain[c.domain][c.status] += 1
+    rows: list[str] = []
+    for domain in sorted(by_domain):
+        counts = by_domain[domain]
+        total = sum(counts.values())
+        segs = "".join(
+            f'<span class="{cls}" style="width:{_pct(counts.get(st, 0), total):.2f}%" '
+            f'title="{counts.get(st, 0)} {_esc(lbl)}"></span>'
+            for st, cls, lbl in _STATUS_SEGMENTS
+            if counts.get(st, 0)
+        )
+        detail = ", ".join(f"{counts.get(st, 0)} {lbl}" for st, _cls, lbl in _STATUS_SEGMENTS if counts.get(st, 0))
+        rows.append(
+            f'<button type="button" class="hbar" data-domain="{_esc(domain)}" '
+            f'onclick="filterByDomain(this.dataset.domain)" title="{_esc(domain)} : {_esc(detail)}">'
+            f'<span class="lbl">{_esc(domain)}</span><span class="trk">{segs}</span><span class="num">{total}</span></button>'
+        )
+    legend = "".join(f'<span><i class="{cls}"></i>{_esc(lbl)}</span>' for _st, cls, lbl in _STATUS_SEGMENTS)
+    return (
+        '<div class="vis-card" id="chartComplianceByDomain"><h4>Conformité par domaine</h4>'
+        f'<div class="hbars">{"".join(rows) or "<p>Aucune exigence.</p>"}</div>'
+        f'<div class="cov-legend" style="margin-top:10px;">{legend}</div>'
+        '<div class="vis-hint">Cliquer un domaine filtre la matrice.</div></div>'
+    )
+
+
+def _findings_severity_card(results: AuditResults) -> str:
+    """Barres HTML des constats par criticité (clic = filtre du registre des constats)."""
+    fbs = results.summary.findings_by_severity
+    items = [
+        ("critical", "Critique", fbs.critical),
+        ("high", "Élevée", fbs.high),
+        ("medium", "Moyenne", fbs.medium),
+        ("low", "Faible", fbs.low),
+        ("info", "Information", fbs.info),
+    ]
+    peak = max((n for _k, _l, n in items), default=0) or 1
+    rows = "".join(
+        f'<button type="button" class="hbar" onclick="filterBySeverity(\'{key}\')" title="{n} constat(s) {lbl.lower()}">'
+        f'<span class="lbl">{lbl}</span><span class="trk"><span class="sev-{key}" style="width:{_pct(n, peak):.2f}%"></span></span>'
+        f'<span class="num">{n}</span></button>'
+        for key, lbl, n in items
+    )
+    return (
+        '<div class="vis-card" id="chartFindingsSeverity"><h4>Constats par criticité</h4>'
+        f'<div class="hbars">{rows}</div>'
+        '<div class="vis-hint tech-only">Cliquer une criticité filtre le registre des constats.</div></div>'
+    )
+
+
 def _review_select_options(current_val: str) -> str:
     labels = [
         ("pending", "À valider"),
@@ -872,13 +1058,14 @@ def build_html_dashboard(
     visual_items = [
         # Jauge masquée tant que le score n'est pas significatif : la barre de couverture la remplace.
         ("Indice de maturité", chart_paths["maturity_gauge"]) if "maturity_gauge" in chart_paths and not score_is_ns else None,
-        ("Constats par criticité", chart_paths["findings_severity"]) if "findings_severity" in chart_paths else None,
+        # « Constats par criticité » et « Conformité par domaine » sont rendus en HTML interactif ci-dessous.
         ("Radar par domaine", chart_paths["domain_radar"]) if "domain_radar" in chart_paths else None,
-        ("Conformité par domaine", chart_paths["compliance_by_domain"]) if "compliance_by_domain" in chart_paths else None,
         ("Cartographie des risques", chart_paths["risk_heatmap"]) if "risk_heatmap" in chart_paths else None,
         ("Feuille de route P0–P3", chart_paths["remediation_roadmap"]) if "remediation_roadmap" in chart_paths else None,
         ("Hotspots de dette technique", chart_paths["debt_hotspots"]) if "debt_hotspots" in chart_paths else None,
     ]
+    gallery_cards.append(_findings_severity_card(results))
+    gallery_cards.append(_compliance_by_domain_card(results))
     for item in visual_items:
         if item is None:
             continue
@@ -948,6 +1135,11 @@ def build_html_dashboard(
     )
 
     next_steps_html = _build_next_steps_html(results, cat, score_is_ns)
+    auto_eval_count = sum(
+        1
+        for c in results.compliance_matrix
+        if c.origin == "deterministic" and c.status != ComplianceStatus.NOT_VERIFIABLE
+    )
 
     matrix_rows: list[str] = []
     for c in results.compliance_matrix:
@@ -977,29 +1169,42 @@ def build_html_dashboard(
         )
         req_note = _esc(c.human_review.waiver_reason or c.human_review.comment or "")
         review_ctrl = (
-            '<div class="review-controls tech-only">'
+            '<div class="review-controls">'
             f'<select class="review-select" data-target-type="requirement" data-target-id="{_esc(c.req_id)}" '
             f'data-initial-status="{_esc(c.human_review.status.value)}" onchange="onReviewChange()">'
             f"{_review_select_options(c.human_review.status.value)}</select>"
             f'<input type="text" class="review-note" data-target-type="requirement" data-target-id="{_esc(c.req_id)}" '
-            f'value="{req_note}" placeholder="Commentaire / dérogation..." oninput="onReviewChange()" />'
+            f'value="{req_note}" placeholder="Commentaire / dérogation..." oninput="onReviewChange()" '
+            f'aria-label="Commentaire de revue {_esc(c.req_id)}" />'
             "</div>"
+        )
+        findings_txt = ", ".join(c.finding_ids) or "-"
+        detail_html = (
+            '<div class="req-detail-home"><div class="req-detail" hidden><dl>'
+            f"<dt>Statut</dt><dd><span class=\"badge {_badge_class(c.status.value)}\">{_esc(st_fr)}</span>"
+            f" · criticité {_esc(sev_fr)} · confiance {_esc(conf_fr)}</dd>"
+            f"<dt>Justification</dt><dd>{_esc(c.justification) or '—'}</dd>"
+            f"<dt>Constats liés</dt><dd>{_esc(findings_txt)}</dd>"
+            + (f"<dt>Tags</dt><dd>{tags_html}</dd>" if tags_html else "")
+            + '<dt class="tech-only">Revue contradictoire</dt>'
+            f'<dd class="tech-only">{review_ctrl}</dd>'
+            "</dl></div></div>"
         )
         matrix_rows.append(
             f'<tr data-req-id="{_esc(c.req_id)}" data-req-title="{_esc(c.requirement)}" '
             f'data-status="{_esc(c.status.value)}" data-domain="{_esc(c.domain)}" '
             f'data-review="{_esc(c.human_review.status.value)}" '
             f'data-initial-review="{_esc(c.human_review.status.value)}" '
-            f'data-gate="{_esc(c.gate)}" data-origin="{_esc(c.origin)}" data-tags="{_esc(",".join(t.lower() for t in c.tags))}">'
+            f'data-gate="{_esc(c.gate)}" data-origin="{_esc(c.origin)}" data-tags="{_esc(",".join(t.lower() for t in c.tags))}" '
+            f'tabindex="0" aria-label="Ouvrir le détail de {_esc(c.req_id)}">'
             f"<td><strong>{_esc(c.req_id)}</strong>{cat_badge_html}{diff_badge_html}</td>"
+            f"<td>{_esc(c.requirement)}{detail_html}</td>"
             f"<td>{_esc(c.domain)}</td>"
-            f"<td>{_esc(c.requirement)}{tags_html}</td>"
             f'<td><span class="badge {_badge_class(c.status.value)}">{_esc(st_fr)}</span></td>'
             f'<td><span class="badge {_badge_class(c.severity.value)}">{_esc(sev_fr)}</span></td>'
-            f"<td>{_esc(conf_fr)}</td>"
-            f"<td>{_esc(', '.join(c.finding_ids) or '-')}</td>"
-            f'<td><span class="badge {_badge_class(c.human_review.status.value)}">{_esc(rev_fr)}</span>{review_ctrl}</td>'
-            f"<td>{_esc(c.justification)}</td>"
+            f"<td>{_esc(findings_txt)}</td>"
+            f'<td><span class="badge {_badge_class(c.human_review.status.value)}">{_esc(rev_fr)}</span></td>'
+            f'<td class="col-just">{_esc(c.justification)}</td>'
             "</tr>"
         )
 
@@ -1207,6 +1412,13 @@ def build_html_dashboard(
 
     <section id="sec-matrix">
       <h2>Matrice de conformité ({stats.total} exigences) <span class="count-pill" id="matrixCount"></span></h2>
+      <div class="chips" id="matrixChips" role="group" aria-label="Filtres rapides">
+        <button type="button" class="chip active" data-preset="all" aria-pressed="true" onclick="setMatrixChip('all')">Tout ({stats.total})</button>
+        <button type="button" class="chip" data-preset="nv" aria-pressed="false" onclick="setMatrixChip('nv')">À instruire ({stats.not_verifiable})</button>
+        <button type="button" class="chip" data-preset="cat" aria-pressed="false" onclick="setMatrixChip('cat')">Bloquantes CAT ({len(cat.entries)})</button>
+        <button type="button" class="chip" data-preset="auto" aria-pressed="false" onclick="setMatrixChip('auto')">Pré-évaluées AUTO ({auto_eval_count})</button>
+        <span class="vis-hint">Cliquer une ligne (ou Entrée) ouvre le détail, la justification et la revue.</span>
+      </div>
       <div class="filters">
         <input type="search" id="matrixSearch" placeholder="Rechercher exigence, ID, justification..." oninput="filterMatrix()" />
         <select id="matrixStatus" onchange="filterMatrix()">
@@ -1231,7 +1443,7 @@ def build_html_dashboard(
       </div>
       <table id="matrixTable">
         <thead>
-          <tr><th>ID</th><th>Domaine</th><th>Exigence</th><th>Statut</th><th>Criticité</th><th>Confiance</th><th>Constats</th><th>Revue</th><th>Justification</th></tr>
+          <tr><th>ID</th><th>Exigence</th><th>Domaine</th><th>Statut</th><th>Criticité</th><th>Constats</th><th>Revue</th><th class="col-just">Justification</th></tr>
         </thead>
         <tbody>{''.join(matrix_rows)}</tbody>
       </table>
@@ -1279,6 +1491,14 @@ def build_html_dashboard(
   {specs_panels_html}
 </main>
 </div>
+
+<aside class="drawer" id="reqDrawer" role="dialog" aria-labelledby="reqDrawerTitle" aria-hidden="true">
+  <div class="drawer-head">
+    <div><h3 id="reqDrawerTitle"></h3><div class="vis-hint" id="reqDrawerMeta"></div></div>
+    <button type="button" class="btn-sm" onclick="closeReqDrawer()" aria-label="Fermer le détail">Fermer</button>
+  </div>
+  <div class="drawer-body" id="reqDrawerBody"></div>
+</aside>
 
 <div id="lightbox" onclick="this.style.display='none'">
   <img id="lightboxImg" src="" alt="" />

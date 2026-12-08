@@ -393,3 +393,38 @@ def _assert_inline_scripts_parse(html_text: str, tmp_path: Path) -> None:
     js_file.write_text("\n;\n".join(scripts), encoding="utf-8")
     proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
+
+
+def test_html_dashboard_compact_matrix_drawer_and_interactive_charts(tmp_path: Path) -> None:
+    repo = tmp_path / "drawer-repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "Main.java").write_text("public class Main {}\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    results = _make_sample_results(
+        repo,
+        audit_id="AUD-DRAWER",
+        std001_status=ComplianceStatus.COMPLIANT,
+        std019_status=ComplianceStatus.NON_COMPLIANT,
+        include_extra_finding=False,
+    )
+    path = out / "audit-results.json"
+    path.write_text(json.dumps(results.model_dump(mode="json"), indent=2), encoding="utf-8")
+    gen = generate_report(audit_results_path=path, output_dir=out, source_path=repo, formats=["html"])
+    html_text = Path(gen["generated_files"]["html"]).read_text(encoding="utf-8")
+
+    # Matrice compacte : détail, justification et revue dans le panneau latéral.
+    assert 'id="reqDrawer"' in html_text
+    assert 'id="matrixChips"' in html_text
+    assert "setMatrixChip('nv')" in html_text
+    assert html_text.count('class="req-detail"') == 2
+    assert '<td class="col-just">Évaluation STD-019.</td>' in html_text
+    # Les contrôles de revue restent uniques et retrouvés par identifiant (export YAML).
+    assert html_text.count('data-target-type="requirement" data-target-id="STD-019"') == 2
+    assert "document.querySelector('.review-select[data-target-type=\"requirement\"][data-target-id=\"' + rid" in html_text
+    # Graphiques HTML interactifs (libellés lisibles, clic = filtre).
+    assert 'id="chartComplianceByDomain"' in html_text
+    assert 'data-domain="Sécurité &amp; secrets" onclick="filterByDomain(this.dataset.domain)"' in html_text
+    assert 'id="chartFindingsSeverity"' in html_text
+    assert "filterBySeverity('critical')" in html_text
+    _assert_inline_scripts_parse(html_text, tmp_path)
