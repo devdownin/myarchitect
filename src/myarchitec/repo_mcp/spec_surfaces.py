@@ -18,6 +18,7 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
+from .kafka_polyglot import extract_csharp_kafka, extract_python_kafka
 from .kafka_topics import (
     extract_config_class_topic_defaults,
     extract_java_consumer_groups,
@@ -468,6 +469,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                 "details": {"consumers": re.findall(r"IConsumer<(\w+)>", text)},
             }
         )
+    buckets["messaging_and_events"].extend(extract_csharp_kafka(text, path.stem, rel))
 
 
 def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
@@ -498,6 +500,7 @@ def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str,
                 "details": {},
             }
         )
+    buckets["messaging_and_events"].extend(extract_python_kafka(text, path.stem, rel))
     for m in re.finditer(r"""os\.environ\.get\(\s*["']([A-Z0-9_]+)["']""", text):
         ln = text[: m.start()].count("\n") + 1
         buckets["config_properties"].append(
@@ -652,6 +655,11 @@ def _scan_root(
             _extract_ts_file(f, rel_prefixed, buckets)
         elif ext in (".yml", ".yaml", ".sql") or (ext == ".properties" and is_application_config(f)):
             _extract_yaml_and_sql(f, rel_prefixed, buckets)
+        elif ext == ".json" and f.name.lower().startswith("appsettings"):
+            # Le JSON est du YAML : « Kafka:OrdersTopic » se lit comme une clé Spring à plat.
+            settings = f.read_text(encoding="utf-8", errors="replace")
+            buckets["messaging_and_events"].extend(extract_yaml_topics(settings, rel_prefixed))
+            buckets["messaging_and_events"].extend(extract_yaml_groups(settings, rel_prefixed))
         if on_file is not None:
             on_file(f, rel, rel_prefixed, rel_service[rel_prefixed])
     for entry in buckets["messaging_and_events"][first_event:]:

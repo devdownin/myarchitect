@@ -71,6 +71,19 @@ exécuter (`src/myarchitec/repo_mcp/kafka_topics.py`) :
 | `kafka_group_config` | `application*.yml\|yaml\|properties` : `spring.kafka.consumer.group-id`, `*.group.id`, `bindings.*.group`, `spring.kafka.streams.application-id` | `property`, `group` ou `group_expression` |
 | `kafka_client` | fichier qui instancie un client Kafka | `client` |
 
+**C# et Python** (`kafka_polyglot.py`) donnent les mêmes entrées :
+
+- **C#, Confluent.Kafka** (`using Confluent.Kafka;`) : `producer.Produce/ProduceAsync(topic, …)`,
+  `consumer.Subscribe/Assign(…)` (tableaux, listes, `TopicPartition`), `GroupId = …` ; le type vient de
+  `IProducer<K, V>` / `IConsumer<K, V>` ou de `new Message<K, V>`. `configuration["Kafka:Topic"]` et
+  `GetValue<string>("…")` deviennent la propriété `Kafka.Topic`, résolue dans `appsettings*.json` du service ;
+- **Python, kafka-python / confluent-kafka / aiokafka** (lu par `ast`, pas par motif) : `producer.send /
+  send_and_wait / produce`, `consumer.subscribe / assign`, topics passés à `KafkaConsumer(…)` /
+  `AIOKafkaConsumer(…)`, `group_id=…` et `{"group.id": …}`. `os.getenv("X", "défaut")` donne le défaut
+  marqué `default_only` ; `os.environ[...]` et `settings.x` restent des expressions.
+
+Le récepteur doit se nommer producteur ou consommateur, comme en Java.
+
 Une variable locale est remplacée par sa dernière affectation dans la méthode (`variable` garde son
 nom). Un argument non littéral n'est jamais deviné : il reste `topic_expression`, avec `property` (champ
 `@Value("${…}")`) ou `property_hint` (accesseur `getXxxTopic()` → `xxx-topic`). Il reçoit `topic` et

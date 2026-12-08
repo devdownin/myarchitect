@@ -427,3 +427,66 @@ def test_catalogue_des_evenements_en_tableau() -> None:
     assert headers[0] == "Type de message"
     assert rows == [["OrderCreated", "orders.created", "orders", "—", "order.avsc"],
                     ["Invoice", "invoices", "—", "billing", "aucun .avsc lu"]]
+
+
+def test_csharp_et_python(tmp_path: Path) -> None:
+    repo = tmp_path / "poly"
+    _write(repo, "Billing/Billing.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n")
+    _write(
+        repo,
+        "Billing/Worker.cs",
+        """using Confluent.Kafka;
+namespace Billing;
+public class Worker {
+    private const string Invoices = "invoices.issued";
+    private readonly IProducer<string, InvoiceIssued> _producer;
+    private readonly IConsumer<string, OrderCreated> _consumer;
+    public void Run(IConfiguration configuration) {
+        var config = new ConsumerConfig { GroupId = "billing-dotnet", BootstrapServers = "k:9092" };
+        _consumer.Subscribe(new[] { "orders.created", configuration["Kafka:AuditTopic"] });
+        // _producer.Produce("commented.out", msg);
+        _producer.Produce(Invoices, new Message<string, InvoiceIssued> { Key = id, Value = inv });
+        await _producer.ProduceAsync(topicFromCaller, msg);
+    }
+}
+""",
+    )
+    _write(repo, "Billing/appsettings.json", '{"Kafka": {"AuditTopic": "billing.audit"}}\n')
+    _write(repo, "notifier/pyproject.toml", "[project]\nname = 'notifier'\n")
+    _write(
+        repo,
+        "notifier/app/main.py",
+        """import os
+from kafka import KafkaConsumer, KafkaProducer
+from confluent_kafka import Consumer
+
+ALERTS = "alerts.sent"
+consumer = KafkaConsumer("invoices.issued", group_id="notifier", bootstrap_servers="k:9092")
+producer = KafkaProducer()
+producer.send(ALERTS, value=b"x")
+producer.send(os.getenv("DLQ_TOPIC", "notifier.dlq"), value=b"x")
+dlq_consumer = Consumer({"group.id": os.environ["GROUP"], "bootstrap.servers": "k"})
+dlq_consumer.subscribe([settings.orders_topic])
+""",
+    )
+    graph = extract_kafka_flow(repo)
+    billing, notifier = _service(graph, "Billing"), _service(graph, "notifier")
+    assert billing["consumes"] == ["billing.audit", "orders.created"]
+    assert billing["produces"] == ["invoices.issued"]
+    assert [g["group"] for g in billing["consumer_groups"]] == ["billing-dotnet"]
+    assert notifier["consumes"] == ["invoices.issued"]
+    assert notifier["produces"] == ["alerts.sent", "notifier.dlq"]
+    assert [g["group"] for g in notifier["consumer_groups"]] == ["notifier"]
+
+    reasons = sorted(u["reason"] for u in graph["unresolved"])
+    assert reasons == [
+        "identifiant de groupe « os.environ['GROUP'] » non résolu",
+        "« settings.orders_topic » non résolu",
+        "« topicFromCaller » non résolu",
+    ]
+    types = {(e["service"], e["topic"], e["kind"]): e["message_types"] for e in graph["edges"]}
+    assert types[("Billing", "invoices.issued", "produces")] == ["InvoiceIssued"]
+    assert types[("Billing", "orders.created", "consumes")] == ["OrderCreated"]
+    # Le topic produit par Billing en C# est lu par notifier en Python : le graphe les relie.
+    topic = next(t for t in graph["topics"] if t["name"] == "invoices.issued")
+    assert topic["producers"] == ["Billing"] and topic["consumers"] == ["notifier"]
