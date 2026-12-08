@@ -319,6 +319,35 @@ def list_requirement_packs() -> list[dict[str, Any]]:
     return packs
 
 
+def _inventory_names(items: Any, keys: Sequence[str]) -> set[str]:
+    """Extrait les noms normalisés (minuscules) d'une liste d'inventaire (chaînes ou dictionnaires)."""
+    names: set[str] = set()
+    for item in items or []:
+        if isinstance(item, dict):
+            for key in keys:
+                val = item.get(key)
+                if val:
+                    names.add(str(val).strip().lower())
+        elif item:
+            names.add(str(item).strip().lower())
+    return names
+
+
+def _detected_heuristic_stacks(heuristics: dict[str, Any]) -> set[str]:
+    """Piles réellement détectées (au moins un indice), et non simplement scannées.
+
+    `active_stacks` liste les piles *scannées* (toujours toutes les piles transverses en mode `auto`) :
+    s'en servir pour recommander des packs activait systématiquement `ai-mcp`, `frontend-rgaa`, etc.
+    """
+    if "detected_stacks" in heuristics:
+        return {str(s).lower() for s in heuristics.get("detected_stacks") or []}
+    return {
+        str(h.get("stack", "")).lower()
+        for h in heuristics.get("heuristics") or []
+        if isinstance(h, dict) and int(h.get("total_occurrences") or 0) > 0
+    }
+
+
 def recommend_packs_for_inventory(
     inventory: dict[str, Any],
     heuristics: dict[str, Any] | None = None,
@@ -331,13 +360,13 @@ def recommend_packs_for_inventory(
     ctx = context_signals or {}
     vap = vap_dat or {}
 
-    langs = {str(x).lower() for x in inventory.get("languages", [])}
-    frameworks = {str(f.get("name", "")).lower() for f in inventory.get("frameworks", []) if isinstance(f, dict)}
-    deps = {str(d.get("name", "")).lower() for d in inventory.get("dependencies", []) if isinstance(d, dict)}
-    deployments = {str(x).lower() for x in inventory.get("deployment", [])}
-    ci_files = list(inventory.get("ci_files", []) or [])
+    langs = _inventory_names(inventory.get("languages"), ("name",))
+    frameworks = _inventory_names(inventory.get("frameworks"), ("name",))
+    deps = _inventory_names(inventory.get("dependencies"), ("name", "artifact_id", "group_id", "include"))
+    deployments = _inventory_names(inventory.get("deployment"), ("kind",))
+    ci_files = list(inventory.get("ci_cd", []) or inventory.get("ci_files", []) or [])
     heur_reqs = set((heur_data.get("by_requirement") or {}).keys())
-    heur_stacks = {str(s).lower() for s in (heur_data.get("active_stacks") or [])}
+    heur_stacks = _detected_heuristic_stacks(heur_data)
 
     # 1. IA & MCP
     ai_keywords = {
@@ -358,8 +387,7 @@ def recommend_packs_for_inventory(
         ci_files
         or "supply_chain" in heur_stacks
         or any(r.startswith("SC-") for r in heur_reqs)
-        or bool(deployments & {"docker", "kubernetes", "helm", "github-actions", "gitlab-ci"})
-        or any("workflow" in str(c).lower() or "ci" in str(c).lower() for c in deployments)
+        or bool(deployments & {"dockerfile", "docker_compose", "kubernetes_manifest", "helm_chart"})
     ):
         packs.append("supply-chain-nis2")
 
@@ -396,7 +424,6 @@ def recommend_packs_for_inventory(
     if (
         deployments
         or ci_files
-        or any(x in d for d in deployments for x in ("docker", "kubernetes", "helm", "terraform", "argocd"))
     ):
         packs.append("release-ops")
 
