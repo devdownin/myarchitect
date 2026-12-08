@@ -1,6 +1,6 @@
-# Guide d'intégration — Clients MCP, Claude et `kex-anharness`
+# Guide d'intégration — Gemini, Claude, ChatGPT, Codex & `kex-anharness`
 
-Ce guide explique comment brancher les skills [`software-architecture-audit`](../skills/software-architecture-audit/SKILL.md) et [`software-specification-discovery`](../skills/software-specification-discovery/SKILL.md) (avec les 6 skills `spec-*`) ainsi que les serveurs MCP `myarchitec` dans différents environnements d'agents.
+Ce guide explique comment brancher les skills [`software-architecture-audit`](../skills/software-architecture-audit/SKILL.md) et [`software-specification-discovery`](../skills/software-specification-discovery/SKILL.md) (avec les 6 skills `spec-*`) ainsi que les serveurs MCP `myarchitec` dans **Gemini (Gemini CLI & Antigravity)**, **Claude (Claude Code, Claude Desktop & Projects)**, **ChatGPT (Streamable HTTP & Custom GPT)**, **OpenAI Codex CLI** et **`kex-anharness`**.
 
 ---
 
@@ -15,18 +15,33 @@ Ce guide explique comment brancher les skills [`software-architecture-audit`](..
 
 ---
 
-## 2. Configuration automatique (`myarchitec setup` & `myarchitec doctor`)
+## 2. Configuration automatique (`myarchitec setup`, `myarchitec doctor` & `myarchitec ui`)
 
-Vérifiez d'abord votre environnement puis générez automatiquement le fichier JSON MCP et la copie du skill avec les chemins résolus du poste :
+Vérifiez d'abord votre environnement puis générez la configuration MCP, les skills et les instructions projet en une commande (ou copiez les snippets visuellement dans **`myarchitec ui` → onglet _Connecter IA (Gemini / Claude / ChatGPT)_**) :
 
 ```powershell
 .\.venv\Scripts\myarchitec.exe doctor
-.\.venv\Scripts\myarchitec.exe setup --client claude --mode unified --profile read-only --skills all --target-dir C:\mon\projet
-# ou pour kex-anharness / client générique :
-.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --skills all --target-dir C:\mon\projet
+
+# Tout-en-un : configure Claude + Gemini + Codex + ChatGPT dans le projet courant
+.\.venv\Scripts\myarchitec.exe setup --client all --write-instructions --target-dir C:\mon\projet
 ```
 
-Utilisez `--mode split` pour déclarer les 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`), `--profile full` pour autoriser l'exécution isolée (`--allow-exec`) et `--skills audit|specs|all` pour filtrer les skills installés (tous par défaut).
+| Client (`--client`) | Fichier de config généré (`--scope project` / `--scope user`) | Emplacement des skills | Transport défaut | Instructions (`--write-instructions`) |
+|---|---|---|---|---|
+| `gemini` | `.gemini/settings.json` / `~/.gemini/settings.json` | `.gemini/skills/` | `stdio` (`http` via `httpUrl`) | `GEMINI.md` |
+| `claude` | `.mcp.json` / `~/.claude.json` | `.claude/skills/` | `stdio` (`http` via `type: "http"`) | `CLAUDE.md` |
+| `claude-desktop` | `claude_desktop_config.json` / OS app data (`APPDATA`/`Library`/`~/.config`) | `.claude/skills/` | `stdio` | `.claude/claude-project-instructions.md` |
+| `chatgpt` | `.chatgpt/chatgpt-mcp.json` | `.agents/skills/` | `http` (Streamable HTTP) | `.chatgpt/chatgpt-instructions.md` (`<= 8 000` car.) |
+| `codex` | `.codex/config.toml` / `~/.codex/config.toml` | `.agents/skills/` | `stdio` (`[mcp_servers.*]`) | `AGENTS.md` |
+| `kex-anharness` | `mcp_config.json` (ou `docker-compose.yml` natif) | `.agents/skills/` + `kex://skills` | `stdio` / `streamable-http` | `AGENTS.md` |
+| `all` | Configure `claude`, `gemini`, `codex` et `chatgpt` en une passe | Les dossiers ci-dessus | Adapté par client | Tous les fichiers ci-dessus |
+
+Options utiles :
+- `--mode unified|split` : serveur MCP unifié `myarchitec` (défaut) ou 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`).
+- `--profile read-only|full` : lecture seule par défaut ou exécution isolée (`--allow-exec`).
+- `--scope project|user` : configuration locale au projet (défaut) ou profil utilisateur global.
+- `--transport stdio|http` et `--http-url http://127.0.0.1:8090/mcp`.
+- `--skills all|audit|specs` : filtrer les skills copiés.
 
 ---
 
@@ -46,14 +61,48 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 
 ---
 
-## 4. Intégration Claude (Claude Code / Claude Desktop)
+## 4. Guides dédiés : Gemini, Claude, ChatGPT & Codex
 
-### Serveurs MCP
-- **Claude Code (projet) :** copier `mcp_config.example.json` vers `.mcp.json` à la racine de votre espace de travail (en adaptant le chemin vers `.venv/Scripts/python.exe` ou `.venv/bin/python`).
-- **Claude Desktop :** fusionner le bloc `mcpServers` dans `claude_desktop_config.json`.
+### 4.1 Gemini (Gemini CLI & Antigravity)
+- **Installation projet (avec `GEMINI.md` + `.gemini/settings.json` + `.gemini/skills/`) :**
+  ```powershell
+  .\.venv\Scripts\myarchitec.exe setup --client gemini --write-instructions --target-dir C:\mon\projet
+  ```
+- **Profil utilisateur global (`~/.gemini/settings.json` + `~/.gemini/skills/`) :**
+  ```powershell
+  .\.venv\Scripts\myarchitec.exe setup --client gemini --scope user
+  ```
+- **Mode HTTP distant (`httpUrl`) :** ajouter `--transport http --http-url http://127.0.0.1:8090/mcp`. Les autres paramètres déjà présents dans `.gemini/settings.json` sont préservés.
 
-### Skills
-- Exécuter `myarchitec setup --client claude --skills all --target-dir <projet>` ou copier `skills/software-architecture-audit/`, `skills/software-specification-discovery/` et `skills/spec-*` dans `.claude/skills/` (ou `.agents/skills/`).
+### 4.2 Claude (Claude Code, Claude Desktop & Claude Projects)
+- **Claude Code (projet : `.mcp.json` + `.claude/skills/` + `CLAUDE.md`) :**
+  ```powershell
+  .\.venv\Scripts\myarchitec.exe setup --client claude --write-instructions --target-dir C:\mon\projet
+  ```
+- **Claude Desktop (profil utilisateur Windows/macOS/Linux) :**
+  ```powershell
+  .\.venv\Scripts\myarchitec.exe setup --client claude-desktop --scope user
+  ```
+- **Claude Projects / manuel :** fusionner le bloc `mcpServers` dans `claude_desktop_config.json` (ou copier les instructions de `CLAUDE.md` dans les _Project Instructions_).
+
+### 4.3 ChatGPT (Streamable HTTP / Apps MCP & Custom GPT) & OpenAI Codex CLI
+- **ChatGPT (Web / Desktop / Custom GPT) :** ChatGPT se connecte à un serveur MCP via **Streamable HTTP**.
+  1. Générer le bundle + les instructions prêtes à coller (`<= 8 000` car.) :
+     ```powershell
+     .\.venv\Scripts\myarchitec.exe setup --client chatgpt --target-dir C:\mon\projet
+     ```
+  2. Démarrer le serveur MCP HTTP protégé par jeton Bearer :
+     ```powershell
+     $env:MYARCHITEC_MCP_AUTH_TOKEN = "remplacer-par-jeton-aleatoire"
+     .\.venv\Scripts\myarchitec.exe mcp --profile read-only --transport streamable-http --host 127.0.0.1 --port 8090 --path /mcp --serve-reports ./audit-output
+     ```
+  3. Pour **ChatGPT Web (Mode Développeur / Apps MCP)**, exposer `http://127.0.0.1:8090` derrière un tunnel HTTPS (ex. `cloudflared tunnel --url http://127.0.0.1:8090` ou `ngrok http 8090`), renseigner l'URL `https://.../mcp` et le header `Authorization: Bearer <MYARCHITEC_MCP_AUTH_TOKEN>`, puis coller `.chatgpt/chatgpt-instructions.md` dans les instructions du Projet / Custom GPT.
+- **OpenAI Codex CLI (`.codex/config.toml` + `.agents/skills/` + `AGENTS.md`) :**
+  ```powershell
+  .\.venv\Scripts\myarchitec.exe setup --client codex --write-instructions --target-dir C:\mon\projet
+  # Ou au niveau utilisateur (~/.codex/config.toml) :
+  .\.venv\Scripts\myarchitec.exe setup --client codex --scope user
+  ```
 
 ---
 

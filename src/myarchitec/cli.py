@@ -13,6 +13,17 @@ from typing import Any, Literal
 import webbrowser
 
 from myarchitec import __version__
+from myarchitec.common.client_integrations import (
+    ClientName,
+    ScopeName,
+    TransportName,
+    build_agent_instructions_markdown,
+    build_chatgpt_bundle_config,
+    build_mcp_servers_config as _build_mcp_servers_config_impl,
+    merge_codex_toml,
+    merge_instructions_file,
+    resolve_user_config_path,
+)
 from myarchitec.common.errors import AuditError
 from myarchitec.common.export_schemas import export_all
 from myarchitec.common.kex_integration import (
@@ -156,41 +167,20 @@ def build_mcp_servers_config(
     mode: Literal["unified", "split"] = "unified",
     profile: Literal["read-only", "full"] = "read-only",
     python_executable: str | None = None,
+    *,
+    transport: TransportName = "stdio",
+    http_url: str = "http://127.0.0.1:8090/mcp",
+    client: str = "generic",
 ) -> dict[str, Any]:
     """Construit le bloc `mcpServers` avec le chemin absolu de l'interpréteur courant."""
-    py_cmd = Path(python_executable or sys.executable).as_posix()
-    env = {"PYTHONUTF8": "1"}
-
-    if mode == "unified":
-        args = ["-m", "myarchitec.unified_mcp", "--profile", profile]
-        return {
-            "myarchitec": {
-                "command": py_cmd,
-                "args": args,
-                "env": env,
-            }
-        }
-
-    tools_args = ["-m", "myarchitec.tools_mcp"]
-    if profile == "full":
-        tools_args.append("--allow-exec")
-    return {
-        "myarchitec-repo": {
-            "command": py_cmd,
-            "args": ["-m", "myarchitec.repo_mcp"],
-            "env": env,
-        },
-        "myarchitec-tools": {
-            "command": py_cmd,
-            "args": tools_args,
-            "env": env,
-        },
-        "myarchitec-report": {
-            "command": py_cmd,
-            "args": ["-m", "myarchitec.report_mcp"],
-            "env": env,
-        },
-    }
+    return _build_mcp_servers_config_impl(
+        mode=mode,
+        profile=profile,
+        python_executable=python_executable,
+        transport=transport,
+        http_url=http_url,
+        client=client,
+    )
 
 
 def _resolve_skill_dirs(skills_mode: Literal["audit", "specs", "all"]) -> list[Path]:
@@ -210,8 +200,49 @@ def _resolve_skill_dirs(skills_mode: Literal["audit", "specs", "all"]) -> list[P
     return selected
 
 
+def _resolve_setup_config_path(
+    client: str,
+    scope: ScopeName,
+    target_root: Path,
+    output_config: str | Path | None,
+) -> Path:
+    if output_config is not None:
+        return Path(output_config).expanduser().resolve()
+    if scope == "user":
+        return resolve_user_config_path(client)
+    project_paths = {
+        "claude": target_root / ".mcp.json",
+        "claude-desktop": target_root / "claude_desktop_config.json",
+        "gemini": target_root / ".gemini" / "settings.json",
+        "codex": target_root / ".codex" / "config.toml",
+        "chatgpt": target_root / ".chatgpt" / "chatgpt-mcp.json",
+    }
+    return project_paths.get(client, target_root / "mcp_config.json")
+
+
+def _resolve_setup_skills_dir(client: str, scope: ScopeName, target_root: Path) -> Path:
+    base_root = Path.home() if scope == "user" else target_root
+    if client in ("claude", "claude-desktop"):
+        return (base_root / ".claude" / "skills").resolve()
+    if client == "gemini":
+        return (base_root / ".gemini" / "skills").resolve()
+    return (base_root / ".agents" / "skills").resolve()
+
+
+def _resolve_setup_instructions_path(client: str, target_root: Path) -> Path:
+    if client == "claude":
+        return (target_root / "CLAUDE.md").resolve()
+    if client == "claude-desktop":
+        return (target_root / ".claude" / "claude-project-instructions.md").resolve()
+    if client == "gemini":
+        return (target_root / "GEMINI.md").resolve()
+    if client == "chatgpt":
+        return (target_root / ".chatgpt" / "chatgpt-instructions.md").resolve()
+    return (target_root / "AGENTS.md").resolve()
+
+
 def run_setup(
-    client: Literal["generic", "claude", "kex-anharness"] = "generic",
+    client: ClientName = "generic",
     mode: Literal["unified", "split"] = "unified",
     profile: Literal["read-only", "full"] = "read-only",
     target_dir: str | Path = ".",
@@ -219,33 +250,55 @@ def run_setup(
     install_skill: bool = True,
     dry_run: bool = False,
     skills: Literal["audit", "specs", "all"] = "all",
+    *,
+    scope: ScopeName = "project",
+    transport: TransportName | None = None,
+    http_url: str = "http://127.0.0.1:8090/mcp",
+    write_instructions: bool = False,
 ) -> dict[str, Any]:
     """Génère la config MCP fusionnée et installe les skills demandés pour le client."""
+    if client == "all":
+        multi_clients: tuple[ClientName, ...] = ("claude", "gemini", "codex", "chatgpt")
+        results = [
+            run_setup(
+                client=sub_client,
+                mode=mode,
+                profile=profile,
+                target_dir=target_dir,
+                output_config=None,
+                install_skill=install_skill,
+                dry_run=dry_run,
+                skills=skills,
+                scope=scope,
+                transport=transport,
+                http_url=http_url,
+                write_instructions=write_instructions,
+            )
+            for sub_client in multi_clients
+        ]
+        return {
+            "client": "all",
+            "mode": mode,
+            "profile": profile,
+            "skills": skills,
+            "scope": scope,
+            "dry_run": dry_run,
+            "installed_clients": [r["client"] for r in results],
+            "results": results,
+        }
+
+    resolved_transport: TransportName = transport or ("http" if client == "chatgpt" else "stdio")
     target_root = Path(target_dir).expanduser().resolve()
-    if output_config is not None:
-        config_path = Path(output_config).expanduser().resolve()
-    elif client == "claude":
-        config_path = target_root / ".mcp.json"
-    else:
-        config_path = target_root / "mcp_config.json"
+    config_path = _resolve_setup_config_path(client, scope, target_root, output_config)
+    servers_block = build_mcp_servers_config(
+        mode=mode,
+        profile=profile,
+        transport=resolved_transport,
+        http_url=http_url,
+        client=client,
+    )
 
-    servers_block = build_mcp_servers_config(mode=mode, profile=profile)
-    existing_data: dict[str, Any] = {}
-    if config_path.exists():
-        loaded = json.loads(config_path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            existing_data = loaded
-
-    merged_servers = dict(existing_data.get("mcpServers") or {})
-    merged_servers.update(servers_block)
-    final_config = dict(existing_data)
-    final_config["mcpServers"] = merged_servers
-
-    skills_root_dst = (
-        target_root / ".claude" / "skills"
-        if client == "claude"
-        else target_root / ".agents" / "skills"
-    ).resolve()
+    skills_root_dst = _resolve_setup_skills_dir(client, scope, target_root)
     skill_sources = _resolve_skill_dirs(skills)
     primary_name = "software-specification-discovery" if skills == "specs" else "software-architecture-audit"
     skill_dst = (skills_root_dst / primary_name).resolve()
@@ -266,15 +319,52 @@ def run_setup(
                         shutil.copytree(src, dst, dirs_exist_ok=True)
         installed_skills = [src.name for src in skill_sources]
 
-    if not dry_run:
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(
-            json.dumps(final_config, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+    final_config: dict[str, Any]
+    if client == "codex":
+        existing_toml = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+        merged_toml = merge_codex_toml(existing_toml, servers_block, transport=resolved_transport)
+        final_config = {"toml": merged_toml, "mcpServers": servers_block}
+        if not dry_run:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            config_path.write_text(merged_toml, encoding="utf-8")
+    elif client == "chatgpt":
+        final_config = build_chatgpt_bundle_config(profile=profile, http_url=http_url)
+        if not dry_run:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            config_path.write_text(
+                json.dumps(final_config, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+    else:
+        existing_data: dict[str, Any] = {}
+        if config_path.exists():
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing_data = loaded
+
+        merged_servers = dict(existing_data.get("mcpServers") or {})
+        merged_servers.update(servers_block)
+        final_config = dict(existing_data)
+        final_config["mcpServers"] = merged_servers
+        if not dry_run:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            config_path.write_text(
+                json.dumps(final_config, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+
+    instructions_path: str | None = None
+    instructions_action = "skipped"
+    if write_instructions or client == "chatgpt":
+        instr_target = _resolve_setup_instructions_path(client, target_root)
+        instr_md = build_agent_instructions_markdown(client, skills=skills)
+        instructions_path = str(instr_target)
+        instructions_action = merge_instructions_file(instr_target, instr_md, dry_run=dry_run)
 
     return {
         "client": client,
+        "scope": scope,
+        "transport": resolved_transport,
         "mode": mode,
         "profile": profile,
         "skills": skills,
@@ -283,6 +373,8 @@ def run_setup(
         "skill_destination": str(skill_dst) if install_skill else None,
         "skill_action": skill_action,
         "installed_skills": installed_skills,
+        "instructions_path": instructions_path,
+        "instructions_action": instructions_action,
         "config": final_config,
     }
 
@@ -400,9 +492,32 @@ def main(argv: list[str] | None = None) -> int:
     p_set = sub.add_parser("setup", help="Génère la config MCP et installe le skill.")
     p_set.add_argument(
         "--client",
-        choices=["generic", "claude", "kex-anharness"],
+        choices=["generic", "claude", "claude-desktop", "gemini", "codex", "chatgpt", "kex-anharness", "all"],
         default="generic",
         help="Client cible (défaut: generic).",
+    )
+    p_set.add_argument(
+        "--scope",
+        choices=["project", "user"],
+        default="project",
+        help="Portée d'installation : project (défaut) ou user (profil global utilisateur).",
+    )
+    p_set.add_argument(
+        "--transport",
+        choices=["stdio", "http"],
+        default=None,
+        help="Transport MCP : stdio (défaut, sauf chatgpt en http) ou http (Streamable HTTP).",
+    )
+    p_set.add_argument(
+        "--http-url",
+        default="http://127.0.0.1:8090/mcp",
+        help="URL Streamable HTTP utilisée si --transport http ou --client chatgpt.",
+    )
+    p_set.add_argument(
+        "--write-instructions",
+        action="store_true",
+        default=False,
+        help="Crée/met à jour GEMINI.md, CLAUDE.md, AGENTS.md ou chatgpt-instructions.md.",
     )
     p_set.add_argument(
         "--mode",
@@ -1044,6 +1159,10 @@ def main(argv: list[str] | None = None) -> int:
         install_skill=not args.no_install_skill,
         dry_run=args.dry_run,
         skills=args.skills,
+        scope=args.scope,
+        transport=args.transport,
+        http_url=args.http_url,
+        write_instructions=args.write_instructions,
     )
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0

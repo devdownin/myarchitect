@@ -18,6 +18,7 @@ from starlette.routing import Route
 import uvicorn
 
 from myarchitec import __version__
+from myarchitec.common.client_integrations import build_all_client_snippets
 from myarchitec.common.errors import AuditError
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.mcp_transport import ALLOWED_REPORT_EXTENSIONS
@@ -184,6 +185,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   <button class="tab-btn" id="tabWizard" role="tab" aria-selected="false" aria-controls="panelWizard" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
   <button class="tab-btn" id="tabReview" role="tab" aria-selected="false" aria-controls="panelReview" onclick="showTab('panelReview', this)">Instruction</button>
   <button class="tab-btn" id="tabPacks" role="tab" aria-selected="false" aria-controls="panelPacks" onclick="showTab('panelPacks', this)">Référentiel & Packs (8)</button>
+  <button class="tab-btn" id="tabIntegrations" role="tab" aria-selected="false" aria-controls="panelIntegrations" onclick="showTab('panelIntegrations', this)">Connecter IA (Gemini / Claude / ChatGPT)</button>
 </nav>
 <main>
   <div id="panelGallery" class="panel active" role="tabpanel">
@@ -297,6 +299,30 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     <section>
       <h2>Catalogue modulaire des packs YAML</h2>
       <div id="packsTableWrap"></div>
+    </section>
+  </div>
+
+  <div id="panelIntegrations" class="panel" role="tabpanel">
+    <section>
+      <h2>Connecter Gemini, Claude, ChatGPT &amp; Codex</h2>
+      <div class="row-inline" style="margin-bottom:12px;">
+        <div style="min-width:180px;">
+          <label class="fld" for="intProfile">Profil d’autorisation</label>
+          <select id="intProfile" onchange="loadIntegrations()">
+            <option value="read-only">read-only (recommandé)</option>
+            <option value="full">full (active --allow-exec isolé)</option>
+          </select>
+        </div>
+        <div style="flex:1;min-width:240px;">
+          <label class="fld" for="intHttpUrl">URL Streamable HTTP (ChatGPT / mode HTTP)</label>
+          <input type="text" id="intHttpUrl" value="http://127.0.0.1:8090/mcp" onchange="loadIntegrations()" />
+        </div>
+        <div style="padding-top:24px;">
+          <button type="button" class="btn btn-primary" onclick="loadIntegrations()">Actualiser</button>
+        </div>
+      </div>
+      <div id="intAllInOne" class="step-box" style="margin-bottom:16px;"></div>
+      <div id="intGrid" class="grid"></div>
     </section>
   </div>
 </main>
@@ -700,10 +726,65 @@ async function resumeRunningJobs() {
     if (running) { toast('Reprise du suivi du job ' + running.job_id + '.'); pollJob(running.job_id); }
   } catch (e) {}
 }
+const _INT_COPY_STORE = {};
+let _INT_COPY_SEQ = 0;
+function makeCopyBlock(label, text) {
+  const id = 'copy_' + (++_INT_COPY_SEQ);
+  _INT_COPY_STORE[id] = text;
+  return '<div class="rv-label">' + escHtml(label)
+    + ' <button type="button" class="btn" style="padding:2px 8px;font-size:0.74rem;margin-left:6px;" onclick="copyIntSnippet(\\'' + id + '\\')">Copier</button></div>'
+    + '<pre class="ev">' + escHtml(text) + '</pre>';
+}
+async function copyIntSnippet(id) {
+  const txt = _INT_COPY_STORE[id] || '';
+  if (!txt) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast('Copié dans le presse-papiers.');
+  } catch (e) {
+    toast('Copie impossible automatiquement.', true);
+  }
+}
+async function loadIntegrations() {
+  const profile = document.getElementById('intProfile')?.value || 'read-only';
+  const httpUrl = document.getElementById('intHttpUrl')?.value.trim() || 'http://127.0.0.1:8090/mcp';
+  const resp = await fetch('/api/integrations?profile=' + encodeURIComponent(profile) + '&http_url=' + encodeURIComponent(httpUrl));
+  if (!resp.ok) return;
+  const data = await resp.json();
+  document.getElementById('intAllInOne').innerHTML =
+    '<strong>Installation multi-clients en 1 commande (Claude + Gemini + Codex + ChatGPT) :</strong>'
+    + makeCopyBlock('Commande CLI tout-en-un', data.all_in_one_command || '');
+  const order = ['gemini', 'claude', 'chatgpt', 'codex'];
+  document.getElementById('intGrid').innerHTML = order.map(key => {
+    const item = data[key];
+    if (!item) return '';
+    let blocks = '';
+    if (item.cli_command) blocks += makeCopyBlock('Configuration projet (' + (item.config_file || '') + ')', item.cli_command);
+    if (item.cli_user_command) blocks += makeCopyBlock('Profil global utilisateur', item.cli_user_command);
+    if (item.cli_desktop_command) blocks += makeCopyBlock('Claude Desktop (' + (item.desktop_config_file || '') + ')', item.cli_desktop_command);
+    if (item.server_command) blocks += makeCopyBlock('Serveur Streamable HTTP', item.server_command);
+    if (item.config_json) blocks += makeCopyBlock('JSON MCP', item.config_json);
+    if (item.config_toml) blocks += makeCopyBlock('TOML MCP', item.config_toml);
+    if (item.instructions_markdown) blocks += makeCopyBlock('Instructions système (' + (item.instructions_file || '') + ')', item.instructions_markdown);
+    const hint = item.https_tunnel_hint ? '<p class="muted">' + escHtml(item.https_tunnel_hint) + '</p>' : '';
+    return '<article class="card"><div class="card-head"><h3>' + escHtml(item.title) + '</h3><span class="pill pill-ok">' + escHtml(key.toUpperCase()) + '</span></div>'
+      + hint + blocks + '</article>';
+  }).join('');
+}
 window.addEventListener('DOMContentLoaded', () => {
   if (STUDIO_BOOT.allow_exec) document.getElementById('wizExecWrap').style.display = 'flex';
   renderPacksCatalog(STUDIO_BOOT.packs || []);
   renderGallery(STUDIO_BOOT.projects || []);
+  loadIntegrations();
   try { document.getElementById('rvReviewer').value = localStorage.getItem('myarchitec-reviewer') || ''; } catch (e) {}
   document.getElementById('galleryGrid').addEventListener('click', ev => {
     const b = ev.target.closest('[data-review]');
@@ -920,6 +1001,16 @@ def create_studio_app(
         packs = list_requirement_packs()
         return JSONResponse({"packs": packs, "total_requirements": sum(p["count"] for p in packs)})
 
+    async def api_integrations(request: Request) -> Response:
+        raw_profile = str(request.query_params.get("profile") or "read-only").strip()
+        profile: Literal["read-only", "full"] = (
+            "full" if raw_profile == "full" else "read-only"
+        )
+        raw_mode = str(request.query_params.get("mode") or "unified").strip()
+        mode: Literal["unified", "split"] = "split" if raw_mode == "split" else "unified"
+        http_url = str(request.query_params.get("http_url") or "http://127.0.0.1:8090/mcp").strip() or "http://127.0.0.1:8090/mcp"
+        return JSONResponse(build_all_client_snippets(profile=profile, mode=mode, http_url=http_url))
+
     async def api_packs_recommend(request: Request) -> Response:
         data = await request.json()
         source_path = str(data.get("source_path") or "").strip()
@@ -1103,6 +1194,7 @@ def create_studio_app(
         Route("/api/projects", api_projects, methods=["GET"]),
         Route("/api/packs", api_packs, methods=["GET"]),
         Route("/api/packs/recommend", api_packs_recommend, methods=["POST"]),
+        Route("/api/integrations", api_integrations, methods=["GET"]),
         Route("/api/jobs", api_jobs_list, methods=["GET"]),
         Route("/api/jobs", api_jobs_create, methods=["POST"]),
         Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),

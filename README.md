@@ -14,7 +14,7 @@ Il cible en priorité les applications **Java / Spring Boot** (Maven, Gradle) et
 
 ```mermaid
 flowchart LR
-    User["Architecte / Développeur"] --> Agent["Agent IA + SKILL.md\n(Claude, kex-anharness, client MCP)"]
+    User["Architecte / Développeur"] --> Agent["Agent IA + SKILL.md\n(Gemini, Claude, ChatGPT, Codex, Kex-anHarness)"]
     Agent -->|"lecture seule"| RepoMCP["myarchitec-repo-mcp\n(inventaire, Tarjan, Mermaid, heuristiques)"]
     Agent -->|"opt-in --allow-exec"| ToolsMCP["myarchitec-tools-mcp\n(gitleaks, semgrep, trivy, ArchUnit, NetArchTest)"]
     Agent -->|"écriture audit-output/"| ReportMCP["myarchitec-report-mcp\n(référentiels, preuves, QA, DOCX/MD, diff)"]
@@ -76,18 +76,25 @@ Après installation du `.venv`, vérifiez l'environnement et configurez votre cl
 # 1. Diagnostiquer Python, les schémas et les outils externes disponibles
 .\.venv\Scripts\myarchitec.exe doctor
 
-# 2. Configurer automatiquement Claude (.mcp.json + tous les skills dans .claude/skills/) en mode unifié
-.\.venv\Scripts\myarchitec.exe setup --client claude --skills all --target-dir C:\mon\projet
+# 2. Configurer en 1 commande tous les assistants (Claude, Gemini, Codex, ChatGPT) dans un projet
+.\.venv\Scripts\myarchitec.exe setup --client all --write-instructions --target-dir C:\mon\projet
 
-# Ou configurer kex-anharness / MCP générique (filtrable par --skills all|audit|specs)
-.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --mode unified --profile read-only --skills all --target-dir C:\mon\projet
+# Ou cibler un assistant précis :
+.\.venv\Scripts\myarchitec.exe setup --client gemini --write-instructions --target-dir C:\mon\projet
+.\.venv\Scripts\myarchitec.exe setup --client claude-desktop --scope user
+.\.venv\Scripts\myarchitec.exe setup --client chatgpt --target-dir C:\mon\projet
+.\.venv\Scripts\myarchitec.exe setup --client kex-anharness --target-dir C:\mon\projet
+
+# Ou copier les snippets visuellement depuis le portail Studio :
+.\.venv\Scripts\myarchitec.exe ui --open   # onglet « Connecter IA (Gemini / Claude / ChatGPT) »
 ```
 
 Le fichier [`mcp_config.example.json`](mcp_config.example.json) reste également disponible comme modèle manuel :
 
-- **Client MCP générique (`stdio`) :** importer le bloc `mcpServers` en adaptant le chemin vers votre `.venv` (ou utiliser `myarchitec-mcp --profile read-only`).
-- **Claude Code / Claude Desktop :** copier `mcp_config.example.json` vers `.mcp.json` à la racine du workspace (ou fusionner dans `claude_desktop_config.json`) et copier [`skills/software-architecture-audit/`](skills/software-architecture-audit/SKILL.md) dans `.claude/skills/` ou `.agents/skills/`.
-- **`kex-anharness` :** enregistrer le dossier [`skills/software-architecture-audit/`](skills/software-architecture-audit/SKILL.md) comme skill et déclarer les 3 serveurs de `mcp_config.example.json`.
+- **Gemini (Gemini CLI & Antigravity) :** génère `.gemini/settings.json` (ou `~/.gemini/settings.json` avec `--scope user`), `.gemini/skills/` et `GEMINI.md`.
+- **Claude (Claude Code, Claude Desktop & Projects) :** génère `.mcp.json` (ou `claude_desktop_config.json` avec `--client claude-desktop --scope user`), `.claude/skills/` et `CLAUDE.md`.
+- **ChatGPT & OpenAI Codex CLI :** `--client chatgpt` génère le bundle Streamable HTTP `.chatgpt/chatgpt-mcp.json` + `.chatgpt/chatgpt-instructions.md` (`<= 8 000` car.) ; `--client codex` génère `.codex/config.toml`, `.agents/skills/` et `AGENTS.md`.
+- **`kex-anharness` :** intégré par défaut côté `Kex-anHarness` et via `kex://skills` + `myarchitec kex-probe --import-skills`.
 
 Pour plus de détails, voir [`docs/integration-clients.md`](docs/integration-clients.md).
 
