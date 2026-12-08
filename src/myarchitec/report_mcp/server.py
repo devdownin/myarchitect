@@ -23,6 +23,7 @@ from .evidence import get_evidence, record_evidence
 from .report_generator import generate_report
 from .requirements import list_requirement_packs, load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
+from .kafka_crosscheck import import_kafka_crosscheck
 from .sarif import import_sarif_report
 from .spec_bootstrap import bootstrap_spec_workspace
 from .spec_docx_generator import generate_spec_docx
@@ -68,6 +69,7 @@ IMPLEMENTED_TOOLS = [
     "generate_audit_report",
     "compare_audits",
     "import_sarif",
+    "import_kafka_crosscheck",
     "validate_and_render_specs",
     "generate_spec_report",
     "build_project_dossier",
@@ -494,6 +496,28 @@ def register_tools(
                 sarif_path=sarif_path,
                 output_dir=output_dir,
                 audit_id=audit_id,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="import_kafka_crosscheck",
+        description=(
+            "Importe le croisement « code × cluster » de Kex (kafka_topology_crosscheck) : archive la preuve "
+            "et ajoute ses écarts en constats candidats (human_review=pending). Les verdicts d'un relevé "
+            "partiel ne donnent aucun constat ; chaque preuve est une ligne du code relue dans la source."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def import_kafka_crosscheck_tool(
+        crosscheck_path: str,
+        output_dir: str,
+        source_path: str | None = None,
+        audit_id: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return import_kafka_crosscheck(
+                crosscheck=crosscheck_path, output_dir=output_dir, source_path=source_path, audit_id=audit_id
             )
         except AuditError as exc:
             return exc.to_dict()

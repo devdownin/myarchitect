@@ -143,6 +143,24 @@ au `.avsc` dont un enregistrement porte ce nom. Le rapport Word/Markdown ajoute 
 Chaque base lue dans une URL de connexion porte désormais `database.targets[]` (`target`, `path`, `line`,
 `default_only`).
 
+**Écarts avec le cluster réel.** Kex croise ce graphe avec le cluster (`kafka_topology_crosscheck`, via le
+serveur MCP de Kafka SQL Explorer). L'outil `import_kafka_crosscheck` du serveur de rapport range ce
+résultat en preuve `EV-KAFKA-CROSSCHECK` (`evidence/tools/kafka-topology-crosscheck.json`) et en tire des
+constats candidats (`origin: tool`, `human_review: pending`), rattachés à la première exigence présente
+parmi STD-013, STD-014, STD-002 :
+
+| Verdict du croisement | Constat | Sévérité |
+|---|---|---|
+| `GROUP_NOT_SEEN` | groupe déclaré dans le code, absent d'un cluster lu en entier | `medium` |
+| `TOPIC_NOT_SEEN` | topic déclaré, absent du cluster | `medium` |
+| `EMPTY` | topic produit par le code, vide sur le cluster | `low` |
+| `undeclaredGroups` | groupe présent sur le cluster, déclaré nulle part dans le dépôt | `low` |
+
+Les verdicts partiels (`*_PARTIAL`, `GROUP_UNKNOWN`, `GROUPS_NOT_READ`, `CLUSTER_NOT_READ`,
+`SIZE_UNMEASURED`) sont listés en `skipped` : un relevé partiel ne prouve pas une absence. Chaque preuve est
+une ligne du code relue à son emplacement ; sans ligne relisible, pas de constat. Un nouvel import met à
+jour les constats de même titre.
+
 ```powershell
 .\.venv\Scripts\myarchitec.exe kafka-flow C:\repos\shop --out .\audit-output --png
 ```

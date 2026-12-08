@@ -490,3 +490,59 @@ dlq_consumer.subscribe([settings.orders_topic])
     # Le topic produit par Billing en C# est lu par notifier en Python : le graphe les relie.
     topic = next(t for t in graph["topics"] if t["name"] == "invoices.issued")
     assert topic["producers"] == ["Billing"] and topic["consumers"] == ["notifier"]
+
+
+def test_import_du_croisement_cluster_en_constats_candidats(tmp_path: Path) -> None:
+    """Le résultat réel de kafka_topology_crosscheck sur le dépôt « shop » et un vrai cluster Kafka."""
+    import json
+
+    from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+    from myarchitec.report_mcp.kafka_crosscheck import import_kafka_crosscheck
+
+    shop = make_shop(tmp_path / "shop")
+    out = tmp_path / "out"
+    bootstrap_audit_workspace(shop, out, project_name="Shop")
+    fixture = Path(__file__).parent / "fixtures" / "kafka_topology_crosscheck_shop.json"
+
+    report = import_kafka_crosscheck(fixture, out, source_path=shop)
+    assert report["source_verified"] is True and report["requirement"] == "STD-013"
+    assert report["findings"] == [
+        "[Croisement cluster] Topic produit dans le code, vide dans le cluster : invoices.issued",
+        "[Croisement cluster] Consommateur du code sans groupe actif : notifier sur invoices.issued",
+        "[Croisement cluster] Consommateur du code sans groupe actif : notifier sur orders.created",
+        "[Croisement cluster] Groupe du cluster que le code ne déclare pas : legacy-reporting sur orders.created",
+    ]
+    results = json.loads((out / "audit-results.json").read_text(encoding="utf-8"))
+    imported = [f for f in results["findings"] if f["title"].startswith("[Croisement cluster]")]
+    assert all(f["origin"] == "tool" and f["human_review"]["status"] == "pending" for f in imported)
+    notifier = next(f for f in imported if "notifier sur orders.created" in f["title"])
+    assert notifier["proofs"][0]["path"] == "notifier/src/main/java/shop/notifier/Notifier.java"
+    assert "consumer.subscribe" in notifier["proofs"][0]["excerpt"]
+    # Le code a des appels sans nom : le groupe non déclaré reste une déduction de faible confiance.
+    legacy = next(f for f in imported if "legacy-reporting" in f["title"])
+    assert legacy["confidence"] == "low" and "relevé du code est partiel" in legacy["observation"]
+    assert (out / "evidence" / "tools" / "kafka-topology-crosscheck.json").is_file()
+
+    # Réimporter ne double rien ; sans source lisible, aucune preuve, donc aucun constat.
+    import_kafka_crosscheck(fixture, out, source_path=shop)
+    again = json.loads((out / "audit-results.json").read_text(encoding="utf-8"))
+    assert len([f for f in again["findings"] if f["title"].startswith("[Croisement cluster]")]) == 4
+    blind = import_kafka_crosscheck(fixture, out, source_path=tmp_path / "absent")
+    assert blind["findings"] == [] and blind["source_verified"] is False
+
+
+def test_import_du_croisement_ne_conclut_pas_d_un_releve_partiel(tmp_path: Path) -> None:
+    from myarchitec.report_mcp.kafka_crosscheck import kafka_crosscheck_findings
+
+    crosscheck = {"declared": [], "flows": {"read": True, "rows": [
+        {"service": "a", "role": "consomme", "topic": "t", "groups": ["g"], "verdict": "GROUP_NOT_FOUND_PARTIAL"},
+        {"service": "a", "role": "consomme", "topic": "u", "groups": [], "verdict": "GROUP_UNKNOWN"},
+        {"service": "a", "role": "produit", "topic": "v", "verdict": "SIZE_UNMEASURED"}]}}
+    findings, skipped = kafka_crosscheck_findings(crosscheck, None, "STD-013")
+    assert findings == []
+    assert [s["reason"] for s in skipped] == [
+        "groupe non retrouvé dans un relevé partiel",
+        "groupe non lu dans le code : comparaison impossible",
+        "taille non mesurée"]
+    _, unread = kafka_crosscheck_findings({"declared": [], "flows": {"read": False, "reason": "outil absent"}}, None, None)
+    assert unread == [{"title": "flux par service", "reason": "outil absent"}]
