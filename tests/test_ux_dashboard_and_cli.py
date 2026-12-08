@@ -373,3 +373,23 @@ def test_html_dashboard_next_steps_when_score_not_significant(tmp_path: Path) ->
     assert ">1a87d29<" in html_text
     # État vide explicatif du plan de remédiation.
     assert 'id="remediationEmpty"' in html_text
+    # Régression : `\r?\n` non échappé côté Python cassait tout le script du portail (SyntaxError JS).
+    assert ".replace(/\\r?\\n/g, ' ')" in html_text
+    _assert_inline_scripts_parse(html_text, tmp_path)
+
+
+def _assert_inline_scripts_parse(html_text: str, tmp_path: Path) -> None:
+    """Vérifie la syntaxe des scripts inline avec `node --check` (ignoré si Node.js est absent)."""
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    scripts = re.findall(r"<script>(.*?)</script>", html_text, flags=re.DOTALL)
+    assert scripts
+    js_file = tmp_path / "dashboard-inline.js"
+    js_file.write_text("\n;\n".join(scripts), encoding="utf-8")
+    proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

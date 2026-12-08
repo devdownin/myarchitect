@@ -587,7 +587,7 @@ function downloadBlob(blob, filename) {{
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }}
 function yamlQuote(val) {{
-  const s = String(val || '').replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"').replace(/\r?\n/g, ' ');
+  const s = String(val || '').replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"').replace(/\\r?\\n/g, ' ');
   return '"' + s + '"';
 }}
 function _reviewStorageKey() {{
