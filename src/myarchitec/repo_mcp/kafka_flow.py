@@ -19,10 +19,12 @@ from typing import Any
 
 from myarchitec.common.workspace import prepare_output_dir
 
+from .kafka_constants import SharedConstants, resolve_shared_constants
 from .db_access import declared_drivers, scan_file_for_database, summarize_database
 from .kafka_topics import (
     BINDING_DESTINATION_RE,
     BINDING_GROUP_RE,
+    BUILTIN_BINDINGS,
     FUNCTIONAL_BINDING_RE,
     GROUP_NAME_RE,
     PLACEHOLDER_RE,
@@ -41,7 +43,7 @@ def _site(entry: dict[str, Any]) -> str:
 
 
 def _listener_topics(
-    entry: dict[str, Any], config: dict[tuple[str, str], set[str]]
+    entry: dict[str, Any], config: dict[tuple[str, str], set[str]], constants: SharedConstants | None = None
 ) -> tuple[list[str], list[str]]:
     """Les topics d'un ``@KafkaListener`` : littéraux, ou ``${prop}`` résolu dans le même service."""
     annotation = entry.get("details", {}).get("annotation", "")
@@ -53,7 +55,7 @@ def _listener_topics(
     problems: list[str] = []
     quoted = QUOTED_RE.findall(m.group(1))
     if not quoted:
-        return [], [f"topics donnés par une constante ({m.group(1).strip()})"]
+        return _listener_constant_topics(entry, m.group(1), constants)
     for raw in quoted:
         raw = raw.strip()
         m_ph = PLACEHOLDER_RE.match(raw)
@@ -71,6 +73,24 @@ def _listener_topics(
             problems.append(f"nom « {raw} » illisible")
     if len(annotation) >= 120:
         problems.append("annotation coupée à 120 caractères : la liste peut manquer")
+    return topics, problems
+
+
+def _listener_constant_topics(
+    entry: dict[str, Any], raw: str, constants: SharedConstants | None
+) -> tuple[list[str], list[str]]:
+    """``topics = Topics.ORDERS`` ou ``{Topics.A, Topics.B}`` : chaque constante lue dans le dépôt, ou rien."""
+    refs = [r.strip() for r in raw.strip().strip("{}").split(",") if r.strip()]
+    topics: list[str] = []
+    problems: list[str] = []
+    for ref in refs:
+        value, _, candidates = constants.resolve(ref, entry["path"], TOPIC_NAME_RE) if constants else (None, [], [])
+        if value:
+            topics.append(value)
+        elif candidates:
+            problems.append(f"topics donnés par une constante ({ref}), valeurs possibles : {', '.join(candidates)}")
+        else:
+            problems.append(f"topics donnés par une constante ({ref})")
     return topics, problems
 
 
@@ -127,18 +147,26 @@ class _Groups:
 
 
 class _Functions:
-    """Spring Cloud Stream, style fonctionnel : quels bindings ``<fonction>-in-<n>`` / ``-out-<n>`` sont actifs.
+    """Spring Cloud Stream : quels bindings ``<fonction>-in-<n>`` / ``-out-<n>`` sont actifs.
 
     Un binding n'est lu comme une lecture ou un envoi que si sa fonction est active : nommée dans
     ``spring.cloud.function.definition`` du service, ou, sans définition, seul ``@Bean`` fonctionnel du
     service — la détection automatique de Spring Cloud Stream ne lie rien quand il y en a plusieurs. Sinon
     le topic reste « configuré » : sa destination est écrite, rien ne dit qu'elle est utilisée.
+
+    Ancien style : un binding est actif s'il est un canal ``@Input`` / ``@Output`` d'une interface que le
+    service lie par ``@EnableBinding`` (``Sink``, ``Source``, ``Processor`` ou une interface du dépôt).
     """
 
     def __init__(self, events: list[dict[str, Any]]) -> None:
         self.defined: dict[str, set[str]] = {}
         self.beans: dict[str, dict[str, dict[str, Any]]] = {}
         self.groups: dict[tuple[str, str], str] = {}
+        # Ancien style : interfaces liées par @EnableBinding, canaux de chaque interface, types des @StreamListener.
+        self.enabled: dict[str, set[str]] = {}
+        self.channels: dict[str, dict[str, str]] = {k: dict(v) for k, v in BUILTIN_BINDINGS.items()}
+        self.channel_constants: dict[tuple[str, str], str] = {}
+        self.listener_types: dict[tuple[str, str], str] = {}
         for e in events:
             d, svc, kind = e.get("details", {}), e.get("service", ""), e.get("kind")
             if kind == "scs_function_definition":
@@ -146,10 +174,34 @@ class _Functions:
                 self.defined.setdefault(svc, set()).update(d.get("functions", []))
             elif kind == "scs_function_bean":
                 self.beans.setdefault(svc, {})[d["function"]] = d
+            elif kind == "scs_enable_binding":
+                self.enabled.setdefault(svc, set()).update(d.get("interfaces", []))
+            elif kind == "scs_channel" and d.get("binding"):
+                self.channels.setdefault(d["interface"], {})[d["binding"]] = d["direction"]
+                if d.get("constant"):
+                    self.channel_constants[(d["interface"], d["constant"])] = d["binding"]
             elif kind == "kafka_group_config" and d.get("group"):
                 m = BINDING_GROUP_RE.search(d.get("property", ""))
                 if m:
                     self.groups[(svc, m.group(1))] = d["group"]
+
+        for e in events:
+            d = e.get("details", {})
+            if e.get("kind") == "scs_stream_listener" and d.get("message_type"):
+                binding = d.get("binding")
+                if not binding and "." in d.get("target", ""):
+                    iface, const = d["target"].rsplit(".", 1)
+                    binding = self.channel_constants.get((iface.rsplit(".", 1)[-1], const))
+                if binding:
+                    self.listener_types[(e.get("service", ""), binding)] = d["message_type"]
+
+    def legacy(self, service: str, binding: str) -> str | None:
+        """La direction d'un canal d'une interface liée par ``@EnableBinding`` dans le service."""
+        for iface in self.enabled.get(service, set()):
+            direction = self.channels.get(iface, {}).get(binding)
+            if direction:
+                return direction
+        return None
 
     def active(self, service: str) -> set[str]:
         if service in self.defined:
@@ -162,7 +214,14 @@ class _Functions:
         service = e.get("service", "")
         m = BINDING_DESTINATION_RE.search(e.get("details", {}).get("property", ""))
         mb = FUNCTIONAL_BINDING_RE.match(m.group(1)) if m else None
-        if not m or not mb or mb.group(1) not in self.active(service):
+        if m and not (mb and mb.group(1) in self.active(service)):
+            direction = self.legacy(service, m.group(1))
+            if not direction:
+                return None
+            role = "consumes" if direction == "in" else "produces"
+            value_type = self.listener_types.get((service, m.group(1))) if direction == "in" else None
+            return role, value_type, m.group(1)
+        if not m or not mb:
             return None
         bean = self.beans.get(service, {}).get(mb.group(1), {})
         types = bean.get("inputs" if mb.group(2) == "in" else "outputs", [])
@@ -179,6 +238,7 @@ def build_kafka_flow(
     databases: dict[str, list[dict[str, Any]]],
     drivers: dict[str, list[str]] | None = None,
     schemas: dict[str, str] | None = None,
+    constants: SharedConstants | None = None,
 ) -> dict[str, Any]:
     """Le graphe, sans lecture de fichiers : ce que les tests exercent.
 
@@ -256,7 +316,7 @@ def build_kafka_flow(
                     reason += f" (valeurs possibles : {', '.join(d['candidates'])})"
                 miss(e, role, reason)
         elif kind == "kafka_listener":
-            topics, problems = _listener_topics(e, config)
+            topics, problems = _listener_topics(e, config, constants)
             group = None
             if d.get("group_id"):
                 group = groups.resolve(service, d["group_id"])
@@ -264,6 +324,13 @@ def build_kafka_flow(
                     groups.declare(service, group, _site(e))
                 else:
                     problems.append(f"groupe « {d['group_id']} » non résolu")
+            elif d.get("group_constant"):
+                # Une constante n'est pas un nom : sans valeur unique dans le dépôt, le groupe reste inconnu.
+                group = constants.resolve(d["group_constant"], e["path"], GROUP_NAME_RE)[0] if constants else None
+                if group:
+                    groups.declare(service, group, _site(e))
+                else:
+                    problems.append(f"groupe donné par une constante ({d['group_constant']}), non résolu")
             else:
                 group = groups.default(service)
             for t in topics:
@@ -482,8 +549,10 @@ def extract_kafka_flow(
     drivers: dict[str, list[str]] = {}
     schemas: dict[str, str] = {}
     files_scanned = 0
+    constants = SharedConstants()
 
     def on_file(path: Path, rel: str, rel_prefixed: str, service: str) -> None:
+        constants.read(path, rel_prefixed)
         if path.suffix.lower() == ".avsc":
             schemas.update({name: rel_prefixed for name in avro_record_names(path)})
         signals = scan_file_for_database(path, rel_prefixed)
@@ -496,6 +565,8 @@ def extract_kafka_flow(
     with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (topology, roots):
         for root, prefix, label in roots:
             files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label, on_file=on_file)
+    # Une constante d'un module partagé nomme le topic avant toute configuration : c'est une valeur écrite.
+    resolve_shared_constants(buckets["messaging_and_events"], constants)
     resolve_messaging(buckets)
 
     # Les bases d'un service sans aucun échange Kafka restent hors du graphe : il n'en parle pas.
@@ -505,6 +576,7 @@ def extract_kafka_flow(
         {s: sig for s, sig in databases.items() if s in kafka_services},
         drivers,
         schemas,
+        constants,
     )
     graph = {
         "topology": topology["topology"],

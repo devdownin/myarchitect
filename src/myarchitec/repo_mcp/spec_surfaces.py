@@ -24,6 +24,7 @@ from .kafka_topics import (
     extract_function_beans,
     extract_function_definitions,
     extract_java_consumer_groups,
+    extract_legacy_bindings,
     extract_java_consumer_topics,
     extract_java_producer_topics,
     extract_properties_groups,
@@ -31,6 +32,7 @@ from .kafka_topics import (
     extract_yaml_groups,
     extract_yaml_topics,
     listener_group,
+    listener_group_constant,
     listener_message_type,
     is_application_config,
     resolve_code_topics,
@@ -284,6 +286,11 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                             else {}
                                         ),
                                         **(
+                                            {"group_constant": gc}
+                                            if (gc := listener_group_constant(m_kafka.group(1)))
+                                            else {}
+                                        ),
+                                        **(
                                             {"message_type": t}
                                             if (t := listener_message_type(text, ms))
                                             else {}
@@ -339,6 +346,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
         buckets["messaging_and_events"].extend(extract_java_consumer_groups(text, path.stem, rel))
         if "@Bean" in text:
             buckets["messaging_and_events"].extend(extract_function_beans(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_legacy_bindings(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1

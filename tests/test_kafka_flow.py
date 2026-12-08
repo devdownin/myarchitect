@@ -594,6 +594,134 @@ public class Billing {
     ]
 
 
+def test_spring_cloud_stream_ancien_style(tmp_path: Path) -> None:
+    repo = tmp_path / "legacy"
+    _write(repo, "shared/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "shared/src/main/java/shop/ShopChannels.java",
+        """package shop;
+public interface ShopChannels {
+    String PAYMENTS = "payments-in";
+    @Input(PAYMENTS)
+    SubscribableChannel payments();
+    @Output
+    MessageChannel refunds();
+}
+""",
+    )
+    _write(repo, "billing/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "billing/src/main/java/shop/Billing.java",
+        """package shop;
+@EnableBinding({Processor.class, ShopChannels.class})
+public class Billing {
+    @StreamListener(Processor.INPUT)
+    @SendTo(Processor.OUTPUT)
+    public InvoiceIssued handle(OrderCreated order) { return null; }
+    @StreamListener(ShopChannels.PAYMENTS)
+    public void pay(Message<PaymentReceived> p) {}
+}
+""",
+    )
+    _write(
+        repo,
+        "billing/src/main/resources/application.yml",
+        """spring:
+  cloud:
+    stream:
+      bindings:
+        input: {destination: orders.created, group: billing}
+        output: {destination: invoices.issued}
+        payments-in: {destination: payments.received}
+        refunds: {destination: refunds.issued}
+        unknown: {destination: never.bound}
+""",
+    )
+    graph = extract_kafka_flow(repo)
+    billing = _service(graph, "billing")
+    assert billing["consumes"] == ["orders.created", "payments.received"]
+    assert billing["produces"] == ["invoices.issued", "refunds.issued"]
+    # Un binding qu'aucune interface liée ne déclare reste une destination écrite, pas un flux.
+    assert billing["configures"] == ["never.bound"]
+    edges = {(e["topic"], e["kind"]): e for e in graph["edges"]}
+    assert edges[("orders.created", "consumes")]["groups"] == ["billing"]
+    assert edges[("orders.created", "consumes")]["message_types"] == ["OrderCreated"]
+    assert edges[("payments.received", "consumes")]["message_types"] == ["PaymentReceived"]
+
+
+def test_constantes_partagees_entre_fichiers(tmp_path: Path) -> None:
+    """Un nom de topic rangé dans un module partagé n'est plus « non résolu » chez qui l'importe."""
+    repo = tmp_path / "shared"
+    _write(repo, "common/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "common/src/main/java/shop/common/Topics.java",
+        """package shop.common;
+public final class Topics {
+    public static final String ORDERS = "orders.created";
+    public static final String INVOICES = "invoices.issued";
+    public static final class Groups { public static final String BILLING = "billing"; }
+}
+""",
+    )
+    _write(repo, "other/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "other/src/main/java/shop/other/Topics.java",
+        "package shop.other;\npublic final class Topics {\n    public static final String INVOICES = \"invoices.v2\";\n}\n",
+    )
+    _write(repo, "billing/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "billing/src/main/java/shop/billing/Billing.java",
+        """package shop.billing;
+import static shop.common.Topics.ORDERS;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
+import shop.common.Topics;
+public class Billing {
+    private KafkaTemplate<String, String> template;
+    @KafkaListener(topics = Topics.ORDERS, groupId = Topics.Groups.BILLING)
+    public void on(String m) {
+        template.send(Topics.INVOICES, m);
+        template.send(ORDERS, m);
+    }
+}
+""",
+    )
+    _write(repo, "notifier/package.json", '{"name": "notifier"}\n')
+    _write(repo, "notifier/src/topics.ts", "export const TOPICS = { Alerts: 'alerts.sent' };\nexport const DLQ = 'notifier.dlq';\n")
+    _write(
+        repo,
+        "notifier/src/worker.ts",
+        """import { Kafka } from 'kafkajs';
+import { TOPICS, DLQ } from './topics';
+const producer = new Kafka({ brokers: [] }).producer();
+await producer.send({ topic: TOPICS.Alerts, messages });
+await producer.send({ topic: DLQ, messages });
+""",
+    )
+    _write(repo, "audit/pyproject.toml", "[project]\nname = 'audit'\n")
+    _write(repo, "audit/app/topics.py", 'AUDIT = "audit.events"\n')
+    _write(
+        repo,
+        "audit/app/main.py",
+        "from kafka import KafkaProducer\nfrom app import topics\nproducer = KafkaProducer()\nproducer.send(topics.AUDIT, b'x')\n",
+    )
+    graph = extract_kafka_flow(repo)
+    billing = _service(graph, "billing")
+    assert billing["consumes"] == ["orders.created"]
+    assert billing["produces"] == ["orders.created"]
+    assert [g["group"] for g in billing["consumer_groups"]] == ["billing"]
+    assert _service(graph, "notifier")["produces"] == ["alerts.sent", "notifier.dlq"]
+    assert _service(graph, "audit")["produces"] == ["audit.events"]
+    # Deux classes Topics nomment INVOICES autrement : on montre les deux valeurs, on n'en choisit aucune.
+    [miss] = graph["unresolved"]
+    assert miss["reason"] == "« Topics.INVOICES » non résolu (valeurs possibles : invoices.issued, invoices.v2)"
+
+
 def test_import_du_croisement_cluster_en_constats_candidats(tmp_path: Path) -> None:
     """Le résultat réel de kafka_topology_crosscheck sur le dépôt « shop » et un vrai cluster Kafka."""
     import json

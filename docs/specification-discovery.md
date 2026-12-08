@@ -96,6 +96,19 @@ déballés) — **si la fonction est active** : nommée dans `spring.cloud.funct
 la destination reste une arête « configure » : écrite, rien ne dit qu'elle est utilisée. Une destination
 illisible d'un binding actif va dans `unresolved`.
 
+**Spring Cloud Stream, ancien style.** Un binding est aussi actif s'il est un canal d'une interface liée par
+`@EnableBinding` dans le service : `Sink` (`input`), `Source` (`output`), `Processor` (les deux), ou une
+interface du dépôt, même rangée dans un autre module, dont les `@Input` / `@Output` donnent le nom (littéral,
+constante de l'interface, ou nom de la méthode). Le type d'une lecture vient du paramètre du
+`@StreamListener` qui vise ce canal.
+
+**Constantes partagées entre fichiers** (`kafka_constants.py`). Un nom rangé dans une classe ou un module
+commun (`Topics.ORDERS`, `import static …Topics.ORDERS`, `export const TOPICS = {…}`, `import { DLQ } from
+'./topics'`, `from app import topics`) est remplacé par sa valeur chez qui l'emploie, en Java, C#,
+TypeScript/JavaScript et Python — y compris dans `@KafkaListener(topics = …, groupId = …)`. La valeur porte
+`constant` et `resolved_via` (le site de la constante). Seulement si la référence ne désigne **qu'une**
+valeur : deux constantes homonymes de valeurs différentes restent non résolues, avec leurs `candidates`.
+
 Le récepteur doit se nommer producteur ou consommateur, comme en Java.
 
 Une variable locale est remplacée par sa dernière affectation dans la méthode (`variable` garde son
