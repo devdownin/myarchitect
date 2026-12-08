@@ -381,6 +381,7 @@ def _find_audit_diagrams(audit_results_path: Path | None) -> list[tuple[Path, st
     for preferred, caption in (
         ("dependency-graph.png", "Graphe des dépendances internes issu de l'audit statique"),
         ("containers.png", "Vue conteneurs & modules issue de l'audit"),
+        ("kafka-flow.png", "Flux Kafka : services producteurs, topics, consommateurs et bases de données"),
     ):
         cand = diag_dir / preferred
         if cand.is_file():

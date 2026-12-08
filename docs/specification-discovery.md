@@ -56,9 +56,65 @@ Les preuves citées dans les livrables de type `multi_microservices` portent aut
 
 ---
 
+## 3 bis. Topics Kafka dans `messaging_and_events`
+
+`extract_spec_surfaces` nomme les topics là où le code et la configuration les écrivent, sans rien
+exécuter (`src/myarchitec/repo_mcp/kafka_topics.py`) :
+
+| `kind` | Source | `details` |
+|---|---|---|
+| `kafka_listener` | `@KafkaListener(...)` | `annotation` |
+| `kafka_producer` | `KafkaTemplate.send(topic, …)`, `new ProducerRecord<>(topic, …)`, `setDefaultTopic`, `@SendTo`, `KStream.to` (littéral) | `call`, puis `topic` ou `topic_expression` |
+| `kafka_consumer` | `consumer.subscribe(…)` / `consumer.assign(…)` (collections, `TopicPartition`, ou la variable remontée jusqu'à `partitionsFor(…)` dans la méthode), `StreamsBuilder.stream/table/globalTable` | `call`, puis `topic`, `topic_expression` ou `topic_pattern` |
+| `kafka_topic_config` | `application*.yml\|yaml\|properties` (clé finissant par `topic`/`topics`, `bindings.*.destination`), défaut d'un champ `…Topic` d'une classe `@ConfigurationProperties` (`source: java_default`) | `property`, `topic` ou `topic_expression` |
+| `kafka_client` | fichier qui instancie un client Kafka | `client` |
+
+Une variable locale est remplacée par sa dernière affectation dans la méthode (`variable` garde son
+nom). Un argument non littéral n'est jamais deviné : il reste `topic_expression`, avec `property` (champ
+`@Value("${…}")`) ou `property_hint` (accesseur `getXxxTopic()` → `xxx-topic`). Il reçoit `topic` et
+`resolved_via` seulement si **une seule** valeur de configuration du même service correspond — la
+valeur d'un fichier l'emportant sur le défaut de la classe ; plusieurs valeurs donnent `candidates`.
+Un `${VAR:défaut}` donne le défaut marqué `default_only` (l'environnement peut le remplacer) ; un
+`${VAR:}` reste une expression. `producer.send(record, callback)` est lu par son `ProducerRecord`,
+jamais comme un topic en tête ; les commentaires et `src/test/` sont ignorés.
+
+### Graphe des flux Kafka (`kafka_flow_graph`, `myarchitec kafka-flow`)
+
+À partir de ces entrées, `kafka_flow_graph` assemble **services producteurs → topics → services
+consommateurs** (`src/myarchitec/repo_mcp/kafka_flow.py`) et dit pour chaque service s'il **accède à une
+base de données** (`db_access.py`) :
+
+- **service** : le dossier du manifeste de build le plus proche (`pom.xml`, `build.gradle`, `*.csproj`,
+  `package.json`, `pyproject.toml`…), sinon la racine du dépôt ; en topologie multi-microservices, le nom
+  déclaré. Chaque entrée de `messaging_and_events` porte désormais ce `service`, et la résolution par la
+  configuration ne franchit pas sa frontière ;
+- **base de données** : un import ou une API d'accès (JPA, Spring Data, `JdbcTemplate`, `java.sql`, EF Core,
+  SQLAlchemy, TypeORM, pilotes Mongo/Redis…) ou une URL de connexion en configuration
+  (`spring.datasource.url`, `*.jdbc-url`, `ConnectionStrings`…, secrets masqués). Le pilote du manifeste
+  ne fait que préciser le moteur d'un accès lu (« JDBC (pilote PostgreSQL) ») : seul, il ne prouve rien.
+  Sans indice, le service affiche « aucun accès BDD lu », jamais « sans base » ; les tests sont ignorés ;
+- **arêtes** : `produit`, `consomme` (envois, lectures, `@KafkaListener` dont les `${…}` sont résolus dans
+  la configuration du service), et `configure` en pointillés pour un topic seulement présent dans la
+  configuration ;
+- **ce qui manque est dit** : chaque appel sans nom lisible est dans `unresolved`, et `coverage.complete`
+  passe à faux.
+
+```powershell
+.\.venv\Scripts\myarchitec.exe kafka-flow C:\repos\shop --out .\audit-output --png
+```
+
+Sorties : `evidence/diagrams/kafka-flow.mmd` (Mermaid, services/topics/bases), `kafka-flow.png`
+(producteurs | topics | consommateurs, la base sous chaque service) et `work/kafka-flow.json`.
+
+`architecture_map` (donc `bootstrap_audit` / `pre-audit`) produit le même graphe dès que le code contient
+un échange Kafka — et rien sinon. Les rapports le reprennent : Word (« 4. Architecture existante » : le
+diagramme, puis la section « Flux Kafka par service », tableau service / produit / consomme / base / appels
+sans nom), `architecture-overview.md` et `audit-dashboard.html` (section et lien « Flux Kafka »), ainsi
+que le Word des spécifications lié à un audit.
+
 ## 4. Restitution Word, HTML, OpenAPI 3.1 & Structurizr DSL
 
-- **Document Word exécutif (`specifications-<project_slug>-<YYYY-MM-DD>.docx`)** : généré via [`docx_theme.py`](../src/myarchitec/report_mcp/docx_theme.py) et [`spec_charts.py`](../src/myarchitec/report_mcp/spec_charts.py) à `240 DPI` (`spec-coverage-dashboard.png`, `functional-map.png`, `actor-surface-matrix.png`, `tech-landscape.png` et rendu PNG natif de tous les diagrammes Mermaid). Si un `audit-results.json` est lié, les diagrammes `dependency-graph.png` / `sequence-*.png` sont intégrés et le `<project_slug>` de l'audit est conservé.
+- **Document Word exécutif (`specifications-<project_slug>-<YYYY-MM-DD>.docx`)** : généré via [`docx_theme.py`](../src/myarchitec/report_mcp/docx_theme.py) et [`spec_charts.py`](../src/myarchitec/report_mcp/spec_charts.py) à `240 DPI` (`spec-coverage-dashboard.png`, `functional-map.png`, `actor-surface-matrix.png`, `tech-landscape.png` et rendu PNG natif de tous les diagrammes Mermaid). Si un `audit-results.json` est lié, les diagrammes `dependency-graph.png` / `kafka-flow.png` / `sequence-*.png` sont intégrés et le `<project_slug>` de l'audit est conservé.
 - **Portail HTML unifié (`audit-dashboard.html` & `specs-dashboard.html`)** : 100 % offline, onglets interactifs, recherche temps réel, Lightbox unifiée, échappement anti-XSS et blocage `SECRET_EXPOSURE_BLOCKED`.
 - **Exports d'interopérabilité SI :**
   - `openapi-inferred.yaml` (OpenAPI `3.1.0` YAML avec paramètres `{id}`, `requestBody`, `bearerAuth` et `x-myarchitec-evidence`).

@@ -45,6 +45,8 @@ from .docx_theme import (
     add_styled_table as _theme_add_styled_table,
 )
 from .evidence import get_evidence
+from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_flow_table, load_kafka_flow
+
 from .html_dashboard import build_html_dashboard
 from .template_builder import build_default_template, default_template_path
 from .validator import validate_results
@@ -94,6 +96,8 @@ def _friendly_diagram_title(stem: str) -> str:
         return "Vue conteneurs & modules (C4)"
     if low == "dependency-graph":
         return "Graphe des dépendances internes"
+    if low == "kafka-flow":
+        return KAFKA_FLOW_TITLE
     if low.startswith("sequence-"):
         return f"Diagramme de séquence — {stem[len('sequence-'):]}"
     return f"Diagramme — {stem}"
@@ -543,6 +547,14 @@ def _build_docx(
     else:
         doc.add_paragraph("Aucun diagramme généré dans `evidence/diagrams/` pour cet audit.")
 
+    kafka_flow = load_kafka_flow(output_dir)
+    if kafka_flow is not None:
+        doc.add_heading("Flux Kafka par service", level=2)
+        k_headers, k_rows, k_sentence = kafka_flow_table(kafka_flow)
+        doc.add_paragraph(k_sentence)
+        if k_rows:
+            _add_styled_table(doc, k_headers, k_rows)
+
     # 6. Analyse détaillée par domaine
     doc.add_heading("5. Analyse détaillée par domaine", level=1)
     for chart_key, cap_txt in (
@@ -952,6 +964,17 @@ def _build_markdown_overview(results: AuditResults, output_dir: Path, md_path: P
             lines.append("```mermaid")
             lines.append(mmd.read_text(encoding="utf-8").strip())
             lines.append("```")
+            lines.append("")
+
+    kafka_flow = load_kafka_flow(output_dir)
+    if kafka_flow is not None:
+        k_headers, k_rows, k_sentence = kafka_flow_table(kafka_flow)
+        lines.extend(["## Flux Kafka par service", "", k_sentence, ""])
+        if k_rows:
+            lines.append("| " + " | ".join(k_headers) + " |")
+            lines.append("|" + "---|" * len(k_headers))
+            for row in k_rows:
+                lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
             lines.append("")
 
     priority_actions = [a for a in results.remediation_plan if a.priority.value in ("P0", "P1")]

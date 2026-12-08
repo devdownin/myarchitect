@@ -23,6 +23,7 @@ from .dependencies import extract_dependency_graph
 from .heuristics import run_heuristics_scan
 from .hotspots import compute_debt_hotspots
 from .inventory import collect_repository_inventory
+from .kafka_flow import extract_kafka_flow
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
 from .vap_dat import analyze_vap_dat_documents
@@ -46,6 +47,7 @@ IMPLEMENTED_TOOLS = [
     "analyze_vap_dat",
     "discover_topology",
     "extract_spec_surfaces",
+    "kafka_flow_graph",
 ]
 
 
@@ -325,6 +327,34 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 ref=ref,
                 extra_excludes=extra_excludes or (),
                 max_items_per_category=max_items_per_category,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+
+    @server.tool(
+        name="kafka_flow_graph",
+        description=(
+            "Graphe des flux Kafka : services producteurs → topics → services consommateurs, "
+            "avec l'accès base de données de chaque service (code et configuration), en JSON et Mermaid "
+            "(.mmd, et .png si demandé). Les appels sans nom de topic lisible sont listés, jamais devinés."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def kafka_flow_graph(
+        source_path: str,
+        ref: str | None = None,
+        output_dir: str | None = None,
+        render_png: bool = False,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return extract_kafka_flow(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+                output_dir=output_dir,
+                render_png=render_png,
             )
         except AuditError as exc:
             return exc.to_dict()

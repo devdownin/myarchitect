@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 import re
 from typing import Any
@@ -18,6 +18,15 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
+from .kafka_topics import (
+    extract_config_class_topic_defaults,
+    extract_java_consumer_topics,
+    extract_java_producer_topics,
+    extract_properties_topics,
+    extract_yaml_topics,
+    is_application_config,
+    resolve_code_topics,
+)
 from .topology import discover_project_topology
 
 JAVA_LANGUAGE = Language(ts_java.language())
@@ -304,6 +313,9 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                     "details": {"client": "KafkaProducer/KafkaConsumer/KafkaTemplate"},
                 }
             )
+        buckets["messaging_and_events"].extend(extract_java_producer_topics(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_java_consumer_topics(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1
             buckets["config_properties"].append(
@@ -530,6 +542,12 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
             )
         return
 
+    if is_application_config(path) and "/src/test/" not in f"/{rel}":
+        if path.suffix.lower() == ".properties":
+            buckets["messaging_and_events"].extend(extract_properties_topics(text, rel))
+            return
+        buckets["messaging_and_events"].extend(extract_yaml_topics(text, rel))
+
     if low.startswith("application") and path.suffix.lower() in (".yml", ".yaml"):
         try:
             loaded = yaml.safe_load(text)
@@ -549,13 +567,59 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
                 )
 
 
-def _scan_root(root: Path, prefix: str, extra_excludes: Sequence[str], buckets: dict[str, list[dict[str, Any]]]) -> int:
+BUILD_MANIFESTS = ("pom.xml", "build.gradle", "build.gradle.kts", "package.json", "pyproject.toml", "setup.py", "go.mod")
+
+
+def service_namer(root: Path, label: str, nested_prefix: str = "") -> Callable[[str], str]:
+    """Le service d'un fichier : le dossier du manifeste de build le plus proche, sinon la racine.
+
+    Un monorepo Maven/Gradle a un module par dossier : c'est la frontière qu'un lecteur appelle
+    « service ». La racine prend ``label`` (le nom du dépôt ou du service déclaré) ; un module à
+    l'intérieur d'un service déclaré se nomme ``<service>/<module>``.
+    """
+    cache: dict[str, str] = {}
+
+    def has_manifest(directory: Path) -> bool:
+        if any((directory / m).is_file() for m in BUILD_MANIFESTS):
+            return True
+        return any(directory.glob("*.csproj"))
+
+    def name_of(rel: str) -> str:
+        parent = Path(rel).parent
+        key = parent.as_posix()
+        if key in cache:
+            return cache[key]
+        name = label
+        for candidate in [parent, *parent.parents]:
+            if candidate.as_posix() in ("", "."):
+                break
+            if has_manifest(root / candidate):
+                name = f"{nested_prefix}/{candidate.name}" if nested_prefix else candidate.name
+                break
+        cache[key] = name
+        return name
+
+    return name_of
+
+
+def _scan_root(
+    root: Path,
+    prefix: str,
+    extra_excludes: Sequence[str],
+    buckets: dict[str, list[dict[str, Any]]],
+    label: str = "",
+    on_file: Callable[[Path, str, str, str], None] | None = None,
+) -> int:
     java_parser = Parser(JAVA_LANGUAGE)
     cs_parser = Parser(CSHARP_LANGUAGE)
     files = list(iter_audit_files(root, extra_excludes=extra_excludes))
+    service_of = service_namer(root, prefix or label, nested_prefix=prefix)
+    first_event = len(buckets["messaging_and_events"])
+    rel_service: dict[str, str] = {}
     for f in files:
         rel = f.relative_to(root).as_posix()
         rel_prefixed = f"{prefix}/{rel}" if prefix else rel
+        rel_service[rel_prefixed] = service_of(rel)
         ext = f.suffix.lower()
         if ext == ".java":
             _extract_java_file(f, rel_prefixed, java_parser, buckets)
@@ -565,19 +629,17 @@ def _scan_root(root: Path, prefix: str, extra_excludes: Sequence[str], buckets: 
             _extract_python_file(f, rel_prefixed, buckets)
         elif ext in (".ts", ".tsx"):
             _extract_ts_file(f, rel_prefixed, buckets)
-        elif ext in (".yml", ".yaml", ".sql"):
+        elif ext in (".yml", ".yaml", ".sql") or (ext == ".properties" and is_application_config(f)):
             _extract_yaml_and_sql(f, rel_prefixed, buckets)
+        if on_file is not None:
+            on_file(f, rel, rel_prefixed, rel_service[rel_prefixed])
+    for entry in buckets["messaging_and_events"][first_event:]:
+        entry["service"] = rel_service.get(entry["path"], prefix or label)
     return len(files)
 
 
-def extract_specification_surfaces(
-    source_path: str | Path,
-    ref: str | None = None,
-    extra_excludes: Sequence[str] = (),
-    max_items_per_category: int = 200,
-) -> dict[str, Any]:
-    """Extrait endpoints, modèles de données, messaging, jobs, sécurité, config et règles métier."""
-    buckets: dict[str, list[dict[str, Any]]] = {
+def new_buckets() -> dict[str, list[dict[str, Any]]]:
+    return {
         "endpoints": [],
         "data_models": [],
         "messaging_and_events": [],
@@ -587,40 +649,74 @@ def extract_specification_surfaces(
         "business_rules_hints": [],
     }
 
-    topology = discover_project_topology(source_path, ref=ref, extra_excludes=extra_excludes)
-    files_scanned = 0
 
-    if topology["topology"] == "multi_microservices":
-        src_info = topology["source"]
-        raw_str = str(source_path).strip()
-        base_dir = Path(raw_str).expanduser().resolve()
-        if base_dir.is_file():
-            base_dir = base_dir.parent
-        for svc_desc in src_info.get("services", []):
-            s_name = svc_desc["name"]
-            desc = resolve_source(
-                svc_desc["source"]["location"],
-                ref=svc_desc["source"].get("branch") or svc_desc["source"].get("tag") or svc_desc["source"].get("commit"),
-                extra_excludes=extra_excludes,
-            )
+def _source_label(location: str) -> str:
+    name = Path(str(location).rstrip("/")).name
+    return name.removesuffix(".git") or "application"
+
+
+@contextmanager
+def scan_roots(
+    source_path: str | Path,
+    ref: str | None = None,
+    extra_excludes: Sequence[str] = (),
+) -> Iterator[tuple[dict[str, Any], list[tuple[Path, str, str]]]]:
+    """La topologie et les racines à lire : ``(racine, préfixe de chemin, nom de service)``.
+
+    Les clones isolés restent ouverts le temps du ``with`` : un appelant peut y faire plusieurs passes.
+    """
+    topology = discover_project_topology(source_path, ref=ref, extra_excludes=extra_excludes)
+    roots: list[tuple[Path, str, str]] = []
+    with ExitStack() as stack:
+        if topology["topology"] == "multi_microservices":
+            for svc_desc in topology["source"].get("services", []):
+                s_name = svc_desc["name"]
+                desc = resolve_source(
+                    svc_desc["source"]["location"],
+                    ref=svc_desc["source"].get("branch") or svc_desc["source"].get("tag") or svc_desc["source"].get("commit"),
+                    extra_excludes=extra_excludes,
+                )
+                cm = (
+                    IsolatedWorkspace(desc, extra_excludes=extra_excludes)
+                    if desc.kind == SourceKind.GIT_REMOTE
+                    else nullcontext(Path(desc.resolved_root))
+                )
+                s_root = stack.enter_context(cm)
+                assert s_root is not None
+                roots.append((Path(s_root), s_name, s_name))
+        else:
+            desc = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
             cm = (
                 IsolatedWorkspace(desc, extra_excludes=extra_excludes)
                 if desc.kind == SourceKind.GIT_REMOTE
                 else nullcontext(Path(desc.resolved_root))
             )
-            with cm as s_root:
-                assert s_root is not None
-                files_scanned += _scan_root(Path(s_root), s_name, extra_excludes, buckets)
-    else:
-        desc = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
-        cm = (
-            IsolatedWorkspace(desc, extra_excludes=extra_excludes)
-            if desc.kind == SourceKind.GIT_REMOTE
-            else nullcontext(Path(desc.resolved_root))
-        )
-        with cm as root:
+            root = stack.enter_context(cm)
             assert root is not None
-            files_scanned += _scan_root(Path(root), "", extra_excludes, buckets)
+            roots.append((Path(root), "", _source_label(desc.location)))
+        yield topology, roots
+
+
+def resolve_messaging(buckets: dict[str, list[dict[str, Any]]]) -> None:
+    """Relie les envois et lectures non littéraux à la configuration de leur service."""
+    events = buckets["messaging_and_events"]
+    by_path = {e["path"]: e.get("service", "") for e in events}
+    resolve_code_topics(events, lambda p: by_path.get(p, ""))
+
+
+def extract_specification_surfaces(
+    source_path: str | Path,
+    ref: str | None = None,
+    extra_excludes: Sequence[str] = (),
+    max_items_per_category: int = 200,
+) -> dict[str, Any]:
+    """Extrait endpoints, modèles de données, messaging, jobs, sécurité, config et règles métier."""
+    buckets = new_buckets()
+    files_scanned = 0
+    with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (topology, roots):
+        for root, prefix, label in roots:
+            files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label)
+    resolve_messaging(buckets)
 
     cap = max(1, max_items_per_category)
     counts: dict[str, int] = {}
