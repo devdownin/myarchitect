@@ -339,7 +339,12 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert "kex_agent_state" in compose["volumes"]
 
     mcp_svc = services["myarchitec-mcp"]
+    assert mcp_svc["image"] == "${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}"
+    assert "build" not in mcp_svc
     assert mcp_svc["command"][0] == "mcp"
+    pre_audit_svc = services["myarchitec-pre-audit"]
+    assert pre_audit_svc["image"] == "${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}"
+    assert "build" not in pre_audit_svc
     assert "--serve-reports" in mcp_svc["command"]
     assert "MYARCHITEC_MCP_AUTH_TOKEN" in mcp_svc["environment"]
     assert any(":/target:ro" in v for v in mcp_svc["volumes"])

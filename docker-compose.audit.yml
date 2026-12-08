@@ -1,8 +1,5 @@
 services:
   myarchitec-pre-audit:
-    build:
-      context: .
-      dockerfile: Dockerfile
     image: ${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}
     network_mode: none
     read_only: true

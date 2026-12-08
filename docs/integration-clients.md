@@ -117,9 +117,9 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
    - **Ollama local :** `SPRING_PROFILES_ACTIVE=ollama` (+ `OLLAMA_BASE_URL`, `OLLAMA_MODEL`).
 2. Démarrer la stack (ou ajouter `-f compose/spectrallm-overlay.yml` pour croiser les résultats avec la base documentaire **SpectraLLM**) :
    ```powershell
-   docker compose -f docker-compose.kex-anharness.yml up --build
+   docker compose -f docker-compose.kex-anharness.yml up
    # Avec SpectraLLM (0.10.0+) :
-   docker compose -f docker-compose.kex-anharness.yml -f compose/spectrallm-overlay.yml up --build
+   docker compose -f docker-compose.kex-anharness.yml -f compose/spectrallm-overlay.yml up
    ```
 
 #### Sidecar optionnel Repowise MCP (`compose/repowise-sidecar.yml`, licence `AGPL-3.0-or-later`)
@@ -181,10 +181,10 @@ myarchitec pre-audit . --out ./audit-output --fail-on-cycles --fail-on-secrets
 
 # Exécution sandboxée via Docker :
 # 1) Pré-audit air-gapped sans LLM (lecture seule sur la cible, réseau coupé)
-docker compose -f docker-compose.audit.yml up --build
+docker compose -f docker-compose.audit.yml up
 
 # 2) Stack complète MyArchitec MCP (Streamable HTTP :8090) + Kex-anHarness (:8081)
-docker compose -f docker-compose.kex-anharness.yml up --build
+docker compose -f docker-compose.kex-anharness.yml up
 ```
 
 Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml` et `.github/workflows/architecture-pre-audit.yml`.

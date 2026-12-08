@@ -1,8 +1,5 @@
 services:
   myarchitec-mcp:
-    build:
-      context: .
-      dockerfile: Dockerfile
     image: ${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}
     command:
       - mcp
@@ -91,9 +88,6 @@ services:
   myarchitec-pre-audit:
     profiles:
       - pre-audit
-    build:
-      context: .
-      dockerfile: Dockerfile
     image: ${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}
     network_mode: none
     read_only: true

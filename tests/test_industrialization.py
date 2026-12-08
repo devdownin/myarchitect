@@ -255,6 +255,7 @@ def test_docker_and_github_workflows_are_valid() -> None:
     assert svc["network_mode"] == "none"
     assert svc["read_only"] is True
     assert "ghcr.io/devdownin/myarchitect:latest" in svc["image"]
+    assert "build" not in svc
 
     ci_yml = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     assert "permissions" in ci_yml
