@@ -149,6 +149,7 @@ Adapter au contexte (pas de règles microservices sur un CRUD simple) :
 - Ne jamais citer une CVE sans sortie `trivy` / `osv-scanner` / SARIF archivée dans `evidence/tools/`.
 
 #### Phase 6 — Conformité et preuves
+- **Pré-évaluation déterministe** : `bootstrap_audit` (par défaut `pre_evaluate=True`) crée des constats candidats `F-AUTO-*` et des statuts provisoires marqués `origin="deterministic"` (confiance `low`/`medium`, revue `pending`). Les traiter comme des indices : confirmer en relisant le code (`upsert_finding` / `set_compliance_status` repassent l'origine à `auditor`), requalifier, ou contester les faux positifs. `validate_audit_results` signale ceux qui restent non revus.
 - Enregistrer les preuves via `record_audit_evidence` (vérification réelle des lignes et masquage automatique).
 - **Passe de contre-vérification (« avocat du diable »)** : avant de figer un constat `critical` ou `high`, croiser systématiquement avec `analyze_context_signals` pour vérifier qu'aucun mécanisme transverse global (`@ControllerAdvice`, `SecurityFilterChain`, middleware ASP.NET, Polly/Resilience4j) ni aucune ADR acceptée ne couvre ou ne justifie le choix observé.
 - Utiliser de préférence les outils incrémentaux `upsert_finding` et `set_compliance_status` (qui valident les invariants et recalculent `summary` automatiquement) afin d'évaluer **chaque** exigence du référentiel dans `compliance_matrix`.

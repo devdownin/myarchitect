@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import re
+import subprocess
 from typing import Any
 
 from myarchitec.common.labels import compute_maturity
@@ -19,11 +20,13 @@ from myarchitec.common.models import (
     ComplianceStatus,
     Confidence,
     ExecutionPolicy,
+    Finding,
     InventorySection,
     ReferentialRef,
     SamplingInfo,
     Severity,
     SourceDescriptor,
+    SourceKind,
     ToolExecutionRecord,
 )
 from myarchitec.common.redaction import redact_structure
@@ -38,6 +41,7 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.vap_dat import analyze_vap_dat_documents
 
 from .charts import render_debt_hotspots_chart
+from .pre_evaluation import pre_evaluate as pre_evaluate_matrix
 from .requirements import load_requirements_catalog, recommend_packs_for_inventory
 
 
@@ -56,6 +60,33 @@ def _slugify(raw: str) -> str:
     return slug or "audited-project"
 
 
+def _automatic_limitations(resolved_src: Path | None, debt_hotspots: dict[str, Any]) -> list[str]:
+    """Limites détectées automatiquement et consignées dans `metadata.limitations`."""
+    notes: list[str] = []
+    if resolved_src is not None and (resolved_src / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(resolved_src), "rev-parse", "--is-shallow-repository"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.stdout.strip() == "true":
+                notes.append(
+                    "Clone Git superficiel (shallow) : historique incomplet, churn et couplage co-change "
+                    "des hotspots non représentatifs."
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    cov = (debt_hotspots or {}).get("coverage_summary") or {}
+    if debt_hotspots and not cov.get("reports_parsed"):
+        notes.append(
+            "Aucun rapport de couverture (JaCoCo/Cobertura) trouvé : couverture de tests non mesurée."
+        )
+    return notes
+
+
 def bootstrap_audit_workspace(
     source_path: str | Path,
     output_dir: str | Path,
@@ -72,8 +103,13 @@ def bootstrap_audit_workspace(
     profiles: Sequence[str] | str | None = None,
     tags: Sequence[str] | None = None,
     gate: str | None = None,
+    pre_evaluate: bool = True,
 ) -> dict[str, Any]:
-    """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`."""
+    """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`.
+
+    Avec `pre_evaluate=True` (défaut), les indices déterministes vérifiables pré-remplissent la matrice
+    (constats candidats `origin="deterministic"`, statuts provisoires à confirmer en revue).
+    """
     from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
     from myarchitec.tools_mcp.runner import list_tools_status
     from myarchitec.tools_mcp.static_analysis import execute_static_analysis
@@ -220,6 +256,8 @@ def bootstrap_audit_workspace(
             "analyse statique en lecture seule effectuée."
         )
 
+    limitations.extend(_automatic_limitations(resolved_src, debt_hotspots))
+
     summary_counts = inventory.get("summary_counts", {})
     sampling = SamplingInfo(
         is_sampled=bool(summary_counts.get("sampling_recommended", False)),
@@ -296,7 +334,23 @@ def bootstrap_audit_workspace(
         for req in catalog["requirements"]
     ]
 
-    comp = compute_maturity(initial_matrix, [])
+    candidate_findings: list[Finding] = []
+    strengths: list[str] = []
+    if pre_evaluate:
+        verify_root = (
+            resolved_src
+            if resolved_src is not None and ref is None and descriptor.kind != SourceKind.GIT_REMOTE
+            else None
+        )
+        initial_matrix, candidate_findings, strengths = pre_evaluate_matrix(
+            initial_matrix,
+            source_root=verify_root,
+            heuristics=heuristics,
+            ast_analysis=ast_analysis,
+            dep_graph=dep_graph,
+        )
+
+    comp = compute_maturity(initial_matrix, candidate_findings)
     modules_flat: list[dict[str, Any]] = []
     for mod in inventory.get("modules", {}).get("maven", []):
         modules_flat.append({"name": mod.get("name"), "ecosystem": "maven", "path": mod.get("path")})
@@ -336,11 +390,11 @@ def bootstrap_audit_workspace(
             "compliance_stats": comp.compliance_stats,
             "findings_by_severity": comp.findings_by_severity,
             "not_verifiable_rate": comp.not_verifiable_rate,
-            "strengths": [],
+            "strengths": strengths,
         },
         inventory=inv_section,
         compliance_matrix=initial_matrix,
-        findings=[],
+        findings=candidate_findings,
         risks=[],
         remediation_plan=[],
     )
@@ -366,6 +420,10 @@ def bootstrap_audit_workspace(
             "commit": descriptor.commit,
             "directory_sha256": descriptor.directory_sha256,
             "requirements_count": len(initial_matrix),
+            "pre_evaluated_requirements": sum(
+                1 for e in initial_matrix if e.origin == "deterministic" and e.status != ComplianceStatus.NOT_VERIFIABLE
+            ),
+            "candidate_findings": len(candidate_findings),
             "active_packs": catalog.get("active_packs", []),
             "cat_blocking_count": sum(
                 1 for req in catalog["requirements"] if req.get("gate") == "blocking_cat"

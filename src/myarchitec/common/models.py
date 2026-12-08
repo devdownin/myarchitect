@@ -329,6 +329,11 @@ class InventorySection(StrictModel):
     deployment: list[dict[str, Any]] = Field(default_factory=list)
 
 
+# Origine d'un statut ou d'un constat : pré-évaluation déterministe (bootstrap), outil externe,
+# auditeur (agent IA ou humain via les outils MCP) ou décision de revue humaine.
+Origin = Literal["deterministic", "tool", "auditor", "human"]
+
+
 class HumanReview(StrictModel):
     status: HumanReviewStatus = HumanReviewStatus.PENDING
     reviewer: str | None = None
@@ -380,6 +385,7 @@ class Finding(StrictModel):
     recommendation: str = Field(min_length=1)
     priority: Priority
     acceptance_criteria: str = Field(min_length=1)
+    origin: Origin = "auditor"
     human_review: HumanReview = Field(default_factory=HumanReview)
 
     @model_validator(mode="after")
@@ -405,6 +411,7 @@ class ComplianceEntry(StrictModel):
     tags: list[str] = Field(default_factory=list)
     gate: Literal["blocking_cat", "recommended", "advisory"] = "recommended"
     weight: float = Field(default=1.0, gt=0.0)
+    origin: Origin = "auditor"
     human_review: HumanReview = Field(default_factory=HumanReview)
 
     @model_validator(mode="after")

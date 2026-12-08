@@ -110,7 +110,10 @@ def register_tools(
         description=(
             "Pré-collecte déterministe complète en 1 appel (Phases 1-3 + heuristiques) : "
             "génère audit-manifest.json, discovery-bundle.json, diagrammes .mmd et un "
-            "audit-results.json v1.2 initialisé avec toutes les exigences du référentiel."
+            "audit-results.json v1.2 initialisé avec toutes les exigences du référentiel. "
+            "Par défaut (`pre_evaluate=True`), les indices vérifiables pré-remplissent la matrice : "
+            "constats candidats `F-AUTO-*` et statuts provisoires marqués `origin=deterministic`, "
+            "à confirmer, contester ou corriger par l'auditeur."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -129,6 +132,7 @@ def register_tools(
         profiles: list[str] | str | None = None,
         tags: list[str] | None = None,
         gate: str | None = None,
+        pre_evaluate: bool = True,
     ) -> dict[str, Any]:
         try:
             return bootstrap_audit_workspace(
@@ -147,6 +151,7 @@ def register_tools(
                 profiles=profiles,
                 tags=tags,
                 gate=gate,
+                pre_evaluate=pre_evaluate,
             )
         except AuditError as exc:
             return exc.to_dict()

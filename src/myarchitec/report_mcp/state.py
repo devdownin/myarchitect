@@ -169,6 +169,7 @@ def set_compliance_entry(
     update_data["confidence"] = Confidence(confidence).value
     update_data["justification"] = justification
     update_data["finding_ids"] = fids
+    update_data["origin"] = "auditor"
     if evidence_refs is not None:
         update_data["evidence_refs"] = list(evidence_refs)
     if severity is not None:

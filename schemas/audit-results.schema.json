@@ -207,6 +207,17 @@
           "title": "Weight",
           "type": "number"
         },
+        "origin": {
+          "default": "auditor",
+          "enum": [
+            "deterministic",
+            "tool",
+            "auditor",
+            "human"
+          ],
+          "title": "Origin",
+          "type": "string"
+        },
         "human_review": {
           "$ref": "#/$defs/HumanReview"
         }
@@ -414,6 +425,17 @@
         "acceptance_criteria": {
           "minLength": 1,
           "title": "Acceptance Criteria",
+          "type": "string"
+        },
+        "origin": {
+          "default": "auditor",
+          "enum": [
+            "deterministic",
+            "tool",
+            "auditor",
+            "human"
+          ],
+          "title": "Origin",
           "type": "string"
         },
         "human_review": {
