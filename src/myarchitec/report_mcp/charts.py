@@ -207,13 +207,13 @@ def render_domain_radar(
     output_path: Path,
     baseline_results: AuditResults | None = None,
 ) -> Path:
-    """Radar polaire par domaine (ou barres horizontales si < 3 domaines évaluables)."""
+    """Radar polaire par domaine (ou barres horizontales si < 5 domaines évaluables)."""
     scores = _domain_scores(results)
     base_scores = _domain_scores(baseline_results) if baseline_results else {}
 
     domains = sorted(set(scores.keys()) | set(base_scores.keys()))
-    if len(domains) < 3:
-        # Repli lisible en barres horizontales si < 3 domaines évaluables
+    if len(domains) < 5:
+        # Repli lisible en barres horizontales si < 5 domaines évaluables (un radar à 3-4 axes est trompeur)
         fig, ax = plt.subplots(figsize=(6.8, 3.2))
         labels = domains or ["Aucune exigence évaluable"]
         vals = [scores.get(d, 0.0) for d in labels]
@@ -481,11 +481,12 @@ def render_debt_hotspots_chart(
 
     for idx, it in enumerate(hotspots_items[:6]):
         short = Path(it["path"]).name
+        # Décalage alterné haut/bas : évite la superposition des libellés sur une même ligne de churn.
         ax.annotate(
             short,
             (xs[idx], ys[idx]),
             textcoords="offset points",
-            xytext=(6, 6),
+            xytext=(6, 10 if idx % 2 == 0 else -16),
             fontsize=8,
             fontweight="bold",
             color="#111827",
@@ -493,6 +494,11 @@ def render_debt_hotspots_chart(
 
     ax.set_xlabel("Complexité cyclomatique max + Couplage package", fontsize=9.5, color=SLATE)
     ax.set_ylabel("Churn Git (nb commits récents)", fontsize=9.5, color=SLATE)
+    if len(set(ys)) <= 1:
+        ax.text(
+            0.5, 0.04, "Churn Git uniforme : historique indisponible ou clone superficiel",
+            transform=ax.transAxes, ha="center", fontsize=8.5, color=SLATE, style="italic",
+        )
     ax.set_title("Matrice Hotspots de dette technique (taille = lignes)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)

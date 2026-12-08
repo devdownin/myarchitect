@@ -23,7 +23,7 @@ from myarchitec.common.labels import (
     SEVERITY_FR,
     review_with_origin,
 )
-from myarchitec.common.models import AuditResults, Severity
+from myarchitec.common.models import AuditResults, ComplianceStatus, Severity
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
@@ -562,18 +562,60 @@ def _build_docx(
             images_embedded += added
             figure_counter += added
 
+    # Par domaine : uniquement les exigences évaluées (écarts d'abord, puis conformités).
+    # Les non vérifiables sont regroupées dans un tableau « À instruire », les non applicables en une ligne.
+    evaluated_order = {
+        ComplianceStatus.NON_COMPLIANT: 0,
+        ComplianceStatus.PARTIALLY_COMPLIANT: 1,
+        ComplianceStatus.COMPLIANT: 2,
+    }
     by_domain: dict[str, list] = defaultdict(list)
+    to_investigate: list = []
+    not_applicable: list = []
     for entry in results.compliance_matrix:
-        by_domain[entry.domain].append(entry)
+        if entry.status in evaluated_order:
+            by_domain[entry.domain].append(entry)
+        elif entry.status == ComplianceStatus.NOT_VERIFIABLE:
+            to_investigate.append(entry)
+        else:
+            not_applicable.append(entry)
+    if not by_domain:
+        doc.add_paragraph("Aucune exigence n'a encore été évaluée : voir le tableau « À instruire » ci-dessous.")
     for domain, entries in sorted(by_domain.items()):
         doc.add_heading(domain, level=2)
-        for entry in entries:
+        for entry in sorted(entries, key=lambda e: (evaluated_order[e.status], e.req_id)):
             status_fr = COMPLIANCE_STATUS_FR[entry.status]
+            auto_note = " (pré-évaluation automatique, à confirmer)" if entry.origin == "deterministic" else ""
             _add_rich_paragraph(
                 doc,
-                f"**[{status_fr}] {entry.req_id}** — {entry.requirement} : {entry.justification or 'Voir matrice.'}",
+                f"**[{status_fr}] {entry.req_id}** — {entry.requirement} : "
+                f"{entry.justification or 'Voir matrice.'}{auto_note}",
                 font_size=9.3,
             )
+    if to_investigate:
+        doc.add_heading(f"À instruire — {len(to_investigate)} exigence(s) non vérifiable(s)", level=2)
+        doc.add_paragraph(
+            "Exigences pour lesquelles aucune preuve n'a encore été établie. Les exigences bloquantes CAT "
+            "sont listées en premier : tant qu'elles restent non vérifiables, la porte CAT n'est pas statuable."
+        )
+        _add_styled_table(
+            doc,
+            ["ID", "Domaine", "Exigence", "Criticité"],
+            [
+                [
+                    f"{e.req_id} [CAT]" if e.gate == "blocking_cat" else e.req_id,
+                    e.domain,
+                    e.requirement,
+                    f"[{SEVERITY_FR[e.severity]}]",
+                ]
+                for e in sorted(to_investigate, key=lambda e: (e.gate != "blocking_cat", e.req_id))
+            ],
+            semantic_cols={3},
+        )
+    if not_applicable:
+        doc.add_paragraph(
+            "Non applicables : " + ", ".join(f"{e.req_id} ({e.justification})" for e in not_applicable) + "."
+        )
 
     # 7. Sécurité, résilience, exploitabilité
     doc.add_heading("6. Sécurité, résilience et exploitabilité", level=1)
@@ -818,7 +860,20 @@ def _build_docx(
                 for item in ev["items"]
             ],
         )
-    else:
+    proof_rows = [
+        [
+            f.finding_id,
+            proof.path,
+            f"{proof.start_line or '-'}-{proof.end_line or proof.start_line or '-'}",
+            CONFIDENCE_FR[f.confidence],
+        ]
+        for f in results.findings
+        for proof in f.proofs
+    ]
+    if proof_rows:
+        doc.add_paragraph("Preuves citées par les constats (vérifiées verbatim sur la source lors de la QA) :")
+        _add_styled_table(doc, ["Constat", "Fichier", "Lignes", "Confiance"], proof_rows)
+    elif not ev["items"]:
         doc.add_paragraph("Index des preuves vide.")
 
     doc.add_heading("Annexe D — Vérification QA (Phase 8)", level=2)
