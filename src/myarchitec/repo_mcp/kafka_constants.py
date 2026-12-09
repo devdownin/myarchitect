@@ -58,7 +58,7 @@ class SharedConstants:
         if ext not in (".java", ".cs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".py"):
             return
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             return
         if ext in (".java", ".cs"):

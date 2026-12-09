@@ -884,3 +884,24 @@ def test_import_du_croisement_ne_conclut_pas_d_un_releve_partiel(tmp_path: Path)
         "taille non mesurée"]
     _, unread = kafka_crosscheck_findings({"declared": [], "flows": {"read": False, "reason": "outil absent"}}, None, None)
     assert unread == [{"title": "flux par service", "reason": "outil absent"}]
+
+
+def test_sources_avec_bom_utf8(tmp_path: Path) -> None:
+    """Visual Studio écrit les .cs et appsettings.json avec un BOM : ils doivent être lus comme les autres."""
+    repo = tmp_path / "bom"
+    _write(repo, "Billing/Billing.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n")
+    worker = repo / "Billing" / "Worker.cs"
+    worker.write_bytes(
+        "\ufeffusing Confluent.Kafka;\n"
+        "public class Worker {\n"
+        "    private readonly IConsumer<string, string> _consumer;\n"
+        "    public void Run(IConfiguration configuration) {\n"
+        "        _consumer.Subscribe(new[] { \"orders.created\", configuration[\"Kafka:AuditTopic\"] });\n"
+        "    }\n"
+        "}\n".encode("utf-8")
+    )
+    (repo / "Billing" / "appsettings.json").write_bytes(
+        "\ufeff{\"Kafka\": {\"AuditTopic\": \"billing.audit\"}}\n".encode("utf-8")
+    )
+    graph = extract_kafka_flow(repo)
+    assert _service(graph, "Billing")["consumes"] == ["billing.audit", "orders.created"]

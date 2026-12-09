@@ -459,7 +459,7 @@ def avro_record_names(path: Path) -> list[str]:
     import json
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return []
     names: list[str] = []
