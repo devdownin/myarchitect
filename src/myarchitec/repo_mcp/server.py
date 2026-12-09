@@ -17,6 +17,7 @@ from myarchitec.common.mcp_transport import (
 )
 
 from .architecture import build_architecture_map
+from .commit_impact import analyze_commit_impact
 from .ast_analyzer import analyze_code_ast
 from .context_signals import analyze_context_signals
 from .dependencies import extract_dependency_graph
@@ -48,6 +49,7 @@ IMPLEMENTED_TOOLS = [
     "discover_topology",
     "extract_spec_surfaces",
     "kafka_flow_graph",
+    "commit_impact",
 ]
 
 
@@ -363,6 +365,37 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 focus_services=focus_services or (),
                 topic_prefix=topic_prefix,
                 group=group,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="commit_impact",
+        description=(
+            "Impact d'un commit sur chaque composant du dépôt Git local (monorepo compris) : symboles "
+            "Java/C# modifiés, dépendants trouvés par le graphe d'appels tree-sitter, et verdict par "
+            "composant (modified, impacted, possibly_impacted, no_dependency_found). Les appels non résolus "
+            "sont comptés et, s'ils portent le nom d'une méthode touchée, rendus comme impacts possibles : "
+            "l'absence de dépendance trouvée n'est jamais présentée comme une absence d'impact."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def commit_impact(
+        source_path: str,
+        commit: str = "HEAD",
+        base: str | None = None,
+        max_depth: int = 3,
+        max_items: int = 200,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return analyze_commit_impact(
+                source_path=source_path,
+                commit=commit,
+                base=base,
+                max_depth=max_depth,
+                max_items=max_items,
+                extra_excludes=extra_excludes or (),
             )
         except AuditError as exc:
             return exc.to_dict()
