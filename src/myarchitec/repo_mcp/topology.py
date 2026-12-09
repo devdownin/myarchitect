@@ -17,7 +17,7 @@ from myarchitec.common.exclusions import is_excluded, iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
 
-from .catalog_info import IdentityResolver
+from .catalog_info import CATALOG_FILE_NAMES, IdentityResolver, read_catalog_file
 from .inventory import (
     BROKER_PATTERNS,
     DATASTORE_PATTERNS,
@@ -362,6 +362,18 @@ def _discover_monorepo_subapps(
             elif (child / "Dockerfile").is_file():
                 _add(child.name, child, "docker", f"{rel}/Dockerfile", "service")
 
+    # 4. Composants déclarés plus bas : un monorepo range ses applications à la profondeur qu'il
+    # veut (domains/ventes/devis-api), et c'est le catalog-info.yaml qui dit où commence chacune.
+    _add_declared_components(root, extra_excludes, candidates, _add)
+
+    # Deux dossiers du même nom (apps/billing, domains/billing) restent deux applications : le
+    # chemin les distingue là où le nom ne le fait plus.
+    names = [c[0] for c in candidates]
+    candidates = [
+        (c[1].relative_to(root.resolve()).as_posix() if names.count(c[0]) > 1 and c[1] != root.resolve() else c[0], *c[1:])
+        for c in candidates
+    ]
+
     apps: list[dict[str, Any]] = []
     for idx, (name, app_dir, eco, manifest, role) in enumerate(candidates, 1):
         # Si seul le racine Java a été ajouté avec src/main/webapp, éviter de scanner webapp deux fois pour les comptes globaux
@@ -378,6 +390,43 @@ def _discover_monorepo_subapps(
             )
         )
     return apps
+
+
+_DECLARED_MANIFESTS = (
+    ("pom.xml", "maven"), ("build.gradle", "gradle"), ("build.gradle.kts", "gradle"),
+    ("pyproject.toml", "python"), ("package.json", "npm"), ("go.mod", "go"), ("Dockerfile", "docker"),
+)
+
+
+def _add_declared_components(
+    root: Path,
+    extra_excludes: Sequence[str],
+    candidates: list[tuple[str, Path, str, str | None, str]],
+    add: Any,
+) -> None:
+    """Chaque dossier dont le catalog-info.yaml déclare un Component, à toute profondeur.
+
+    Ignoré quand un candidat déjà retenu est ce dossier, l'englobe (hors racine) ou s'y trouve :
+    un composant découpé en modules reste ses modules, et un module n'est pas compté deux fois.
+    """
+    root = root.resolve()
+    found = sorted(
+        {f.parent.resolve() for f in iter_audit_files(root, extra_excludes=extra_excludes)
+         if f.name in CATALOG_FILE_NAMES and f.parent.resolve() != root}
+    )
+    for directory in found:
+        catalog = next(directory / n for n in CATALOG_FILE_NAMES if (directory / n).is_file())
+        parsed = read_catalog_file(catalog, root)
+        # Une déclaration invalide reste une frontière : son identité dira « invalid » et pourquoi.
+        if not parsed["components"] and not parsed["errors"]:
+            continue
+        taken = [c[1] for c in candidates if c[1] != root]
+        if any(directory == t or directory in t.parents or t in directory.parents for t in taken):
+            continue
+        rel = directory.relative_to(root).as_posix()
+        manifest = next(((m, eco) for m, eco in _DECLARED_MANIFESTS if (directory / m).is_file()), None)
+        add(directory.name, directory, manifest[1] if manifest else "generic",
+            f"{rel}/{manifest[0]}" if manifest else None, "component")
 
 
 def _inspect_single_root(
