@@ -449,5 +449,10 @@ def render_kafka_flow_png(graph: dict[str, Any], output_path: Path, max_rows: in
     if not cov.get("complete", True):
         ax.text(width / 2, 0.25, "Relevé partiel : " + " ; ".join(cov.get("reasons", [])), ha="center",
                 va="center", fontsize=7.5, color=SECONDARY, style="italic")
-    ax.set_title("Flux Kafka — services, topics et bases de données", fontsize=12, fontweight="bold", color=PRIMARY, pad=8)
+    total = len(graph.get("topics", []))
+    title = "Flux Kafka — services, topics et bases de données"
+    if total > max_rows:
+        # Une image coupée sans le dire laisserait croire que les topics manquants n'existent pas.
+        title += f"\n({max_rows} premiers topics sur {total} : le détail est dans kafka-flow.mmd)"
+    ax.set_title(title, fontsize=12, fontweight="bold", color=PRIMARY, pad=8)
     return _save_fig(fig, output_path)

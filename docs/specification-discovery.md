@@ -96,6 +96,19 @@ déballés) — **si la fonction est active** : nommée dans `spring.cloud.funct
 la destination reste une arête « configure » : écrite, rien ne dit qu'elle est utilisée. Une destination
 illisible d'un binding actif va dans `unresolved`.
 
+**Spring Cloud Stream, ancien style.** Un binding est aussi actif s'il est un canal d'une interface liée par
+`@EnableBinding` dans le service : `Sink` (`input`), `Source` (`output`), `Processor` (les deux), ou une
+interface du dépôt, même rangée dans un autre module, dont les `@Input` / `@Output` donnent le nom (littéral,
+constante de l'interface, ou nom de la méthode). Le type d'une lecture vient du paramètre du
+`@StreamListener` qui vise ce canal.
+
+**Constantes partagées entre fichiers** (`kafka_constants.py`). Un nom rangé dans une classe ou un module
+commun (`Topics.ORDERS`, `import static …Topics.ORDERS`, `export const TOPICS = {…}`, `import { DLQ } from
+'./topics'`, `from app import topics`) est remplacé par sa valeur chez qui l'emploie, en Java, C#,
+TypeScript/JavaScript et Python — y compris dans `@KafkaListener(topics = …, groupId = …)`. La valeur porte
+`constant` et `resolved_via` (le site de la constante). Seulement si la référence ne désigne **qu'une**
+valeur : deux constantes homonymes de valeurs différentes restent non résolues, avec leurs `candidates`.
+
 Le récepteur doit se nommer producteur ou consommateur, comme en Java.
 
 Une variable locale est remplacée par sa dernière affectation dans la méthode (`variable` garde son
@@ -135,7 +148,7 @@ base de données** (`db_access.py`) :
   passe à faux.
 
 **Constats d'audit tirés du graphe** (`report_mcp/kafka_findings.py`). `bootstrap_audit` passe le graphe
-à la pré-évaluation, qui en tire trois indices, devenus constats candidats `origin: deterministic`,
+à la pré-évaluation, qui en tire sept indices, devenus constats candidats `origin: deterministic`,
 `human_review: pending`, preuves vérifiées sur la source :
 
 | Règle | Exigence | Motif | Confiance |
@@ -143,6 +156,14 @@ base de données** (`db_access.py`) :
 | `KAFKA-001` | STD-002 | plusieurs services pointent la même base (schéma, hôte, port, base de l'URL ; identifiants retirés) | `medium` ; `low` si une URL n'est qu'un défaut `${VAR:…}` |
 | `KAFKA-002` | STD-014 | une DLQ/DLT produite ou configurée sans lecture dans le dépôt (le consommateur peut être externe) | `low` |
 | `KAFKA-003` | STD-013 | un service consomme un topic qu'il produit (boucle à justifier, lectures idempotentes) | `medium` |
+| `KAFKA-004` | STD-015 | des topics produits qu'aucun code du dépôt ne lit (contrat d'événement sans consommateur connu) | `low` |
+| `KAFKA-005` | STD-014 | un service lit sans produire ni configurer de file de rejets ou de reprise (une file implicite `.DLT` reste possible) | `low` |
+| `KAFKA-006` | STD-014 | une chaîne de reprise (`…retry…`) sans file de rejets finale dans le service | `low` |
+| `KAFKA-007` | STD-013 | des lectures sans groupe lu, dans un service où aucun groupe n'est resté illisible | `low` |
+
+De `KAFKA-004` à `KAFKA-007`, ce sont des absences dans le code lu : un relevé partiel ne les prouve pas.
+Un indice par service, jamais un par site, et l'observation cite les lectures non résolues qui pourraient
+les démentir.
 
 **Types des messages et catalogue des événements.** Chaque envoi, lecture ou écouteur porte
 `message_type` quand le code le dit : génériques du client (`KafkaTemplate<String, OrderCreated>`,
@@ -181,6 +202,15 @@ jour les constats de même titre.
 
 Sorties : `evidence/diagrams/kafka-flow.mmd` (Mermaid, services/topics/bases), `kafka-flow.png`
 (producteurs | topics | consommateurs, la base sous chaque service) et `work/kafka-flow.json`.
+
+**Grands graphes.** Au-delà de 40 topics, le Mermaid regroupe les topics par famille (premier segment du
+nom : `orders.*`), une arête par service, famille et sens, avec le nombre de topics (`produit ×12`) ; le
+détail reste dans `kafka-flow-detail.mmd`. `--group prefix|none` (outil : `group`) force l'un ou l'autre.
+`--service billing` (répétable) et `--topic-prefix orders.` (outil : `focus_services`, `topic_prefix`)
+rendent une vue filtrée — les topics d'un service et qui d'autre les touche — marquée `view` ; le
+`work/kafka-flow.json` écrit reste le graphe complet. Le PNG, limité à 30 topics, le dit dans son titre.
+Le studio (`myarchitec ui`) offre la même vue filtrée dans sa section « Flux Kafka »
+(`GET /api/kafka-flow?rel_dir=…&service=…&topic_prefix=…&group=…`), en tableau et en Mermaid à copier.
 
 `architecture_map` (donc `bootstrap_audit` / `pre-audit`) produit le même graphe dès que le code contient
 un échange Kafka — et rien sinon. Les rapports le reprennent : Word (« 4. Architecture existante » : le

@@ -742,6 +742,12 @@ def main(argv: list[str] | None = None) -> int:
     p_kflow.add_argument("--out", default="./audit-output", help="Dossier de sortie (evidence/diagrams, work).")
     p_kflow.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_kflow.add_argument("--png", action="store_true", help="Rend aussi evidence/diagrams/kafka-flow.png.")
+    p_kflow.add_argument("--service", action="append", default=[], help="Vue centrée sur ce service (répétable).")
+    p_kflow.add_argument("--topic-prefix", default=None, help="Vue limitée aux topics de ce préfixe.")
+    p_kflow.add_argument(
+        "--group", choices=("auto", "prefix", "none"), default="auto",
+        help="Regroupe les topics par famille dans le Mermaid (auto : au-delà de 40 topics).",
+    )
     p_kflow.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_sexp = sub.add_parser(
@@ -1025,7 +1031,10 @@ def main(argv: list[str] | None = None) -> int:
         from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 
         try:
-            graph = extract_kafka_flow(args.source, ref=args.ref, output_dir=args.out, render_png=args.png)
+            graph = extract_kafka_flow(
+                args.source, ref=args.ref, output_dir=args.out, render_png=args.png,
+                focus_services=args.service, topic_prefix=args.topic_prefix, group=args.group,
+            )
         except AuditError as exc:
             if args.json:
                 print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))

@@ -19,10 +19,12 @@ from typing import Any
 
 from myarchitec.common.workspace import prepare_output_dir
 
+from .kafka_constants import SharedConstants, resolve_shared_constants
 from .db_access import declared_drivers, scan_file_for_database, summarize_database
 from .kafka_topics import (
     BINDING_DESTINATION_RE,
     BINDING_GROUP_RE,
+    BUILTIN_BINDINGS,
     FUNCTIONAL_BINDING_RE,
     GROUP_NAME_RE,
     PLACEHOLDER_RE,
@@ -41,7 +43,7 @@ def _site(entry: dict[str, Any]) -> str:
 
 
 def _listener_topics(
-    entry: dict[str, Any], config: dict[tuple[str, str], set[str]]
+    entry: dict[str, Any], config: dict[tuple[str, str], set[str]], constants: SharedConstants | None = None
 ) -> tuple[list[str], list[str]]:
     """Les topics d'un ``@KafkaListener`` : littéraux, ou ``${prop}`` résolu dans le même service."""
     annotation = entry.get("details", {}).get("annotation", "")
@@ -53,7 +55,7 @@ def _listener_topics(
     problems: list[str] = []
     quoted = QUOTED_RE.findall(m.group(1))
     if not quoted:
-        return [], [f"topics donnés par une constante ({m.group(1).strip()})"]
+        return _listener_constant_topics(entry, m.group(1), constants)
     for raw in quoted:
         raw = raw.strip()
         m_ph = PLACEHOLDER_RE.match(raw)
@@ -71,6 +73,24 @@ def _listener_topics(
             problems.append(f"nom « {raw} » illisible")
     if len(annotation) >= 120:
         problems.append("annotation coupée à 120 caractères : la liste peut manquer")
+    return topics, problems
+
+
+def _listener_constant_topics(
+    entry: dict[str, Any], raw: str, constants: SharedConstants | None
+) -> tuple[list[str], list[str]]:
+    """``topics = Topics.ORDERS`` ou ``{Topics.A, Topics.B}`` : chaque constante lue dans le dépôt, ou rien."""
+    refs = [r.strip() for r in raw.strip().strip("{}").split(",") if r.strip()]
+    topics: list[str] = []
+    problems: list[str] = []
+    for ref in refs:
+        value, _, candidates = constants.resolve(ref, entry["path"], TOPIC_NAME_RE) if constants else (None, [], [])
+        if value:
+            topics.append(value)
+        elif candidates:
+            problems.append(f"topics donnés par une constante ({ref}), valeurs possibles : {', '.join(candidates)}")
+        else:
+            problems.append(f"topics donnés par une constante ({ref})")
     return topics, problems
 
 
@@ -127,18 +147,26 @@ class _Groups:
 
 
 class _Functions:
-    """Spring Cloud Stream, style fonctionnel : quels bindings ``<fonction>-in-<n>`` / ``-out-<n>`` sont actifs.
+    """Spring Cloud Stream : quels bindings ``<fonction>-in-<n>`` / ``-out-<n>`` sont actifs.
 
     Un binding n'est lu comme une lecture ou un envoi que si sa fonction est active : nommée dans
     ``spring.cloud.function.definition`` du service, ou, sans définition, seul ``@Bean`` fonctionnel du
     service — la détection automatique de Spring Cloud Stream ne lie rien quand il y en a plusieurs. Sinon
     le topic reste « configuré » : sa destination est écrite, rien ne dit qu'elle est utilisée.
+
+    Ancien style : un binding est actif s'il est un canal ``@Input`` / ``@Output`` d'une interface que le
+    service lie par ``@EnableBinding`` (``Sink``, ``Source``, ``Processor`` ou une interface du dépôt).
     """
 
     def __init__(self, events: list[dict[str, Any]]) -> None:
         self.defined: dict[str, set[str]] = {}
         self.beans: dict[str, dict[str, dict[str, Any]]] = {}
         self.groups: dict[tuple[str, str], str] = {}
+        # Ancien style : interfaces liées par @EnableBinding, canaux de chaque interface, types des @StreamListener.
+        self.enabled: dict[str, set[str]] = {}
+        self.channels: dict[str, dict[str, str]] = {k: dict(v) for k, v in BUILTIN_BINDINGS.items()}
+        self.channel_constants: dict[tuple[str, str], str] = {}
+        self.listener_types: dict[tuple[str, str], str] = {}
         for e in events:
             d, svc, kind = e.get("details", {}), e.get("service", ""), e.get("kind")
             if kind == "scs_function_definition":
@@ -146,10 +174,34 @@ class _Functions:
                 self.defined.setdefault(svc, set()).update(d.get("functions", []))
             elif kind == "scs_function_bean":
                 self.beans.setdefault(svc, {})[d["function"]] = d
+            elif kind == "scs_enable_binding":
+                self.enabled.setdefault(svc, set()).update(d.get("interfaces", []))
+            elif kind == "scs_channel" and d.get("binding"):
+                self.channels.setdefault(d["interface"], {})[d["binding"]] = d["direction"]
+                if d.get("constant"):
+                    self.channel_constants[(d["interface"], d["constant"])] = d["binding"]
             elif kind == "kafka_group_config" and d.get("group"):
                 m = BINDING_GROUP_RE.search(d.get("property", ""))
                 if m:
                     self.groups[(svc, m.group(1))] = d["group"]
+
+        for e in events:
+            d = e.get("details", {})
+            if e.get("kind") == "scs_stream_listener" and d.get("message_type"):
+                binding = d.get("binding")
+                if not binding and "." in d.get("target", ""):
+                    iface, const = d["target"].rsplit(".", 1)
+                    binding = self.channel_constants.get((iface.rsplit(".", 1)[-1], const))
+                if binding:
+                    self.listener_types[(e.get("service", ""), binding)] = d["message_type"]
+
+    def legacy(self, service: str, binding: str) -> str | None:
+        """La direction d'un canal d'une interface liée par ``@EnableBinding`` dans le service."""
+        for iface in self.enabled.get(service, set()):
+            direction = self.channels.get(iface, {}).get(binding)
+            if direction:
+                return direction
+        return None
 
     def active(self, service: str) -> set[str]:
         if service in self.defined:
@@ -162,7 +214,14 @@ class _Functions:
         service = e.get("service", "")
         m = BINDING_DESTINATION_RE.search(e.get("details", {}).get("property", ""))
         mb = FUNCTIONAL_BINDING_RE.match(m.group(1)) if m else None
-        if not m or not mb or mb.group(1) not in self.active(service):
+        if m and not (mb and mb.group(1) in self.active(service)):
+            direction = self.legacy(service, m.group(1))
+            if not direction:
+                return None
+            role = "consumes" if direction == "in" else "produces"
+            value_type = self.listener_types.get((service, m.group(1))) if direction == "in" else None
+            return role, value_type, m.group(1)
+        if not m or not mb:
             return None
         bean = self.beans.get(service, {}).get(mb.group(1), {})
         types = bean.get("inputs" if mb.group(2) == "in" else "outputs", [])
@@ -179,6 +238,7 @@ def build_kafka_flow(
     databases: dict[str, list[dict[str, Any]]],
     drivers: dict[str, list[str]] | None = None,
     schemas: dict[str, str] | None = None,
+    constants: SharedConstants | None = None,
 ) -> dict[str, Any]:
     """Le graphe, sans lecture de fichiers : ce que les tests exercent.
 
@@ -256,7 +316,7 @@ def build_kafka_flow(
                     reason += f" (valeurs possibles : {', '.join(d['candidates'])})"
                 miss(e, role, reason)
         elif kind == "kafka_listener":
-            topics, problems = _listener_topics(e, config)
+            topics, problems = _listener_topics(e, config, constants)
             group = None
             if d.get("group_id"):
                 group = groups.resolve(service, d["group_id"])
@@ -264,6 +324,13 @@ def build_kafka_flow(
                     groups.declare(service, group, _site(e))
                 else:
                     problems.append(f"groupe « {d['group_id']} » non résolu")
+            elif d.get("group_constant"):
+                # Une constante n'est pas un nom : sans valeur unique dans le dépôt, le groupe reste inconnu.
+                group = constants.resolve(d["group_constant"], e["path"], GROUP_NAME_RE)[0] if constants else None
+                if group:
+                    groups.declare(service, group, _site(e))
+                else:
+                    problems.append(f"groupe donné par une constante ({d['group_constant']}), non résolu")
             else:
                 group = groups.default(service)
             for t in topics:
@@ -425,8 +492,23 @@ def database_label(database: dict[str, Any]) -> str:
     return f"{label} (pilote {', '.join(extra[:2])})" if extra else label
 
 
-def render_mermaid(graph: dict[str, Any]) -> str:
-    """``flowchart LR`` : services en rectangles, topics en hexagones, bases en cylindres."""
+GROUP_THRESHOLD = 40
+
+
+def topic_family(name: str) -> str:
+    """``orders.created`` → ``orders`` : le premier segment, que séparent ``.``, ``-`` ou ``_``."""
+    parts = [p for p in re.split(r"[._-]", name) if p]
+    return parts[0] if len(parts) > 1 else name
+
+
+def render_mermaid(graph: dict[str, Any], group: str = "auto") -> str:
+    """``flowchart LR`` : services en rectangles, topics en hexagones, bases en cylindres.
+
+    ``group`` : ``none`` (un nœud par topic), ``prefix`` (un nœud par famille de topics), ``auto`` (familles
+    au-delà de ``GROUP_THRESHOLD`` topics, où un nœud par topic devient illisible).
+    """
+    if group == "prefix" or (group == "auto" and len(graph["topics"]) > GROUP_THRESHOLD):
+        return _render_grouped(graph)
     lines = [
         "flowchart LR",
         "    classDef service fill:#EEF2FF,stroke:#4338CA,color:#111827",
@@ -464,6 +546,81 @@ def render_mermaid(graph: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _render_grouped(graph: dict[str, Any]) -> str:
+    """Un nœud par famille de topics ; une arête par service, famille et sens, avec le nombre de topics."""
+    families: dict[str, list[str]] = {}
+    for t in graph["topics"]:
+        families.setdefault(topic_family(t["name"]), []).append(t["name"])
+    family_of = {t: f for f, ts in families.items() for t in ts}
+    lines = [
+        "flowchart LR",
+        f"    %% Vue regroupée : {len(graph['topics'])} topics en {len(families)} familles (premier segment du nom).",
+        "    classDef service fill:#EEF2FF,stroke:#4338CA,color:#111827",
+        "    classDef topic fill:#FEF3C7,stroke:#B45309,color:#111827",
+    ]
+    for s in graph["services"]:
+        if any(e["service"] == s["name"] for e in graph["edges"]):
+            lines.append(f'    {_id("svc_", s["name"])}["{_label(s["name"])}"]:::service')
+    for fam, names in sorted(families.items()):
+        label = names[0] if len(names) == 1 else f"{fam}.* · {len(names)} topics"
+        lines.append(f'    {_id("fam_", fam)}{{{{"{_label(label)}"}}}}:::topic')
+    agg: dict[tuple[str, str, str], set[str]] = {}
+    for e in graph["edges"]:
+        agg.setdefault((e["service"], family_of.get(e["topic"], e["topic"]), e["kind"]), set()).add(e["topic"])
+    verbs = {"produces": "produit", "consumes": "consomme", "configures": "configure"}
+    for (svc, fam, kind), topics in sorted(agg.items()):
+        sid, fid = _id("svc_", svc), _id("fam_", fam)
+        verb = verbs[kind] + (f" ×{len(topics)}" if len(topics) > 1 else "")
+        if kind == "produces":
+            lines.append(f'    {sid} -->|"{verb}"| {fid}')
+        elif kind == "consumes":
+            lines.append(f'    {fid} -->|"{verb}"| {sid}')
+        else:
+            lines.append(f'    {sid} -.-|"{verb}"| {fid}')
+    return "\n".join(lines) + "\n"
+
+
+def filter_kafka_flow(
+    graph: dict[str, Any],
+    services: Sequence[str] = (),
+    topic_prefix: str | None = None,
+    group: str = "auto",
+) -> dict[str, Any]:
+    """Une vue du graphe : les topics d'un ou plusieurs services (et qui d'autre les touche), ou d'un préfixe.
+
+    Le graphe complet n'est pas modifié. La vue dit ce qu'elle a retenu (``view``) : un service absent de
+    la vue n'est pas un service sans flux.
+    """
+    focus = set(services)
+    topics = {t["name"] for t in graph["topics"]}
+    if focus:
+        topics &= {e["topic"] for e in graph["edges"] if e["service"] in focus}
+    if topic_prefix:
+        topics = {t for t in topics if t.startswith(topic_prefix)}
+    edges = [e for e in graph["edges"] if e["topic"] in topics]
+    kept = {e["service"] for e in edges} | (focus & {s["name"] for s in graph["services"]})
+    view = {
+        **graph,
+        "services": [s for s in graph["services"] if s["name"] in kept],
+        "topics": [t for t in graph["topics"] if t["name"] in topics],
+        "edges": edges,
+        "events": [
+            {**ev, "topics": [t for t in ev["topics"] if t in topics]}
+            for ev in graph.get("events", []) if any(t in topics for t in ev["topics"])
+        ],
+        "unresolved": [u for u in graph["unresolved"] if not focus or u["service"] in focus],
+        "view": {
+            "services": sorted(focus),
+            "topic_prefix": topic_prefix,
+            "topics": len(topics),
+            "of_topics": len(graph["topics"]),
+            "note": "Vue filtrée du graphe : ce qu'elle ne montre pas n'est pas absent du code.",
+        },
+    }
+    view["mermaid"] = render_mermaid(view, group)
+    return view
+
+
 def extract_kafka_flow(
     source_path: str | Path,
     ref: str | None = None,
@@ -471,19 +628,27 @@ def extract_kafka_flow(
     output_dir: str | Path | None = None,
     render_png: bool = False,
     write_if_empty: bool = True,
+    focus_services: Sequence[str] = (),
+    topic_prefix: str | None = None,
+    group: str = "auto",
 ) -> dict[str, Any]:
     """Lit le dépôt et rend le graphe des flux Kafka, avec les accès base de données par service.
 
     ``write_if_empty=False`` n'écrit aucun fichier quand le code ne contient aucun échange Kafka :
     c'est ce que veut un rapport, où un graphe vide serait une section sans objet.
+
+    ``focus_services`` / ``topic_prefix`` rendent une vue filtrée (``filter_kafka_flow``) ; ``group`` règle le
+    regroupement des topics en familles dans le Mermaid. Le JSON écrit reste le graphe complet.
     """
     buckets = new_buckets()
     databases: dict[str, list[dict[str, Any]]] = {}
     drivers: dict[str, list[str]] = {}
     schemas: dict[str, str] = {}
     files_scanned = 0
+    constants = SharedConstants()
 
     def on_file(path: Path, rel: str, rel_prefixed: str, service: str) -> None:
+        constants.read(path, rel_prefixed)
         if path.suffix.lower() == ".avsc":
             schemas.update({name: rel_prefixed for name in avro_record_names(path)})
         signals = scan_file_for_database(path, rel_prefixed)
@@ -496,6 +661,8 @@ def extract_kafka_flow(
     with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (topology, roots):
         for root, prefix, label in roots:
             files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label, on_file=on_file)
+    # Une constante d'un module partagé nomme le topic avant toute configuration : c'est une valeur écrite.
+    resolve_shared_constants(buckets["messaging_and_events"], constants)
     resolve_messaging(buckets)
 
     # Les bases d'un service sans aucun échange Kafka restent hors du graphe : il n'en parle pas.
@@ -505,6 +672,7 @@ def extract_kafka_flow(
         {s: sig for s, sig in databases.items() if s in kafka_services},
         drivers,
         schemas,
+        constants,
     )
     graph = {
         "topology": topology["topology"],
@@ -515,6 +683,13 @@ def extract_kafka_flow(
     }
 
     graph["has_kafka"] = bool(graph["edges"] or [u for u in graph["unresolved"] if u["role"] != "groupe"])
+    full = graph
+    if group != "auto":
+        full = {**graph, "mermaid": render_mermaid(graph, group)}
+    if focus_services or topic_prefix:
+        graph = filter_kafka_flow(full, focus_services, topic_prefix, group)
+    else:
+        graph = full
     if output_dir is not None and (write_if_empty or graph["has_kafka"]):
         import json
 
@@ -524,8 +699,13 @@ def extract_kafka_flow(
         mmd = diagrams / "kafka-flow.mmd"
         mmd.write_text(graph["mermaid"], encoding="utf-8")
         graph["artifacts"]["mmd_files"].append(str(mmd))
+        if "%% Vue regroupée" in graph["mermaid"]:
+            detail = diagrams / "kafka-flow-detail.mmd"
+            detail.write_text(render_mermaid(graph, "none"), encoding="utf-8")
+            graph["artifacts"]["mmd_files"].append(str(detail))
         data = out / "work" / "kafka-flow.json"
-        data.write_text(json.dumps({k: v for k, v in graph.items() if k != "artifacts"}, indent=2, ensure_ascii=False), encoding="utf-8")
+        # Le graphe complet, même quand la réponse est une vue : les rapports et le croisement le relisent.
+        data.write_text(json.dumps({k: v for k, v in full.items() if k != "artifacts"}, indent=2, ensure_ascii=False), encoding="utf-8")
         graph["artifacts"]["json_files"].append(str(data))
         if render_png:
             from .diagram_renderer import render_kafka_flow_png

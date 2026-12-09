@@ -275,6 +275,31 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div id="cmpResult" style="margin-top:14px;"></div>
     </section>
+    <section>
+      <h2>Flux Kafka</h2>
+      <div class="row-inline">
+        <div style="flex:1;min-width:220px;">
+          <label class="fld" for="kfProject">Projet</label>
+          <select id="kfProject"></select>
+        </div>
+        <div style="flex:1;min-width:160px;">
+          <label class="fld" for="kfService">Services (séparés par des virgules)</label>
+          <input type="text" id="kfService" placeholder="billing, notifier" />
+        </div>
+        <div style="flex:1;min-width:160px;">
+          <label class="fld" for="kfPrefix">Préfixe de topic</label>
+          <input type="text" id="kfPrefix" placeholder="orders." />
+        </div>
+        <div style="min-width:140px;">
+          <label class="fld" for="kfGroup">Topics</label>
+          <select id="kfGroup"><option value="auto">Auto</option><option value="prefix">Par famille</option><option value="none">Un par un</option></select>
+        </div>
+        <div style="padding-top:24px;">
+          <button type="button" class="btn btn-primary" onclick="runKafkaFlow()">Afficher</button>
+        </div>
+      </div>
+      <div id="kfResult" style="margin-top:14px;"></div>
+    </section>
   </div>
 
   <div id="panelWizard" class="panel" role="tabpanel">
@@ -636,6 +661,7 @@ function renderGallery(projects) {
   baseSel.innerHTML = opts;
   currSel.innerHTML = opts;
   if (auditItems.length > 1) baseSel.selectedIndex = 1;
+  document.getElementById('kfProject').innerHTML = GALLERY_PROJECTS.map(p => '<option value="' + escHtml(p.rel_dir) + '">' + escHtml(p.project + ' (' + p.rel_dir + ')') + '</option>').join('');
   const rvSel = document.getElementById('rvAudit');
   const prev = rvSel.value;
   rvSel.innerHTML = '<option value="">— Choisir un audit —</option>' + opts;
@@ -685,6 +711,30 @@ async function runCompare() {
     + compareTable('Nouveaux constats', fd.new || [], f => [f.finding_id, f.title + ' (' + f.severity + ')'])
     + compareTable('Constats résolus', fd.resolved || [], f => [f.finding_id, f.title + ' (' + f.severity + ')']);
 }
+async function runKafkaFlow() {
+  const outEl = document.getElementById('kfResult');
+  const dir = document.getElementById('kfProject').value;
+  if (!dir) { outEl.innerHTML = '<p>Aucun projet.</p>'; return; }
+  const q = new URLSearchParams({ rel_dir: dir, group: document.getElementById('kfGroup').value });
+  document.getElementById('kfService').value.split(',').map(x => x.trim()).filter(Boolean).forEach(x => q.append('service', x));
+  const prefix = document.getElementById('kfPrefix').value.trim();
+  if (prefix) q.set('topic_prefix', prefix);
+  const resp = await fetch('/api/kafka-flow?' + q.toString());
+  const data = await resp.json();
+  if (!resp.ok) { outEl.innerHTML = '<p style="color:#991B1B;">' + escHtml(data.message || data.error) + '</p>'; return; }
+  const v = data.view || {};
+  KF_MERMAID = data.mermaid || '';
+  const rows = (data.edges || []).map(e => [e.service, e.kind === 'produces' ? 'produit' : (e.kind === 'consumes' ? 'consomme' : 'configure'), e.topic, (e.groups || []).join(', ')]);
+  outEl.innerHTML = '<div class="step-box"><strong>' + (v.topics ?? (data.topics || []).length) + '</strong> topic(s)'
+    + (v.of_topics ? ' sur ' + v.of_topics : '') + ' · <strong>' + (data.services || []).length + '</strong> service(s) · '
+    + '<strong>' + (data.unresolved || []).length + '</strong> appel(s) non résolu(s)'
+    + (v.note ? '<div class="muted">' + escHtml(v.note) + '</div>' : '') + '</div>'
+    + '<table class="cmp-table"><thead><tr><th>Service</th><th>Sens</th><th>Topic</th><th>Groupes</th></tr></thead><tbody>'
+    + rows.map(r => '<tr>' + r.map(c => '<td>' + escHtml(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
+    + '<p><button type="button" class="btn" onclick="copyTextSafe(KF_MERMAID, &quot;Mermaid copié.&quot;)">Copier le Mermaid</button></p>'
+    + '<pre style="max-height:320px;overflow:auto;">' + escHtml(KF_MERMAID) + '</pre>';
+}
+let KF_MERMAID = '';
 function compareTable(title, rows, cols) {
   if (!rows.length) return '';
   return '<table class="cmp-table"><thead><tr><th colspan="2">' + escHtml(title) + ' (' + rows.length + ')</th></tr></thead><tbody>'
@@ -1601,6 +1651,31 @@ def create_studio_app(
         except AuditError as exc:
             return _audit_error_response(exc)
 
+    async def api_kafka_flow(request: Request) -> Response:
+        from myarchitec.repo_mcp.kafka_flow import filter_kafka_flow, load_kafka_flow
+
+        rel_dir = str(request.query_params.get("rel_dir") or "").strip()
+        try:
+            target = _safe_subdir_within_root(root, rel_dir)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        graph = load_kafka_flow(target)
+        if graph is None:
+            return JSONResponse(
+                {"error": "not_found", "message": "Aucun graphe Kafka (work/kafka-flow.json) dans ce projet."},
+                status_code=404,
+            )
+        group = request.query_params.get("group") or "auto"
+        if group not in ("auto", "prefix", "none"):
+            group = "auto"
+        view = filter_kafka_flow(
+            graph,
+            request.query_params.getlist("service"),
+            request.query_params.get("topic_prefix") or None,
+            group,
+        )
+        return JSONResponse({k: view.get(k) for k in ("services", "topics", "edges", "unresolved", "view", "mermaid")})
+
     def _results_file_from(raw_rel: str) -> Path:
         target = _safe_file_within_root(root, raw_rel)
         if target.suffix.lower() != ".json" or not target.is_file():
@@ -1799,6 +1874,7 @@ def create_studio_app(
         Route("/api/jobs", api_jobs_create, methods=["POST"]),
         Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),
         Route("/api/compare", api_compare, methods=["POST"]),
+        Route("/api/kafka-flow", api_kafka_flow, methods=["GET"]),
         Route("/api/export-issues", api_export_issues, methods=["POST"]),
         Route("/api/review/queue", api_review_queue, methods=["GET"]),
         Route("/api/review/decision", api_review_decision, methods=["POST"]),

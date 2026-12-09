@@ -324,11 +324,11 @@ def _call_message_type(code: str, pos: int, typed: dict[str, str]) -> str | None
     return typed.get(m_recv.group(1)) if m_recv else None
 
 
-def listener_message_type(text: str, line: int) -> str | None:
-    """Le type du premier paramètre utile de la méthode ``@KafkaListener`` déclarée à partir de ``line``."""
+def listener_message_type(text: str, line: int, annotation: str = "KafkaListener") -> str | None:
+    """Le type du premier paramètre utile de la méthode annotée (``@KafkaListener`` par défaut) à partir de ``line``."""
     code = blank_java_comments(text)
     offset = sum(len(ln) + 1 for ln in code.splitlines()[: max(0, line - 1)])
-    m_ann = re.compile(r"@KafkaListener\s*\(").search(code, offset)
+    m_ann = re.compile(rf"@{annotation}\s*\(").search(code, offset)
     if not m_ann or m_ann.start() - offset > 2000:
         return None
     ann_args = split_call_args(code, m_ann.end() - 1)
@@ -345,7 +345,7 @@ def listener_message_type(text: str, line: int) -> str | None:
                 break
         i += 1
     m_method = re.compile(r"\b(\w+)\s*\(").search(code, i + 1)
-    while m_method and m_method.group(1) in ("KafkaListener", "SendTo", "Transactional", "Timed", "Retryable",
+    while m_method and m_method.group(1) in ("KafkaListener", "StreamListener", "SendTo", "Transactional", "Timed", "Retryable",
                                              "RetryableTopic", "KafkaHandler", "Override", "Valid", "Payload"):
         close = split_call_args(code, m_method.end() - 1)
         nxt = code.find(")", m_method.end()) if close is not None else -1
@@ -628,6 +628,15 @@ def listener_group(annotation: str) -> str | None:
     return m_id.group(1).strip() if m_id and m_id.group(1).strip() else None
 
 
+LISTENER_GROUP_CONST_RE = re.compile(r"\bgroupId\s*=\s*([A-Za-z_$][\w$.]*)")
+
+
+def listener_group_constant(annotation: str) -> str | None:
+    """``groupId = Groups.BILLING`` : la référence, à résoudre dans le dépôt, jamais un nom de groupe en soi."""
+    m = LISTENER_GROUP_CONST_RE.search(annotation)
+    return m.group(1) if m else None
+
+
 def _group_details(expr: str, consts: dict[str, str], value_fields: dict[str, str]) -> dict[str, Any]:
     expr = " ".join(expr.split())
     m_lit = LITERAL_RE.match(expr)
@@ -816,4 +825,73 @@ def extract_function_beans(text: str, symbol: str, rel: str) -> list[dict[str, A
                 "inputs": [message_type(a) for a in inputs], "outputs": [message_type(a) for a in outputs],
             },
         })
+    return out
+
+
+# --- Spring Cloud Stream, ancien style (@EnableBinding) ------------------------------------------
+
+ENABLE_BINDING_RE = re.compile(r"@EnableBinding\s*\(\s*(?:value\s*=\s*)?(\{[^}]*\}|[^)]*)\)")
+CHANNEL_RE = re.compile(
+    r"@(Input|Output)\b\s*(?:\(\s*([^)]*?)\s*\))?\s*(?:public\s+)?[\w.]+(?:<[^>]*>)?\s+(\w+)\s*\(\s*\)"
+)
+STREAM_LISTENER_RE = re.compile(r"@StreamListener\s*\(\s*(?:value\s*=\s*|target\s*=\s*)?([^,)]+)")
+IFACE_STRING_RE = re.compile(r"\bString\s+(\w+)\s*=\s*\"([^\"\n]*)\"\s*;")
+# Les interfaces fournies par Spring Cloud Stream : Sink.INPUT = « input », Source.OUTPUT = « output ».
+BUILTIN_BINDINGS = {
+    "Sink": {"input": "in"},
+    "Source": {"output": "out"},
+    "Processor": {"input": "in", "output": "out"},
+}
+BUILTIN_CONSTANTS = {"INPUT": "input", "OUTPUT": "output"}
+
+
+def extract_legacy_bindings(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """``@EnableBinding(…)``, les canaux ``@Input`` / ``@Output`` d'une interface et les ``@StreamListener``.
+
+    Un canal sans nom prend celui de sa méthode, comme le fait Spring Cloud Stream ; un nom donné par une
+    constante est lu dans le fichier, et garde sa constante pour que ``@StreamListener(Iface.X)`` le retrouve.
+    """
+    if not any(k in text for k in ("@EnableBinding", "@Input", "@Output", "@StreamListener")):
+        return []
+    code = blank_java_comments(text)
+    consts = {m.group(1): m.group(2) for m in IFACE_STRING_RE.finditer(code)}
+    out: list[dict[str, Any]] = []
+
+    def add(kind: str, pos: int, details: dict[str, Any]) -> None:
+        ln = text[:pos].count("\n") + 1
+        out.append({"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details})
+
+    for m in ENABLE_BINDING_RE.finditer(code):
+        names = re.findall(r"(\w+)\s*\.\s*class\b", m.group(1))
+        if names:
+            add("scs_enable_binding", m.start(), {"interfaces": names})
+    owners = [(m.start(), m.group(1)) for m in re.finditer(r"\binterface\s+(\w+)", code)]
+    for m in CHANNEL_RE.finditer(code):
+        owner = next((name for pos, name in reversed(owners) if pos < m.start()), symbol)
+        raw = (m.group(2) or "").strip()
+        raw = re.sub(r"^value\s*=\s*", "", raw)
+        details: dict[str, Any] = {"interface": owner, "direction": "in" if m.group(1) == "Input" else "out"}
+        m_lit = re.fullmatch(r'"([^"]*)"', raw)
+        if not raw:
+            details["binding"] = m.group(3)
+        elif m_lit:
+            details["binding"] = m_lit.group(1)
+        elif raw.rsplit(".", 1)[-1] in consts:
+            details["binding"] = consts[raw.rsplit(".", 1)[-1]]
+            details["constant"] = raw.rsplit(".", 1)[-1]
+        else:
+            details["binding_expression"] = redact_text(raw).text[:120]
+        add("scs_channel", m.start(), details)
+    for m in STREAM_LISTENER_RE.finditer(code):
+        target = " ".join(m.group(1).split())
+        details = {"target": target}
+        m_lit = re.fullmatch(r'"([^"]*)"', target)
+        if m_lit:
+            details["binding"] = m_lit.group(1)
+        elif target.rsplit(".", 1)[-1] in BUILTIN_CONSTANTS and target.split(".")[0] in BUILTIN_BINDINGS:
+            details["binding"] = BUILTIN_CONSTANTS[target.rsplit(".", 1)[-1]]
+        value = listener_message_type(text, text[: m.start()].count("\n") + 1, "StreamListener")
+        if value:
+            details["message_type"] = value
+        add("scs_stream_listener", m.start(), details)
     return out

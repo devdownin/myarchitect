@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from myarchitec.repo_mcp.db_access import scan_file_for_database, summarize_database
-from myarchitec.repo_mcp.kafka_flow import build_kafka_flow, database_label, extract_kafka_flow
+from myarchitec.repo_mcp.kafka_flow import build_kafka_flow, database_label, extract_kafka_flow, load_kafka_flow
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.unified_mcp.server import create_unified_server
 
@@ -372,6 +372,114 @@ public class Retry {
     assert all("s3cret" not in p["excerpt"] for p in shared["proofs"])
 
 
+def test_constats_d_absence_tires_du_graphe(tmp_path: Path) -> None:
+    from myarchitec.report_mcp.kafka_findings import kafka_flow_signals
+
+    def svc(name: str, produces=(), consumes=(), configures=()) -> dict:
+        return {"name": name, "produces": list(produces), "consumes": list(consumes),
+                "configures": list(configures), "database": {}}
+
+    def edge(service: str, topic: str, kind: str, groups=None) -> dict:
+        row = {"service": service, "topic": topic, "kind": kind, "sites": [f"{service}/App.java:3"]}
+        if kind == "consumes":
+            row["groups"] = groups or []
+        return row
+
+    flow = {
+        "services": [
+            svc("orders", produces=["orders.created", "orders.audit"]),
+            svc("billing", produces=["billing.retry-5s"], consumes=["orders.created", "billing.retry-5s"]),
+            svc("ledger", consumes=["orders.created"], configures=["ledger.dlq"]),
+        ],
+        "topics": [
+            {"name": "orders.created", "producers": ["orders"], "consumers": ["billing", "ledger"]},
+            {"name": "orders.audit", "producers": ["orders"], "consumers": []},
+            {"name": "billing.retry-5s", "producers": ["billing"], "consumers": ["billing"]},
+            {"name": "ledger.dlq", "producers": [], "consumers": [], "configured_by": ["ledger"]},
+        ],
+        "edges": [
+            edge("orders", "orders.created", "produces"), edge("orders", "orders.audit", "produces"),
+            edge("billing", "orders.created", "consumes", ["billing"]),
+            edge("billing", "billing.retry-5s", "produces"), edge("billing", "billing.retry-5s", "consumes", ["billing"]),
+            edge("ledger", "orders.created", "consumes"),
+        ],
+        "unresolved": [],
+    }
+    signals = {(s["rule_id"], s["title"].rsplit(" : ", 1)[-1]): s for s in kafka_flow_signals(flow)}
+    rules = sorted(k for k in signals if k[0] >= "KAFKA-004")
+    assert rules == [("KAFKA-004", "orders"), ("KAFKA-006", "billing"), ("KAFKA-007", "ledger")]
+    assert "orders.audit" in signals[("KAFKA-004", "orders")]["observation"]
+    assert "orders.created" not in signals[("KAFKA-004", "orders")]["observation"].split("et aucun")[0]
+    assert all(not s["structural"] for k, s in signals.items() if k[0] >= "KAFKA-004")
+
+    # Un groupe resté illisible dans le service : l'absence de groupe ne se conclut plus.
+    flow["unresolved"] = [{"service": "ledger", "role": "groupe", "reason": "x"}]
+    assert ("KAFKA-007", "ledger") not in {(s["rule_id"], s["title"].rsplit(" : ", 1)[-1])
+                                          for s in kafka_flow_signals(flow)}
+
+    # Sur « shop » : notifier lit sans aucune file de rejets ni de reprise.
+    shop_signals = kafka_flow_signals(extract_kafka_flow(make_shop(tmp_path / "shop")))
+    assert [s["title"] for s in shop_signals if s["rule_id"] == "KAFKA-005"] == [
+        "Lectures sans file de rejets visible : notifier"]
+
+
+def test_grands_graphes_regroupes_et_vues_filtrees(tmp_path: Path) -> None:
+    from starlette.testclient import TestClient
+
+    from myarchitec.repo_mcp.kafka_flow import filter_kafka_flow, render_mermaid
+    from myarchitec.web_ui import create_studio_app
+
+    events = []
+    for i in range(30):
+        events.append({"kind": "kafka_producer", "service": "orders", "path": "o/A.java", "start_line": i + 1,
+                       "details": {"topic": f"orders.v{i}"}})
+        events.append({"kind": "kafka_consumer", "service": "billing", "path": "b/B.java", "start_line": i + 1,
+                       "details": {"topic": f"orders.v{i}"}})
+    for i in range(15):
+        events.append({"kind": "kafka_producer", "service": "audit", "path": "a/C.java", "start_line": i + 1,
+                       "details": {"topic": f"audit-e{i}"}})
+    events.append({"kind": "kafka_producer", "service": "audit", "path": "a/C.java", "start_line": 99,
+                   "details": {"topic": "lonely"}})
+    graph = build_kafka_flow(events, {})
+    assert len(graph["topics"]) == 46
+    # Au-delà de 40 topics : un nœud par famille, et le nombre de topics sur chaque arête.
+    assert "%% Vue regroupée : 46 topics en 3 familles" in graph["mermaid"]
+    assert '"orders.* · 30 topics"' in graph["mermaid"]
+    assert 'svc_orders -->|"produit ×30"| fam_orders' in graph["mermaid"]
+    assert '"lonely"' in graph["mermaid"]
+    assert "Vue regroupée" not in render_mermaid(graph, "none")
+
+    view = filter_kafka_flow(graph, ["audit"])
+    assert {t["name"] for t in view["topics"]} == {f"audit-e{i}" for i in range(15)} | {"lonely"}
+    assert [s["name"] for s in view["services"]] == ["audit"]
+    assert view["view"]["of_topics"] == 46 and "pas absent" in view["view"]["note"]
+    view = filter_kafka_flow(graph, topic_prefix="orders.v1")
+    assert len(view["topics"]) == 11 and {s["name"] for s in view["services"]} == {"orders", "billing"}
+    assert "Vue regroupée" not in view["mermaid"]
+
+    # Sur disque : le .mmd regroupé, le détail à côté, et le JSON complet même pour une vue.
+    repo = tmp_path / "big"
+    for i in range(45):
+        _write(repo, f"svc/src/main/java/shop/P{i}.java",
+               "package shop;\nimport org.springframework.kafka.core.KafkaTemplate;\n"
+               f"class P{i} {{ KafkaTemplate<String, String> template; void s() {{ template.send(\"fam{i % 3}.t{i}\", x); }} }}\n")
+    _write(repo, "svc/pom.xml", "<project/>\n")
+    out = tmp_path / "audit-output" / "big"
+    res = extract_kafka_flow(repo, output_dir=out, topic_prefix="fam1.")
+    assert len(res["topics"]) == 15
+    assert (out / "evidence" / "diagrams" / "kafka-flow-detail.mmd").exists() is False
+    assert len(load_kafka_flow(out)["topics"]) == 45
+    extract_kafka_flow(repo, output_dir=out)
+    assert (out / "evidence" / "diagrams" / "kafka-flow-detail.mmd").is_file()
+
+    client = TestClient(create_studio_app(reports_dir=tmp_path / "audit-output", allow_exec=False))
+    r = client.get("/api/kafka-flow", params={"rel_dir": "big", "topic_prefix": "fam2.", "group": "none"})
+    assert r.status_code == 200 and len(r.json()["topics"]) == 15
+    assert r.json()["view"]["of_topics"] == 45
+    assert client.get("/api/kafka-flow", params={"rel_dir": "../etc"}).status_code == 403
+    assert client.get("/api/kafka-flow", params={"rel_dir": "nothing"}).status_code == 404
+
+
 def test_types_des_messages_et_catalogue_des_evenements(tmp_path: Path) -> None:
     repo = tmp_path / "events"
     _write(repo, "pom.xml", POM.format(name="events", deps=""))
@@ -592,6 +700,134 @@ public class Billing {
     assert [u["reason"] for u in graph["unresolved"]] == [
         "destination du binding settle-in-0 « ${PAYMENTS_TOPIC} » non résolue"
     ]
+
+
+def test_spring_cloud_stream_ancien_style(tmp_path: Path) -> None:
+    repo = tmp_path / "legacy"
+    _write(repo, "shared/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "shared/src/main/java/shop/ShopChannels.java",
+        """package shop;
+public interface ShopChannels {
+    String PAYMENTS = "payments-in";
+    @Input(PAYMENTS)
+    SubscribableChannel payments();
+    @Output
+    MessageChannel refunds();
+}
+""",
+    )
+    _write(repo, "billing/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "billing/src/main/java/shop/Billing.java",
+        """package shop;
+@EnableBinding({Processor.class, ShopChannels.class})
+public class Billing {
+    @StreamListener(Processor.INPUT)
+    @SendTo(Processor.OUTPUT)
+    public InvoiceIssued handle(OrderCreated order) { return null; }
+    @StreamListener(ShopChannels.PAYMENTS)
+    public void pay(Message<PaymentReceived> p) {}
+}
+""",
+    )
+    _write(
+        repo,
+        "billing/src/main/resources/application.yml",
+        """spring:
+  cloud:
+    stream:
+      bindings:
+        input: {destination: orders.created, group: billing}
+        output: {destination: invoices.issued}
+        payments-in: {destination: payments.received}
+        refunds: {destination: refunds.issued}
+        unknown: {destination: never.bound}
+""",
+    )
+    graph = extract_kafka_flow(repo)
+    billing = _service(graph, "billing")
+    assert billing["consumes"] == ["orders.created", "payments.received"]
+    assert billing["produces"] == ["invoices.issued", "refunds.issued"]
+    # Un binding qu'aucune interface liée ne déclare reste une destination écrite, pas un flux.
+    assert billing["configures"] == ["never.bound"]
+    edges = {(e["topic"], e["kind"]): e for e in graph["edges"]}
+    assert edges[("orders.created", "consumes")]["groups"] == ["billing"]
+    assert edges[("orders.created", "consumes")]["message_types"] == ["OrderCreated"]
+    assert edges[("payments.received", "consumes")]["message_types"] == ["PaymentReceived"]
+
+
+def test_constantes_partagees_entre_fichiers(tmp_path: Path) -> None:
+    """Un nom de topic rangé dans un module partagé n'est plus « non résolu » chez qui l'importe."""
+    repo = tmp_path / "shared"
+    _write(repo, "common/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "common/src/main/java/shop/common/Topics.java",
+        """package shop.common;
+public final class Topics {
+    public static final String ORDERS = "orders.created";
+    public static final String INVOICES = "invoices.issued";
+    public static final class Groups { public static final String BILLING = "billing"; }
+}
+""",
+    )
+    _write(repo, "other/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "other/src/main/java/shop/other/Topics.java",
+        "package shop.other;\npublic final class Topics {\n    public static final String INVOICES = \"invoices.v2\";\n}\n",
+    )
+    _write(repo, "billing/pom.xml", "<project/>\n")
+    _write(
+        repo,
+        "billing/src/main/java/shop/billing/Billing.java",
+        """package shop.billing;
+import static shop.common.Topics.ORDERS;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
+import shop.common.Topics;
+public class Billing {
+    private KafkaTemplate<String, String> template;
+    @KafkaListener(topics = Topics.ORDERS, groupId = Topics.Groups.BILLING)
+    public void on(String m) {
+        template.send(Topics.INVOICES, m);
+        template.send(ORDERS, m);
+    }
+}
+""",
+    )
+    _write(repo, "notifier/package.json", '{"name": "notifier"}\n')
+    _write(repo, "notifier/src/topics.ts", "export const TOPICS = { Alerts: 'alerts.sent' };\nexport const DLQ = 'notifier.dlq';\n")
+    _write(
+        repo,
+        "notifier/src/worker.ts",
+        """import { Kafka } from 'kafkajs';
+import { TOPICS, DLQ } from './topics';
+const producer = new Kafka({ brokers: [] }).producer();
+await producer.send({ topic: TOPICS.Alerts, messages });
+await producer.send({ topic: DLQ, messages });
+""",
+    )
+    _write(repo, "audit/pyproject.toml", "[project]\nname = 'audit'\n")
+    _write(repo, "audit/app/topics.py", 'AUDIT = "audit.events"\n')
+    _write(
+        repo,
+        "audit/app/main.py",
+        "from kafka import KafkaProducer\nfrom app import topics\nproducer = KafkaProducer()\nproducer.send(topics.AUDIT, b'x')\n",
+    )
+    graph = extract_kafka_flow(repo)
+    billing = _service(graph, "billing")
+    assert billing["consumes"] == ["orders.created"]
+    assert billing["produces"] == ["orders.created"]
+    assert [g["group"] for g in billing["consumer_groups"]] == ["billing"]
+    assert _service(graph, "notifier")["produces"] == ["alerts.sent", "notifier.dlq"]
+    assert _service(graph, "audit")["produces"] == ["audit.events"]
+    # Deux classes Topics nomment INVOICES autrement : on montre les deux valeurs, on n'en choisit aucune.
+    [miss] = graph["unresolved"]
+    assert miss["reason"] == "« Topics.INVOICES » non résolu (valeurs possibles : invoices.issued, invoices.v2)"
 
 
 def test_import_du_croisement_cluster_en_constats_candidats(tmp_path: Path) -> None:
