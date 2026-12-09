@@ -9,3 +9,7 @@ audit-output/
 .idea/
 .vs/
 .vscode/
+
+# Dossiers locaux de dépôts tiers ou confidentiels, jamais dans l image
+gitlab/
+gitlab-rapports/

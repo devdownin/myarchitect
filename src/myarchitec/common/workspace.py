@@ -80,6 +80,21 @@ def _is_git_repo(path: Path) -> bool:
     return proc.returncode == 0 and proc.stdout.strip().lower() == "true"
 
 
+def _is_untracked_subdirectory(path: Path) -> bool:
+    """Dossier situé sous un dépôt Git qui ne le suit pas (ignoré, exclu ou jamais ajouté).
+
+    Sans ce test, la racine Git englobante serait analysée à sa place : un dossier de dépôts
+    déposé dans un clone (et exclu par .git/info/exclude) devenait l'audit du clone entier.
+    """
+    top_proc = _run_git(path, ["rev-parse", "--show-toplevel"])
+    if top_proc.returncode != 0:
+        return False
+    if Path(top_proc.stdout.strip()).resolve() == path:
+        return False
+    tracked = _run_git(path, ["ls-files", "--", "."])
+    return tracked.returncode == 0 and not tracked.stdout.strip()
+
+
 def _resolve_remote_git(url: str, ref: str | None) -> SourceDescriptor:
     try:
         proc = _run_git(None, ["ls-remote", url], timeout_sec=30)
@@ -177,7 +192,7 @@ def resolve_source(
             {"resolved_root": str(resolved_root)},
         )
 
-    if _is_git_repo(resolved_root):
+    if _is_git_repo(resolved_root) and not _is_untracked_subdirectory(resolved_root):
         top_proc = _run_git(resolved_root, ["rev-parse", "--show-toplevel"])
         git_root = Path(top_proc.stdout.strip()).resolve() if top_proc.returncode == 0 else resolved_root
 
