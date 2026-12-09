@@ -136,7 +136,7 @@ entités du fichier (`System`, `API`, `Resource`…) sont ignorées.
 ### Dépôts organisés en sous-répertoires
 
 Un monorepo range ses composants à la profondeur qu'il veut (`apps/orders`,
-`domains/ventes/devis-api`). Trois règles le prennent en compte :
+`domains/ventes/devis-api`). Les règles suivantes le prennent en compte :
 
 - **Un `catalog-info.yaml` qui déclare un `Component` marque une application, à toute profondeur.**
   `discover_topology` ajoute ce dossier s'il n'est ni déjà retenu, ni à l'intérieur ou au-dessus d'une
@@ -145,6 +145,11 @@ Un monorepo range ses composants à la profondeur qu'il veut (`apps/orders`,
 - **Deux modules du même nom de dossier sont deux services.** `domains/ventes/api` et
   `domains/facturation/api` prennent leur chemin comme nom, dans `discover_topology` comme dans
   `kafka_flow_graph`. Un nom porté par un seul module reste le nom de son dossier.
+- **Sans `catalog-info.yaml`, la structure suffit.** Sans manifeste racine, chaque enfant direct qui
+  porte un manifeste (`backend/pom.xml`, `frontend/package.json`, `Dockerfile`…) est une application.
+  Un dossier parent de dépôts est parcouru à travers ses dossiers de regroupement sans manifeste,
+  jusqu'à 4 niveaux (`Backoffice/LAPI/tapass`). L'identité de ces applications reste `absent` : la
+  structure découpe, elle ne déclare pas.
 - **Un fichier qui ne contient que du contexte n'est l'identité de personne.** Un
   `catalog-info.yaml` racine qui ne déclare qu'une `Location` ou un `System` est sauté pendant la
   remontée. Un module sans fichier à lui est alors `absent`, et non `invalid`.
