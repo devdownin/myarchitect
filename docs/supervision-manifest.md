@@ -102,3 +102,27 @@ Conséquences pour l'étape 1 :
 - en complément, lire l'expression du deuxième argument de `send` et de `new ProducerRecord<>`
   comme un **indice** proposé à la déclaration, jamais comme la clé métier elle-même : une clé
   Kafka peut être un identifiant technique, et un chemin JSON dans la valeur n'y figure pas.
+
+## Identité déclarée : `catalog-info.yaml` (action A1.2)
+
+Décision D1 (9 décembre 2026) : le modèle de référence vit dans un `catalog-info.yaml` au format
+Backstage, dans chaque dépôt, sans outil Backstage. La compatibilité reste simple : un fichier que
+Backstage accepte suffit, et rien de propre à MyArchitec n'y est exigé.
+
+| Champ Backstage (`kind: Component`) | Champ lu |
+|---|---|
+| `metadata.name` | `component_id` |
+| `spec.system` (référence d'entité acceptée : `system:default/shop` → `shop`) | `system` |
+| `spec.owner` | `owner` |
+| annotation facultative `kex-sentinel.io/previous-ids` (liste séparée par des virgules) | `previous_ids` |
+
+`discover_topology` ajoute `identity` à chaque application et `kafka_flow_graph` à chaque service,
+avec le fichier le plus proche en remontant jusqu'à la racine du dépôt (ou du service, dans un
+espace multi-dépôts). Deux modules sous un même fichier racine sont donc un seul composant ; un
+fichier de module l'emporte sur celui de la racine. Le nom du service reste celui du répertoire,
+pour ne pas casser les croisements existants.
+
+`identity.status` vaut `declared`, `absent` (aucun fichier : aucun identifiant n'est déduit du nom
+du répertoire), `ambiguous` (plusieurs `Component` dans le fichier, ou un service à cheval sur
+plusieurs déclarations) ou `invalid` (fichier illisible ou champ requis manquant). Les autres
+entités du fichier (`System`, `API`, `Resource`…) sont ignorées.

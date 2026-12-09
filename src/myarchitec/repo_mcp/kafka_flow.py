@@ -19,6 +19,7 @@ from typing import Any
 
 from myarchitec.common.workspace import prepare_output_dir
 
+from .catalog_info import IdentityResolver, merge_identities
 from .kafka_constants import SharedConstants, resolve_shared_constants
 from .db_access import declared_drivers, scan_file_for_database, summarize_database
 from .kafka_topics import (
@@ -647,6 +648,9 @@ def extract_kafka_flow(
     files_scanned = 0
     constants = SharedConstants()
 
+    # Service → identités distinctes de ses fichiers (une par catalog-info.yaml rencontré).
+    file_identities: dict[str, dict[str, dict[str, Any]]] = {}
+
     def on_file(path: Path, rel: str, rel_prefixed: str, service: str) -> None:
         constants.read(path, rel_prefixed)
         if path.suffix.lower() == ".avsc":
@@ -660,7 +664,16 @@ def extract_kafka_flow(
 
     with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (topology, roots):
         for root, prefix, label in roots:
-            files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label, on_file=on_file)
+            resolver = IdentityResolver(root)
+
+            def on_root_file(path: Path, rel: str, rel_prefixed: str, service: str,
+                             resolver: IdentityResolver = resolver) -> None:
+                identity = resolver.identity_of(path.parent)
+                key = repr(sorted((k, repr(v)) for k, v in identity.items()))
+                file_identities.setdefault(service, {})[key] = identity
+                on_file(path, rel, rel_prefixed, service)
+
+            files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label, on_file=on_root_file)
     # Une constante d'un module partagé nomme le topic avant toute configuration : c'est une valeur écrite.
     resolve_shared_constants(buckets["messaging_and_events"], constants)
     resolve_messaging(buckets)
@@ -674,6 +687,10 @@ def extract_kafka_flow(
         schemas,
         constants,
     )
+    # Le nom du service reste celui du répertoire (les croisements existants s'y rattachent) ;
+    # l'identité déclarée l'accompagne, ou dit qu'elle manque.
+    for row in graph["services"]:
+        row["identity"] = merge_identities(file_identities.get(row["name"], {}).values())
     graph = {
         "topology": topology["topology"],
         "source": topology["source"],
