@@ -201,3 +201,32 @@ def test_robust_rmtree_python311_and_312_compatibility(tmp_path: Path, monkeypat
     (custom_home / "skills").mkdir(parents=True)
     monkeypatch.setenv("MYARCHITEC_HOME", str(custom_home))
     assert resolve_project_root("/nonexistent/site-packages/myarchitec/cli.py", 1) == custom_home.resolve()
+
+
+def test_resolve_source_untracked_subdirectory_is_a_plain_directory(tmp_path: Path) -> None:
+    """Un dossier non suivi dans un clone est analysé seul, pas comme le clone englobant."""
+    repo = tmp_path / "host-clone"
+    repo.mkdir()
+    _git(repo, "init")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "tester@example.com")
+    (repo / "tool.py").write_text("print('host')\n", encoding="utf-8")
+    (repo / "tracked-sub").mkdir()
+    (repo / "tracked-sub" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "initial")
+
+    dropped = repo / "business" / "svc"
+    dropped.mkdir(parents=True)
+    (dropped / "Main.java").write_text("class Main {}\n", encoding="utf-8")
+    (repo / ".git" / "info" / "exclude").write_text("/business/\n", encoding="utf-8")
+
+    descriptor = resolve_source(repo / "business")
+    assert descriptor.kind == SourceKind.LOCAL_DIR
+    assert Path(descriptor.resolved_root) == (repo / "business").resolve()
+    assert descriptor.directory_sha256
+
+    # Un sous-dossier suivi garde le comportement Git (racine du dépôt, commit lu).
+    tracked = resolve_source(repo / "tracked-sub")
+    assert tracked.kind == SourceKind.GIT_LOCAL
+    assert Path(tracked.resolved_root) == repo.resolve()
