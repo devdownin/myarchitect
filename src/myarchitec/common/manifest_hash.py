@@ -1,4 +1,4 @@
-"""Empreinte `content_hash` du manifeste de supervision (Kex Sentinel, A1.4).
+"""Empreinte `content_hash` du manifeste de supervision (ARGOS, A1.4).
 
 `content_hash = "sha256:" + hex(SHA-256(JCS(projection)))`. Les règles de la projection sont dans
 `docs/supervision-manifest.md` ; chacune est un test de `tests/test_manifest_hash.py`. Kex

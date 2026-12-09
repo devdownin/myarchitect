@@ -1,4 +1,4 @@
-"""Tests du modèle et du schéma du manifeste de supervision (Kex Sentinel, A1.1)."""
+"""Tests du modèle et du schéma du manifeste de supervision (ARGOS, A1.1)."""
 
 from __future__ import annotations
 
