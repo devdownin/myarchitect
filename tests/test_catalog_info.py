@@ -18,7 +18,7 @@ public class Sender {{
 
 
 def _catalog(name: str, system: str = "shop", owner: str = "group:team-orders", previous: str | None = None) -> str:
-    annotations = f"  annotations:\n    kex-sentinel.io/previous-ids: \"{previous}\"\n" if previous else ""
+    annotations = f"  annotations:\n    argos.io/previous-ids: \"{previous}\"\n" if previous else ""
     return (
         "apiVersion: backstage.io/v1alpha1\nkind: Component\n"
         f"metadata:\n  name: {name}\n{annotations}"

@@ -1,7 +1,7 @@
 # Manifeste de supervision — règles de version et d'empreinte
 
 Ce document fixe les règles du `supervision-manifest` que MyArchitec produit pour Kex-anHarness
-(projet Kex Sentinel, action A0.6). Le modèle Pydantic est
+(projet ARGOS, action A0.6). Le modèle Pydantic est
 `src/myarchitec/common/supervision_manifest.py` et le schéma généré
 [`schemas/supervision-manifest.schema.json`](../schemas/supervision-manifest.schema.json) (A1.1) ;
 l'outil `export_supervision_manifest` et le calcul de l'empreinte viendront avec A1.4.
@@ -120,7 +120,7 @@ Backstage accepte suffit, et rien de propre à MyArchitec n'y est exigé.
 | `metadata.name` | `component_id` |
 | `spec.system` (référence d'entité acceptée : `system:default/shop` → `shop`) | `system` |
 | `spec.owner` | `owner` |
-| annotation facultative `kex-sentinel.io/previous-ids` (liste séparée par des virgules) | `previous_ids` |
+| annotation facultative `argos.io/previous-ids` (liste séparée par des virgules) | `previous_ids` |
 
 `discover_topology` ajoute `identity` à chaque application et `kafka_flow_graph` à chaque service,
 avec le fichier le plus proche en remontant jusqu'à la racine du dépôt (ou du service, dans un

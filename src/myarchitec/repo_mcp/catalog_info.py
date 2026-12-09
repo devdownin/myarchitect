@@ -1,4 +1,4 @@
-"""Identité déclarée d'un composant, lue dans ``catalog-info.yaml`` (Kex Sentinel, A1.2).
+"""Identité déclarée d'un composant, lue dans ``catalog-info.yaml`` (ARGOS, A1.2).
 
 L'identité ne se déduit pas du code : ``kafka_flow_graph`` nomme un service d'après le répertoire
 de son module, ce qui change au premier déplacement (constat A0.1). Elle se **déclare** donc dans
@@ -11,7 +11,7 @@ Correspondance avec le format Backstage (``kind: Component``) :
 - ``metadata.name`` → ``component_id`` ;
 - ``spec.system`` → ``system``, référence d'entité comprise (``system:default/shop`` → ``shop``) ;
 - ``spec.owner`` → ``owner`` ;
-- annotation ``kex-sentinel.io/previous-ids`` (liste séparée par des virgules) → ``previous_ids``,
+- annotation ``argos.io/previous-ids`` (liste séparée par des virgules) → ``previous_ids``,
   Backstage n'ayant pas de champ pour les anciens noms d'un composant.
 
 Rien d'autre n'est exigé : un ``catalog-info.yaml`` que Backstage accepte suffit, sans champ
@@ -30,7 +30,7 @@ import yaml
 from myarchitec.common.supervision_manifest import ComponentIdentity
 
 CATALOG_FILE_NAMES = ("catalog-info.yaml", "catalog-info.yml")
-PREVIOUS_IDS_ANNOTATION = "kex-sentinel.io/previous-ids"
+PREVIOUS_IDS_ANNOTATION = "argos.io/previous-ids"
 
 ABSENT_NOTE = "aucun catalog-info.yaml : identité non déclarée, le nom du service n'en est pas une"
 

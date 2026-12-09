@@ -1,4 +1,4 @@
-"""Modèle du manifeste de supervision exporté vers Kex-anHarness (Kex Sentinel, action A1.1).
+"""Modèle du manifeste de supervision exporté vers Kex-anHarness (ARGOS, action A1.1).
 
 Les règles de version et d'empreinte sont dans `docs/supervision-manifest.md` ; ce module n'en
 porte que la forme. Le calcul de `content_hash` viendra avec l'outil d'export (A1.4).
