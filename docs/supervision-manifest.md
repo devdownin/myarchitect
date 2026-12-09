@@ -1,0 +1,91 @@
+# Manifeste de supervision — règles de version et d'empreinte
+
+Ce document fixe, avant toute implémentation, les règles du futur `supervision-manifest` que
+MyArchitec produira pour Kex-anHarness (projet Kex Sentinel, action A0.6). Il ne décrit aucun outil
+existant ; l'outil `export_supervision_manifest` viendra à l'étape 1.
+
+## Cinq versions, cinq rôles
+
+| Version | Porte sur | Qui la fixe |
+|---|---|---|
+| `schema_version` | Le format du fichier (SemVer) | Ce dépôt, avec le schéma JSON généré depuis Pydantic |
+| `content_hash` | Le contrat de supervision | Calculée, jamais saisie |
+| Version du composant | Ce que l'équipe publie | Le dépôt audité |
+| `commit` | Le code analysé | Git (ou l'empreinte du dossier hors Git) |
+| Version approuvée | Ce qu'un humain a validé dans Kex | Kex, à la validation |
+
+Seuls `schema_version` et `content_hash` relèvent de MyArchitec.
+
+## Compatibilité du schéma
+
+- **Mineure** : un champ optionnel ajouté, une valeur ajoutée à une énumération ouverte. Un lecteur
+  de la version `N` lit un fichier `N+0.1` en ignorant ce qu'il ne connaît pas.
+- **Majeure** : un champ retiré, renommé, rendu obligatoire, ou dont le type ou le sens change.
+  Elle vient avec un script de migration du fichier `N-1` vers `N`, et Kex accepte `N` et `N-1`.
+- **Correctif** : une description ou une contrainte de format resserrée qu'aucun fichier valide
+  n'enfreint.
+- Le schéma se régénère et se contrôle comme les autres (`export_schemas --check`) ; un test
+  conserve un manifeste de chaque version majeure publiée et vérifie qu'il se lit encore.
+
+## Calcul de `content_hash`
+
+`content_hash = "sha256:" + hex(SHA-256(JCS(projection)))`, où JCS est la canonicalisation
+RFC 8785 et `projection` l'objet suivant :
+
+```json
+{
+  "component_id": "…",
+  "system": "…",
+  "kafka": { … },
+  "flow_links": [ … ],
+  "nfrs": [ … ],
+  "environments": { … }
+}
+```
+
+Avant canonicalisation :
+
+1. **Champs exclus** : `commit`, `repository`, `owner`, `source_file` et tout champ `source`
+   (citation `fichier:lignes`). Ils bougent à chaque refactoring sans changer le contrat.
+2. **Absents et nuls** : un champ optionnel absent, `null`, une liste vide et un objet vide sont
+   équivalents et retirés. Sans cette règle, deux producteurs du même contrat divergent sur un
+   détail de sérialisation.
+3. **Tableaux sans ordre métier** triés par leur clé naturelle :
+   - `kafka.produces` par `(logical_topic, event_type)` ;
+   - `kafka.consumes` par `(logical_topic, consumer_group)` ;
+   - `flow_links` par `(process_id, step_name)` ;
+   - `nfrs` par `id` ;
+   - toute liste de chaînes (`applies_to`, `previous_ids`…) par ordre lexicographique, doublons
+     retirés.
+4. **Nombres** : sérialisés selon RFC 8785 (forme la plus courte d'un double IEEE 754), donc `2000`
+   et `2000.0` donnent la même empreinte. Un seuil n'est jamais écrit en chaîne.
+5. **Chaînes** : normalisées en Unicode NFC ; aucune autre transformation (pas de casse forcée), un
+   nom de topic étant sensible à la casse.
+
+`previous_ids` n'entre pas dans l'empreinte : il dit d'où vient un composant, pas ce qu'il doit
+respecter. `component_id` y entre, donc un renommage produit une nouvelle empreinte.
+
+Cas de test exigés à l'étape 1 : même contrat avec tableaux permutés, champs `source` modifiés,
+`2000` contre `2000.0`, champ optionnel absent contre `null` — même empreinte ; `component_id`
+renommé, seuil modifié, topic ajouté — empreinte différente.
+
+## Ce que `kafka_flow_graph` fournit aujourd'hui (action A0.1)
+
+Relevé le 9 décembre 2026 sur `main` (`f836219`), par lecture de `repo_mcp/kafka_flow.py` et
+`repo_mcp/kafka_topics.py`, puis par un essai sur un projet Spring Kafka d'une classe :
+
+| Donnée du manifeste | Fournie | Constat |
+|---|---|---|
+| Topics produits et consommés | Oui | `KafkaTemplate.send("t", …)`, `@KafkaListener(topics = …)`, configuration |
+| Groupes de consommateurs | Oui | Avec leur site `fichier:ligne` |
+| Types de messages | Partiellement | Le type du paramètre d'écoute (`Order`) ; rien côté producteur sur l'essai |
+| Clé métier | **Non** | Seul le premier argument de `send` (le topic) est lu ; la clé Kafka (`order.getOrderId()` dans l'essai) n'apparaît nulle part |
+| Identité du service | Non stable | Le service est nommé d'après le répertoire du module (`kfix` dans l'essai), pas d'après un identifiant déclaré |
+
+Conséquences pour l'étape 1 :
+
+- la clé métier (`business_key_path`) et l'identité (`component_id`, `system`, `previous_ids`) se
+  **déclarent** dans `catalog-info.yaml` ; elles ne se déduisent pas du code ;
+- en complément, lire l'expression du deuxième argument de `send` et de `new ProducerRecord<>`
+  comme un **indice** proposé à la déclaration, jamais comme la clé métier elle-même : une clé
+  Kafka peut être un identifiant technique, et un chemin JSON dans la valeur n'y figure pas.
