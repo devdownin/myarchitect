@@ -93,7 +93,9 @@ def read_catalog_file(path: Path, root: Path) -> dict[str, Any]:
             components.append(entry)
         if error is not None:
             errors.append(error)
-    return {"source_file": source_file, "components": components, "errors": errors}
+    # Des entités lues, aucune Component : un fichier de contexte, pas une déclaration ratée.
+    context_only = bool(documents) and not components and not errors
+    return {"source_file": source_file, "components": components, "errors": errors, "context_only": context_only}
 
 
 class IdentityResolver:
@@ -108,6 +110,11 @@ class IdentityResolver:
         self._files: dict[Path, Path | None] = {}
         self._parsed: dict[Path, dict[str, Any]] = {}
 
+    def _parsed_file(self, path: Path) -> dict[str, Any]:
+        if path not in self._parsed:
+            self._parsed[path] = read_catalog_file(path, self.root)
+        return self._parsed[path]
+
     def _catalog_file(self, directory: Path) -> Path | None:
         directory = directory.resolve()
         if directory in self._files:
@@ -118,19 +125,26 @@ class IdentityResolver:
                 candidate.relative_to(self.root)
             except ValueError:
                 break
-            found = next((candidate / n for n in CATALOG_FILE_NAMES if (candidate / n).is_file()), None)
-            if found is not None or candidate == self.root:
+            here = next((candidate / n for n in CATALOG_FILE_NAMES if (candidate / n).is_file()), None)
+            # Un fichier qui ne décrit que le contexte (Location, System…) n'est l'identité d'aucun
+            # module : à la racine d'un monorepo, il rendait « invalid » chaque composant sans le sien.
+            if here is not None and not self._is_context_only(here):
+                found = here
+                break
+            if candidate == self.root:
                 break
         self._files[directory] = found
         return found
+
+    def _is_context_only(self, path: Path) -> bool:
+        parsed = self._parsed_file(path)
+        return not parsed["components"] and not parsed["errors"] and parsed.get("context_only", False)
 
     def identity_of(self, directory: Path) -> dict[str, Any]:
         path = self._catalog_file(directory)
         if path is None:
             return {"status": "absent", "note": ABSENT_NOTE}
-        if path not in self._parsed:
-            self._parsed[path] = read_catalog_file(path, self.root)
-        return identity_from_catalog(self._parsed[path])
+        return identity_from_catalog(self._parsed_file(path))
 
 
 def identity_from_catalog(parsed: dict[str, Any]) -> dict[str, Any]:

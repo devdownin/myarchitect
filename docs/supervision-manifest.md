@@ -132,3 +132,19 @@ pour ne pas casser les croisements existants.
 du répertoire), `ambiguous` (plusieurs `Component` dans le fichier, ou un service à cheval sur
 plusieurs déclarations) ou `invalid` (fichier illisible ou champ requis manquant). Les autres
 entités du fichier (`System`, `API`, `Resource`…) sont ignorées.
+
+### Dépôts organisés en sous-répertoires
+
+Un monorepo range ses composants à la profondeur qu'il veut (`apps/orders`,
+`domains/ventes/devis-api`). Trois règles le prennent en compte :
+
+- **Un `catalog-info.yaml` qui déclare un `Component` marque une application, à toute profondeur.**
+  `discover_topology` ajoute ce dossier s'il n'est ni déjà retenu, ni à l'intérieur ou au-dessus d'une
+  application déjà retenue : un composant découpé en modules reste ses modules. Une déclaration
+  invalide compte aussi, et son identité dit `invalid` et pourquoi.
+- **Deux modules du même nom de dossier sont deux services.** `domains/ventes/api` et
+  `domains/facturation/api` prennent leur chemin comme nom, dans `discover_topology` comme dans
+  `kafka_flow_graph`. Un nom porté par un seul module reste le nom de son dossier.
+- **Un fichier qui ne contient que du contexte n'est l'identité de personne.** Un
+  `catalog-info.yaml` racine qui ne déclare qu'une `Location` ou un `System` est sauté pendant la
+  remontée. Un module sans fichier à lui est alors `absent`, et non `invalid`.

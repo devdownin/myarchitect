@@ -155,3 +155,52 @@ def test_un_service_a_cheval_sur_deux_declarations_est_ambigu() -> None:
     assert merge_identities([a, {"status": "absent"}])["status"] == "ambiguous"
     assert merge_identities([a, dict(a)]) == a
     assert merge_identities([])["status"] == "absent"
+
+
+# ---- Dépôts organisés en sous-répertoires (contrainte de Francois pour A0.2) -------------------
+
+def _monorepo(root: Path) -> Path:
+    """Composants à des profondeurs variées, un catalogue de contexte à la racine, deux homonymes."""
+    _write(root, "catalog-info.yaml",
+           "apiVersion: backstage.io/v1alpha1\nkind: Location\nmetadata:\n  name: shop\n"
+           "spec:\n  targets: [./domains/sales/api/catalog-info.yaml]\n---\n"
+           "apiVersion: backstage.io/v1alpha1\nkind: System\nmetadata:\n  name: shop\nspec:\n  owner: team\n")
+    for domain, topic in (("sales", "quotes.issued"), ("billing", "invoices.issued")):
+        base = f"domains/{domain}/api"
+        _write(root, f"{base}/pom.xml", POM.format(name=f"{domain}-api", modules=""))
+        _write(root, f"{base}/catalog-info.yaml", _catalog(f"{domain}-api"))
+        _write(root, f"{base}/src/main/java/shop/Sender.java", SENDER.format(topic=topic))
+    # Un module sans catalogue : le fichier de contexte de la racine n'est pas son identité.
+    _write(root, "tools/loader/pom.xml", POM.format(name="loader", modules=""))
+    _write(root, "tools/loader/src/main/java/shop/Sender.java", SENDER.format(topic="loads.done"))
+    return root
+
+
+def test_a_component_declared_deep_in_the_tree_is_an_application(tmp_path: Path) -> None:
+    topology = discover_project_topology(str(_monorepo(tmp_path)))
+
+    by_path = {a["path"]: a for a in topology["applications"]}
+    assert {"domains/sales/api", "domains/billing/api"} <= set(by_path)
+    assert by_path["domains/sales/api"]["identity"]["component_id"] == "sales-api"
+    # Deux dossiers « api » restent deux applications, nommées par leur chemin.
+    assert by_path["domains/sales/api"]["name"] == "domains/sales/api"
+
+
+def test_two_modules_with_the_same_folder_name_are_two_services(tmp_path: Path) -> None:
+    graph = extract_kafka_flow(str(_monorepo(tmp_path)), write_if_empty=False)
+
+    services = {s["name"]: s for s in graph["services"]}
+    assert services["domains/sales/api"]["identity"]["component_id"] == "sales-api"
+    assert services["domains/billing/api"]["identity"]["component_id"] == "billing-api"
+    assert "api" not in services
+    # Un nom porté par un seul module garde le nom de son dossier.
+    assert "loader" in services
+
+
+def test_a_context_only_catalog_is_nobodys_identity(tmp_path: Path) -> None:
+    root = _monorepo(tmp_path)
+
+    identity = IdentityResolver(root).identity_of(root / "tools/loader")
+
+    assert identity["status"] == "absent"
+    assert read_catalog_file(root / "catalog-info.yaml", root)["context_only"] is True

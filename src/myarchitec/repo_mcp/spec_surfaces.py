@@ -617,6 +617,7 @@ def service_namer(root: Path, label: str, nested_prefix: str = "") -> Callable[[
     l'intérieur d'un service déclaré se nomme ``<service>/<module>``.
     """
     cache: dict[str, str] = {}
+    modules: dict[str, str] = {}
 
     def has_manifest(directory: Path) -> bool:
         if any((directory / m).is_file() for m in BUILD_MANIFESTS):
@@ -634,11 +635,35 @@ def service_namer(root: Path, label: str, nested_prefix: str = "") -> Callable[[
                 break
             if has_manifest(root / candidate):
                 name = f"{nested_prefix}/{candidate.name}" if nested_prefix else candidate.name
+                modules[key] = candidate.as_posix()
                 break
         cache[key] = name
         return name
 
+    name_of.module_of = lambda rel: modules.get(Path(rel).parent.as_posix())  # type: ignore[attr-defined]
     return name_of
+
+
+def service_names(root: Path, rels: Sequence[str], label: str, nested_prefix: str = "") -> dict[str, str]:
+    """Le service de chaque fichier, deux modules homonymes distingués par leur chemin.
+
+    ``domains/ventes/api`` et ``domains/facturation/api`` donnaient un seul service « api », et
+    leurs flux se confondaient. Un nom porté par un seul module reste le nom du dossier — les
+    croisements existants s'y rattachent ; des homonymes prennent leur chemin dans le dépôt.
+    """
+    name_of = service_namer(root, label, nested_prefix=nested_prefix)
+    named = {rel: name_of(rel) for rel in rels}
+    owners: dict[str, set[str]] = {}
+    for rel, service in named.items():
+        module = name_of.module_of(rel)  # type: ignore[attr-defined]
+        if module is not None:
+            owners.setdefault(service, set()).add(module)
+    clashing = {service for service, modules in owners.items() if len(modules) > 1}
+    for rel, service in named.items():
+        module = name_of.module_of(rel) if service in clashing else None  # type: ignore[attr-defined]
+        if module is not None:
+            named[rel] = f"{nested_prefix}/{module}" if nested_prefix else module
+    return named
 
 
 def _scan_root(
@@ -652,13 +677,14 @@ def _scan_root(
     java_parser = Parser(JAVA_LANGUAGE)
     cs_parser = Parser(CSHARP_LANGUAGE)
     files = list(iter_audit_files(root, extra_excludes=extra_excludes))
-    service_of = service_namer(root, prefix or label, nested_prefix=prefix)
+    service_of = service_names(root, [f.relative_to(root).as_posix() for f in files], prefix or label,
+                               nested_prefix=prefix)
     first_event = len(buckets["messaging_and_events"])
     rel_service: dict[str, str] = {}
     for f in files:
         rel = f.relative_to(root).as_posix()
         rel_prefixed = f"{prefix}/{rel}" if prefix else rel
-        rel_service[rel_prefixed] = service_of(rel)
+        rel_service[rel_prefixed] = service_of[rel]
         ext = f.suffix.lower()
         if ext == ".java":
             _extract_java_file(f, rel_prefixed, java_parser, buckets)
