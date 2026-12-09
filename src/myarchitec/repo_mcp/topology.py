@@ -17,6 +17,7 @@ from myarchitec.common.exclusions import is_excluded, iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
 
+from .catalog_info import IdentityResolver
 from .inventory import (
     BROKER_PATTERNS,
     DATASTORE_PATTERNS,
@@ -250,7 +251,13 @@ def _build_app_entry(
     manifest_rel: str | None,
     role: str = "application",
     extra_excludes: Sequence[str] = (),
+    identity_root: Path | None = None,
 ) -> dict[str, Any]:
+    """``identity_root`` borne la recherche de catalog-info.yaml (défaut : ``base_root``).
+
+    Un service d'un espace multi-dépôts la borne à sa propre racine : un fichier du dossier parent
+    déclarerait l'espace, pas ce service.
+    """
     files = list(iter_audit_files(app_root, extra_excludes=extra_excludes))
     langs = _detect_languages(files, app_root)
     fws, datastores, brokers, has_docker, has_tests = _detect_frameworks_and_infra(files, app_root)
@@ -274,6 +281,7 @@ def _build_app_entry(
         "has_dockerfile": has_docker,
         "has_tests": has_tests,
         "source_files_count": source_count,
+        "identity": IdentityResolver(identity_root or base_root).identity_of(app_root),
     }
 
 
@@ -400,6 +408,7 @@ def _inspect_single_root(
                 "has_dockerfile": has_doc,
                 "has_tests": has_tst,
                 "source_files_count": source_files_total,
+                "identity": IdentityResolver(root).identity_of(root),
             }
         ]
 
@@ -471,6 +480,7 @@ def _discover_from_manifest(
                 manifest_rel=None,
                 role=svc_role,
                 extra_excludes=extra_excludes,
+                identity_root=svc_root,
             )
             entry["source"] = desc.model_dump(mode="json")
             apps.append(entry)
@@ -529,6 +539,7 @@ def _discover_multi_repo_parent_dir(
             manifest_rel=None,
             role="microservice",
             extra_excludes=extra_excludes,
+            identity_root=svc_dir,
         )
         entry["source"] = desc.model_dump(mode="json")
         apps.append(entry)

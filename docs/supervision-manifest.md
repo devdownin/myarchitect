@@ -1,8 +1,10 @@
 # Manifeste de supervision — règles de version et d'empreinte
 
-Ce document fixe, avant toute implémentation, les règles du futur `supervision-manifest` que
-MyArchitec produira pour Kex-anHarness (projet Kex Sentinel, action A0.6). Il ne décrit aucun outil
-existant ; l'outil `export_supervision_manifest` viendra à l'étape 1.
+Ce document fixe les règles du `supervision-manifest` que MyArchitec produit pour Kex-anHarness
+(projet Kex Sentinel, action A0.6). Le modèle Pydantic est
+`src/myarchitec/common/supervision_manifest.py` et le schéma généré
+[`schemas/supervision-manifest.schema.json`](../schemas/supervision-manifest.schema.json) (A1.1) ;
+l'outil `export_supervision_manifest` et le calcul de l'empreinte viendront avec A1.4.
 
 ## Cinq versions, cinq rôles
 
@@ -27,6 +29,17 @@ Seuls `schema_version` et `content_hash` relèvent de MyArchitec.
 - Le schéma se régénère et se contrôle comme les autres (`export_schemas --check`) ; un test
   conserve un manifeste de chaque version majeure publiée et vérifie qu'il se lit encore.
 
+Deux règles du modèle tiennent à la compatibilité :
+
+- **Champs inconnus ignorés**, pas refusés : le schéma n'a pas de `additionalProperties: false`,
+  sans quoi un champ optionnel ajouté (changement mineur) ferait rejeter le fichier par tout
+  lecteur plus ancien.
+- **Nombres stricts** : un seuil écrit `"2000"` est refusé à la production, par le modèle comme par
+  le schéma, au lieu d'être converti.
+
+Le fichier `tests/fixtures/supervision-manifest/v1.json` est le manifeste conservé de la version
+majeure 1.
+
 ## Calcul de `content_hash`
 
 `content_hash = "sha256:" + hex(SHA-256(JCS(projection)))`, où JCS est la canonicalisation
@@ -34,8 +47,7 @@ RFC 8785 et `projection` l'objet suivant :
 
 ```json
 {
-  "component_id": "…",
-  "system": "…",
+  "component": { "component_id": "…", "system": "…" },
   "kafka": { … },
   "flow_links": [ … ],
   "nfrs": [ … ],
@@ -45,7 +57,8 @@ RFC 8785 et `projection` l'objet suivant :
 
 Avant canonicalisation :
 
-1. **Champs exclus** : `commit`, `repository`, `owner`, `source_file` et tout champ `source`
+1. **Champs exclus** : tout l'objet `source` de tête (`repository`, `commit`, `source_file`),
+   `component.owner`, `component.version`, `component.previous_ids` et tout champ `source`
    (citation `fichier:lignes`). Ils bougent à chaque refactoring sans changer le contrat.
 2. **Absents et nuls** : un champ optionnel absent, `null`, une liste vide et un objet vide sont
    équivalents et retirés. Sans cette règle, deux producteurs du même contrat divergent sur un
@@ -55,12 +68,18 @@ Avant canonicalisation :
    - `kafka.consumes` par `(logical_topic, consumer_group)` ;
    - `flow_links` par `(process_id, step_name)` ;
    - `nfrs` par `id` ;
-   - toute liste de chaînes (`applies_to`, `previous_ids`…) par ordre lexicographique, doublons
+   - toute liste de chaînes (`applies_to`…) par ordre lexicographique, doublons
      retirés.
 4. **Nombres** : sérialisés selon RFC 8785 (forme la plus courte d'un double IEEE 754), donc `2000`
    et `2000.0` donnent la même empreinte. Un seuil n'est jamais écrit en chaîne.
 5. **Chaînes** : normalisées en Unicode NFC ; aucune autre transformation (pas de casse forcée), un
    nom de topic étant sensible à la casse.
+
+Implémentation : `src/myarchitec/common/manifest_hash.py` (`content_hash`, `with_content_hash`, qui
+recalcule toujours l'empreinte au lieu de croire celle fournie). La projection part du modèle
+validé : une valeur par défaut (`scope: component`) et son absence donnent donc la même empreinte.
+Une empreinte de référence est figée dans `tests/test_manifest_hash.py` ; la changer est un
+changement majeur, puisque Kex recalcule l'empreinte des manifestes déjà publiés.
 
 `previous_ids` n'entre pas dans l'empreinte : il dit d'où vient un composant, pas ce qu'il doit
 respecter. `component_id` y entre, donc un renommage produit une nouvelle empreinte.
@@ -89,3 +108,27 @@ Conséquences pour l'étape 1 :
 - en complément, lire l'expression du deuxième argument de `send` et de `new ProducerRecord<>`
   comme un **indice** proposé à la déclaration, jamais comme la clé métier elle-même : une clé
   Kafka peut être un identifiant technique, et un chemin JSON dans la valeur n'y figure pas.
+
+## Identité déclarée : `catalog-info.yaml` (action A1.2)
+
+Décision D1 (9 décembre 2026) : le modèle de référence vit dans un `catalog-info.yaml` au format
+Backstage, dans chaque dépôt, sans outil Backstage. La compatibilité reste simple : un fichier que
+Backstage accepte suffit, et rien de propre à MyArchitec n'y est exigé.
+
+| Champ Backstage (`kind: Component`) | Champ lu |
+|---|---|
+| `metadata.name` | `component_id` |
+| `spec.system` (référence d'entité acceptée : `system:default/shop` → `shop`) | `system` |
+| `spec.owner` | `owner` |
+| annotation facultative `kex-sentinel.io/previous-ids` (liste séparée par des virgules) | `previous_ids` |
+
+`discover_topology` ajoute `identity` à chaque application et `kafka_flow_graph` à chaque service,
+avec le fichier le plus proche en remontant jusqu'à la racine du dépôt (ou du service, dans un
+espace multi-dépôts). Deux modules sous un même fichier racine sont donc un seul composant ; un
+fichier de module l'emporte sur celui de la racine. Le nom du service reste celui du répertoire,
+pour ne pas casser les croisements existants.
+
+`identity.status` vaut `declared`, `absent` (aucun fichier : aucun identifiant n'est déduit du nom
+du répertoire), `ambiguous` (plusieurs `Component` dans le fichier, ou un service à cheval sur
+plusieurs déclarations) ou `invalid` (fichier illisible ou champ requis manquant). Les autres
+entités du fichier (`System`, `API`, `Resource`…) sont ignorées.

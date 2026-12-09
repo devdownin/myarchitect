@@ -295,7 +295,7 @@ myarchitec/
 │   │   ├── SKILL.md                # Skill maître de découverte de spécifications (5 topologies)
 │   │   └── templates/              # Modèles 01-project-overview, 02-functional, 03-technical
 │   └── spec-*/                     # 6 skills spécialisés (functional, api-events, data, java-spring, dotnet, polyglot)
-├── schemas/                        # 5 JSON Schemas générés depuis Pydantic (dont spec-traceability.schema.json)
+├── schemas/                        # 6 JSON Schemas générés depuis Pydantic (dont spec-traceability et supervision-manifest)
 ├── templates/
 │   └── audit-report-template.docx  # Modèle Word versionné
 ├── src/myarchitec/
