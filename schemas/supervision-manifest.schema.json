@@ -1,0 +1,639 @@
+{
+  "$defs": {
+    "Aggregation": {
+      "enum": [
+        "avg",
+        "min",
+        "max",
+        "sum",
+        "count",
+        "rate",
+        "ratio",
+        "p50",
+        "p90",
+        "p95",
+        "p99"
+      ],
+      "title": "Aggregation",
+      "type": "string"
+    },
+    "Comparator": {
+      "enum": [
+        "lt",
+        "lte",
+        "gt",
+        "gte"
+      ],
+      "title": "Comparator",
+      "type": "string"
+    },
+    "ComponentIdentity": {
+      "description": "Identité déclarée dans catalog-info.yaml, jamais déduite du code.",
+      "properties": {
+        "component_id": {
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$",
+          "title": "Component Id",
+          "type": "string"
+        },
+        "system": {
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$",
+          "title": "System",
+          "type": "string"
+        },
+        "previous_ids": {
+          "items": {
+            "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$",
+            "type": "string"
+          },
+          "title": "Previous Ids",
+          "type": "array"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version publiée par l'équipe.",
+          "title": "Version"
+        }
+      },
+      "required": [
+        "component_id",
+        "system"
+      ],
+      "title": "ComponentIdentity",
+      "type": "object"
+    },
+    "ConsumedTopic": {
+      "properties": {
+        "logical_topic": {
+          "minLength": 1,
+          "title": "Logical Topic",
+          "type": "string"
+        },
+        "consumer_group": {
+          "minLength": 1,
+          "title": "Consumer Group",
+          "type": "string"
+        },
+        "event_type": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Event Type"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\s:][^:]*:[1-9]\\d*(-[1-9]\\d*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "logical_topic",
+        "consumer_group"
+      ],
+      "title": "ConsumedTopic",
+      "type": "object"
+    },
+    "Coverage": {
+      "description": "Sous ce plancher, une mesure vaut INCONCLUSIVE et ne prouve rien.",
+      "properties": {
+        "min_messages": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Messages"
+        },
+        "min_keys": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Keys"
+        }
+      },
+      "title": "Coverage",
+      "type": "object"
+    },
+    "Criticality": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "Criticality",
+      "type": "string"
+    },
+    "DataSource": {
+      "description": "Source capable de mesurer une ENF. Absente, l'ENF est NON_SUPERVISED côté Kex.",
+      "enum": [
+        "prometheus",
+        "kafka_explorer",
+        "traces",
+        "business_events",
+        "flow_conformance"
+      ],
+      "title": "DataSource",
+      "type": "string"
+    },
+    "EnvironmentOverride": {
+      "description": "Résolution : d'abord `topics` (explicite), sinon `topic_prefix` + topic logique.",
+      "properties": {
+        "topic_prefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Topic Prefix"
+        },
+        "topics": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Topic logique → topic physique.",
+          "title": "Topics",
+          "type": "object"
+        }
+      },
+      "title": "EnvironmentOverride",
+      "type": "object"
+    },
+    "FlowLink": {
+      "description": "Place du composant dans un processus métier ; Kex assemble les liens en instantané.",
+      "properties": {
+        "process_id": {
+          "minLength": 1,
+          "title": "Process Id",
+          "type": "string"
+        },
+        "step_name": {
+          "minLength": 1,
+          "title": "Step Name",
+          "type": "string"
+        },
+        "step_order": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step Order"
+        },
+        "input_topic": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Topic"
+        },
+        "output_topic": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Topic"
+        },
+        "business_key_path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Business Key Path"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\s:][^:]*:[1-9]\\d*(-[1-9]\\d*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "process_id",
+        "step_name"
+      ],
+      "title": "FlowLink",
+      "type": "object"
+    },
+    "KafkaContract": {
+      "properties": {
+        "produces": {
+          "items": {
+            "$ref": "#/$defs/ProducedTopic"
+          },
+          "title": "Produces",
+          "type": "array"
+        },
+        "consumes": {
+          "items": {
+            "$ref": "#/$defs/ConsumedTopic"
+          },
+          "title": "Consumes",
+          "type": "array"
+        }
+      },
+      "title": "KafkaContract",
+      "type": "object"
+    },
+    "NfrScope": {
+      "enum": [
+        "component",
+        "process"
+      ],
+      "title": "NfrScope",
+      "type": "string"
+    },
+    "NfrSpec": {
+      "description": "Spécification de supervision d'une ENF : typée, car le type désigne la source qui la mesure.",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/NfrType"
+        },
+        "scope": {
+          "$ref": "#/$defs/NfrScope",
+          "default": "component"
+        },
+        "process_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Process Id"
+        },
+        "metric": {
+          "minLength": 1,
+          "title": "Metric",
+          "type": "string"
+        },
+        "unit": {
+          "minLength": 1,
+          "title": "Unit",
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Méthode de calcul.",
+          "title": "Method"
+        },
+        "aggregation": {
+          "$ref": "#/$defs/Aggregation"
+        },
+        "window": {
+          "description": "Fenêtre, ex. 5m, 1h, 7d.",
+          "pattern": "^[1-9]\\d*(s|m|h|d)$",
+          "title": "Window",
+          "type": "string"
+        },
+        "data_source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absente : aucune source raccordée, l'ENF reste visible en NON_SUPERVISED."
+        },
+        "threshold": {
+          "$ref": "#/$defs/Threshold"
+        },
+        "criticality": {
+          "$ref": "#/$defs/Criticality"
+        },
+        "applies_to": {
+          "description": "Environnements ; vide = tous.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Applies To",
+          "type": "array"
+        },
+        "min_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Coverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\s:][^:]*:[1-9]\\d*(-[1-9]\\d*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "metric",
+        "unit",
+        "aggregation",
+        "window",
+        "threshold",
+        "criticality"
+      ],
+      "title": "NfrSpec",
+      "type": "object"
+    },
+    "NfrType": {
+      "enum": [
+        "infrastructure",
+        "kafka",
+        "application",
+        "business",
+        "architecture",
+        "resilience"
+      ],
+      "title": "NfrType",
+      "type": "string"
+    },
+    "ProducedTopic": {
+      "properties": {
+        "logical_topic": {
+          "minLength": 1,
+          "title": "Logical Topic",
+          "type": "string"
+        },
+        "event_type": {
+          "minLength": 1,
+          "title": "Event Type",
+          "type": "string"
+        },
+        "schema_ref": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schema Ref"
+        },
+        "business_key_path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chemin de la clé métier dans la valeur, déclaré (le code ne la fournit pas).",
+          "title": "Business Key Path"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\s:][^:]*:[1-9]\\d*(-[1-9]\\d*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "logical_topic",
+        "event_type"
+      ],
+      "title": "ProducedTopic",
+      "type": "object"
+    },
+    "SourceInfo": {
+      "description": "D'où vient le manifeste. Exclu de l'empreinte : bouge sans changer le contrat.",
+      "properties": {
+        "repository": {
+          "minLength": 1,
+          "title": "Repository",
+          "type": "string"
+        },
+        "commit": {
+          "description": "SHA Git, ou empreinte du dossier hors Git.",
+          "minLength": 1,
+          "title": "Commit",
+          "type": "string"
+        },
+        "source_file": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chemin de catalog-info.yaml.",
+          "title": "Source File"
+        }
+      },
+      "required": [
+        "repository",
+        "commit"
+      ],
+      "title": "SourceInfo",
+      "type": "object"
+    },
+    "Threshold": {
+      "properties": {
+        "comparator": {
+          "$ref": "#/$defs/Comparator"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "comparator",
+        "value"
+      ],
+      "title": "Threshold",
+      "type": "object"
+    }
+  },
+  "description": "Manifeste de supervision d'un composant, produit par commit.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "content_hash": {
+      "description": "Calculée, jamais saisie.",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Content Hash",
+      "type": "string"
+    },
+    "component": {
+      "$ref": "#/$defs/ComponentIdentity"
+    },
+    "source": {
+      "$ref": "#/$defs/SourceInfo"
+    },
+    "kafka": {
+      "$ref": "#/$defs/KafkaContract"
+    },
+    "flow_links": {
+      "items": {
+        "$ref": "#/$defs/FlowLink"
+      },
+      "title": "Flow Links",
+      "type": "array"
+    },
+    "nfrs": {
+      "items": {
+        "$ref": "#/$defs/NfrSpec"
+      },
+      "title": "Nfrs",
+      "type": "array"
+    },
+    "environments": {
+      "additionalProperties": {
+        "$ref": "#/$defs/EnvironmentOverride"
+      },
+      "title": "Environments",
+      "type": "object"
+    }
+  },
+  "required": [
+    "content_hash",
+    "component",
+    "source"
+  ],
+  "title": "SupervisionManifest",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

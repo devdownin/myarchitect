@@ -1,8 +1,10 @@
 # Manifeste de supervision — règles de version et d'empreinte
 
-Ce document fixe, avant toute implémentation, les règles du futur `supervision-manifest` que
-MyArchitec produira pour Kex-anHarness (projet Kex Sentinel, action A0.6). Il ne décrit aucun outil
-existant ; l'outil `export_supervision_manifest` viendra à l'étape 1.
+Ce document fixe les règles du `supervision-manifest` que MyArchitec produit pour Kex-anHarness
+(projet Kex Sentinel, action A0.6). Le modèle Pydantic est
+`src/myarchitec/common/supervision_manifest.py` et le schéma généré
+[`schemas/supervision-manifest.schema.json`](../schemas/supervision-manifest.schema.json) (A1.1) ;
+l'outil `export_supervision_manifest` et le calcul de l'empreinte viendront avec A1.4.
 
 ## Cinq versions, cinq rôles
 
@@ -27,6 +29,17 @@ Seuls `schema_version` et `content_hash` relèvent de MyArchitec.
 - Le schéma se régénère et se contrôle comme les autres (`export_schemas --check`) ; un test
   conserve un manifeste de chaque version majeure publiée et vérifie qu'il se lit encore.
 
+Deux règles du modèle tiennent à la compatibilité :
+
+- **Champs inconnus ignorés**, pas refusés : le schéma n'a pas de `additionalProperties: false`,
+  sans quoi un champ optionnel ajouté (changement mineur) ferait rejeter le fichier par tout
+  lecteur plus ancien.
+- **Nombres stricts** : un seuil écrit `"2000"` est refusé à la production, par le modèle comme par
+  le schéma, au lieu d'être converti.
+
+Le fichier `tests/fixtures/supervision-manifest/v1.json` est le manifeste conservé de la version
+majeure 1.
+
 ## Calcul de `content_hash`
 
 `content_hash = "sha256:" + hex(SHA-256(JCS(projection)))`, où JCS est la canonicalisation
@@ -34,8 +47,7 @@ RFC 8785 et `projection` l'objet suivant :
 
 ```json
 {
-  "component_id": "…",
-  "system": "…",
+  "component": { "component_id": "…", "system": "…" },
   "kafka": { … },
   "flow_links": [ … ],
   "nfrs": [ … ],
@@ -45,7 +57,8 @@ RFC 8785 et `projection` l'objet suivant :
 
 Avant canonicalisation :
 
-1. **Champs exclus** : `commit`, `repository`, `owner`, `source_file` et tout champ `source`
+1. **Champs exclus** : tout l'objet `source` de tête (`repository`, `commit`, `source_file`),
+   `component.owner`, `component.version`, `component.previous_ids` et tout champ `source`
    (citation `fichier:lignes`). Ils bougent à chaque refactoring sans changer le contrat.
 2. **Absents et nuls** : un champ optionnel absent, `null`, une liste vide et un objet vide sont
    équivalents et retirés. Sans cette règle, deux producteurs du même contrat divergent sur un
@@ -55,7 +68,7 @@ Avant canonicalisation :
    - `kafka.consumes` par `(logical_topic, consumer_group)` ;
    - `flow_links` par `(process_id, step_name)` ;
    - `nfrs` par `id` ;
-   - toute liste de chaînes (`applies_to`, `previous_ids`…) par ordre lexicographique, doublons
+   - toute liste de chaînes (`applies_to`…) par ordre lexicographique, doublons
      retirés.
 4. **Nombres** : sérialisés selon RFC 8785 (forme la plus courte d'un double IEEE 754), donc `2000`
    et `2000.0` donnent la même empreinte. Un seuil n'est jamais écrit en chaîne.

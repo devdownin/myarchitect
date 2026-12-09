@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from .models import AuditManifest, AuditResults, EvidenceRecord, RequirementCatalog, SpecTraceability
 from .paths import resolve_project_root
+from .supervision_manifest import SupervisionManifest
 
 SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
     "audit-manifest.schema.json": AuditManifest,
@@ -19,6 +20,7 @@ SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
     "evidence.schema.json": EvidenceRecord,
     "audit-results.schema.json": AuditResults,
     "spec-traceability.schema.json": SpecTraceability,
+    "supervision-manifest.schema.json": SupervisionManifest,
 }
 
 
