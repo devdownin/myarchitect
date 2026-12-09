@@ -25,6 +25,7 @@ from .heuristics import run_heuristics_scan
 from .hotspots import compute_debt_hotspots
 from .inventory import collect_repository_inventory
 from .kafka_flow import extract_kafka_flow
+from .nfr_candidates import propose_nfr_candidates
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
 from .vap_dat import analyze_vap_dat_documents
@@ -50,6 +51,7 @@ IMPLEMENTED_TOOLS = [
     "extract_spec_surfaces",
     "kafka_flow_graph",
     "commit_impact",
+    "propose_nfr_candidates",
 ]
 
 
@@ -396,6 +398,33 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 max_depth=max_depth,
                 max_items=max_items,
                 extra_excludes=extra_excludes or (),
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="propose_nfr_candidates",
+        description=(
+            "ENF candidates pour le bloc nfrs du manifeste de supervision : seuils chiffrés de la "
+            "configuration (classes de délai, tolérances, rétentions, volumétries, limites Kafka, reprises, "
+            "disjoncteurs), avec type, métrique, unité, seuil proposé et source fichier:ligne. Les valeurs "
+            "posées au déploiement (#{…}, ${…}) sont signalées. Des candidates, pas des ENF : ni data_source "
+            "ni criticité, un responsable les valide."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_propose_nfr_candidates(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+        max_items: int = 200,
+    ) -> dict[str, Any]:
+        try:
+            return propose_nfr_candidates(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+                max_items=max_items,
             )
         except AuditError as exc:
             return exc.to_dict()
