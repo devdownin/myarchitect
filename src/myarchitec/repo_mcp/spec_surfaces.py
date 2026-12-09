@@ -109,7 +109,7 @@ def _join_route(prefix: str, sub: str) -> str:
 
 def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, list[dict[str, Any]]]) -> None:
     raw = path.read_bytes()
-    text = raw.decode("utf-8", errors="replace")
+    text = raw.decode("utf-8-sig", errors="replace")
     tree = parser.parse(raw)
     is_test = "/src/test/" in f"/{rel}"
 
@@ -376,7 +376,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
 
 def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str, list[dict[str, Any]]]) -> None:
     raw = path.read_bytes()
-    text = raw.decode("utf-8", errors="replace")
+    text = raw.decode("utf-8-sig", errors="replace")
     tree = parser.parse(raw)
     is_test = any(k in rel.lower() for k in ("/tests/", ".tests/", "test.cs", "tests.cs"))
     if is_test:
@@ -487,7 +487,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
 def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
     if "/tests/" in f"/{rel}" or path.name.startswith("test_"):
         return
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     for m in PY_ROUTE_RE.finditer(text):
         ln = text[: m.start()].count("\n") + 1
         buckets["endpoints"].append(
@@ -530,7 +530,7 @@ def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str,
 def _extract_ts_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
     if ".test." in path.name or ".spec." in path.name:
         return
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     buckets["messaging_and_events"].extend(extract_typescript_kafka(text, path.stem, rel))
     for pat, kind in ((TS_ROUTE_RE, "ui_route"), (TS_OBJ_ROUTE_RE, "ui_route")):
         for m in pat.finditer(text):
@@ -561,7 +561,7 @@ def _extract_ts_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any
 
 def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
     low = path.name.lower()
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     if path.suffix.lower() == ".sql":
         for m in SQL_CREATE_TABLE_RE.finditer(text):
             ln = text[: m.start()].count("\n") + 1
@@ -695,13 +695,13 @@ def _scan_root(
         elif ext in (".ts", ".tsx"):
             _extract_ts_file(f, rel_prefixed, buckets)
         elif ext in (".js", ".mjs", ".cjs") and ".test." not in f.name and ".spec." not in f.name:
-            js = f.read_text(encoding="utf-8", errors="replace")
+            js = f.read_text(encoding="utf-8-sig", errors="replace")
             buckets["messaging_and_events"].extend(extract_typescript_kafka(js, f.stem, rel_prefixed))
         elif ext in (".yml", ".yaml", ".sql") or (ext == ".properties" and is_application_config(f)):
             _extract_yaml_and_sql(f, rel_prefixed, buckets)
         elif ext == ".json" and f.name.lower().startswith("appsettings"):
             # Le JSON est du YAML : « Kafka:OrdersTopic » se lit comme une clé Spring à plat.
-            settings = f.read_text(encoding="utf-8", errors="replace")
+            settings = f.read_text(encoding="utf-8-sig", errors="replace")
             buckets["messaging_and_events"].extend(extract_yaml_topics(settings, rel_prefixed))
             buckets["messaging_and_events"].extend(extract_yaml_groups(settings, rel_prefixed))
         if on_file is not None:
