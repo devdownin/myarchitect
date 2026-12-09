@@ -38,6 +38,9 @@ ROOT_PROJECT_MARKERS = (
     "go.mod",
 )
 SERVICE_CONTAINER_DIRS = ("services", "apps", "packages", "microservices", "modules")
+# Enfants directs qui ne sont pas des applications même avec un manifeste.
+NON_APPLICATION_DIRS = ("docs", "doc", "examples", "example", "samples", "sample")
+TEST_DIRS = ("tests", "test", "e2e", "integration-tests")
 
 
 def _detect_languages(files: list[Path], root: Path) -> list[dict[str, Any]]:
@@ -361,6 +364,27 @@ def _discover_monorepo_subapps(
                 _add(child.name, child, "go", f"{rel}/go.mod", "service")
             elif (child / "Dockerfile").is_file():
                 _add(child.name, child, "docker", f"{rel}/Dockerfile", "service")
+
+    # 3b. Sans manifeste racine, chaque enfant direct qui en porte un est une application
+    # (backend/pom.xml, frontend/package.json) : sinon tout le code tombe dans un composant sans nom.
+    if not _has_root_manifest(root):
+        for child in sorted(root.iterdir()):
+            if not child.is_dir() or child.name.startswith(".") or child.name in SERVICE_CONTAINER_DIRS:
+                continue
+            if child.name.lower() in NON_APPLICATION_DIRS:
+                continue
+            rel = child.relative_to(root).as_posix()
+            if is_excluded(rel, extra_excludes):
+                continue
+            role = "test" if child.name.lower() in TEST_DIRS else "app"
+            for manifest, eco in _DECLARED_MANIFESTS:
+                if (child / manifest).is_file():
+                    _add(child.name, child, eco, f"{rel}/{manifest}", role)
+                    break
+            else:
+                dotnet = sorted(child.glob("*.sln")) or sorted(child.glob("*.csproj"))
+                if dotnet:
+                    _add(child.name, child, "dotnet", f"{rel}/{dotnet[0].name}", role)
 
     # 4. Composants déclarés plus bas : un monorepo range ses applications à la profondeur qu'il
     # veut (domains/ventes/devis-api), et c'est le catalog-info.yaml qui dit où commence chacune.

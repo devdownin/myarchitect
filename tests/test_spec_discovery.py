@@ -359,3 +359,26 @@ def test_dossier_de_depots_ranges_par_domaine(tmp_path: Path) -> None:
     assert topo["topology"] == "multi_microservices"
     names = {a["name"] for a in topo["applications"]}
     assert names == {"conformite-main", "lapi/tapass", "archive/tapass", "aiguillage-main"}
+
+
+def test_enfants_directs_a_manifeste_sans_manifeste_racine(tmp_path: Path) -> None:
+    """backend/pom.xml et frontend/package.json hors de services/ : deux applications nommées."""
+    root = tmp_path / "platform"
+    backend = root / "backend"
+    backend.mkdir(parents=True)
+    _write_java_fixture(backend)
+    (root / "frontend").mkdir()
+    (root / "frontend" / "package.json").write_text('{"name": "ui"}\n', encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests" / "package.json").write_text('{"name": "e2e"}\n', encoding="utf-8")
+    (root / "docs").mkdir()
+    (root / "docs" / "package.json").write_text('{"name": "site"}\n', encoding="utf-8")
+    (root / "services" / "reranker").mkdir(parents=True)
+    (root / "services" / "reranker" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+
+    _init_git_repo(root)
+
+    topo = discover_project_topology(root)
+    assert topo["topology"] == "monorepo"
+    roles = {a["name"]: a["role"] for a in topo["applications"]}
+    assert roles == {"reranker": "service", "backend": "app", "frontend": "app", "tests": "test"}

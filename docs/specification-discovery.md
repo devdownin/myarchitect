@@ -15,9 +15,9 @@ Ce guide décrit le fonctionnement complet de **Software Specification Discovery
 
 1. **`single_repo_remote`** : URL GitHub/GitLab distante (`https://`, `ssh://`, `git@...`) résolue dans un clone shallow temporaire isolé (`IsolatedWorkspace`).
 2. **`single_repo_local`** : dépôt Git cloné localement.
-3. **`plain_directory`** : simple répertoire contenant du code sans `.git` (identifié par empreinte `directory_sha256`).
-4. **`monorepo`** : dépôt ou dossier hébergeant plusieurs applications/modules (`pom.xml` multi-modules, `*.sln` multi-`.csproj`, `package.json` workspaces, `apps/*`, `services/*`, `src/main/webapp/`).
-5. **`multi_microservices`** : répertoire parent contenant plusieurs dépôts Git/services indépendants **ou** manifeste `spec-workspace.yml`/`.yaml`/`.json` :
+3. **`plain_directory`** : simple répertoire contenant du code sans `.git` (identifié par empreinte `directory_sha256`). Un dossier placé dans un autre clone sans y être suivi par Git (ignoré, exclu par `.git/info/exclude`, jamais ajouté) est lui aussi un `plain_directory` : il est analysé seul, et non comme le clone qui le contient.
+4. **`monorepo`** : dépôt ou dossier hébergeant plusieurs applications/modules (`pom.xml` multi-modules, `*.sln` multi-`.csproj`, `package.json` workspaces, `apps/*`, `services/*`, `src/main/webapp/`, `catalog-info.yaml` à toute profondeur). Sans manifeste racine, chaque enfant direct qui porte un manifeste (`backend/pom.xml`, `frontend/package.json`, `Dockerfile`, `.sln`/`.csproj`…) est une application ; `tests/`, `test/`, `e2e/` et `integration-tests/` prennent le rôle `test`, `docs/`, `examples/` et `samples/` sont ignorés.
+5. **`multi_microservices`** : répertoire parent contenant plusieurs dépôts Git/services indépendants **ou** manifeste `spec-workspace.yml`/`.yaml`/`.json`. Les dépôts peuvent être rangés sous des dossiers de regroupement sans manifeste (`domaine/équipe/dépôt`), traversés jusqu'à 4 niveaux ; un `.git`, un manifeste racine ou un `Dockerfile` marque un dépôt, et deux dépôts du même nom prennent leur chemin relatif comme nom :
 
 ```yaml
 name: ecommerce-platform
@@ -30,6 +30,8 @@ services:
 ```
 
 Les preuves citées dans les livrables de type `multi_microservices` portent automatiquement le préfixe `<service>/chemin/relatif:debut-fin`.
+
+Les sources sont décodées en `utf-8-sig` : un fichier écrit avec un BOM UTF-8 (cas par défaut de Visual Studio pour `.cs` et `appsettings.json`) est lu comme les autres.
 
 ---
 
