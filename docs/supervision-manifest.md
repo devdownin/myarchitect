@@ -153,3 +153,38 @@ Un monorepo range ses composants à la profondeur qu'il veut (`apps/orders`,
 - **Un fichier qui ne contient que du contexte n'est l'identité de personne.** Un
   `catalog-info.yaml` racine qui ne déclare qu'une `Location` ou un `System` est sauté pendant la
   remontée. Un module sans fichier à lui est alors `absent`, et non `invalid`.
+
+## ENF candidates : `propose_nfr_candidates` (action A0.2)
+
+Le relevé A0.2 sur 7 applications métier réelles (.NET et Java) n'a trouvé **aucune ENF énoncée** :
+ni SLA, ni SLO, ni temps de réponse, ni volumétrie dans les README. Les dépôts portent en revanche des
+**seuils** : classes de délai lues par le code, tolérances d'horodatage, rétentions, bornes de campagne,
+limites Kafka, reprises et disjoncteurs. Et leurs valeurs de production viennent souvent du déploiement
+(variables Octopus `#{…}`, placeholders `${…}`), pas du dépôt.
+
+Le bloc `nfrs` reste donc **déclaratif**, et `propose_nfr_candidates` l'amorce :
+
+- chaque seuil reconnu devient une candidate avec `type`, `metric`, `unit`, `threshold` et
+  `aggregation` proposés, et `source` = fichier:ligne ; une clé présente dans plusieurs fichiers
+  (recette, transformation Octopus) reste une candidate, ses autres emplacements dans `also_in` et
+  ses autres valeurs dans `other_values` ;
+- une valeur posée au déploiement est signalée (`value_from_deployment`) : le dépôt ne donne alors au
+  mieux qu'un défaut, et `to_validate` commence par « seuil réel en production » ;
+- les réglages de mécanisme (buffers WCF, pools, threads, rétention des journaux, CI) ne sont jamais
+  proposés : ils disent comment le composant marche, pas ce qu'on attend de lui ;
+- une candidate n'a ni `data_source`, ni criticité, ni fenêtre. Elle n'entre dans le manifeste
+  qu'après validation par un responsable du composant, qui la chiffre, la corrige ou la rejette.
+  Sans `data_source`, une ENF validée reste visible en `NON_SUPERVISED`.
+
+| Règle | Type | Métrique | Exemples de clés |
+|---|---|---|---|
+| `kafka_poll_interval`, `kafka_session_timeout` | `kafka` | `record_processing_time`, `consumer_heartbeat_gap` | `max.poll.interval.ms`, `session.timeout.ms` |
+| `circuit_breaker` | `resilience` | `error_rate` | `failure-rate-threshold`, `slow-call-rate-threshold` |
+| `tolerance` | `business` | `time_skew` | `ToleranceHorodatePassageMinutes` |
+| `retention` | `architecture` | `retention` | `DureeDeRetentionEnHeurePhoto`, `retention-days` |
+| `delay_class` | `application` | `latency` | `DelaiNormalMaxSeconds` |
+| `volume`, `threshold` | `business` | `volume`, `threshold` | `VolumetrieCampagneMax`, `*Seuil*` |
+| `max_retries` | `resilience` | `retries` | `NombreTentativesTechniqueMax`, `max-attempts` |
+
+L'absence de candidate ne prouve pas l'absence d'exigence : une ENF peut vivre dans un document hors
+dépôt ou dans l'outil de déploiement.
