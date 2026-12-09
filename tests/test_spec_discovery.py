@@ -334,3 +334,28 @@ def test_mcp_and_cli_spec_discovery_integration(tmp_path: Path, capsys) -> None:
     doc = run_doctor()
     assert doc["assets"]["spec_discovery_skill"] is True
     assert doc["core_ok"] is True
+
+
+def test_dossier_de_depots_ranges_par_domaine(tmp_path: Path) -> None:
+    """Dépôts rangés sous des dossiers de regroupement sans manifeste (domaine/équipe/dépôt)."""
+    domain = tmp_path / "backoffice"
+    conformite = domain / "conformite-main"
+    tapass = domain / "lapi" / "tapass"
+    aiguillage = domain / "segmentation" / "aiguillage-main"
+    other_tapass = domain / "archive" / "tapass"
+    for d in (conformite, tapass, aiguillage, other_tapass):
+        d.mkdir(parents=True)
+    _write_dotnet_fixture(conformite)
+    _write_java_fixture(tapass)
+    _write_java_fixture(other_tapass)
+    # Livrable signé par son seul Dockerfile, ses projets étant plus bas.
+    (aiguillage / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (aiguillage / "Worker").mkdir()
+    _write_dotnet_fixture(aiguillage / "Worker")
+    (domain / "docs").mkdir()
+    (domain / "docs" / "notes.md").write_text("# notes\n", encoding="utf-8")
+
+    topo = discover_project_topology(domain)
+    assert topo["topology"] == "multi_microservices"
+    names = {a["name"] for a in topo["applications"]}
+    assert names == {"conformite-main", "lapi/tapass", "archive/tapass", "aiguillage-main"}

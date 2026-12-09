@@ -556,6 +556,35 @@ def _discover_from_manifest(
     }
 
 
+# Profondeur maximale des dossiers de regroupement (domaine/équipe/...) traversés pour trouver
+# les dépôts d'un dossier parent : au-delà, un dossier sans manifeste n'est plus un regroupement.
+MULTI_REPO_MAX_DEPTH = 4
+
+
+def _is_repo_root(directory: Path) -> bool:
+    # Un Dockerfile à la racine signe un livrable, même quand ses projets sont plus bas.
+    return (directory / ".git").exists() or _has_root_manifest(directory) or (directory / "Dockerfile").is_file()
+
+
+def _find_repo_roots(parent_dir: Path, extra_excludes: Sequence[str], depth: int = 1) -> list[Path]:
+    """Dépôts sous un dossier parent, en traversant les dossiers de regroupement sans manifeste.
+
+    Les dépôts réels sont souvent rangés par domaine (Backoffice/LAPI/tapass) : ne regarder que les
+    enfants directs faisait retomber tout le domaine en une seule application.
+    """
+    roots: list[Path] = []
+    for child in sorted(parent_dir.iterdir()):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if is_excluded(child.name, extra_excludes):
+            continue
+        if _is_repo_root(child):
+            roots.append(child)
+        elif depth < MULTI_REPO_MAX_DEPTH:
+            roots.extend(_find_repo_roots(child, extra_excludes, depth + 1))
+    return roots
+
+
 def _discover_multi_repo_parent_dir(
     parent_dir: Path,
     extra_excludes: Sequence[str],
@@ -564,15 +593,16 @@ def _discover_multi_repo_parent_dir(
     if (parent_dir / ".git").exists() or _has_root_manifest(parent_dir):
         return None
 
-    service_dirs: list[Path] = []
-    for child in sorted(parent_dir.iterdir()):
-        if not child.is_dir() or child.name.startswith("."):
-            continue
-        if (child / ".git").exists() or _has_root_manifest(child):
-            service_dirs.append(child)
-
+    service_dirs = _find_repo_roots(parent_dir, extra_excludes)
     if len(service_dirs) < 2:
         return None
+    # Deux dépôts du même nom dans deux dossiers de regroupement restent deux services.
+    leaf_names = [d.name for d in service_dirs]
+
+    def _service_name(svc_dir: Path) -> str:
+        if leaf_names.count(svc_dir.name) > 1:
+            return svc_dir.relative_to(parent_dir).as_posix()
+        return svc_dir.name
 
     apps: list[dict[str, Any]] = []
     service_sources: list[dict[str, Any]] = []
@@ -581,7 +611,7 @@ def _discover_multi_repo_parent_dir(
         desc = resolve_source(svc_dir, extra_excludes=extra_excludes)
         entry = _build_app_entry(
             app_id=f"SVC-{idx:02d}",
-            name=svc_dir.name,
+            name=_service_name(svc_dir),
             app_root=svc_dir,
             base_root=parent_dir,
             ecosystem="microservice",
@@ -592,7 +622,7 @@ def _discover_multi_repo_parent_dir(
         )
         entry["source"] = desc.model_dump(mode="json")
         apps.append(entry)
-        service_sources.append({"name": svc_dir.name, "source": desc.model_dump(mode="json")})
+        service_sources.append({"name": _service_name(svc_dir), "source": desc.model_dump(mode="json")})
         total_source_files += entry["source_files_count"]
 
     all_files = list(iter_audit_files(parent_dir, extra_excludes=extra_excludes))
