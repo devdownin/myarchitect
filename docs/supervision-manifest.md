@@ -75,6 +75,12 @@ Avant canonicalisation :
 5. **Chaînes** : normalisées en Unicode NFC ; aucune autre transformation (pas de casse forcée), un
    nom de topic étant sensible à la casse.
 
+Implémentation : `src/myarchitec/common/manifest_hash.py` (`content_hash`, `with_content_hash`, qui
+recalcule toujours l'empreinte au lieu de croire celle fournie). La projection part du modèle
+validé : une valeur par défaut (`scope: component`) et son absence donnent donc la même empreinte.
+Une empreinte de référence est figée dans `tests/test_manifest_hash.py` ; la changer est un
+changement majeur, puisque Kex recalcule l'empreinte des manifestes déjà publiés.
+
 `previous_ids` n'entre pas dans l'empreinte : il dit d'où vient un composant, pas ce qu'il doit
 respecter. `component_id` y entre, donc un renommage produit une nouvelle empreinte.
 
