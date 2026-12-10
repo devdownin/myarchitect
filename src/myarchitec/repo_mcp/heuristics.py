@@ -16,7 +16,7 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 
-# Fichiers source : une affectation `password = autreVariable` y est du code, pas un secret.
+# Fichiers source : affecter `autreVariable` à `password` y est du code, pas un secret.
 SOURCE_CODE_EXTENSIONS = frozenset(
     {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".java", ".kt", ".scala", ".groovy", ".cs", ".vb", ".py", ".go"}
 )

@@ -64,7 +64,7 @@ CODE_CALL_EXPR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*\(")
 VARIABLE_REFERENCE_RE = re.compile(
     r"^(?:\$\(?[A-Za-z_][A-Za-z0-9_]*\)?|\$env:[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%)$"
 )
-# Annotations de type (TypeScript, Kotlin…) : `pwd: string`, `password : any`.
+# Annotations de type (TypeScript, Kotlin…) : un champ `pwd` ou `password` typé `string`, `any`…
 TYPE_ANNOTATION_VALUES = frozenset({"string", "number", "boolean", "any", "unknown", "object"})
 # Valeur non quotée qui est un identifiant de code : `capteur.password`, `tokens[0`.
 CODE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.]*(?:\[[A-Za-z0-9_$.]*)?$")
@@ -120,9 +120,9 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
     """Masque tous les secrets reconnus dans un texte et retourne le détail des détections.
 
     `code_context=True` signale un fichier source (TypeScript, Java, C#…) : une valeur
-    non quotée qui est un identifiant (`x.password = capteurPassword`) y est une
+    non quotée qui est un identifiant (`capteurPassword` affecté à `x.password`) y est une
     affectation de variable, pas un secret littéral. Ne pas l'activer sur les fichiers
-    de configuration, où `password=Secret123` est bien un secret.
+    de configuration, où un littéral comme `Secret123` affecté à `password` est bien un secret.
     """
     if not text:
         return RedactionResult(text=text, redaction_count=0, secret_types=[])
