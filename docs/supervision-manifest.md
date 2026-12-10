@@ -4,7 +4,8 @@ Ce document fixe les règles du `supervision-manifest` que MyArchitec produit po
 (projet ARGOS, action A0.6). Le modèle Pydantic est
 `src/myarchitec/common/supervision_manifest.py` et le schéma généré
 [`schemas/supervision-manifest.schema.json`](../schemas/supervision-manifest.schema.json) (A1.1) ;
-l'outil `export_supervision_manifest` et le calcul de l'empreinte viendront avec A1.4.
+l'empreinte est calculée par `manifest_hash`, les ENF sont lues par `extract_nfr_specs` (A1.3) et le
+manifeste est exporté par `export_supervision_manifest` (A1.4).
 
 ## Cinq versions, cinq rôles
 
@@ -188,3 +189,60 @@ Le bloc `nfrs` reste donc **déclaratif**, et `propose_nfr_candidates` l'amorce 
 
 L'absence de candidate ne prouve pas l'absence d'exigence : une ENF peut vivre dans un document hors
 dépôt ou dans l'outil de déploiement.
+
+## ENF déclarées : `argos-supervision.yaml` et `extract_nfr_specs` (action A1.3)
+
+Le bloc `nfrs` s'écrit dans `argos-supervision.yaml`, à côté du `catalog-info.yaml` du composant
+(un par composant dans un monorepo). Le fichier ne contient qu'une clé, `nfrs`, dont chaque entrée
+suit `NfrSpec` :
+
+```yaml
+nfrs:
+  - id: NFR-LATENCE-TRANSFERT
+    type: application          # infrastructure, kafka, application, business, architecture, resilience
+    metric: latency
+    unit: s
+    aggregation: p95
+    window: 5m
+    threshold: {comparator: lte, value: 2}
+    criticality: high
+    data_source: prometheus    # facultatif : absent, l'ENF est NON_SUPERVISED
+    config_key: DelaiNormalMaxSeconds   # facultatif : la clé de configuration qui porte ce seuil
+```
+
+`extract_nfr_specs` lit ces déclarations et applique cinq règles :
+
+- **Typée ou refusée.** Chaque entrée est validée contre `NfrSpec`. Une entrée invalide est rendue
+  dans `invalid`, avec sa ligne et ses erreurs. Elle n'est ni corrigée ni ignorée en silence.
+- **Toujours sourcée.** Une ENF garde la `source` qu'elle déclare ; sinon, sa source est la ligne de
+  la déclaration (`argos-supervision.yaml:12`).
+- **Mesurée ou marquée.** Une ENF sans `data_source` porte `measurement: NON_SUPERVISED` et figure
+  dans `non_supervised`. Elle reste visible, mais rien ne la mesure.
+- **Confrontée à la configuration.** Une ENF qui nomme sa `config_key` est comparée au seuil que
+  `propose_nfr_candidates` lit dans le dépôt. Le résultat est `agrees`, `disagrees`,
+  `from_deployment` (valeur posée par Octopus ou `${…}`) ou `not_found`. Un désaccord est signalé,
+  jamais tranché : la déclaration fait foi, l'écart est une question pour l'équipe.
+- **Repli déclaratif.** Un composant sans déclaration n'a aucune ENF (`status: candidates_only`). Ses
+  candidates sont listées dans `uncovered_candidates`, et aucune n'est promue d'office. Pour un
+  composant déclaré, `uncovered_candidates` liste les seuils qu'aucune ENF ne reprend encore.
+
+## Export : `export_supervision_manifest` (action A1.4)
+
+Le même `argos-supervision.yaml` porte le reste du contrat, à côté de `nfrs` : `kafka` (`produces`,
+`consumes`), `flow_links` et `environments`, aux formats du modèle. L'outil MCP
+`export_supervision_manifest`, et la commande `myarchitec supervision-manifest <source> [--out DIR]
+[--component ID]`, assemblent un manifeste par composant déclaré :
+
+- `component` vient de `catalog-info.yaml` ; `source` donne le nom du dépôt, le commit (ou
+  `sha256:<empreinte du dossier>` hors Git) et le chemin du `catalog-info.yaml` ;
+- `kafka`, `flow_links`, `environments` et `nfrs` viennent de la déclaration. L'état
+  `NON_SUPERVISED` et `config_key` servent à la lecture et n'entrent pas dans le manifeste ;
+- `content_hash` est recalculé (`with_content_hash`), il n'est jamais repris d'un fichier ;
+- **rien n'est déduit du code.** Les topics que `kafka_flow_graph` voit pour le service sont comparés
+  aux topics déclarés (`observed.not_declared`, `observed.declared_not_observed`). Un écart est une
+  question pour l'équipe, puisqu'un topic logique peut porter un autre nom physique (`environments`) ;
+- **refus motivé.** Un composant dont l'identité n'est pas `declared`, dont la déclaration contient
+  une entrée invalide, ou dont le manifeste assemblé ne passe pas le modèle n'est pas exporté. Ses
+  `reasons` disent pourquoi, et la commande sort en code 1 : c'est ce qu'attendra la publication en CI
+  (A1.5). Un composant sans `argos-supervision.yaml` n'a pas de manifeste et figure dans
+  `without_declaration`.

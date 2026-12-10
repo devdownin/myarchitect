@@ -26,6 +26,8 @@ from .hotspots import compute_debt_hotspots
 from .inventory import collect_repository_inventory
 from .kafka_flow import extract_kafka_flow
 from .nfr_candidates import propose_nfr_candidates
+from .nfr_specs import extract_nfr_specs
+from .supervision_export import export_supervision_manifests
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
 from .vap_dat import analyze_vap_dat_documents
@@ -52,6 +54,8 @@ IMPLEMENTED_TOOLS = [
     "kafka_flow_graph",
     "commit_impact",
     "propose_nfr_candidates",
+    "extract_nfr_specs",
+    "export_supervision_manifest",
 ]
 
 
@@ -425,6 +429,60 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 ref=ref,
                 extra_excludes=extra_excludes or (),
                 max_items=max_items,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="extract_nfr_specs",
+        description=(
+            "ENF déclarées dans argos-supervision.yaml (à côté de catalog-info.yaml), lues en spécifications "
+            "de supervision typées pour le bloc nfrs du manifeste. Chaque ENF cite sa source ; une ENF sans "
+            "data_source est marquée NON_SUPERVISED ; une entrée invalide est rendue avec ses erreurs. Un seuil "
+            "qui nomme sa config_key est confronté à la valeur du dépôt. Sans déclaration, aucune ENF : les "
+            "candidates restent à valider."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_extract_nfr_specs(
+        source_path: str,
+        ref: str | None = None,
+        extra_excludes: list[str] | None = None,
+        max_items: int = 200,
+    ) -> dict[str, Any]:
+        try:
+            return extract_nfr_specs(
+                source_path=source_path,
+                ref=ref,
+                extra_excludes=extra_excludes or (),
+                max_items=max_items,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="export_supervision_manifest",
+        description=(
+            "Manifeste de supervision de chaque composant déclaré (catalog-info.yaml + argos-supervision.yaml), "
+            "avec son content_hash JCS (RFC 8785) et sa source (dépôt, commit). Seul le déclaré entre dans le "
+            "manifeste ; les topics vus dans le code sont comparés (observed), jamais ajoutés. Un composant à "
+            "l'identité non déclarée ou à la déclaration invalide est refusé avec ses raisons. Lecture seule : "
+            "rien n'est écrit."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_export_supervision_manifest(
+        source_path: str,
+        ref: str | None = None,
+        component_id: str | None = None,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return export_supervision_manifests(
+                source_path=source_path,
+                ref=ref,
+                component_id=component_id,
+                extra_excludes=extra_excludes or (),
             )
         except AuditError as exc:
             return exc.to_dict()
