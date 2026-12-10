@@ -246,3 +246,44 @@ Le même `argos-supervision.yaml` porte le reste du contrat, à côté de `nfrs`
   `reasons` disent pourquoi, et la commande sort en code 1 : c'est ce qu'attendra la publication en CI
   (A1.5). Un composant sans `argos-supervision.yaml` n'a pas de manifeste et figure dans
   `without_declaration`.
+
+## Publication : `publish-manifests` et le workflow `supervision-manifest.yml` (action A1.5)
+
+La chaîne est **export → signature → publication → événement** :
+
+1. `myarchitec supervision-manifest <dépôt> --out manifests-out` écrit un
+   `<component_id>.supervision-manifest.json` par composant déclaré, et échoue sur un refus ;
+2. la CI signe chaque fichier avec Sigstore, sans clé (`cosign sign-blob --bundle`), et range la
+   preuve à côté (`….sigstore.json`) : c'est l'identité du workflow qui signe ;
+3. `myarchitec publish-manifests manifests-out --repository <URL> [--events-out events.txt]` dépose
+   chaque manifeste dans le dépôt des manifestes, à `/manifests/<component_id>/<commit>.json`, sa
+   signature à côté, avec le jeton de `ARGOS_MANIFESTS_TOKEN` ;
+4. les événements « manifeste publié » sont écrits une ligne `component_id<TAB>json` par manifeste
+   nouvellement déposé, au format de `kafka-console-producer --property parse.key=true`.
+
+Trois règles tiennent la publication honnête :
+
+- **Rien n'est publié sans être revérifié.** Chaque fichier est relu par le modèle et son
+  `content_hash` recalculé. Un fichier modifié après l'export est refusé : sinon il serait déposé
+  sous une empreinte qui ne le décrit plus.
+- **Un manifeste publié ne se remplace pas.** Le dépôt répond `409` à une seconde écriture. Le
+  manifeste en place est alors relu : à empreinte égale, c'est un rejeu (`already_published`, aucun
+  événement) ; à empreinte différente, c'est un refus, puisqu'un commit n'a qu'un contrat.
+- **L'événement suit le dépôt.** Il n'est produit que pour un manifeste effectivement déposé, et il
+  ne porte que l'adresse et l'empreinte : Kex lit toujours le fichier dans le dépôt.
+
+Le workflow réutilisable `.github/workflows/supervision-manifest.yml` enchaîne ces étapes. Le dépôt
+décrit l'appelle sur un merge de sa branche principale (`permissions: id-token: write` pour la
+signature), avec `repository_url`, le secret `manifests_token` et, s'il est joignable depuis le
+runner, `kafka_bootstrap`. Sans `repository_url`, il exporte et signe seulement. Un runner hébergé
+par GitHub n'atteint pas une pile lancée sur un poste : contre la pile de démarrage d'ARGOS, on
+utilise un runner auto-hébergé à côté de la pile, ou les mêmes commandes en local :
+
+```bash
+myarchitec supervision-manifest ./mon-depot --out manifests-out
+ARGOS_MANIFESTS_TOKEN=… myarchitec publish-manifests manifests-out \
+  --repository http://localhost:8095 --events-out manifests-out/events.txt
+docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 --topic argos.manifests.published \
+  --property parse.key=true --property key.separator=$'\t' < manifests-out/events.txt
+```
