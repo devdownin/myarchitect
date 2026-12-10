@@ -16,6 +16,12 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 
+# Fichiers source : affecter `autreVariable` à `password` y est du code, pas un secret.
+SOURCE_CODE_EXTENSIONS = frozenset(
+    {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".java", ".kt", ".scala", ".groovy", ".cs", ".vb", ".py", ".go"}
+)
+
+
 @dataclass(frozen=True)
 class HeuristicRule:
     rule_id: str
@@ -575,8 +581,9 @@ def run_heuristics_scan(
 
             # Détection de secrets (toujours masqués dans la sortie)
             if not is_test:
+                code_context = path.suffix.lower() in SOURCE_CODE_EXTENSIONS
                 for idx, line in enumerate(lines, start=1):
-                    red = redact_text(line)
+                    red = redact_text(line, code_context=code_context)
                     if red.redaction_count > 0:
                         extra_totals["SEC-001"] += 1
                         if len(extra_findings["SEC-001"]) < max_matches_per_rule:

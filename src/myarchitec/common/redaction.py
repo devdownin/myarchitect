@@ -23,6 +23,9 @@ PLACEHOLDER_VALUES = frozenset(
         "true",
         "false",
         "redacted",
+        # Variables de référence de template Angular (`#pwd="ngModel"`).
+        "ngmodel",
+        "ngform",
     }
 )
 
@@ -31,6 +34,13 @@ PLACEHOLDER_PREFIXES = ("${", "{{", "<", "ENC(", "vault:")
 PEM_PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
     re.DOTALL,
+)
+# En-tête PEM seul sur sa ligne : l'analyse ligne à ligne ne voit jamais le bloc complet
+# d'un fichier `.key`/`.pem`. Ancré en début de ligne pour ignorer le code qui manipule
+# l'en-tête comme une chaîne (`key.replace("-----BEGIN PRIVATE KEY-----", "")`).
+PEM_PRIVATE_KEY_HEADER_RE = re.compile(
+    r"^[ \t]*-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[ \t]*$",
+    re.MULTILINE,
 )
 AWS_ACCESS_KEY_RE = re.compile(r"\b(AKIA[0-9A-Z]{16})\b")
 GITHUB_TOKEN_RE = re.compile(
@@ -50,6 +60,14 @@ SECRET_ASSIGNMENT_RE = re.compile(
     r"""(["']?)"""
 )
 CODE_CALL_EXPR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*\(")
+# Référence à une variable de CI ou de shell : `$Token`, `$(OCTO_KEY)`, `$env:PAT`, `%PWD_VAR%`.
+VARIABLE_REFERENCE_RE = re.compile(
+    r"^(?:\$\(?[A-Za-z_][A-Za-z0-9_]*\)?|\$env:[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%)$"
+)
+# Annotations de type (TypeScript, Kotlin…) : un champ `pwd` ou `password` typé `string`, `any`…
+TYPE_ANNOTATION_VALUES = frozenset({"string", "number", "boolean", "any", "unknown", "object"})
+# Valeur non quotée qui est un identifiant de code : `capteur.password`, `tokens[0`.
+CODE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.]*(?:\[[A-Za-z0-9_$.]*)?$")
 
 
 @dataclass(frozen=True)
@@ -93,11 +111,19 @@ def _is_placeholder(candidate: str) -> bool:
         return True
     if stripped.startswith("REDACTED"):
         return True
+    if VARIABLE_REFERENCE_RE.match(stripped):
+        return True
     return False
 
 
-def redact_text(text: str) -> RedactionResult:
-    """Masque tous les secrets reconnus dans un texte et retourne le détail des détections."""
+def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
+    """Masque tous les secrets reconnus dans un texte et retourne le détail des détections.
+
+    `code_context=True` signale un fichier source (TypeScript, Java, C#…) : une valeur
+    non quotée qui est un identifiant (`capteurPassword` affecté à `x.password`) y est une
+    affectation de variable, pas un secret littéral. Ne pas l'activer sur les fichiers
+    de configuration, où un littéral comme `Secret123` affecté à `password` est bien un secret.
+    """
     if not text:
         return RedactionResult(text=text, redaction_count=0, secret_types=[])
 
@@ -111,6 +137,10 @@ def redact_text(text: str) -> RedactionResult:
             found_types.append(secret_type)
 
     def _replace_pem(match: re.Match[str]) -> str:
+        _record("private_key_pem")
+        return "[REDACTED_PRIVATE_KEY]"
+
+    def _replace_pem_header(match: re.Match[str]) -> str:
         _record("private_key_pem")
         return "[REDACTED_PRIVATE_KEY]"
 
@@ -135,7 +165,12 @@ def redact_text(text: str) -> RedactionResult:
 
     def _replace_assignment(match: re.Match[str]) -> str:
         prefix, value, suffix = match.group(1), match.group(2), match.group(3)
-        if not prefix.endswith(('"', "'")) and CODE_CALL_EXPR_RE.match(value):
+        quoted = prefix.endswith(('"', "'"))
+        if not quoted and CODE_CALL_EXPR_RE.match(value):
+            return match.group(0)
+        if not quoted and value.lower() in TYPE_ANNOTATION_VALUES:
+            return match.group(0)
+        if code_context and not quoted and CODE_IDENTIFIER_RE.match(value):
             return match.group(0)
         if _is_placeholder(value) or len(value) < 4:
             return match.group(0)
@@ -143,6 +178,7 @@ def redact_text(text: str) -> RedactionResult:
         return f"{prefix}{mask_secret(value, prefix_len=4)}{suffix}"
 
     result = PEM_PRIVATE_KEY_RE.sub(_replace_pem, text)
+    result = PEM_PRIVATE_KEY_HEADER_RE.sub(_replace_pem_header, result)
     result = AWS_ACCESS_KEY_RE.sub(_replace_aws, result)
     result = GITHUB_TOKEN_RE.sub(_replace_github, result)
     result = JWT_RE.sub(_replace_jwt, result)
