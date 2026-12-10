@@ -37,7 +37,138 @@ CS_COLLECTION_RE = re.compile(r"^new\s*(?:\w+\s*)?(?:<[^>]*>\s*)?(?:\[\s*\])?\s*
 CS_TOPIC_PARTITION_RE = re.compile(r"^new\s+TopicPartition(?:Offset)?\s*\(")
 
 
-def _cs_details(expr: str, consts: dict[str, str]) -> dict[str, Any]:
+# --- Options C# (IOptions<T>) --------------------------------------------------------------------
+#
+# Un service .NET lit rarement ses topics par configuration["Kafka:Topic"] : il injecte IOptions<T>, et
+# T est lié à une section dans Program.cs (Configure<T>(…GetSection("Kafka:Orders"))). Le nom de la
+# propriété lue (« Topic ») ne suffit pas — deux classes d'options ont chacune leur « Topic ». La section
+# liée à T donne la clé complète, que la résolution par service relie à appsettings.json.
+
+CS_OPTIONS_DECL_RE = re.compile(r"\bIOptions(?:Monitor|Snapshot)?\s*<\s*([\w.]+)\s*>\s+(\w+)\b")
+CS_PLAIN_DECL_RE = re.compile(r"\b([A-Z]\w*)\s+(\w+)\s*(?=[;=,)])")
+_SECTION_CALL = r"(?:\w+\s*\.\s*)*GetSection\s*\(\s*([^()]*(?:\([^()]*\))?[^()]*?)\s*\)"
+CS_OPTIONS_BIND_RES = (
+    re.compile(r"\bConfigure\s*<\s*([\w.]+)\s*>\s*\(\s*" + _SECTION_CALL),
+    re.compile(r"\bAddOptions\s*<\s*([\w.]+)\s*>\s*\(\s*\)\s*\.\s*Bind\s*\(\s*" + _SECTION_CALL),
+    re.compile(r"\bAddOptions\s*<\s*([\w.]+)\s*>\s*\(\s*\)\s*\.\s*BindConfiguration\s*\(\s*([^()]*(?:\([^()]*\))?[^()]*?)\s*\)"),
+)
+CS_SECTION_GET_RE = re.compile(_SECTION_CALL + r"\s*\.\s*(?:Get|Bind)\s*<\s*([\w.]+)\s*>")
+SECTION_NAME_RE = re.compile(r"^[\w.:-]{1,200}$")
+OPTIONS_ACCESSORS = ("Value", "CurrentValue")
+
+
+def _cs_section(expr: str, consts: dict[str, str]) -> dict[str, Any]:
+    expr = " ".join(expr.split())
+    m_lit = re.fullmatch(r'@?"([^"]*)"', expr)
+    if m_lit and SECTION_NAME_RE.match(m_lit.group(1)):
+        return {"section": m_lit.group(1)}
+    m_nameof = re.fullmatch(r"nameof\s*\(\s*([\w.]+)\s*\)", expr)
+    if m_nameof:
+        return {"section": m_nameof.group(1).rsplit(".", 1)[-1]}
+    ident = expr.rsplit(".", 1)[-1] if re.fullmatch(r"[\w.]+", expr) else ""
+    if ident in consts and SECTION_NAME_RE.match(consts[ident]):
+        return {"section": consts[ident], "constant": ident}
+    return {"section_expression": redact_text(expr).text[:120]}
+
+
+def extract_csharp_options_bindings(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Les liaisons ``T`` → section : ``Configure<T>(…GetSection(s))``, ``AddOptions<T>().Bind(…)``, ``GetSection(s).Get<T>()``.
+
+    Lues dans tout fichier C# : Program.cs n'importe pas Confluent.Kafka.
+    """
+    if "GetSection" not in text and "BindConfiguration" not in text:
+        return []
+    code = blank_java_comments(text)
+    consts = {m.group(1): m.group(2) for m in CS_CONST_RE.finditer(code)}
+    out: list[dict[str, Any]] = []
+    found: list[tuple[int, str, str]] = []
+    for rx in CS_OPTIONS_BIND_RES:
+        found.extend((m.start(), m.group(1), m.group(2)) for m in rx.finditer(code))
+    found.extend((m.start(), m.group(2), m.group(1)) for m in CS_SECTION_GET_RE.finditer(code))
+    for pos, type_name, section_expr in sorted(found):
+        ln = text[:pos].count("\n") + 1
+        details = {"options_type": type_name.rsplit(".", 1)[-1], **_cs_section(section_expr, consts)}
+        out.append({"kind": "cs_options_binding", "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln,
+                    "details": details})
+    return out
+
+
+def _cs_options_variables(code: str) -> dict[str, str]:
+    """Variable → type d'options : ``IOptions<T> x``, et toute déclaration ``T x`` (T n'est retenu que s'il est lié)."""
+    out: dict[str, str] = {}
+    for m in CS_PLAIN_DECL_RE.finditer(code):
+        out.setdefault(m.group(2), m.group(1))
+    for m in CS_OPTIONS_DECL_RE.finditer(code):
+        out[m.group(2)] = m.group(1).rsplit(".", 1)[-1]
+    return out
+
+
+def _cs_options_member(expr: str, options_vars: dict[str, str]) -> dict[str, Any]:
+    """``_options.Value.Topic`` → ``{options_type: T, options_member: "Topic"}`` quand ``_options`` est typé."""
+    if not re.fullmatch(r"[\w.]+", expr):
+        return {}
+    parts = expr.split(".")
+    if parts[0] == "this":
+        parts = parts[1:]
+    if len(parts) < 2 or parts[0] not in options_vars:
+        return {}
+    rest = parts[1:]
+    if rest[0] in OPTIONS_ACCESSORS:
+        rest = rest[1:]
+    if not rest:
+        return {}
+    return {"options_type": options_vars[parts[0]], "options_member": ".".join(rest)}
+
+
+def options_note(details: dict[str, Any]) -> str:
+    """Ce qui a manqué pour relier une lecture d'options C# à sa valeur, en clair."""
+    if not details.get("options_type"):
+        return ""
+    t = details["options_type"]
+    if details.get("options_sections"):
+        return f" (IOptions<{t}> lié à plusieurs sections : {', '.join(details['options_sections'])})"
+    if details.get("options_section"):
+        return f" (IOptions<{t}> lié à la section {details['options_section']} : clé absente de appsettings*.json)"
+    return f" (IOptions<{t}> : aucune liaison Configure<{t}>/Bind lue dans le dépôt)"
+
+
+def resolve_csharp_options(events: list[dict[str, Any]], constants: Any = None) -> int:
+    """Donne une ``property`` complète aux lectures ``IOptions<T>`` dont la section de T est connue.
+
+    Section cherchée d'abord dans le service, puis dans le dépôt ; deux sections possibles ne se
+    départagent pas (``options_sections``). Rend le nombre de lectures reliées.
+    """
+    by_service: dict[tuple[str, str], set[str]] = {}
+    repo: dict[str, set[str]] = {}
+    for e in events:
+        if e.get("kind") != "cs_options_binding":
+            continue
+        d = e["details"]
+        section = d.get("section")
+        if not section and constants is not None and d.get("section_expression"):
+            section = constants.resolve(d["section_expression"], e["path"], SECTION_NAME_RE)[0]
+        if not section:
+            continue
+        by_service.setdefault((e.get("service", ""), d["options_type"]), set()).add(section)
+        repo.setdefault(d["options_type"], set()).add(section)
+    linked = 0
+    for e in events:
+        d = e.get("details", {})
+        if not d.get("options_member") or d.get("topic") or d.get("group"):
+            continue
+        sections = by_service.get((e.get("service", ""), d["options_type"])) or repo.get(d["options_type"], set())
+        if len(sections) == 1:
+            section = next(iter(sections))
+            d["options_section"] = section
+            d["property"] = f"{section}:{d['options_member']}".replace(":", ".")
+            d.pop("property_hint", None)
+            linked += 1
+        elif sections:
+            d["options_sections"] = sorted(sections)
+    return linked
+
+
+def _cs_details(expr: str, consts: dict[str, str], options_vars: dict[str, str] | None = None) -> dict[str, Any]:
     expr = " ".join(expr.split())
     m_lit = re.fullmatch(r'@?"([^"]*)"', expr)
     if m_lit:
@@ -53,6 +184,7 @@ def _cs_details(expr: str, consts: dict[str, str]) -> dict[str, Any]:
         details["property"] = m_cfg.group(1).replace(":", ".")
     elif ident:
         details["property_hint"] = re.sub(r"(?<!^)(?=[A-Z])", "-", ident).lower()
+    details.update(_cs_options_member(expr, options_vars or {}))
     return details
 
 
@@ -96,6 +228,7 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
     code = blank_java_comments(text)
     consts = {m.group(1): m.group(2) for m in CS_CONST_RE.finditer(code)}
     typed = _cs_typed_variables(code)
+    options_vars = _cs_options_variables(code)
     out: list[dict[str, Any]] = []
 
     def add(kind: str, pos: int, details: dict[str, Any]) -> None:
@@ -108,7 +241,7 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
         args = split_call_args(code, m.end() - 1)
         if not args or not args[0]:
             continue
-        details = {"call": f"IProducer.{m.group(2)}", **_cs_details(args[0], consts)}
+        details = {"call": f"IProducer.{m.group(2)}", **_cs_details(args[0], consts, options_vars)}
         value = _cs_message_type(args, typed, m.group(1))
         if value:
             details["message_type"] = value
@@ -127,7 +260,7 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
             if m_tp:
                 tp_args = split_call_args(src, m_tp.end() - 1)
                 src = tp_args[0] if tp_args else src
-            details = {"call": f"IConsumer.{m.group(2)}", **_cs_details(src, consts)}
+            details = {"call": f"IConsumer.{m.group(2)}", **_cs_details(src, consts, options_vars)}
             if typed.get(m.group(1)):
                 details["message_type"] = typed[m.group(1)]
             add("kafka_consumer", m.start(), details)
@@ -143,6 +276,8 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
             m_cfg = CS_CONFIG_RE.search(expr) or CS_GET_VALUE_RE.search(expr)
             if m_cfg:
                 details["property"] = m_cfg.group(1).replace(":", ".")
+            else:
+                details.update(_cs_options_member(expr, options_vars))
         add("kafka_consumer_group", m.start(), details)
     return out
 

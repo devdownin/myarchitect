@@ -750,6 +750,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_kflow.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_kland = sub.add_parser(
+        "kafka-landscape",
+        help="Vue transverse Kafka sur plusieurs dépôts : topics, producteurs, consommateurs et leurs groupes.",
+    )
+    p_kland.add_argument(
+        "sources", nargs="+",
+        help="Dossier(s) parent(s) de dépôts (découverts par leur .git, à 4 niveaux), dépôts ou URL Git.",
+    )
+    p_kland.add_argument("--out", default="./audit-output/kafka-landscape", help="Dossier de sortie.")
+    p_kland.add_argument(
+        "--format", default="md,html,docx,json",
+        help="Formats écrits, séparés par des virgules (md, html, docx, json).",
+    )
+    p_kland.add_argument("--no-discover", action="store_true", help="Chaque source est un dépôt, sans découverte.")
+    p_kland.add_argument("--exclude", action="append", default=[], help="Motif d'exclusion supplémentaire (répétable).")
+    p_kland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     p_smf = sub.add_parser(
         "supervision-manifest",
         help="Exporte le manifeste de supervision de chaque composant déclaré (catalog-info.yaml + argos-supervision.yaml).",
@@ -1094,6 +1111,42 @@ def main(argv: list[str] | None = None) -> int:
                 detail = entry.get("reason") or f"{entry['location']} (signature : {entry.get('signature')})"
                 print(f"- {entry.get('component_id') or entry['file']} : {entry['status']} — {detail}")
         return 1 if published["refused"] else 0
+
+    if args.command == "kafka-landscape":
+        from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
+
+        try:
+            land = extract_kafka_landscape(
+                args.sources, output_dir=args.out, formats=args.format.split(","),
+                extra_excludes=args.exclude, discover=not args.no_discover,
+            )
+        except (AuditError, ValueError) as exc:
+            if args.json:
+                payload = exc.to_dict() if isinstance(exc, AuditError) else {"error": str(exc)}
+                print(json.dumps(payload, indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur : {getattr(exc, 'message', exc)}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(land, indent=2, ensure_ascii=False))
+            return 0
+        s = land["summary"]
+        print(
+            f"Vue transverse Kafka -> {s['repositories']} dépôt(s) dont {s['repositories_with_kafka']} avec Kafka, "
+            f"{s['applications']} application(s), {s['topics']} topic(s), {s['consumer_groups']} groupe(s), "
+            f"{s['unresolved']} appel(s) non résolu(s)"
+        )
+        for f in land["findings"]:
+            if f["severity"] != "info":
+                print(f"- [{f['severity']}] {f['code']} {f['subject']} : {f['message']}")
+        info = s["findings"]["info"]
+        if info:
+            print(f"- {info} constat(s) d'information dans le rapport")
+        for r in land["repositories"]:
+            if r.get("error"):
+                print(f"- dépôt non lu : {r['name']} ({r['error']})")
+        print("Fichiers : " + ", ".join(land["artifacts"].values()))
+        return 0
 
     if args.command == "kafka-flow":
         from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
