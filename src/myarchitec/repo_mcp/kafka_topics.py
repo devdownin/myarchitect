@@ -55,7 +55,11 @@ COLLECTION_RE = re.compile(
     r"(?:<[^>]*>\s*)?(?:of|copyOf|asList|singletonList|singleton)\s*\("
 )
 PATTERN_RE = re.compile(r'^Pattern\s*\.\s*compile\s*\(\s*"((?:[^"\\]|\\.)*)"')
-TOPIC_PARTITION_RE = re.compile(r"\bnew\s+TopicPartition\s*\(")
+TOPIC_PARTITION_RE = re.compile(r"\bnew\s+TopicPartition(?:Offset)?\s*\(")
+# Conteneurs d'écoute déclarés en code, sans @KafkaListener : les topics sont dans ContainerProperties
+# ou dans l'appel createContainer d'une fabrique.
+CONTAINER_PROPERTIES_RE = re.compile(r"\bnew\s+ContainerProperties\s*\(")
+CREATE_CONTAINER_RE = re.compile(r"\b(\w+)\s*(?:\(\s*\))?\s*\.\s*createContainer\s*\(")
 PARTITIONS_FOR_RE = re.compile(r"\.\s*partitionsFor\s*\(")
 IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
@@ -452,7 +456,86 @@ def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[
                 m_coll = COLLECTION_RE.match(arg)
                 for src in (split_call_args(arg, m_coll.end() - 1) or [arg]) if m_coll else [arg]:
                     found.append((m.start(), f"StreamsBuilder.{m.group(2)}", src))
-    return _entries("kafka_consumer", found, code, text, symbol, rel, consts, value_fields)
+    container_groups: dict[int, dict[str, Any]] = {}
+    for m in CONTAINER_PROPERTIES_RE.finditer(code):
+        args = split_call_args(code, m.end() - 1)
+        for src in _container_sources(args or []):
+            found.append((m.start(), "ContainerProperties", src))
+        container_groups[m.start()] = _container_group(code, m.start(), consts, value_fields)
+    for m in CREATE_CONTAINER_RE.finditer(code):
+        # Seul le récepteur nommé fabrique est lu : createContainer est un nom trop commun.
+        if not re.search(r"factory", m.group(1), re.I):
+            continue
+        args = split_call_args(code, m.end() - 1)
+        for src in _container_sources(args or []):
+            found.append((m.start(), "ListenerContainerFactory.createContainer", src))
+        container_groups[m.start()] = _container_group(code, m.start(), consts, value_fields)
+    entries = _entries("kafka_consumer", found, code, text, symbol, rel, consts, value_fields)
+    by_line = {text[:pos].count("\n") + 1: g for pos, g in container_groups.items() if g}
+    for entry in entries:
+        d = entry["details"]
+        if d["call"] in ("ContainerProperties", "ListenerContainerFactory.createContainer"):
+            group = by_line.get(entry["start_line"], {})
+            if group.get("group"):
+                d["group"] = group["group"]
+            elif group:
+                d["group_expression"] = group["group_expression"]
+                if group.get("property"):
+                    d["group_property"] = group["property"]
+    return entries
+
+
+def _container_sources(args: list[str]) -> list[str]:
+    """Les topics d'un ``new ContainerProperties(…)`` / ``createContainer(…)`` : un par argument."""
+    out: list[str] = []
+    for arg in args:
+        arg = " ".join(arg.split())
+        if not arg:
+            continue
+        m_tp = TOPIC_PARTITION_RE.match(arg)
+        if m_tp:
+            tp_args = split_call_args(arg, m_tp.end() - 1)
+            arg = tp_args[0] if tp_args else arg
+        out.append(arg)
+    return out
+
+
+def method_end(code: str, start: int) -> int:
+    """La fin du bloc ouvert à ``start`` (l'accolade de ``method_start``), ou la fin du texte."""
+    depth, i = 0, start
+    while i < len(code):
+        c = code[i]
+        if c in "\"'":
+            q = c
+            i += 1
+            while i < len(code) and code[i] != q and code[i] != "\n":
+                i += 2 if code[i] == "\\" else 1
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(code)
+
+
+def _container_group(code: str, pos: int, consts: dict[str, str], value_fields: dict[str, str]) -> dict[str, Any]:
+    """Le ``setGroupId(…)`` de la méthode qui déclare le conteneur, s'il n'y en a qu'un.
+
+    Deux conteneurs dans la même méthode avec deux groupes : aucun n'est attribué, le groupe du service
+    ou du fichier prend le relais comme pour un appel subscribe.
+    """
+    start = method_start(code, pos)
+    window = code[start:method_end(code, start)] if start else ""
+    exprs = set()
+    for m in GROUP_SETTER_RE.finditer(window):
+        args = split_call_args(window, m.end() - 1)
+        if args and args[0]:
+            exprs.add(" ".join(args[0].split()))
+    if len(exprs) != 1:
+        return {}
+    return _group_details(next(iter(exprs)), consts, value_fields)
 
 
 def extract_config_class_topic_defaults(text: str, rel: str) -> list[dict[str, Any]]:

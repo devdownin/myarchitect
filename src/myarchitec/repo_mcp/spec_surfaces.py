@@ -18,7 +18,13 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
-from .kafka_polyglot import extract_csharp_kafka, extract_python_kafka, extract_typescript_kafka
+from .kafka_polyglot import (
+    extract_csharp_kafka,
+    extract_csharp_options_bindings,
+    extract_python_kafka,
+    extract_typescript_kafka,
+    resolve_csharp_options,
+)
 from .kafka_topics import (
     extract_config_class_topic_defaults,
     extract_function_beans,
@@ -482,6 +488,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
             }
         )
     buckets["messaging_and_events"].extend(extract_csharp_kafka(text, path.stem, rel))
+    buckets["messaging_and_events"].extend(extract_csharp_options_bindings(text, path.stem, rel))
 
 
 def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
@@ -770,9 +777,14 @@ def scan_roots(
         yield topology, roots
 
 
-def resolve_messaging(buckets: dict[str, list[dict[str, Any]]]) -> None:
-    """Relie les envois et lectures non littéraux à la configuration de leur service."""
+def resolve_messaging(buckets: dict[str, list[dict[str, Any]]], constants: Any = None) -> None:
+    """Relie les envois et lectures non littéraux à la configuration de leur service.
+
+    Les options C# (``IOptions<T>``) passent d'abord : leur section liée donne la clé de configuration.
+    """
     events = buckets["messaging_and_events"]
+    resolve_csharp_options(events, constants)
+    events = buckets["messaging_and_events"] = [e for e in events if e.get("kind") != "cs_options_binding"]
     by_path = {e["path"]: e.get("service", "") for e in events}
     resolve_code_topics(events, lambda p: by_path.get(p, ""))
 
