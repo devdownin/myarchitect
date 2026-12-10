@@ -777,6 +777,17 @@ def main(argv: list[str] | None = None) -> int:
     p_smf.add_argument("--component", default=None, help="Seulement ce component_id.")
     p_smf.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_pub = sub.add_parser(
+        "publish-manifests",
+        help="Dépose les manifestes exportés (et leur signature) dans le dépôt des manifestes.",
+    )
+    p_pub.add_argument("directory", help="Dossier écrit par `supervision-manifest --out`.")
+    p_pub.add_argument("--repository", required=True, help="URL du dépôt des manifestes (ex. http://localhost:8095).")
+    p_pub.add_argument("--token-env", default="ARGOS_MANIFESTS_TOKEN", help="Variable d'environnement du jeton d'écriture.")
+    p_pub.add_argument("--events-out", default=None,
+                       help="Fichier où écrire les événements, une ligne `component_id<TAB>json` (kafka-console-producer).")
+    p_pub.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     p_sexp = sub.add_parser(
         "spec-export",
         help="Exporte OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et/ou Structurizr DSL (`workspace.dsl`).",
@@ -1082,6 +1093,24 @@ def main(argv: list[str] | None = None) -> int:
                 print("Fichiers : " + ", ".join(exported["files"]))
         # Un refus fait échouer la commande : c'est ce qu'attend la publication en CI (A1.5).
         return 1 if exported["refused"] else 0
+
+    if args.command == "publish-manifests":
+        from myarchitec.common.manifest_publish import events_as_key_value_lines, publish_manifests
+
+        published = publish_manifests(args.directory, args.repository, os.environ.get(args.token_env))
+        if args.events_out:
+            Path(args.events_out).write_text(events_as_key_value_lines(published["events"]), encoding="utf-8")
+        if args.json:
+            print(json.dumps(published, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Dépôt {published['repository']} : {published['published']} publié(s), "
+                f"{published['already_published']} déjà présent(s), {published['refused']} refusé(s)"
+            )
+            for entry in published["results"]:
+                detail = entry.get("reason") or f"{entry['location']} (signature : {entry.get('signature')})"
+                print(f"- {entry.get('component_id') or entry['file']} : {entry['status']} — {detail}")
+        return 1 if published["refused"] else 0
 
     if args.command == "kafka-landscape":
         from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape

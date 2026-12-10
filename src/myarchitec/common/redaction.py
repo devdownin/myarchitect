@@ -66,6 +66,8 @@ VARIABLE_REFERENCE_RE = re.compile(
 )
 # Annotations de type (TypeScript, Kotlin…) : un champ `pwd` ou `password` typé `string`, `any`…
 TYPE_ANNOTATION_VALUES = frozenset({"string", "number", "boolean", "any", "unknown", "object"})
+# Niveaux de permission d'un workflow GitHub (`id-token: write`) : un mot du vocabulaire, pas un secret.
+PERMISSION_VALUES = frozenset({"read", "write", "none"})
 # Valeur non quotée qui est un identifiant de code : `capteur.password`, `tokens[0`.
 CODE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.]*(?:\[[A-Za-z0-9_$.]*)?$")
 
@@ -169,6 +171,8 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
         if not quoted and CODE_CALL_EXPR_RE.match(value):
             return match.group(0)
         if not quoted and value.lower() in TYPE_ANNOTATION_VALUES:
+            return match.group(0)
+        if not quoted and value.rstrip("`").lower() in PERMISSION_VALUES:
             return match.group(0)
         if code_context and not quoted and CODE_IDENTIFIER_RE.match(value):
             return match.group(0)

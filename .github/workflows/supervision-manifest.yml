@@ -1,0 +1,126 @@
+name: Supervision manifest
+
+# ARGOS A1.5 : export → signature → publication du manifeste de supervision de chaque composant
+# déclaré (catalog-info.yaml + argos-supervision.yaml), puis événement « manifeste publié ».
+# À appeler sur un merge dans la branche principale du dépôt décrit :
+#
+#   jobs:
+#     manifest:
+#       uses: devdownin/myarchitect/.github/workflows/supervision-manifest.yml@main
+#       permissions: { contents: read, id-token: write }
+#       with:
+#         repository_url: https://manifests.example.internal
+#       secrets:
+#         manifests_token: ${{ secrets.ARGOS_MANIFESTS_TOKEN }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_path:
+        description: "Dossier à décrire"
+        required: false
+        default: "."
+      repository_url:
+        description: "URL du dépôt des manifestes (vide : export et signature seuls)"
+        required: false
+        default: ""
+      kafka_bootstrap:
+        description: "Bootstrap Kafka pour l'événement « manifeste publié » (vide : pas d'événement)"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      target_path:
+        type: string
+        required: false
+        default: "."
+      repository_url:
+        type: string
+        required: false
+        default: ""
+      kafka_bootstrap:
+        type: string
+        required: false
+        default: ""
+      topic:
+        type: string
+        required: false
+        default: "argos.manifests.published"
+      myarchitec_ref:
+        description: "Version de MyArchitec à installer"
+        type: string
+        required: false
+        default: "main"
+    secrets:
+      manifests_token:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write   # signature Sigstore sans clé : l'identité du workflow signe le manifeste
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    env:
+      ARGOS_MANIFESTS_TOKEN: ${{ secrets.manifests_token }}
+      TARGET: ${{ inputs.target_path || '.' }}
+      REPOSITORY_URL: ${{ inputs.repository_url }}
+      KAFKA_BOOTSTRAP: ${{ inputs.kafka_bootstrap }}
+      TOPIC: ${{ inputs.topic || 'argos.manifests.published' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Appelé depuis un autre dépôt, le checkout est celui du dépôt décrit : MyArchitec s'installe
+      # alors depuis son propre dépôt, à la version demandée.
+      - name: Install MyArchitec
+        env:
+          MYARCHITEC_REF: ${{ inputs.myarchitec_ref || 'main' }}
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f pyproject.toml ] && grep -q '^name = "myarchitec"' pyproject.toml; then
+            pip install -e .
+          else
+            pip install "git+https://github.com/devdownin/myarchitect@${MYARCHITEC_REF}"
+          fi
+
+      # Un composant refusé (identité non déclarée, entrée invalide) fait échouer le job.
+      - name: Export
+        run: myarchitec supervision-manifest "$TARGET" --out manifests-out
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Sign
+        run: |
+          shopt -s nullglob
+          for f in manifests-out/*.supervision-manifest.json; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+
+      - name: Publish
+        if: env.REPOSITORY_URL != ''
+        run: myarchitec publish-manifests manifests-out --repository "$REPOSITORY_URL" --events-out manifests-out/events.txt
+
+      # L'événement suit le dépôt : il n'est émis que pour un manifeste effectivement déposé.
+      - name: Announce
+        if: env.REPOSITORY_URL != '' && env.KAFKA_BOOTSTRAP != ''
+        run: |
+          if [ -s manifests-out/events.txt ]; then
+            docker run --rm --network host -i apache/kafka:4.4.0 \
+              /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server "$KAFKA_BOOTSTRAP" --topic "$TOPIC" \
+              --property parse.key=true --property key.separator=$'\t' < manifests-out/events.txt
+          fi
+
+      - name: Upload manifests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supervision-manifests
+          path: manifests-out/
