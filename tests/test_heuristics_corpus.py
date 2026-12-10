@@ -71,3 +71,23 @@ def test_eol_assessment_deduplicates_maven_and_gradle() -> None:
     assert len(java) == 1
     assert java[0]["evidence_paths"] == ["pom.xml", "build.gradle"]
     assert result["counts"]["supported"] + result["counts"]["approaching_eol"] + result["counts"]["eol"] == 1
+
+
+def test_sec001_flags_private_key_files_and_skips_code_false_positives(tmp_path: Path) -> None:
+    (tmp_path / "certs").mkdir()
+    (tmp_path / "certs" / "client.key").write_text(
+        "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAAfake\n-----END PRIVATE KEY-----\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "login.service.ts").write_text(
+        "sendLogin(login: string, pwd: string) {}\nthis.model.password = form.password;\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".gitlab-ci.yml").write_text("script:\n  - mvn sonar:sonar -Dsonar.token=$Token\n", encoding="utf-8")
+
+    result = run_heuristics_scan(source_path=tmp_path)
+    sec = next((h for h in result["heuristics"] if h["rule_id"] == "SEC-001"), None)
+    assert sec is not None
+    assert [(m["path"], m["line"]) for m in sec["matches"]] == [("certs/client.key", 1)]
+    assert sec["matches"][0]["secret_types"] == ["private_key_pem"]
+    assert "MIIE" not in sec["matches"][0]["excerpt"]

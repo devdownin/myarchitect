@@ -122,3 +122,49 @@ def test_redact_text_ignores_multiline_yaml_keys_and_url_paths() -> None:
     assert "S3cr3tToken99" not in res_mixed.text
     assert "abcdef123456" not in res_mixed.text
     assert contains_unredacted_secret(res_mixed.text) == []
+
+
+def test_redact_text_detects_lone_pem_header_line() -> None:
+    # Analyse ligne à ligne d'un fichier `.key` : seul l'en-tête est visible.
+    res = redact_text("-----BEGIN RSA PRIVATE KEY-----")
+    assert res.secret_types == ["private_key_pem"]
+    assert res.text == "[REDACTED_PRIVATE_KEY]"
+
+
+def test_redact_text_ignores_pem_header_used_as_code_string() -> None:
+    line = 'key = key.replace("-----BEGIN PRIVATE KEY-----", "")'
+    assert redact_text(line).redaction_count == 0
+
+
+def test_redact_text_ignores_ci_variable_references() -> None:
+    for line in (
+        "-Dsonar.token=$Token",
+        "octo create-release --apiKey=$OCTO_API_KEY --server=$SERVER",
+        "password: $(DB_PASSWORD)",
+        "$headers.Token = $env:NEXUS_TOKEN",
+        "set PWD=%BUILD_PWD%",
+    ):
+        assert redact_text(line).redaction_count == 0, line
+
+
+def test_redact_text_ignores_type_annotations_and_angular_template_refs() -> None:
+    for line in (
+        "sendLogin(login: string, pwd: string): Observable<any[]> {",
+        "public password :string;",
+        "checkPasswordComplexity(password : string) : boolean {",
+        '<input type="password" name="pwd" #pwd="ngModel">',
+    ):
+        assert redact_text(line).redaction_count == 0, line
+
+
+def test_redact_text_code_context_ignores_identifier_assignments() -> None:
+    for line in (
+        "listSelected[i].password = capteurPassword;",
+        "acceptedCapteur.password = capteur.password;",
+        "token = tokens[ 0 ];",
+    ):
+        assert redact_text(line, code_context=True).redaction_count == 0, line
+    # Hors code (fichier de configuration), la même forme reste un secret.
+    assert redact_text("password=capteurPassword").redaction_count == 1
+    # Un littéral quoté reste un secret, même dans du code.
+    assert redact_text('password = "Sup3rS3cret!"', code_context=True).redaction_count == 1
