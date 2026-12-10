@@ -9,7 +9,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
-from myarchitec.common.errors import AuditError
+from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.mcp_transport import (
     add_transport_args,
     register_health_route,
@@ -25,6 +25,7 @@ from .heuristics import run_heuristics_scan
 from .hotspots import compute_debt_hotspots
 from .inventory import collect_repository_inventory
 from .kafka_flow import extract_kafka_flow
+from .kafka_landscape import extract_kafka_landscape
 from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
 from .supervision_export import export_supervision_manifests
@@ -52,6 +53,7 @@ IMPLEMENTED_TOOLS = [
     "discover_topology",
     "extract_spec_surfaces",
     "kafka_flow_graph",
+    "kafka_landscape",
     "commit_impact",
     "propose_nfr_candidates",
     "extract_nfr_specs",
@@ -374,6 +376,38 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             )
         except AuditError as exc:
             return exc.to_dict()
+
+    @server.tool(
+        name="kafka_landscape",
+        description=(
+            "Vue transverse Kafka sur plusieurs dépôts : pour chaque topic, les applications productrices et "
+            "consommatrices (avec leur groupe de consommateurs) de tous les dépôts lus, les groupes partagés "
+            "entre applications, et les constats (groupe partagé sur un même topic, topic lu sans producteur, "
+            "produit sans lecteur). Une source peut être un dossier parent : ses dépôts sont découverts par "
+            "leur .git. Avec output_dir : kafka-landscape.md/.html/.docx/.json/.mmd. Lecture statique : une "
+            "absence n'est affirmée que dans le périmètre lu, et nuancée quand des appels restent non résolus."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def kafka_landscape(
+        sources: list[str],
+        output_dir: str | None = None,
+        formats: list[str] | None = None,
+        extra_excludes: list[str] | None = None,
+        discover: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            return extract_kafka_landscape(
+                sources,
+                output_dir=output_dir,
+                formats=formats or ("json", "md", "html", "docx"),
+                extra_excludes=extra_excludes or (),
+                discover=discover,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+        except ValueError as exc:
+            return AuditError(ErrorCode.VALIDATION_FAILED, str(exc)).to_dict()
 
     @server.tool(
         name="commit_impact",

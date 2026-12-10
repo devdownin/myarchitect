@@ -21,6 +21,7 @@ from myarchitec.common.workspace import prepare_output_dir
 
 from .catalog_info import IdentityResolver, merge_identities
 from .kafka_constants import SharedConstants, resolve_shared_constants
+from .kafka_polyglot import options_note
 from .db_access import declared_drivers, scan_file_for_database, summarize_database
 from .kafka_topics import (
     BINDING_DESTINATION_RE,
@@ -283,13 +284,18 @@ def build_kafka_flow(
                 groups.declare(service, name, _site(e))
                 groups.by_path.setdefault((service, e["path"], d.get("call", "")), set()).add(name)
             else:
-                miss(e, "groupe", f"identifiant de groupe « {d.get('group_expression', '?')} » non résolu")
+                miss(e, "groupe", f"identifiant de groupe « {d.get('group_expression', '?')} » non résolu" + options_note(d))
         elif e.get("kind") == "kafka_group_config" and not d.get("group"):
             miss(e, "groupe", f"groupe « {d.get('group_expression', '?')} » non résolu ({d.get('property')})")
 
     def consumer_group(e: dict[str, Any]) -> str | None:
         """Le groupe sous lequel lit un appel : le sien s'il est écrit, sinon celui du service."""
         service, d = e.get("service", ""), e.get("details", {})
+        # Un conteneur déclaré en code porte le groupe de sa méthode : il prime sur celui du fichier.
+        if d.get("group"):
+            return d["group"]
+        if d.get("group_property") and (g := groups.resolve(service, "${" + d["group_property"] + "}")):
+            return g
         if str(d.get("call", "")).startswith("StreamsBuilder"):
             in_file = groups.by_path.get((service, e["path"], "application.id"), set())
             return next(iter(in_file)) if len(in_file) == 1 else groups.streams_id(service)
@@ -315,6 +321,7 @@ def build_kafka_flow(
                 reason = f"« {d.get('topic_expression', '?')} » non résolu"
                 if d.get("candidates"):
                     reason += f" (valeurs possibles : {', '.join(d['candidates'])})"
+                reason += options_note(d)
                 miss(e, role, reason)
         elif kind == "kafka_listener":
             topics, problems = _listener_topics(e, config, constants)
@@ -676,7 +683,7 @@ def extract_kafka_flow(
             files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label, on_file=on_root_file)
     # Une constante d'un module partagé nomme le topic avant toute configuration : c'est une valeur écrite.
     resolve_shared_constants(buckets["messaging_and_events"], constants)
-    resolve_messaging(buckets)
+    resolve_messaging(buckets, constants)
 
     # Les bases d'un service sans aucun échange Kafka restent hors du graphe : il n'en parle pas.
     kafka_services = {e.get("service", "") for e in buckets["messaging_and_events"] if str(e.get("kind", "")).startswith("kafka")}
