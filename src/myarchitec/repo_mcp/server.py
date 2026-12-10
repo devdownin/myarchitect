@@ -27,6 +27,7 @@ from .inventory import collect_repository_inventory
 from .kafka_flow import extract_kafka_flow
 from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
+from .supervision_export import export_supervision_manifests
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
 from .vap_dat import analyze_vap_dat_documents
@@ -54,6 +55,7 @@ IMPLEMENTED_TOOLS = [
     "commit_impact",
     "propose_nfr_candidates",
     "extract_nfr_specs",
+    "export_supervision_manifest",
 ]
 
 
@@ -454,6 +456,33 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 ref=ref,
                 extra_excludes=extra_excludes or (),
                 max_items=max_items,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="export_supervision_manifest",
+        description=(
+            "Manifeste de supervision de chaque composant déclaré (catalog-info.yaml + argos-supervision.yaml), "
+            "avec son content_hash JCS (RFC 8785) et sa source (dépôt, commit). Seul le déclaré entre dans le "
+            "manifeste ; les topics vus dans le code sont comparés (observed), jamais ajoutés. Un composant à "
+            "l'identité non déclarée ou à la déclaration invalide est refusé avec ses raisons. Lecture seule : "
+            "rien n'est écrit."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def tool_export_supervision_manifest(
+        source_path: str,
+        ref: str | None = None,
+        component_id: str | None = None,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return export_supervision_manifests(
+                source_path=source_path,
+                ref=ref,
+                component_id=component_id,
+                extra_excludes=extra_excludes or (),
             )
         except AuditError as exc:
             return exc.to_dict()

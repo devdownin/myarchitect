@@ -750,6 +750,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_kflow.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_smf = sub.add_parser(
+        "supervision-manifest",
+        help="Exporte le manifeste de supervision de chaque composant déclaré (catalog-info.yaml + argos-supervision.yaml).",
+    )
+    p_smf.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_smf.add_argument("--out", default=None, help="Dossier où écrire <component_id>.supervision-manifest.json.")
+    p_smf.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_smf.add_argument("--component", default=None, help="Seulement ce component_id.")
+    p_smf.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     p_sexp = sub.add_parser(
         "spec-export",
         help="Exporte OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et/ou Structurizr DSL (`workspace.dsl`).",
@@ -1026,6 +1036,35 @@ def main(argv: list[str] | None = None) -> int:
                 f"Spec Export ({res_exp['project_name']}) -> {', '.join(res_exp['formats'])} dans {res_exp['output_dir']}"
             )
         return 0
+
+    if args.command == "supervision-manifest":
+        from myarchitec.repo_mcp.supervision_export import export_supervision_manifests
+
+        try:
+            exported = export_supervision_manifests(
+                args.source, ref=args.ref, component_id=args.component, output_dir=args.out,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(exported, indent=2, ensure_ascii=False))
+        else:
+            print(f"Manifestes : {exported['exported']} exporté(s), {exported['refused']} refusé(s)")
+            for entry in exported["manifests"]:
+                if entry["status"] == "exported":
+                    print(f"- {entry['component_id']} ({entry['path']}) : {entry['content_hash']}")
+                else:
+                    print(f"- {entry['component_id'] or entry['path']} refusé : " + " ; ".join(entry["reasons"]))
+            if exported["without_declaration"]:
+                print("Sans argos-supervision.yaml : " + ", ".join(exported["without_declaration"]))
+            if exported["files"]:
+                print("Fichiers : " + ", ".join(exported["files"]))
+        # Un refus fait échouer la commande : c'est ce qu'attend la publication en CI (A1.5).
+        return 1 if exported["refused"] else 0
 
     if args.command == "kafka-flow":
         from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow

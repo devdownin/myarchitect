@@ -33,6 +33,7 @@ from .nfr_candidates import _service_of, propose_nfr_candidates
 from .spec_surfaces import scan_roots
 
 DECLARATION_FILE_NAMES = ("argos-supervision.yaml", "argos-supervision.yml")
+CONTRACT_KEYS = ("kafka", "flow_links", "environments")
 NON_SUPERVISED = "NON_SUPERVISED"
 SUPERVISED = "SUPERVISED"
 
@@ -58,7 +59,7 @@ def _errors(exc: ValidationError) -> list[str]:
 def read_declaration(path: Path, root: Path) -> dict[str, Any]:
     """Les ENF d'un fichier de déclaration, validées une à une."""
     rel = path.resolve().relative_to(root.resolve()).as_posix()
-    result: dict[str, Any] = {"declaration": rel, "nfrs": [], "invalid": [], "errors": []}
+    result: dict[str, Any] = {"declaration": rel, "nfrs": [], "invalid": [], "errors": [], "contract": {}}
     try:
         text = path.read_text(encoding="utf-8-sig")
         data = yaml.safe_load(text)
@@ -70,6 +71,9 @@ def read_declaration(path: Path, root: Path) -> dict[str, Any]:
     if not isinstance(data, dict) or not isinstance(data.get("nfrs", []), list):
         result["errors"].append("attendu : un objet dont « nfrs » est une liste")
         return result
+    # Le reste du contrat (kafka, flow_links, environments) se déclare dans le même fichier ; il est
+    # validé à l'export, avec le manifeste entier.
+    result["contract"] = {k: data[k] for k in CONTRACT_KEYS if k in data}
     lines = _entry_lines(text)
     seen: set[str] = set()
     for index, entry in enumerate(data.get("nfrs") or []):
@@ -183,6 +187,7 @@ def extract_nfr_specs(
             "nfrs": [],
             "invalid": [],
             "errors": [],
+            "contract": {},
             "non_supervised": [],
             "config_checks": [],
             "uncovered_candidates": [c["id"] for c in cands],
