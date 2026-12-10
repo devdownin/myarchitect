@@ -168,3 +168,11 @@ def test_redact_text_code_context_ignores_identifier_assignments() -> None:
     assert redact_text("password=capteurPassword").redaction_count == 1
     # Un littéral quoté reste un secret, même dans du code.
     assert redact_text('password = "Sup3rS3cret!"', code_context=True).redaction_count == 1
+
+
+def test_redact_text_ignores_workflow_permission_levels() -> None:
+    # `id-token: write` est la permission qui autorise la signature Sigstore, pas un jeton.
+    for line in ("    id-token: write", "(`id-token: write`)", "permissions: { contents: read, id-token: write }", "id-token: none"):
+        assert redact_text(line).redaction_count == 0, line
+    # Une vraie valeur sous la même clé reste un secret.
+    assert redact_text("id-token: eyQ9k2LmZp7vX").redaction_count == 1
