@@ -268,6 +268,13 @@ def test_studio_gallery_api_wizard_jobs_compare_and_path_security(tmp_path: Path
             'id="jobsHistoryWrap"',
             'id="intClientTabs"',
             'id="intTargetDir"',
+            'id="tabDat"',
+            'id="panelDat"',
+            'id="cmdPalette"',
+            'id="datMappingsTable"',
+            'id="datCmpBase"',
+            'id="rvModeDat"',
+            'id="wizStepper"',
         ):
             assert expected_ui in html_body
         assert "https://cdn" not in html_body
@@ -565,6 +572,113 @@ def test_studio_integrations_apply_endpoint(tmp_path: Path) -> None:
         assert st_ok == 200 and ok_res["dry_run"] is False
         assert (proj_dir / ".gemini" / "settings.json").is_file()
         assert (proj_dir / "GEMINI.md").is_file()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_studio_dat_mappings_compare_review_and_job(tmp_path: Path) -> None:
+    from myarchitec.dat import generate_dat
+
+    repo = tmp_path / "demo-dat-repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "docs" / "adr").mkdir(parents=True)
+    (repo / "pom.xml").write_text("<project><artifactId>demo-dat</artifactId></project>\n", encoding="utf-8")
+    (repo / "src" / "App.java").write_text("public class App {}\n", encoding="utf-8")
+    (repo / "docs" / "adr" / "001-prop.md").write_text("# Proposition cache\nStatus: Proposed\n", encoding="utf-8")
+
+    reports_root = tmp_path / "reports"
+    dat1_dir = reports_root / "demo-dat-v1"
+    dat2_dir = reports_root / "demo-dat-v2"
+    generate_dat(repo, dat1_dir)
+    generate_dat(repo, dat2_dir)
+
+    gallery = scan_reports_gallery(reports_root)
+    assert len(gallery) == 2
+    assert all(p["kind"] == "dat" and p["dat_html_rel"] and p["dat_json_rel"] for p in gallery)
+
+    app = create_studio_app(reports_dir=reports_root, allow_exec=False)
+    server, thread, port = _start_studio_server(app)
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        # 1. Mappings CRUD (propose -> list -> validate -> reject)
+        st_p, res_p = _http_json(
+            f"{base_url}/api/dat/mappings",
+            method="POST",
+            body={
+                "action": "propose",
+                "component_id": "demo-dat",
+                "project_id": "Projects-9",
+                "space_id": "Spaces-1",
+                "actor": "alice",
+            },
+        )
+        assert st_p == 200 and res_p["mapping"]["status"] == "PROPOSED"
+
+        st_v, res_v = _http_json(
+            f"{base_url}/api/dat/mappings",
+            method="POST",
+            body={"action": "validate", "component_id": "demo-dat", "project_id": "Projects-9", "actor": "bob"},
+        )
+        assert st_v == 200 and res_v["mapping"]["status"] == "VALIDATED"
+
+        st_l, res_l = _http_json(f"{base_url}/api/dat/mappings")
+        assert st_l == 200 and res_l["count"] == 1
+
+        # 2. Comparaison DAT + blocage traversal 403
+        st_c, res_c = _http_json(
+            f"{base_url}/api/dat/compare",
+            method="POST",
+            body={
+                "baseline_rel_path": "demo-dat-v1/dat-knowledge.json",
+                "current_rel_path": "demo-dat-v2/dat-knowledge.json",
+            },
+        )
+        assert st_c == 200 and "completeness_change" in res_c
+
+        st_esc, _ = _http_json(
+            f"{base_url}/api/dat/compare",
+            method="POST",
+            body={
+                "baseline_rel_path": "../secret.json",
+                "current_rel_path": "demo-dat-v2/dat-knowledge.json",
+            },
+        )
+        assert st_esc == 403
+
+        # 3. File d'instruction DAT (validation ADR proposée)
+        st_rq, rq = _http_json(f"{base_url}/api/dat/review?dat_rel_path=demo-dat-v1/dat-knowledge.json")
+        assert st_rq == 200 and rq["adrs_proposed_count"] == 1
+        adr_item = next(it for it in rq["items"] if it["kind"] == "adr")
+
+        st_dec, after = _http_json(
+            f"{base_url}/api/dat/review/decision",
+            method="POST",
+            body={
+                "dat_rel_path": "demo-dat-v1/dat-knowledge.json",
+                "kind": "adr",
+                "id": adr_item["id"],
+                "decision": "validate",
+                "reviewer": "Archi",
+            },
+        )
+        assert st_dec == 200 and after["adrs_proposed_count"] == 0 and after["adrs_validated_count"] == 1
+
+        # 4. Job Wizard mode="dat"
+        st_job, job_start = _http_json(
+            f"{base_url}/api/jobs",
+            method="POST",
+            body={"mode": "dat", "source_path": str(repo), "output_subdir": "wizard-dat"},
+        )
+        assert st_job == 202
+        final_job: dict = {}
+        for _ in range(120):
+            _, final_job = _http_json(f"{base_url}/api/jobs/{job_start['job_id']}")
+            if final_job.get("status") != "running":
+                break
+            time.sleep(0.25)
+        assert final_job.get("status") == "done", final_job
+        assert any(a["label"] == "Ouvrir DAT arc42" for a in final_job.get("artifact_urls", []))
     finally:
         server.should_exit = True
         thread.join(timeout=5)

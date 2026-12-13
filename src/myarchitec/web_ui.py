@@ -211,7 +211,19 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   body.dark-mode .cmp-bar-fill { background: #38BDF8; }
   .snippet-det { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-top: 8px; background: var(--even); }
   .snippet-det summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 700; color: var(--muted); }
-  @media (max-width: 820px) { .rv-head, .rv-grid { grid-template-columns: 1fr; } }
+  .stepper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .stepper-item { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--even); font-size: 0.82rem; font-weight: 600; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .stepper-item.ready { border-color: #16A34A; color: #166534; background: #DCFCE7; }
+  body.dark-mode .stepper-item.ready { background: #14532D; color: #BBF7D0; border-color: #22C55E; }
+  .art-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .art-chip { font-size: 0.7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--even); border: 1px solid var(--border); color: var(--muted); }
+  .cmd-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none; align-items: flex-start; justify-content: center; padding-top: 10vh; z-index: 2000; }
+  .cmd-overlay.open { display: flex; }
+  .cmd-box { width: min(580px, 92vw); background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; box-shadow: 0 20px 50px rgba(15,23,42,0.35); }
+  .cmd-list { max-height: 320px; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+  .cmd-item { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 7px; padding: 8px 10px; cursor: pointer; color: var(--text); font: inherit; font-size: 0.86rem; display: flex; justify-content: space-between; align-items: center; }
+  .cmd-item:hover, .cmd-item:focus-visible { background: var(--even); border-color: var(--border); }
+  @media (max-width: 820px) { .rv-head, .rv-grid, .stepper { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .progress-bar { transition: none; } }
 </style>
 </head>
@@ -219,10 +231,11 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <header>
   <div>
     <h1>MyArchitec Studio</h1>
-    <div class="sub">Lanceur guidé d'audit & spécifications · Galerie multi-projets · Gouvernance CAT</div>
+    <div class="sub">Lanceur guidé d'audit, Auto-DAT arc42 &amp; spécifications · Galerie multi-projets · Gouvernance CAT</div>
   </div>
   <div class="row-inline">
     <span id="studioModeBadge" class="pill pill-muted">Mode lecture seule</span>
+    <button type="button" class="btn" id="btnCmdPalette" onclick="openCmdPalette()" title="Palette de commandes (Ctrl+K)">Ctrl+K</button>
     <button type="button" class="btn" id="btnDarkMode" onclick="toggleDarkMode()" aria-pressed="false">Mode sombre</button>
     <a class="btn" href="/reports/">Index brut /reports/</a>
   </div>
@@ -231,6 +244,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   <button class="tab-btn active" id="tabGallery" role="tab" aria-selected="true" aria-controls="panelGallery" onclick="showTab('panelGallery', this)">Galerie &amp; Comparaison <span class="tab-badge" id="badgeGallery"></span></button>
   <button class="tab-btn" id="tabWizard" role="tab" aria-selected="false" aria-controls="panelWizard" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
   <button class="tab-btn" id="tabReview" role="tab" aria-selected="false" aria-controls="panelReview" onclick="showTab('panelReview', this)">Instruction <span class="tab-badge warn" id="badgeReview"></span></button>
+  <button class="tab-btn" id="tabDat" role="tab" aria-selected="false" aria-controls="panelDat" onclick="showTab('panelDat', this)">Auto-DAT &amp; Mappings <span class="tab-badge" id="badgeDat"></span></button>
   <button class="tab-btn" id="tabPacks" role="tab" aria-selected="false" aria-controls="panelPacks" onclick="showTab('panelPacks', this)">Référentiel &amp; Packs <span class="tab-badge" id="badgePacks"></span></button>
   <button class="tab-btn" id="tabIntegrations" role="tab" aria-selected="false" aria-controls="panelIntegrations" onclick="showTab('panelIntegrations', this)">Connecter IA (Gemini / Claude / ChatGPT)</button>
 </nav>
@@ -304,12 +318,19 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div id="panelWizard" class="panel" role="tabpanel">
     <section>
-      <h2>Assistant d'audit en 3 étapes</h2>
+      <h2>Assistant d'audit &amp; Auto-DAT en 3 étapes</h2>
+      <div id="wizStepper" class="stepper" aria-label="Progression du wizard">
+        <div class="stepper-item" id="stepInd1">1. Cible &amp; Dossier</div>
+        <div class="stepper-item ready" id="stepInd2">2. Workflow &amp; Packs</div>
+        <div class="stepper-item" id="stepInd3">3. Exécution &amp; Livrables</div>
+      </div>
       <div class="wizard-steps">
         <div class="step-box">
-          <h3>Étape 1 — Cible & Dossier</h3>
+          <h3>Étape 1 — Cible &amp; Dossier</h3>
+          <label class="fld" for="wizPresetProj">Réutiliser un projet déjà analysé (optionnel)</label>
+          <select id="wizPresetProj" onchange="applyWizardPreset(this.value)"><option value="">— Nouveau projet —</option></select>
           <label class="fld" for="wizSource">Chemin local ou URL Git du dépôt</label>
-          <input type="text" id="wizSource" list="recentSources" placeholder="C:\\repos\\mon-app ou https://github.com/org/repo" />
+          <input type="text" id="wizSource" list="recentSources" oninput="updateWizardStepper()" placeholder="C:\\repos\\mon-app ou https://github.com/org/repo" />
           <datalist id="recentSources"></datalist>
           <label class="fld" for="wizRef">Branche / Tag / Commit (optionnel)</label>
           <input type="text" id="wizRef" placeholder="main" />
@@ -320,13 +341,22 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
 
         <div class="step-box">
-          <h3>Étape 2 — Profil & Packs YAML</h3>
+          <h3>Étape 2 — Profil &amp; Packs YAML</h3>
           <label class="fld" for="wizMode">Workflow à exécuter</label>
-          <select id="wizMode">
+          <select id="wizMode" onchange="toggleWizardModeOpts()">
             <option value="pre-audit+specs">Audit + Spécifications + Dossier complet (recommandé)</option>
             <option value="pre-audit">Pré-audit d'architecture (Phases 1–3 + DOCX/HTML)</option>
-            <option value="spec-discover">Découverte Spécifications fonctionnelles & techniques</option>
+            <option value="pre-audit+dat">Pré-audit + DAT arc42 qualifié (Auto-DAT)</option>
+            <option value="dat">Générer DAT arc42 seul (Auto-DAT Engine)</option>
+            <option value="spec-discover">Découverte Spécifications fonctionnelles &amp; techniques</option>
           </select>
+          <div id="wizDatOpts" style="display:none;margin-top:8px;padding:8px;border:1px dashed var(--border);border-radius:6px;">
+            <label class="fld" for="wizOctopusSnap" style="margin-top:0;">Snapshot Octopus JSON/YAML (optionnel, offline)</label>
+            <input type="text" id="wizOctopusSnap" placeholder="C:\\snapshots\\octopus.json" />
+            <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:0.82rem;">
+              <input type="checkbox" id="wizStrictMode" /> Mode strict (--strict : interdit les faits sans preuve)
+            </label>
+          </div>
           <label class="fld" for="wizAudience">Format Word (.docx)</label>
           <select id="wizAudience">
             <option value="full">Dossier technique complet (13 sections)</option>
@@ -367,7 +397,14 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div id="panelReview" class="panel" role="tabpanel">
     <section>
-      <h2>Instruction des exigences et des indices AUTO</h2>
+      <h2>
+        <span>Instruction des exigences, indices AUTO &amp; DAT</span>
+        <span class="chip-group" role="group" aria-label="Mode d'instruction">
+          <button type="button" class="chip-btn active" id="rvModeAudit" onclick="setReviewMode('audit')">Exigences Audit</button>
+          <button type="button" class="chip-btn" id="rvModeDat" onclick="setReviewMode('dat')">Divergences &amp; ADR DAT</button>
+        </span>
+      </h2>
+      <div id="rvAuditWrap">
       <div class="row-inline">
         <div style="flex:2;min-width:220px;">
           <label class="fld" for="rvAudit">Audit</label>
@@ -398,6 +435,47 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
         <div id="rvCard" class="rv-card" aria-live="polite"><p class="muted">Choisissez un audit pour commencer.</p></div>
       </div>
       <p class="muted" style="margin-top:10px;">Ordre : exigences bloquantes CAT, puis criticité, puis indices AUTO. Raccourcis : ↑/k précédent · ↓/j suivant · C conforme · P partiel · N non conforme · A non applicable · V valider · E écarter · S passer.</p>
+      </div>
+      <div id="rvDatWrap" style="display:none;">
+        <div class="row-inline" style="margin-bottom:12px;">
+          <div style="flex:2;min-width:220px;">
+            <label class="fld" for="rvDatSelect">Instantané DAT (<code>dat-knowledge.json</code>)</label>
+            <select id="rvDatSelect" onchange="loadDatReview(this.value)"></select>
+          </div>
+          <div style="padding-top:24px;">
+            <button type="button" class="btn" onclick="loadDatReview(document.getElementById('rvDatSelect').value)">Actualiser</button>
+          </div>
+        </div>
+        <div id="rvDatSummary" class="muted" style="margin-bottom:10px;"></div>
+        <div id="rvDatList"></div>
+      </div>
+    </section>
+  </div>
+
+  <div id="panelDat" class="panel" role="tabpanel">
+    <section>
+      <h2><span>Gouvernance des mappings Git ↔ Fournisseur de déploiement (Octopus)</span> <button type="button" class="btn" onclick="loadDatMappings()">Actualiser</button></h2>
+      <div class="step-box" style="margin-bottom:14px;">
+        <h3>Proposer un mapping explicite (aucune déduction par similarité de nom)</h3>
+        <div class="row-inline">
+          <div style="flex:1;min-width:150px;"><label class="fld" for="mapCompId">Component ID</label><input type="text" id="mapCompId" placeholder="order-service" /></div>
+          <div style="min-width:120px;"><label class="fld" for="mapProvider">Fournisseur</label><input type="text" id="mapProvider" value="octopus" /></div>
+          <div style="flex:1;min-width:180px;"><label class="fld" for="mapInstanceUrl">Instance URL</label><input type="text" id="mapInstanceUrl" placeholder="https://octopus.corp.local" /></div>
+          <div style="min-width:120px;"><label class="fld" for="mapSpaceId">Space ID</label><input type="text" id="mapSpaceId" placeholder="Spaces-1" /></div>
+          <div style="min-width:130px;"><label class="fld" for="mapProjectId">Project ID</label><input type="text" id="mapProjectId" placeholder="Projects-42" /></div>
+          <div style="padding-top:24px;"><button type="button" class="btn btn-primary" onclick="proposeDatMapping()">Proposer</button></div>
+        </div>
+      </div>
+      <div id="datMappingsTable"><p class="muted">Chargement des mappings...</p></div>
+    </section>
+    <section>
+      <h2>Comparer deux instantanés DAT dans le temps</h2>
+      <div class="row-inline">
+        <div style="flex:1;min-width:220px;"><label class="fld" for="datCmpBase">DAT Baseline</label><select id="datCmpBase"></select></div>
+        <div style="flex:1;min-width:220px;"><label class="fld" for="datCmpCurr">DAT Courant</label><select id="datCmpCurr"></select></div>
+        <div style="padding-top:24px;"><button type="button" class="btn btn-primary" onclick="runDatCompare()">Comparer DAT</button></div>
+      </div>
+      <div id="datCmpResult" style="margin-top:14px;"></div>
     </section>
   </div>
 
@@ -473,6 +551,16 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     </section>
   </div>
 </main>
+<div id="cmdPalette" class="cmd-overlay" role="dialog" aria-modal="true" aria-label="Palette de commandes" onclick="if(event.target===this)closeCmdPalette()">
+  <div class="cmd-box">
+    <div class="row-inline" style="justify-content:space-between;">
+      <strong>Navigation rapide &amp; actions</strong>
+      <button type="button" class="btn" onclick="closeCmdPalette()">Échap</button>
+    </div>
+    <input type="text" id="cmdPaletteInput" placeholder="Aller vers un onglet, projet, pack YAML ou action..." oninput="renderCmdPalette()" style="margin-top:8px;" />
+    <div id="cmdPaletteList" class="cmd-list"></div>
+  </div>
+</div>
 <div id="toasts" aria-live="polite"></div>
 
 <script>
@@ -483,11 +571,11 @@ function escHtml(s) {
 }
 const TAB_HASH = {
   panelGallery: 'gallery', panelWizard: 'wizard', panelReview: 'review',
-  panelPacks: 'packs', panelIntegrations: 'integrations'
+  panelDat: 'dat', panelPacks: 'packs', panelIntegrations: 'integrations'
 };
 const HASH_TAB = {
   gallery: 'panelGallery', wizard: 'panelWizard', review: 'panelReview',
-  packs: 'panelPacks', integrations: 'panelIntegrations'
+  dat: 'panelDat', packs: 'panelPacks', integrations: 'panelIntegrations'
 };
 function syncUrlHash(panelId) {
   const slug = TAB_HASH[panelId] || 'gallery';
@@ -618,11 +706,14 @@ function applyGalleryFilters() {
   }
   grid.innerHTML = list.map(p => {
     const primary = [];
-    if (p.html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">Portail HTML</a>');
+    if (p.html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">' + (p.kind === 'dat' ? 'Ouvrir DAT' : 'Portail HTML') + '</a>');
     else if (p.specs_html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
+    if (p.dat_html_rel && p.dat_html_rel !== p.html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.dat_html_rel) + '">Ouvrir DAT</a>');
     if (p.results_rel_path) {
       const openN = Number(p.review_open_count || 0);
       primary.push('<button type="button" class="btn btn-primary" data-review="' + escHtml(p.results_rel_path) + '">Instruire' + (openN > 0 ? ' (' + openN + ')' : '') + '</button>');
+    } else if (p.dat_json_rel) {
+      primary.push('<button type="button" class="btn btn-primary" data-dat-review="' + escHtml(p.dat_json_rel) + '">Instruire DAT</button>');
     }
     const secondary = [];
     if (p.docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet (.docx)</a>');
@@ -630,14 +721,27 @@ function applyGalleryFilters() {
     else if (p.results_rel_path) secondary.push('<button type="button" class="btn" data-exec-dir="' + escHtml(p.rel_dir) + '">Générer Synthèse CODIR</button>');
     if (p.specs_html_rel && p.specs_html_rel !== p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
     if (p.results_rel_path) secondary.push('<button type="button" class="btn" data-jira="' + escHtml(p.results_rel_path) + '">Export Jira CSV</button>');
-    secondary.push('<button type="button" class="btn" data-copy-proj="' + escHtml(p.results_rel_path || p.rel_dir) + '">Copier résumé Markdown</button>');
-    const score = p.kind === 'audit' ? (p.score_display || (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')')) : 'Dossier Spécifications';
-    const openPill = p.kind === 'audit' && p.review_open_count > 0 ? ' <span class="pill pill-warn">' + p.review_open_count + ' à instruire</span>' : '';
+    secondary.push('<button type="button" class="btn" data-copy-proj="' + escHtml(p.results_rel_path || p.dat_json_rel || p.rel_dir) + '">Copier résumé Markdown</button>');
+    const score = p.kind === 'audit'
+      ? (p.score_display || (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')'))
+      : (p.score_display || 'Dossier Spécifications');
+    const openPill = p.review_open_count > 0 ? ' <span class="pill pill-warn">' + p.review_open_count + ' à instruire</span>' : '';
+    const artifacts = [];
+    if (p.kind === 'audit') artifacts.push('Audit');
+    if (p.specs_html_rel) artifacts.push('Specs');
+    if (p.dat_html_rel || p.dat_json_rel) artifacts.push('DAT arc42' + (p.dat_completeness ? ' · ' + p.dat_completeness : ''));
+    if (p.kafka_present) artifacts.push('Kafka');
+    if (p.argos_present) artifacts.push('ARGOS');
+    const artHtml = artifacts.length ? '<div class="art-chips">' + artifacts.map(a => '<span class="art-chip">' + escHtml(a) + '</span>').join('') + '</div>' : '';
     const meta = p.kind === 'audit'
       ? ('ID : ' + p.audit_id + ' · Date : ' + (p.audit_date || '-') + ' · Critiques : ' + p.findings_critical + ' · Élevés : ' + p.findings_high)
-      : ('Dossier : ' + p.rel_dir);
-    return '<article class="card"><div class="card-head"><h3>' + escHtml(p.project) + '</h3>' + badgeForCat(p.cat_verdict) + '</div>'
+      : ('Dossier : ' + p.rel_dir + (p.dat_divergences_count ? ' · Divergences : ' + p.dat_divergences_count : ''));
+    const topBadge = p.kind === 'dat'
+      ? ('<span class="pill ' + (p.dat_completeness === 'COMPLETE' ? 'pill-ok' : (p.dat_completeness === 'NEEDS_REVIEW' ? 'pill-bad' : 'pill-warn')) + '">DAT ' + escHtml(p.dat_completeness || 'PARTIAL') + '</span>')
+      : badgeForCat(p.cat_verdict);
+    return '<article class="card"><div class="card-head"><h3>' + escHtml(p.project) + '</h3>' + topBadge + '</div>'
       + '<div style="font-weight:700;">' + escHtml(score) + openPill + '</div>'
+      + artHtml
       + '<div class="muted">' + escHtml(meta) + '</div>'
       + '<div class="row-inline" style="margin-top:6px;">' + primary.join('')
       + '<details class="menu-more"><summary class="btn">Plus ▾</summary><div class="menu-more-panel">' + secondary.join('') + '</div></details>'
@@ -650,6 +754,27 @@ function renderGallery(projects) {
   const currSel = document.getElementById('cmpCurr');
   renderPortfolioKpi(GALLERY_PROJECTS);
   applyGalleryFilters();
+  const datItems = GALLERY_PROJECTS.filter(p => p.dat_json_rel);
+  setTabBadge('badgeDat', datItems.length, datItems.length > 0);
+  const datOpts = datItems.map(p => '<option value="' + escHtml(p.dat_json_rel) + '">' + escHtml(p.project + ' (' + (p.dat_completeness || 'DAT') + ')') + '</option>').join('');
+  const dbSel = document.getElementById('datCmpBase');
+  const dcSel = document.getElementById('datCmpCurr');
+  if (dbSel && dcSel) {
+    dbSel.innerHTML = datOpts || '<option value="">Aucun DAT</option>';
+    dcSel.innerHTML = datOpts || '<option value="">Aucun DAT</option>';
+    if (datItems.length > 1) dbSel.selectedIndex = 1;
+  }
+  const rvDatSel = document.getElementById('rvDatSelect');
+  if (rvDatSel) {
+    const prevD = rvDatSel.value;
+    rvDatSel.innerHTML = '<option value="">— Choisir un DAT —</option>' + datOpts;
+    if (prevD) rvDatSel.value = prevD;
+  }
+  const presetSel = document.getElementById('wizPresetProj');
+  if (presetSel) {
+    presetSel.innerHTML = '<option value="">— Nouveau projet —</option>'
+      + GALLERY_PROJECTS.map(p => '<option value="' + escHtml(p.rel_dir) + '">' + escHtml(p.project + ' (' + p.rel_dir + ')') + '</option>').join('');
+  }
   if (!GALLERY_PROJECTS.length) {
     baseSel.innerHTML = '';
     currSel.innerHTML = '';
@@ -832,12 +957,15 @@ async function startAuditJob() {
   const vapLines = document.getElementById('wizVapDocs').value.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
   const allowExecEl = document.getElementById('wizAllowExec');
   const runTools = allowExecEl ? allowExecEl.checked : false;
+  const octopusSnap = document.getElementById('wizOctopusSnap')?.value.trim() || null;
+  const strictMode = Boolean(document.getElementById('wizStrictMode')?.checked);
   if (mode !== 'dossier' && !src) {
     toast('Indiquez un chemin local ou une URL Git.', true);
     document.getElementById('wizSource').focus();
     return;
   }
   saveRecentSource(src);
+  document.getElementById('stepInd3')?.classList.add('ready');
   document.getElementById('btnStartJob').disabled = true;
   document.getElementById('jobLinks').innerHTML = '';
   const resp = await fetch('/api/jobs', {
@@ -851,7 +979,9 @@ async function startAuditJob() {
       audience,
       profiles: selectedProfiles(),
       arch_doc_paths: vapLines,
-      run_tools: runTools
+      run_tools: runTools,
+      octopus_snapshot_path: octopusSnap,
+      strict_mode: strictMode
     })
   });
   const data = await resp.json();
@@ -1276,6 +1406,188 @@ async function applyIntegrationSetup(dryRun) {
     + (uniq.length ? '<ul>' + uniq.map(f => '<li><code>' + escHtml(f) + '</code></li>').join('') + '</ul>' : '<p class="muted">Aucun fichier généré.</p>');
   toast(data.dry_run ? 'Prévisualisation prête.' : 'Configuration appliquée dans le dossier cible.');
 }
+function toggleWizardModeOpts() {
+  const mode = document.getElementById('wizMode')?.value || '';
+  const box = document.getElementById('wizDatOpts');
+  if (box) box.style.display = (mode === 'dat' || mode === 'pre-audit+dat') ? 'block' : 'none';
+}
+function updateWizardStepper() {
+  const src = (document.getElementById('wizSource')?.value || '').trim();
+  document.getElementById('stepInd1')?.classList.toggle('ready', Boolean(src));
+}
+function applyWizardPreset(relDir) {
+  if (!relDir) return;
+  const sub = document.getElementById('wizOutSubdir');
+  if (sub) sub.value = relDir === '.' ? '' : relDir;
+  toast('Sous-dossier pré-rempli : ' + relDir);
+}
+function setReviewMode(mode) {
+  const isDat = mode === 'dat';
+  document.getElementById('rvModeAudit')?.classList.toggle('active', !isDat);
+  document.getElementById('rvModeDat')?.classList.toggle('active', isDat);
+  const aWrap = document.getElementById('rvAuditWrap');
+  const dWrap = document.getElementById('rvDatWrap');
+  if (aWrap) aWrap.style.display = isDat ? 'none' : 'block';
+  if (dWrap) dWrap.style.display = isDat ? 'block' : 'none';
+}
+function openDatReview(datRelPath) {
+  showTab('panelReview');
+  setReviewMode('dat');
+  const sel = document.getElementById('rvDatSelect');
+  if (sel) sel.value = datRelPath;
+  loadDatReview(datRelPath);
+}
+async function loadDatReview(datRelPath) {
+  const list = document.getElementById('rvDatList');
+  const sum = document.getElementById('rvDatSummary');
+  if (!list || !sum) return;
+  if (!datRelPath) { sum.textContent = ''; list.innerHTML = '<p class="muted">Sélectionnez un instantané DAT.</p>'; return; }
+  const resp = await fetch('/api/dat/review?dat_rel_path=' + encodeURIComponent(datRelPath));
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Impossible de charger la file DAT.', true); return; }
+  const comp = (data.completeness && data.completeness.status) || 'PARTIAL';
+  sum.textContent = 'Composant : ' + data.component_id + ' · Complétude : ' + comp + ' · ADR validées : ' + data.adrs_validated_count + ' · Éléments en attente : ' + (data.items || []).length;
+  if (!(data.items || []).length) {
+    list.innerHTML = '<p class="muted">Aucune proposition d’ADR ni divergence en attente de validation humaine.</p>';
+    return;
+  }
+  list.innerHTML = data.items.map(it => {
+    const actions = it.kind === 'adr'
+      ? ('<button type="button" class="btn btn-primary" onclick="decideDatItem(\\'' + escHtml(datRelPath) + '\\',\\'adr\\',\\'' + escHtml(it.id) + '\\',\\'validate\\')">Valider ADR</button>'
+         + '<button type="button" class="btn" onclick="decideDatItem(\\'' + escHtml(datRelPath) + '\\',\\'adr\\',\\'' + escHtml(it.id) + '\\',\\'reject\\')">Rejeter</button>')
+      : ('<button type="button" class="btn btn-primary" onclick="decideDatItem(\\'' + escHtml(datRelPath) + '\\',\\'divergence\\',\\'' + escHtml(it.id) + '\\',\\'ack\\')">Acquitter divergence</button>');
+    return '<div class="step-box" style="margin-bottom:10px;">'
+      + '<strong>[' + escHtml(it.kind.toUpperCase()) + ' · ' + escHtml(it.id) + '] ' + escHtml(it.title) + '</strong>'
+      + '<div class="muted" style="margin:4px 0;">' + escHtml(it.detail || '') + '</div>'
+      + '<div class="row-inline" style="margin-top:6px;">' + actions + '</div></div>';
+  }).join('');
+}
+async function decideDatItem(datRelPath, kind, id, decision) {
+  const reviewer = document.getElementById('rvReviewer')?.value.trim() || 'architect';
+  const resp = await fetch('/api/dat/review/decision', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dat_rel_path: datRelPath, kind, id, decision, reviewer })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Décision DAT refusée.', true); return; }
+  toast('Décision DAT enregistrée et livrables régénérés.');
+  loadDatReview(datRelPath);
+  refreshGallery();
+}
+async function loadDatMappings() {
+  const box = document.getElementById('datMappingsTable');
+  if (!box) return;
+  try {
+    const resp = await fetch('/api/dat/mappings');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const list = data.mappings || [];
+    if (!list.length) { box.innerHTML = '<p class="muted">Aucun mapping Git ↔ Déploiement déclaré.</p>'; return; }
+    box.innerHTML = '<table><thead><tr><th>Component</th><th>Fournisseur</th><th>Projet / Space</th><th>Statut</th><th>Validé par</th><th>Actions</th></tr></thead><tbody>'
+      + list.map(m => {
+        const pill = m.status === 'VALIDATED' ? 'pill-ok' : (m.status === 'REJECTED' ? 'pill-bad' : 'pill-warn');
+        return '<tr><td><strong>' + escHtml(m.component_id) + '</strong></td><td>' + escHtml(m.provider) + '</td>'
+          + '<td><code>' + escHtml(m.project_id || '-') + '</code> / ' + escHtml(m.space_id || '-') + '</td>'
+          + '<td><span class="pill ' + pill + '">' + escHtml(m.status) + '</span></td>'
+          + '<td>' + escHtml(m.validated_by || '—') + '</td>'
+          + '<td class="row-inline"><button type="button" class="btn btn-primary" onclick="updateDatMappingStatus(\\'' + escHtml(m.component_id) + '\\',\\'' + escHtml(m.project_id || '') + '\\',\\'validate\\')">Valider</button>'
+          + '<button type="button" class="btn" onclick="updateDatMappingStatus(\\'' + escHtml(m.component_id) + '\\',\\'' + escHtml(m.project_id || '') + '\\',\\'reject\\')">Rejeter</button></td></tr>';
+      }).join('') + '</tbody></table>';
+  } catch (e) {}
+}
+async function proposeDatMapping() {
+  const component_id = document.getElementById('mapCompId')?.value.trim();
+  const provider = document.getElementById('mapProvider')?.value.trim() || 'octopus';
+  const instance_url = document.getElementById('mapInstanceUrl')?.value.trim() || null;
+  const space_id = document.getElementById('mapSpaceId')?.value.trim() || null;
+  const project_id = document.getElementById('mapProjectId')?.value.trim();
+  const actor = document.getElementById('rvReviewer')?.value.trim() || 'architect';
+  if (!component_id || !project_id) { toast('Component ID et Project ID requis.', true); return; }
+  const resp = await fetch('/api/dat/mappings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'propose', component_id, provider, instance_url, space_id, project_id, actor })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Échec proposition mapping.', true); return; }
+  toast('Mapping proposé pour ' + component_id + '.');
+  loadDatMappings();
+}
+async function updateDatMappingStatus(component_id, project_id, action) {
+  const actor = document.getElementById('rvReviewer')?.value.trim() || 'architect';
+  const resp = await fetch('/api/dat/mappings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, component_id, project_id: project_id || null, actor })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { toast(data.message || 'Action mapping échouée.', true); return; }
+  toast('Mapping ' + (action === 'validate' ? 'validé' : 'rejeté') + '.');
+  loadDatMappings();
+}
+async function runDatCompare() {
+  const b = document.getElementById('datCmpBase')?.value;
+  const c = document.getElementById('datCmpCurr')?.value;
+  const out = document.getElementById('datCmpResult');
+  if (!b || !c) { out.innerHTML = '<p class="muted">Sélectionnez deux instantanés DAT.</p>'; return; }
+  if (b === c) { out.innerHTML = '<p class="muted">Choisissez deux instantanés différents.</p>'; return; }
+  const resp = await fetch('/api/dat/compare', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ baseline_rel_path: b, current_rel_path: c })
+  });
+  const data = await resp.json();
+  if (!resp.ok) { out.innerHTML = '<p style="color:#991B1B;">' + escHtml(data.message || data.error) + '</p>'; return; }
+  const envRows = (data.deployment_version_changes || []).map(x => [x.environment, (x.baseline_version || 'N/A') + ' → ' + (x.current_version || 'N/A')]);
+  out.innerHTML = '<div class="step-box"><strong>Complétude :</strong> ' + escHtml(data.completeness_change.baseline) + ' → ' + escHtml(data.completeness_change.current)
+    + ' · <strong>Nouvelles divergences :</strong> ' + (data.new_divergences || []).length
+    + ' · <strong>Résolues :</strong> ' + (data.resolved_divergences || []).length + '</div>'
+    + compareTable('Versions déployées par environnement', envRows, r => r)
+    + compareTable('Nouvelles divergences', data.new_divergences || [], d => [d.severity, d.title])
+    + compareTable('Divergences résolues', data.resolved_divergences || [], d => [d.severity, d.title]);
+}
+function openCmdPalette() {
+  const ov = document.getElementById('cmdPalette');
+  if (!ov) return;
+  ov.classList.add('open');
+  const inp = document.getElementById('cmdPaletteInput');
+  if (inp) { inp.value = ''; inp.focus(); }
+  renderCmdPalette();
+}
+function closeCmdPalette() {
+  document.getElementById('cmdPalette')?.classList.remove('open');
+}
+function renderCmdPalette() {
+  const box = document.getElementById('cmdPaletteList');
+  if (!box) return;
+  const q = (document.getElementById('cmdPaletteInput')?.value || '').trim().toLowerCase();
+  const entries = [
+    { label: 'Onglet : Galerie & Comparaison', hint: 'Tab', run: () => showTab('panelGallery') },
+    { label: 'Onglet : Nouvel Audit / Auto-DAT (Wizard)', hint: 'Tab', run: () => showTab('panelWizard') },
+    { label: 'Onglet : Instruction (Audit & DAT)', hint: 'Tab', run: () => showTab('panelReview') },
+    { label: 'Onglet : Auto-DAT & Mappings', hint: 'Tab', run: () => showTab('panelDat') },
+    { label: 'Onglet : Référentiel & Packs', hint: 'Tab', run: () => showTab('panelPacks') },
+    { label: 'Onglet : Connecter IA', hint: 'Tab', run: () => showTab('panelIntegrations') },
+    { label: 'Action : Basculer Mode Sombre / Clair', hint: 'Thème', run: () => toggleDarkMode() },
+  ];
+  (GALLERY_PROJECTS || []).forEach(p => {
+    entries.push({
+      label: 'Projet : ' + p.project + (p.kind === 'dat' ? ' (DAT)' : ''),
+      hint: p.dat_completeness || p.cat_verdict || p.kind,
+      run: () => {
+        if (p.results_rel_path) openReview(p.results_rel_path);
+        else if (p.dat_json_rel) openDatReview(p.dat_json_rel);
+        else showTab('panelGallery');
+      }
+    });
+  });
+  const filtered = entries.filter(e => !q || e.label.toLowerCase().includes(q) || String(e.hint || '').toLowerCase().includes(q)).slice(0, 12);
+  window._CMD_ITEMS = filtered;
+  box.innerHTML = filtered.map((e, i) => '<button type="button" class="cmd-item" onclick="runCmdItem(' + i + ')"><span>' + escHtml(e.label) + '</span><span class="muted">' + escHtml(e.hint) + '</span></button>').join('')
+    || '<p class="muted">Aucun résultat.</p>';
+}
+function runCmdItem(idx) {
+  const it = (window._CMD_ITEMS || [])[idx];
+  closeCmdPalette();
+  if (it && it.run) it.run();
+}
 function applyHashNavigation() {
   const raw = (location.hash || '').replace(/^#/, '');
   if (!raw) return;
@@ -1316,12 +1628,26 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('galleryGrid').addEventListener('click', ev => {
     const b = ev.target.closest('[data-review]');
     if (b) { openReview(b.dataset.review); return; }
+    const dr = ev.target.closest('[data-dat-review]');
+    if (dr) { openDatReview(dr.dataset.datReview); return; }
     const ex = ev.target.closest('[data-exec-dir]');
     if (ex) { buildExecDocx(ex.dataset.execDir); return; }
     const jr = ev.target.closest('[data-jira]');
     if (jr) { exportProjectJira(jr.dataset.jira); return; }
     const cp = ev.target.closest('[data-copy-proj]');
     if (cp) { copyProjectSummary(cp.dataset.copyProj); }
+  });
+  loadDatMappings();
+  updateWizardStepper();
+  document.addEventListener('keydown', ev => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+      ev.preventDefault();
+      openCmdPalette();
+      return;
+    }
+    if (ev.key === 'Escape' && document.getElementById('cmdPalette')?.classList.contains('open')) {
+      closeCmdPalette();
+    }
   });
   document.getElementById('panelIntegrations').addEventListener('click', ev => {
     const btn = ev.target.closest('[data-copy-id]');
@@ -1419,6 +1745,8 @@ def create_studio_app(
             (next(iter(sorted(target_dir.glob("audit-architecture-*.docx"), reverse=True)), None), "Rapport Word (.docx)"),
             (target_dir / "specs" / "specs-dashboard.html", "Portail Spécifications"),
             (next(iter(sorted((target_dir / "specs").glob("specifications-*.docx"), reverse=True)), None) if (target_dir / "specs").is_dir() else None, "Specs Word (.docx)"),
+            (target_dir / "dat.html", "Ouvrir DAT arc42"),
+            (target_dir / "dat" / "dat.html", "Ouvrir DAT arc42"),
         ]
         out_links: list[dict[str, str]] = []
         for path, label in candidates:
@@ -1493,6 +1821,53 @@ def create_studio_app(
             elif mode == "dossier":
                 _update_job(job_id, phase="Consolidation du dossier", progress=50, log=f"Génération audience={audience}...")
                 build_project_dossier(output_dir=target_dir, audience=audience)
+            elif mode == "dat":
+                from myarchitec.dat import generate_dat
+
+                _update_job(job_id, phase="Extraction AKM & génération DAT arc42", progress=40, log="Lancement generate_dat...")
+                default_map = root / ".myarchitec-studio" / "deployment-mappings.yml"
+                map_arg = params.get("mapping_file") or (str(default_map) if default_map.is_file() else None)
+                generate_dat(
+                    source_path=source_path,
+                    output_dir=target_dir,
+                    ref=ref,
+                    mapping_file=map_arg,
+                    octopus_snapshot_path=params.get("octopus_snapshot_path"),
+                    strict_mode=bool(params.get("strict_mode", False)),
+                    stale_after_days=int(params.get("stale_after_days") or 7),
+                )
+            elif mode == "pre-audit+dat":
+                from myarchitec.dat import generate_dat
+
+                _update_job(job_id, phase="Phase 1/2 — Pré-audit d'architecture", progress=25, log="Lancement bootstrap_audit...")
+                boot = bootstrap_audit_workspace(
+                    source_path=source_path,
+                    output_dir=target_dir,
+                    ref=ref,
+                    profiles=profiles,
+                    arch_doc_paths=arch_docs,
+                    run_tools=run_tools,
+                    allow_exec=run_tools,
+                )
+                generate_report(
+                    audit_results_path=boot["files"]["audit_results"],
+                    output_dir=target_dir,
+                    source_path=source_path,
+                    formats=("docx", "md", "html"),
+                    audience=audience,
+                )
+                _update_job(job_id, phase="Phase 2/2 — Génération DAT arc42", progress=70, log="Lancement generate_dat...")
+                default_map = root / ".myarchitec-studio" / "deployment-mappings.yml"
+                map_arg = params.get("mapping_file") or (str(default_map) if default_map.is_file() else None)
+                generate_dat(
+                    source_path=source_path,
+                    output_dir=target_dir / "dat",
+                    ref=ref,
+                    mapping_file=map_arg,
+                    octopus_snapshot_path=params.get("octopus_snapshot_path"),
+                    strict_mode=bool(params.get("strict_mode", False)),
+                    stale_after_days=int(params.get("stale_after_days") or 7),
+                )
             else:
                 raise ValueError(f"Mode de job inconnu: {mode}")
 
@@ -1632,6 +2007,10 @@ def create_studio_app(
             "profiles": data.get("profiles") or ["auto"],
             "arch_doc_paths": data.get("arch_doc_paths") or [],
             "run_tools": bool(data.get("run_tools", False)),
+            "mapping_file": str(data.get("mapping_file") or "").strip() or None,
+            "octopus_snapshot_path": str(data.get("octopus_snapshot_path") or "").strip() or None,
+            "strict_mode": bool(data.get("strict_mode", False)),
+            "stale_after_days": int(data.get("stale_after_days") or 7),
         }
         thread = threading.Thread(target=_run_job_worker, args=(job_id, worker_params), daemon=True)
         thread.start()
@@ -1839,6 +2218,162 @@ def create_studio_app(
         except AuditError as exc:
             return _audit_error_response(exc)
 
+    dat_mappings_file = root / ".myarchitec-studio" / "deployment-mappings.yml"
+
+    async def api_dat_mappings_get(_request: Request) -> Response:
+        from myarchitec.dat import manage_mapping_record
+
+        res = manage_mapping_record(mapping_file=dat_mappings_file, action="list")
+        return JSONResponse(res)
+
+    async def api_dat_mappings_post(request: Request) -> Response:
+        from myarchitec.dat import manage_mapping_record
+
+        data = await request.json()
+        action = str(data.get("action") or "propose").strip()
+        try:
+            res = manage_mapping_record(
+                mapping_file=dat_mappings_file,
+                action=action,
+                component_id=str(data.get("component_id") or "").strip() or None,
+                provider=str(data.get("provider") or "octopus").strip() or "octopus",
+                instance_url=str(data.get("instance_url") or "").strip() or None,
+                space_id=str(data.get("space_id") or "").strip() or None,
+                project_id=str(data.get("project_id") or "").strip() or None,
+                actor=str(data.get("actor") or data.get("reviewer") or "architect").strip() or "architect",
+                notes=str(data.get("notes") or "").strip() or None,
+            )
+            return JSONResponse(res)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    async def api_dat_compare(request: Request) -> Response:
+        from myarchitec.dat import compare_dat_snapshots
+
+        data = await request.json()
+        b_rel = str(data.get("baseline_rel_path") or "").strip()
+        c_rel = str(data.get("current_rel_path") or "").strip()
+        if not b_rel or not c_rel:
+            return JSONResponse(
+                {"error": "invalid_input", "message": "baseline_rel_path et current_rel_path requis."},
+                status_code=400,
+            )
+        try:
+            b_file = _safe_file_within_root(root, b_rel)
+            c_file = _safe_file_within_root(root, c_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        if not b_file.is_file() or not c_file.is_file():
+            return JSONResponse({"error": "not_found", "message": "Instantané dat-knowledge.json introuvable."}, status_code=404)
+        try:
+            return JSONResponse(compare_dat_snapshots(b_file, c_file))
+        except (AuditError, ValueError) as exc:
+            return JSONResponse({"error": "invalid_input", "message": str(exc)}, status_code=400)
+
+    def _build_dat_review_payload(dat_file: Path) -> dict[str, Any]:
+        from myarchitec.dat.models import ArchitectureKnowledgeModel
+
+        model = ArchitectureKnowledgeModel.model_validate(json.loads(dat_file.read_text(encoding="utf-8")))
+        items: list[dict[str, Any]] = []
+        for adr in model.adrs_proposed:
+            items.append(
+                {
+                    "kind": "adr",
+                    "id": adr.adr_id,
+                    "title": adr.title,
+                    "detail": adr.decision,
+                    "source_ref": adr.source_ref,
+                    "severity": "medium",
+                    "status": adr.status,
+                }
+            )
+        for div in model.divergences:
+            if div.requires_human_validation:
+                items.append(
+                    {
+                        "kind": "divergence",
+                        "id": div.divergence_id,
+                        "title": div.title,
+                        "detail": div.description,
+                        "recommendation": div.recommendation,
+                        "severity": div.severity,
+                        "category": div.category,
+                        "declared_value": div.declared_value,
+                        "observed_value": div.observed_value,
+                    }
+                )
+        return {
+            "component_id": model.component_id,
+            "completeness": model.completeness.model_dump(mode="json") if model.completeness else None,
+            "adrs_validated_count": len(model.adrs_validated),
+            "adrs_proposed_count": len(model.adrs_proposed),
+            "items": items,
+        }
+
+    async def api_dat_review_get(request: Request) -> Response:
+        raw_rel = str(request.query_params.get("dat_rel_path") or "").strip()
+        if not raw_rel:
+            return JSONResponse({"error": "invalid_input", "message": "dat_rel_path requis."}, status_code=400)
+        try:
+            dat_file = _safe_file_within_root(root, raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        if not dat_file.is_file():
+            return JSONResponse({"error": "not_found", "message": "dat-knowledge.json introuvable."}, status_code=404)
+        return JSONResponse(_build_dat_review_payload(dat_file))
+
+    async def api_dat_review_decision(request: Request) -> Response:
+        from myarchitec.dat import reconcile_knowledge, render_dat_outputs
+        from myarchitec.dat.models import ArchitectureKnowledgeModel, FactQualification
+
+        data = await request.json()
+        raw_rel = str(data.get("dat_rel_path") or "").strip()
+        kind = str(data.get("kind") or "").strip()
+        item_id = str(data.get("id") or "").strip()
+        decision = str(data.get("decision") or "").strip()
+        reviewer = str(data.get("reviewer") or "architect").strip() or "architect"
+        note = str(data.get("justification") or "").strip()
+        try:
+            dat_file = _safe_file_within_root(root, raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        if not dat_file.is_file():
+            return JSONResponse({"error": "not_found", "message": "dat-knowledge.json introuvable."}, status_code=404)
+
+        with review_lock:
+            model = ArchitectureKnowledgeModel.model_validate(json.loads(dat_file.read_text(encoding="utf-8")))
+            if kind == "adr":
+                idx = next((i for i, a in enumerate(model.adrs_proposed) if a.adr_id == item_id), None)
+                if idx is None:
+                    return JSONResponse({"error": "not_found", "message": f"ADR proposée introuvable : {item_id}"}, status_code=404)
+                adr = model.adrs_proposed.pop(idx)
+                if decision == "validate":
+                    adr.status = "VALIDATED"
+                    adr.qualification = FactQualification.DECLARED
+                    adr.rationale = note or f"Validée par {reviewer}"
+                    model.adrs_validated.append(adr)
+                elif decision == "reject":
+                    model.generation_warnings.append(f"ADR {item_id} rejetée par {reviewer}" + (f" ({note})" if note else ""))
+                else:
+                    return JSONResponse({"error": "invalid_input", "message": f"Décision ADR invalide : {decision}"}, status_code=400)
+            elif kind == "divergence":
+                div = next((d for d in model.divergences if d.divergence_id == item_id), None)
+                if div is None:
+                    return JSONResponse({"error": "not_found", "message": f"Divergence introuvable : {item_id}"}, status_code=404)
+                div.requires_human_validation = False
+                if note:
+                    div.recommendation = f"{div.recommendation} [Acquitté par {reviewer}: {note}]"
+                else:
+                    div.recommendation = f"{div.recommendation} [Acquitté par {reviewer}]"
+            else:
+                return JSONResponse({"error": "invalid_input", "message": f"Type DAT inconnu : {kind}"}, status_code=400)
+
+            # Sauvegarder et régénérer dat.md / dat.html sans perdre l'acquittement des divergences
+            if kind == "adr":
+                reconcile_knowledge(model)
+            render_dat_outputs(model, dat_file.parent, formats=("md", "html", "json"))
+            return JSONResponse(_build_dat_review_payload(dat_file))
+
     async def reports_index(_request: Request) -> Response:
         body = render_reports_gallery_html(root, url_prefix="/reports", studio_link=True)
         return HTMLResponse(body, headers={"X-Content-Type-Options": "nosniff"})
@@ -1874,6 +2409,11 @@ def create_studio_app(
         Route("/api/jobs", api_jobs_create, methods=["POST"]),
         Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),
         Route("/api/compare", api_compare, methods=["POST"]),
+        Route("/api/dat/mappings", api_dat_mappings_get, methods=["GET"]),
+        Route("/api/dat/mappings", api_dat_mappings_post, methods=["POST"]),
+        Route("/api/dat/compare", api_dat_compare, methods=["POST"]),
+        Route("/api/dat/review", api_dat_review_get, methods=["GET"]),
+        Route("/api/dat/review/decision", api_dat_review_decision, methods=["POST"]),
         Route("/api/kafka-flow", api_kafka_flow, methods=["GET"]),
         Route("/api/export-issues", api_export_issues, methods=["POST"]),
         Route("/api/review/queue", api_review_queue, methods=["GET"]),

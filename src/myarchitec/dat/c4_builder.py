@@ -12,6 +12,7 @@ Règles de modélisation (Section 3.3) :
 
 from __future__ import annotations
 
+import html
 import re
 
 from .models import C4DiagramSpec, C4Element, C4Relation
@@ -358,3 +359,138 @@ def build_c4_diagrams(
         )
 
     return diagrams
+
+
+_SVG_STATUS_STYLE: dict[str, tuple[str, str, str, str]] = {
+    # status -> (fill, stroke, text_color, dasharray)
+    "DECLARED": ("#DCFCE7", "#166534", "#14532D", ""),
+    "OBSERVED": ("#DBEAFE", "#1D4ED8", "#1E3A8A", ""),
+    "INFERRED": ("#FEF3C7", "#B45309", "#78350F", ""),
+    "TO_CONFIRM": ("#F1F5F9", "#64748B", "#334155", "5 4"),
+}
+
+
+def render_c4_svg(spec: C4DiagramSpec) -> str:
+    """Rend un diagramme C4 en SVG vectoriel autonome offline (zéro CDN/JS)."""
+    if not spec.elements:
+        return ""
+
+    # Regrouper par frontière (boundary) pour un layout lisible en colonnes
+    columns: list[tuple[str | None, list[C4Element]]] = []
+    by_boundary: dict[str | None, list[C4Element]] = {}
+    for el in spec.elements:
+        by_boundary.setdefault(el.boundary, []).append(el)
+    for b_name, els in by_boundary.items():
+        columns.append((b_name, els))
+
+    box_w = 210
+    box_h = 62
+    col_gap = 64
+    row_gap = 28
+    pad_x = 28
+    pad_y = 48
+    max_rows = max(len(els) for _, els in columns)
+    width = max(720, pad_x * 2 + len(columns) * box_w + max(0, len(columns) - 1) * col_gap)
+    legend_h = 46
+    height = pad_y + max_rows * (box_h + row_gap) + 32 + legend_h
+
+    coords: dict[str, tuple[int, int]] = {}
+    parts: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'role="img" aria-label="{html.escape(spec.title)}" '
+        'style="width:100%;height:auto;max-width:100%;display:block;background:#FFFFFF;border-radius:8px;">',
+        "<defs>",
+        '<marker id="arrow-solid" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
+        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#1B365D" /></marker>',
+        '<marker id="arrow-dashed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
+        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#92400E" /></marker>',
+        "</defs>",
+        f'<text x="16" y="24" font-family="Segoe UI,system-ui,sans-serif" font-size="13" font-weight="700" fill="#1B365D">{html.escape(spec.title)}</text>',
+    ]
+
+    # Cadres de frontières + calcul des coordonnées
+    for c_idx, (b_name, els) in enumerate(columns):
+        cx = pad_x + c_idx * (box_w + col_gap)
+        if b_name:
+            bh = len(els) * (box_h + row_gap) + 18
+            parts.append(
+                f'<rect x="{cx - 12}" y="{pad_y - 14}" width="{box_w + 24}" height="{bh}" '
+                'rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-dasharray="6 4" stroke-width="1.2" />'
+            )
+            parts.append(
+                f'<text x="{cx - 4}" y="{pad_y - 2}" font-family="Segoe UI,system-ui,sans-serif" '
+                f'font-size="10.5" font-weight="700" fill="#475569">{html.escape(b_name[:34])}</text>'
+            )
+        for r_idx, el in enumerate(els):
+            cy = pad_y + 12 + r_idx * (box_h + row_gap)
+            coords[el.id] = (cx, cy)
+
+    # Relations (flèches dessinées avant les boîtes pour rester propres)
+    for rel in spec.relations:
+        if rel.source_id not in coords or rel.target_id not in coords:
+            continue
+        sx, sy = coords[rel.source_id]
+        tx, ty = coords[rel.target_id]
+        x1 = sx + box_w if tx >= sx else sx
+        x2 = tx if tx >= sx else tx + box_w
+        y1 = sy + box_h // 2
+        y2 = ty + box_h // 2
+        confirmed = rel.status in ("DECLARED", "OBSERVED")
+        stroke = "#1B365D" if confirmed else "#B45309"
+        dash = "" if confirmed else ' stroke-dasharray="5 4"'
+        marker = "url(#arrow-solid)" if confirmed else "url(#arrow-dashed)"
+        mx = (x1 + x2) // 2
+        my = (y1 + y2) // 2 - 5
+        parts.append(
+            f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{stroke}" stroke-width="1.5"{dash} marker-end="{marker}" />'
+        )
+        lbl = f"{rel.label} [{rel.status}]"
+        parts.append(
+            f'<text x="{mx}" y="{my}" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" '
+            f'font-size="9.5" fill="{stroke}">{html.escape(lbl[:32])}</text>'
+        )
+
+    # Boîtes des éléments
+    for el in spec.elements:
+        if el.id not in coords:
+            continue
+        x, y = coords[el.id]
+        fill, stroke, fg, dash = _SVG_STATUS_STYLE.get(el.status, _SVG_STATUS_STYLE["INFERRED"])
+        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+        rx = "28" if el.kind == "person" else ("18" if el.kind == "database" else "8")
+        parts.append(
+            f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="{rx}" '
+            f'fill="{fill}" stroke="{stroke}" stroke-width="1.6"{dash_attr} />'
+        )
+        name_txt = html.escape(el.name[:28])
+        sub_txt = html.escape(f"{el.technology or el.kind} · {el.status}"[:34])
+        parts.append(
+            f'<text x="{x + box_w // 2}" y="{y + 26}" text-anchor="middle" '
+            f'font-family="Segoe UI,system-ui,sans-serif" font-size="11.5" font-weight="700" fill="{fg}">{name_txt}</text>'
+        )
+        parts.append(
+            f'<text x="{x + box_w // 2}" y="{y + 45}" text-anchor="middle" '
+            f'font-family="Segoe UI,system-ui,sans-serif" font-size="9.5" fill="{fg}" opacity="0.88">{sub_txt}</text>'
+        )
+
+    # Légende intégrée en bas du SVG
+    ly = height - legend_h + 12
+    parts.append(f'<line x1="16" y1="{ly - 8}" x2="{width - 16}" y2="{ly - 8}" stroke="#E2E8F0" stroke-width="1" />')
+    lx = 16
+    for status_key, label in (
+        ("DECLARED", "DECLARED (Git/IaC)"),
+        ("OBSERVED", "OBSERVED (Env)"),
+        ("INFERRED", "INFERRED (Statique)"),
+        ("TO_CONFIRM", "TO_CONFIRM (Humain)"),
+    ):
+        fill, stroke, fg, dash = _SVG_STATUS_STYLE[status_key]
+        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+        parts.append(
+            f'<rect x="{lx}" y="{ly}" width="14" height="14" rx="3" fill="{fill}" stroke="{stroke}" stroke-width="1.2"{dash_attr} />'
+        )
+        parts.append(
+            f'<text x="{lx + 20}" y="{ly + 11}" font-family="Segoe UI,system-ui,sans-serif" font-size="10" fill="#334155">{label}</text>'
+        )
+        lx += 162
+    parts.append("</svg>")
+    return "\n".join(parts)

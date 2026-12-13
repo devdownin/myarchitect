@@ -119,6 +119,28 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
         if specs_dir.is_dir():
             covered_dirs.add(specs_dir.resolve())
 
+        dat_dir = proj_dir / "dat"
+        dat_json_path = proj_dir / "dat-knowledge.json"
+        if not dat_json_path.is_file() and (dat_dir / "dat-knowledge.json").is_file():
+            dat_json_path = dat_dir / "dat-knowledge.json"
+            covered_dirs.add(dat_dir.resolve())
+        dat_html_path = dat_json_path.parent / "dat.html" if dat_json_path.is_file() else (proj_dir / "dat.html")
+        dat_comp: str | None = None
+        dat_divs = 0
+        if dat_json_path.is_file():
+            try:
+                dat_data = json.loads(dat_json_path.read_text(encoding="utf-8"))
+                dat_comp = (dat_data.get("completeness") or {}).get("status")
+                dat_divs = len(dat_data.get("divergences") or [])
+            except Exception:
+                pass
+        kafka_present = bool(
+            (proj_dir / "kafka-flow.json").is_file()
+            or (proj_dir / "evidence" / "kafka-flow.json").is_file()
+            or list(proj_dir.glob("kafka-*.md"))
+        )
+        argos_present = bool(list(proj_dir.glob("supervision-manifest*.json")))
+
         projects.append(
             {
                 "kind": "audit",
@@ -150,6 +172,12 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "specs_docx_rel": _newest_matching(specs_dir, "specifications-*.docx", root),
                 "md_rel": _rel_posix(proj_dir / "architecture-overview.md", root),
                 "index_rel": _rel_posix(proj_dir / "dossier-index.md", root),
+                "dat_html_rel": _rel_posix(dat_html_path, root),
+                "dat_json_rel": _rel_posix(dat_json_path, root),
+                "dat_completeness": dat_comp,
+                "dat_divergences_count": dat_divs,
+                "kafka_present": kafka_present,
+                "argos_present": argos_present,
             }
         )
 
@@ -195,6 +223,71 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "specs_docx_rel": _newest_matching(spec_dir, "specifications-*.docx", root),
                 "md_rel": None,
                 "index_rel": None,
+                "dat_html_rel": None,
+                "dat_json_rel": None,
+                "dat_completeness": None,
+                "dat_divergences_count": 0,
+                "kafka_present": False,
+                "argos_present": False,
+            }
+        )
+
+    # Dossiers DAT arc42 autonomes sans audit associé
+    for dat_json in root.rglob("dat-knowledge.json"):
+        d_dir = dat_json.parent.resolve()
+        if d_dir in covered_dirs or d_dir.parent.resolve() in covered_dirs:
+            continue
+        try:
+            rel_parts = d_dir.relative_to(root).parts
+        except ValueError:
+            continue
+        if len(rel_parts) > 3:
+            continue
+        try:
+            d_data = json.loads(dat_json.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        rel_dir = "." if d_dir == root else d_dir.relative_to(root).as_posix()
+        comp_st = (d_data.get("completeness") or {}).get("status") or "PARTIAL"
+        gen_at = str((d_data.get("generation_metadata") or {}).get("generated_at") or "")[:10]
+        projects.append(
+            {
+                "kind": "dat",
+                "project": str(d_data.get("component_name") or d_data.get("component_id") or d_dir.name),
+                "slug": str(d_data.get("component_id") or d_dir.name),
+                "audit_id": str(d_data.get("snapshot_hash") or "")[:14],
+                "audit_date": gen_at,
+                "referential": "DAT arc42",
+                "referential_version": str(d_data.get("template_version") or "1.0.0"),
+                "rel_dir": rel_dir,
+                "results_rel_path": None,
+                "maturity_score": None,
+                "maturity_level": "",
+                "maturity_level_fr": f"DAT {comp_st}",
+                "score_display": f"DAT arc42 · {comp_st}",
+                "not_verifiable_rate": 0.0,
+                "findings_critical": 0,
+                "findings_high": 0,
+                "findings_total": 0,
+                "actions_total": 0,
+                "cat_verdict": None,
+                "cat_blocking_count": 0,
+                "cat_nc_count": 0,
+                "review_open_count": len(d_data.get("adrs_proposed") or [])
+                + sum(1 for dv in (d_data.get("divergences") or []) if dv.get("requires_human_validation")),
+                "html_rel": _rel_posix(d_dir / "dat.html", root),
+                "specs_html_rel": None,
+                "docx_rel": None,
+                "exec_docx_rel": None,
+                "specs_docx_rel": None,
+                "md_rel": _rel_posix(d_dir / "dat.md", root),
+                "index_rel": None,
+                "dat_html_rel": _rel_posix(d_dir / "dat.html", root),
+                "dat_json_rel": _rel_posix(dat_json, root),
+                "dat_completeness": comp_st,
+                "dat_divergences_count": len(d_data.get("divergences") or []),
+                "kafka_present": False,
+                "argos_present": False,
             }
         )
 

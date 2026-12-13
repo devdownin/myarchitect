@@ -16,6 +16,7 @@ from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
+from .c4_builder import render_c4_svg
 from .knowledge_builder import build_architecture_knowledge
 from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
@@ -79,16 +80,33 @@ def _validate_rendered_dat_markdown(markdown_text: str, model: ArchitectureKnowl
 
 
 def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) -> str:
-    """Construit un rendu HTML autonome offline (0 CDN, 0 script externe) avec badges de qualification."""
+    """Construit un portail DAT HTML interactif autonome offline (0 CDN, 0 script externe)."""
     status = model.completeness.status.value if model.completeness else "PARTIAL"
     pill_cls = "pill-ok" if status == "COMPLETE" else ("pill-bad" if status == "NEEDS_REVIEW" else "pill-warn")
 
+    c4_svg_by_code = {
+        d.mermaid_code.strip(): render_c4_svg(d)
+        for d in model.c4_diagrams
+        if d.mermaid_code.strip() and d.syntax_valid
+    }
+    qual_counts = (model.completeness.qualified_facts_by_status if model.completeness else {}) or {}
+
     body_lines: list[str] = []
+    toc_items: list[tuple[str, str]] = []
     in_code = False
     code_lang = ""
     code_buf: list[str] = []
     in_table = False
     table_rows: list[list[str]] = []
+    sec_seq = 0
+    copy_seq = 0
+
+    def _row_quals(raw_text: str) -> str:
+        found = [
+            q for q in ("CONFLICT", "STALE", "INFERRED", "UNKNOWN", "DECLARED", "OBSERVED")
+            if f"`{q}`" in raw_text or f" {q}" in raw_text
+        ]
+        return ",".join(found)
 
     def _flush_table() -> None:
         nonlocal in_table, table_rows
@@ -99,8 +117,12 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
         head = table_rows[0]
         rows = [r for r in table_rows[1:] if not all(set(c.strip()) <= {"-", ":"} for c in r)]
         ths = "".join(f"<th>{_inline_md(c)}</th>" for c in head)
-        trs = "".join("<tr>" + "".join(f"<td>{_inline_md(c)}</td>" for c in r) + "</tr>" for r in rows)
-        body_lines.append(f"<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>")
+        trs = []
+        for r in rows:
+            q_attr = _row_quals(" ".join(r))
+            qa = f' data-quals="{q_attr}"' if q_attr else ""
+            trs.append(f"<tr{qa}>" + "".join(f"<td>{_inline_md(c)}</td>" for c in r) + "</tr>")
+        body_lines.append(f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody></table>")
         in_table = False
         table_rows = []
 
@@ -119,7 +141,6 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
             esc = esc.replace(f"<code>{badge}</code>", f'<span class="qbadge {cls}">{badge}</span>')
         return esc
 
-    # Ignorer le frontmatter YAML dans le corps HTML (affiché en encart dédié)
     content = re.sub(r"^---\r?\n.*?\r?\n---\r?\n", "", markdown_text, count=1, flags=re.DOTALL)
     for line in content.splitlines():
         if line.startswith("```"):
@@ -129,8 +150,19 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
                 code_lang = line[3:].strip()
                 code_buf = []
             else:
-                cls = "code-mermaid" if code_lang == "mermaid" else "code-block"
-                body_lines.append(f'<pre class="{cls}">{html.escape(chr(10).join(code_buf))}</pre>')
+                raw_code = "\n".join(code_buf)
+                if code_lang == "mermaid" and raw_code.strip() in c4_svg_by_code:
+                    copy_seq += 1
+                    svg_markup = c4_svg_by_code[raw_code.strip()]
+                    body_lines.append(
+                        f'<div class="c4-card">{svg_markup}'
+                        f'<details class="mermaid-src"><summary><span>Voir source Mermaid</span>'
+                        f'<button type="button" class="btn-sm" data-copy-mermaid="mmd_{copy_seq}">Copier</button></summary>'
+                        f'<pre id="mmd_{copy_seq}" class="code-mermaid">{html.escape(raw_code)}</pre></details></div>'
+                    )
+                else:
+                    cls = "code-mermaid" if code_lang == "mermaid" else "code-block"
+                    body_lines.append(f'<pre class="{cls}">{html.escape(raw_code)}</pre>')
                 in_code = False
                 code_lang = ""
                 code_buf = []
@@ -147,7 +179,11 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
         if line.startswith("# "):
             body_lines.append(f"<h1>{_inline_md(line[2:])}</h1>")
         elif line.startswith("## "):
-            body_lines.append(f"<h2>{_inline_md(line[3:])}</h2>")
+            sec_seq += 1
+            sec_id = f"sec-{sec_seq}"
+            title_clean = line[3:].strip()
+            toc_items.append((sec_id, title_clean))
+            body_lines.append(f'<h2 id="{sec_id}">{_inline_md(title_clean)}</h2>')
         elif line.startswith("### "):
             body_lines.append(f"<h3>{_inline_md(line[4:])}</h3>")
         elif line.startswith("#### "):
@@ -155,12 +191,25 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
         elif line.startswith("> "):
             body_lines.append(f"<blockquote>{_inline_md(line[2:])}</blockquote>")
         elif line.startswith("- "):
-            body_lines.append(f"<li>{_inline_md(line[2:])}</li>")
+            q_attr = _row_quals(line)
+            qa = f' data-quals="{q_attr}"' if q_attr else ""
+            body_lines.append(f"<li{qa}>{_inline_md(line[2:])}</li>")
         elif line.strip() == "---":
             body_lines.append("<hr />")
         elif line.strip():
             body_lines.append(f"<p>{_inline_md(line)}</p>")
     _flush_table()
+
+    toc_html = "".join(
+        f'<a class="toc-link" href="#{sid}">{html.escape(stitle)}</a>'
+        for sid, stitle in toc_items
+    )
+    filter_btns = ['<button type="button" class="qchip active" data-qfilter="ALL">Tous</button>']
+    for qk in ("CONFLICT", "STALE", "INFERRED", "UNKNOWN", "DECLARED", "OBSERVED"):
+        cnt = int(qual_counts.get(qk, 0))
+        filter_btns.append(
+            f'<button type="button" class="qchip" data-qfilter="{qk}">{qk} ({cnt})</button>'
+        )
 
     return f"""<!DOCTYPE html>
 <html lang="fr">
@@ -169,36 +218,113 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>DAT — {html.escape(model.component_name)}</title>
 <style>
-  :root {{ --primary:#1B365D; --bg:#F8FAFC; --card:#FFFFFF; --border:#E2E8F0; --text:#1E293B; --muted:#64748B; }}
-  body.dark-mode {{ --bg:#0F172A; --card:#1E293B; --border:#334155; --text:#F1F5F9; --muted:#94A3B8; }}
+  :root {{ --primary:#1B365D; --bg:#F8FAFC; --card:#FFFFFF; --border:#E2E8F0; --text:#1E293B; --muted:#64748B; --even:#F1F5F9; }}
+  body.dark-mode {{ --bg:#0F172A; --card:#1E293B; --border:#334155; --text:#F1F5F9; --muted:#94A3B8; --even:#0B1220; }}
+  * {{ box-sizing:border-box; }}
   body {{ margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }}
-  header {{ background:linear-gradient(135deg,#1B365D,#2B4C7E); color:#fff; padding:18px 28px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }}
-  main {{ max-width:1180px; margin:20px auto; padding:22px; background:var(--card); border:1px solid var(--border); border-radius:10px; }}
-  h2 {{ color:var(--primary); border-bottom:2px solid var(--border); padding-bottom:6px; margin-top:28px; }}
+  header {{ background:linear-gradient(135deg,#1B365D,#2B4C7E); color:#fff; padding:16px 26px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }}
+  .hdr-actions {{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }}
+  .btn-hdr {{ background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.35); color:#fff; border-radius:6px; padding:5px 10px; font-size:0.8rem; font-weight:600; cursor:pointer; }}
+  .btn-sm {{ background:var(--card); border:1px solid var(--border); color:var(--text); border-radius:5px; padding:2px 8px; font-size:0.75rem; font-weight:600; cursor:pointer; }}
+  .shell {{ max-width:1360px; margin:18px auto; padding:0 18px; display:grid; grid-template-columns:250px minmax(0,1fr); gap:18px; align-items:start; }}
+  #datSidebar {{ position:sticky; top:14px; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; max-height:calc(100vh - 30px); overflow-y:auto; }}
+  #datSidebar input {{ width:100%; padding:6px 9px; border:1px solid var(--border); border-radius:6px; margin-bottom:10px; background:var(--bg); color:var(--text); font-size:0.84rem; }}
+  .toc-link {{ display:block; padding:5px 8px; border-radius:6px; color:var(--text); text-decoration:none; font-size:0.82rem; margin-bottom:2px; }}
+  .toc-link:hover {{ background:var(--even); }}
+  main {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:22px; min-width:0; }}
+  #datQualFilters {{ display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border); }}
+  .qchip {{ background:var(--even); border:1px solid var(--border); color:var(--text); border-radius:999px; padding:4px 10px; font-size:0.76rem; font-weight:700; cursor:pointer; }}
+  .qchip.active {{ background:var(--primary); border-color:var(--primary); color:#fff; }}
+  body.dark-mode .qchip.active {{ background:#2563EB; border-color:#2563EB; }}
+  h2 {{ color:var(--primary); border-bottom:2px solid var(--border); padding-bottom:6px; margin-top:28px; scroll-margin-top:16px; }}
   body.dark-mode h2 {{ color:#93C5FD; }}
-  table {{ width:100%; border-collapse:collapse; margin:12px 0; font-size:0.88rem; }}
+  table {{ width:100%; border-collapse:collapse; margin:12px 0; font-size:0.86rem; }}
   th {{ background:var(--primary); color:#fff; text-align:left; padding:8px 10px; }}
   td {{ padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }}
   blockquote {{ margin:12px 0; padding:10px 14px; border-left:4px solid var(--primary); background:rgba(27,54,93,0.06); border-radius:6px; }}
-  pre {{ background:#0F172A; color:#E2E8F0; padding:12px; border-radius:8px; overflow-x:auto; font-size:0.82rem; }}
+  pre {{ background:#0F172A; color:#E2E8F0; padding:12px; border-radius:8px; overflow-x:auto; font-size:0.8rem; }}
+  .c4-card {{ border:1px solid var(--border); border-radius:10px; padding:12px; margin:14px 0; background:var(--even); }}
+  .mermaid-src {{ margin-top:8px; }}
+  .mermaid-src summary {{ cursor:pointer; display:flex; justify-content:space-between; align-items:center; font-size:0.78rem; font-weight:700; color:var(--muted); }}
   .pill {{ display:inline-block; padding:3px 10px; border-radius:999px; font-weight:700; font-size:0.78rem; }}
   .pill-ok {{ background:#DCFCE7; color:#166534; }} .pill-warn {{ background:#FEF3C7; color:#92400E; }} .pill-bad {{ background:#FEE2E2; color:#991B1B; }}
   .qbadge {{ display:inline-block; padding:1px 7px; border-radius:999px; font-size:0.74rem; font-weight:700; }}
   .b-decl {{ background:#DCFCE7; color:#166534; }} .b-obs {{ background:#DBEAFE; color:#1E40AF; }}
   .b-inf {{ background:#FEF3C7; color:#92400E; }} .b-unk {{ background:#E2E8F0; color:#334155; }}
   .b-stale {{ background:#FFEDD5; color:#9A3412; }} .b-conf {{ background:#FEE2E2; color:#991B1B; }}
+  .hidden-row {{ display:none !important; }}
+  @media (max-width: 900px) {{ .shell {{ grid-template-columns:1fr; }} #datSidebar {{ position:static; max-height:none; }} }}
+  @media print {{
+    #datSidebar, #datQualFilters, .hdr-actions, .mermaid-src {{ display:none !important; }}
+    .shell {{ display:block; max-width:none; margin:0; padding:0; }}
+    main {{ border:none; padding:0; }}
+    h2 {{ page-break-before:auto; break-after:avoid; }}
+    table, .c4-card {{ break-inside:avoid; }}
+  }}
 </style>
 </head>
 <body>
 <header>
   <div><strong>MyArchitect Auto-DAT Engine</strong> · {html.escape(model.component_name)} (arc42 v{html.escape(model.template_version)})</div>
-  <span class="pill {pill_cls}">Complétude : {html.escape(status)}</span>
+  <div class="hdr-actions">
+    <span class="pill {pill_cls}">Complétude : {html.escape(status)}</span>
+    <button type="button" class="btn-hdr" id="btnDatDark" onclick="toggleDatDark()">Mode sombre</button>
+    <button type="button" class="btn-hdr" onclick="window.print()">Imprimer / PDF</button>
+  </div>
 </header>
-<main>
-{"".join(body_lines)}
-</main>
+<div class="shell">
+  <aside id="datSidebar" aria-label="Sommaire arc42">
+    <input type="text" id="datSearch" placeholder="Rechercher dans le DAT..." oninput="applyDatFilters()" />
+    <nav>{toc_html}</nav>
+  </aside>
+  <main>
+    <div id="datQualFilters" role="group" aria-label="Filtrer par qualification">{"".join(filter_btns)}</div>
+    {"".join(body_lines)}
+  </main>
+</div>
 <script>
-try {{ if (localStorage.getItem('myarchitec-dark-mode') === '1') document.body.classList.add('dark-mode'); }} catch (e) {{}}
+let DAT_QFILTER = 'ALL';
+function applyDatDark(isDark) {{
+  document.body.classList.toggle('dark-mode', Boolean(isDark));
+  const btn = document.getElementById('btnDatDark');
+  if (btn) btn.textContent = isDark ? 'Mode clair' : 'Mode sombre';
+}}
+function toggleDatDark() {{
+  const next = !document.body.classList.contains('dark-mode');
+  applyDatDark(next);
+  try {{ localStorage.setItem('myarchitec-dark-mode', next ? '1' : '0'); }} catch (e) {{}}
+}}
+function applyDatFilters() {{
+  const q = (document.getElementById('datSearch')?.value || '').trim().toLowerCase();
+  document.querySelectorAll('main tr[data-quals], main li[data-quals]').forEach(el => {{
+    const quals = (el.getAttribute('data-quals') || '').split(',');
+    const matchQ = DAT_QFILTER === 'ALL' || quals.includes(DAT_QFILTER);
+    const matchTxt = !q || (el.textContent || '').toLowerCase().includes(q);
+    el.classList.toggle('hidden-row', !(matchQ && matchTxt));
+  }});
+}}
+document.getElementById('datQualFilters')?.addEventListener('click', ev => {{
+  const btn = ev.target.closest('[data-qfilter]');
+  if (!btn) return;
+  DAT_QFILTER = btn.dataset.qfilter || 'ALL';
+  document.querySelectorAll('#datQualFilters .qchip').forEach(b => b.classList.toggle('active', b === btn));
+  applyDatFilters();
+}});
+document.addEventListener('click', ev => {{
+  const btn = ev.target.closest('[data-copy-mermaid]');
+  if (!btn) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const pre = document.getElementById(btn.dataset.copyMermaid);
+  if (!pre) return;
+  const txt = pre.textContent || '';
+  if (navigator.clipboard && navigator.clipboard.writeText) {{
+    navigator.clipboard.writeText(txt).catch(() => {{}});
+  }}
+  btn.textContent = 'Copié';
+  setTimeout(() => {{ btn.textContent = 'Copier'; }}, 1500);
+}});
+try {{ if (localStorage.getItem('myarchitec-dark-mode') === '1') applyDatDark(true); }} catch (e) {{}}
 </script>
 </body>
 </html>

@@ -404,6 +404,15 @@ def test_full_dat_generation_reconciliation_reproducibility_compare_cli_and_mcp(
     assert "## 12. Qualité et traçabilité de la génération" in md_text
     assert "## 13. Glossaire" in md_text
     assert "https://cdn" not in html_text and "<script src=" not in html_text
+    for expected_dat_ui in (
+        "<svg ",
+        'id="datSidebar"',
+        'id="datSearch"',
+        'id="datQualFilters"',
+        'id="btnDatDark"',
+        "@media print",
+    ):
+        assert expected_dat_ui in html_text
     assert res1["completeness"]["status"] == CompletenessStatus.NEEDS_REVIEW.value
 
     # Reproductibilité exacte depuis dat-knowledge.json
