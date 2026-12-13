@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+import copy
 import hmac
+import logging
 import os
 from pathlib import Path
 from typing import Any, Literal
@@ -234,6 +236,36 @@ def build_http_app(
     return app
 
 
+class _IgnoreBenignUpgradeFilter(logging.Filter):
+    """Filtre les warnings Uvicorn bénins provoqués par l'en-tête `Upgrade: h2c` (Java HttpClient)."""
+
+    _IGNORED_PREFIXES = (
+        "Unsupported upgrade request.",
+        "No supported WebSocket library detected.",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.WARNING:
+            return True
+        msg = record.getMessage()
+        return not any(msg.startswith(prefix) for prefix in self._IGNORED_PREFIXES)
+
+
+def build_uvicorn_log_config() -> dict[str, Any]:
+    """Construit la config de logs Uvicorn filtrant les warnings `h2c` sur `uvicorn.error`."""
+    from uvicorn.config import LOGGING_CONFIG
+
+    cfg: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
+    filters = cfg.setdefault("filters", {})
+    filters["ignore_benign_upgrade"] = {"()": _IgnoreBenignUpgradeFilter}
+    err_logger = cfg.setdefault("loggers", {}).setdefault("uvicorn.error", {"level": "INFO"})
+    err_filters = list(err_logger.get("filters") or [])
+    if "ignore_benign_upgrade" not in err_filters:
+        err_filters.append("ignore_benign_upgrade")
+    err_logger["filters"] = err_filters
+    return cfg
+
+
 def run_mcp_server(server: MCPServer, args: argparse.Namespace) -> None:
     """Démarre `MCPServer` selon le transport sélectionné (`stdio`, `streamable-http`, `sse`)."""
     transport = getattr(args, "transport", "stdio")
@@ -258,4 +290,6 @@ def run_mcp_server(server: MCPServer, args: argparse.Namespace) -> None:
         host=args.host,
         port=args.port,
         log_level=server.settings.log_level.lower(),
+        ws="none",
+        log_config=build_uvicorn_log_config(),
     )

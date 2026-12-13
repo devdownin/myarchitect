@@ -459,3 +459,36 @@ def test_import_kex_skills_helper(capsys) -> None:
     except SystemExit as exc:
         assert exc.code == 0
     assert "--import-skills" in capsys.readouterr().out
+
+
+def test_uvicorn_log_config_filters_benign_h2c_upgrade_warnings() -> None:
+    import logging
+    import logging.config
+
+    from myarchitec.common.mcp_transport import build_uvicorn_log_config
+
+    cfg = build_uvicorn_log_config()
+    assert "ignore_benign_upgrade" in cfg["filters"]
+    assert "ignore_benign_upgrade" in cfg["loggers"]["uvicorn.error"]["filters"]
+
+    logging.config.dictConfig(cfg)
+    err_logger = logging.getLogger("uvicorn.error")
+    captured: list[str] = []
+
+    class _CaptureHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            captured.append(record.getMessage())
+
+    handler = _CaptureHandler()
+    err_logger.addHandler(handler)
+    try:
+        err_logger.warning("Unsupported upgrade request.")
+        err_logger.warning(
+            "No supported WebSocket library detected. Please use \"pip install 'uvicorn[standard]'\"."
+        )
+        err_logger.warning("Alerte réelle à conserver")
+        err_logger.error("Erreur réelle à conserver")
+    finally:
+        err_logger.removeHandler(handler)
+
+    assert captured == ["Alerte réelle à conserver", "Erreur réelle à conserver"]
