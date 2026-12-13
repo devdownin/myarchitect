@@ -1,0 +1,83 @@
+# MyArchitect Auto-DAT Engine (arc42)
+
+Le moteur **Auto-DAT** (`myarchitec.dat`) génère, réconcilie et maintient un **Dossier d'Architecture Technique (DAT)** structuré selon **arc42** à partir des faits observables du dépôt, des déclarations du projet et, en option, des métadonnées de déploiement **Octopus Deploy** (en lecture seule).
+
+---
+
+## 1. Principes et qualification factuelle
+
+Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au schéma [`schemas/dat-knowledge.schema.json`](../schemas/dat-knowledge.schema.json)) est explicitement qualifié afin de ne jamais mélanger preuve code, déclaration documentaire et proposition :
+
+| Qualification | Signification |
+|---|---|
+| `OBSERVED` | Fait directement lu dans le code source, les manifests de build, les configurations ou un collecteur lecture seule. |
+| `DECLARED` | Décision ou information déclarée (ex. `catalog-info.yaml`, `argos-supervision.yaml`, ADR validée, mapping validé). |
+| `PROPOSED` | Proposition inférée ou ADR candidate soumise à validation humaine. |
+| `DIVERGENT` | Écart détecté entre deux sources (ex. déclaratif vs code ou code vs déploiement), nécessitant un arbitrage humain. |
+
+---
+
+## 2. Pipeline de génération et de réconciliation
+
+1. **Collecte lecture seule** (`knowledge_builder.py`) :
+   - Inventaire, topologie, dépendances, surfaces API/événements, flux Kafka, signaux de contexte et ADR du dépôt (`IsolatedWorkspace`, zéro modification de la cible).
+   - Collecteur optionnel **Octopus Deploy** (`octopus.py`) strictement lecture seule (`GET` uniquement) pour relever les environnements, cibles, variables non sensibles et releases.
+2. **Registre de mappings validés** (`manage_dat_mapping` / `myarchitec dat mapping`) :
+   - Associe de façon explicite un `component_id` Git à un espace/projet externe (ex. Octopus Deploy) avec traçabilité de l'acteur et des notes.
+3. **Réconciliation & détection de divergences** (`reconcile_knowledge`) :
+   - Croise les faits observés, déclarés et de déploiement pour faire ressortir les divergences (`divergences[]`), les ADR proposées (`adrs_proposed[]`) et les avertissements (`generation_warnings[]`).
+4. **Rendu multi-formats** (`template_engine.py`, `c4_builder.py`, `generator.py`) :
+   - Gabarit Handlebars `arc42` (exposé aussi en Resource MCP `myarchitec://templates/dat-arc42`).
+   - Diagrammes **C4** (Contexte & Conteneurs) en Mermaid et SVG interactif.
+   - Livrables produits :
+     - `dat-knowledge.json` (source de vérité validée par `schemas/dat-knowledge.schema.json`) ;
+     - `dat.md` (dossier Markdown arc42 prêt pour Git / Confluence / GitLab) ;
+     - `dat.html` (portail HTML autonome 100 % offline : diagrammes C4 SVG zoom/pan, mode sombre, filtrage, badges ADR & divergences, revue interactive).
+
+---
+
+## 3. Commandes CLI (`myarchitec dat`)
+
+```powershell
+# 1. Générer un DAT arc42 complet (MD + HTML + JSON)
+myarchitec dat generate C:\repos\order-service --out .\audit-output\dat --open
+
+# 2. Comparer deux instantanés dat-knowledge.json dans le temps
+myarchitec dat compare .\audit-output\dat-v1\dat-knowledge.json .\audit-output\dat-v2\dat-knowledge.json
+
+# 3. Gérer le registre de mappings Git ↔ fournisseur de déploiement (ex. Octopus)
+myarchitec dat mapping list
+myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42
+```
+
+---
+
+## 4. Outils, Resources & Prompts MCP dédiés
+
+| Catégorie | Identifiant | Rôle |
+|---|---|---|
+| **Outil MCP** | `generate_dat` | Génère `dat-knowledge.json`, `dat.md` et `dat.html` (avec notifications de progression et `report_urls` si `--serve-reports` est actif). |
+| **Outil MCP** | `compare_dat` | Compare deux fichiers `dat-knowledge.json` (nouveaux composants, écarts résolus, dérives). |
+| **Outil MCP** | `manage_dat_mapping` | Gère le registre validé des mappings composant ↔ fournisseur (protégé en `governed-only` dans Kex-anHarness). |
+| **Outil MCP** | `review_dat_decision` | Valide ou rejette une ADR proposée (`kind="adr"`) ou acquitte une divergence (`kind="divergence"`), puis régénère `dat.md` et `dat.html` (`governed-only` dans Kex-anHarness). |
+| **Outil MCP** | `run_pre_audit(..., include_dat=True)` | Enchaîne le pré-audit complet et la génération du DAT en un seul appel MCP. |
+| **Resource MCP** | `myarchitec://schemas/dat-knowledge` | JSON Schema officiel de `dat-knowledge.json`. |
+| **Resource MCP** | `myarchitec://templates/dat-arc42` | Gabarit Handlebars arc42 utilisé pour le rendu. |
+| **Prompt MCP** | `dat-generate` | Workflow guidé de génération et vérification d'un DAT arc42. |
+| **Prompt MCP** | `dat-review-divergences` | Workflow guidé d'arbitrage des divergences et ADR proposées. |
+
+Filtrage MCP rapide pour un agent dédié DAT :
+
+```powershell
+myarchitec mcp --toolsets dat
+```
+
+---
+
+## 5. Portail interactif `dat.html` & Studio (`myarchitec ui`)
+
+- **`dat.html`** : consultation autonome offline des 12 sections arc42, diagrammes C4 SVG avec zoom/pan, filtres par qualification (`OBSERVED`, `DECLARED`, `PROPOSED`, `DIVERGENT`), vue des divergences ouvertes et des ADR à arbitrer.
+- **MyArchitec Studio (`myarchitec ui`)** :
+  - Onglet **Auto-DAT** intégré pour lancer une génération, inspecter les divergences, gérer les mappings et comparer deux instantanés `dat-knowledge.json`.
+  - Palette de commande **`Ctrl+K`** pour naviguer instantanément entre projets, rapports d'audit, spécifications et DAT.
+  - Exposition lecture seule sous `/reports/` lorsque le serveur MCP HTTP tourne avec `--serve-reports`.

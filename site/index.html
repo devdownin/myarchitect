@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MyArchitec — Audit d'architecture, Auto-DAT arc42 &amp; Serveurs MCP</title>
+  <meta name="description" content="MyArchitec : dispositif complet d'audit d'architecture logicielle assisté par IA, moteur Auto-DAT arc42, Software Specification Discovery, Kafka Landscape, Supervision Argos et 49 outils MCP.">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Accueil MyArchitec">
+        <span class="brand-mark" aria-hidden="true">MA</span>
+        <span>MyArchitec</span>
+      </a>
+      <nav class="nav-links" aria-label="Navigation principale">
+        <a href="#piliers">Piliers</a>
+        <a href="#demarrage">Démarrage</a>
+        <a href="#mcp">49 outils MCP</a>
+        <a href="#integrations">Intégrations IA</a>
+        <a href="#docs">Documentation</a>
+      </nav>
+      <div class="header-actions">
+        <button id="palette-trigger" class="btn btn-secondary btn-icon" type="button" title="Recherche rapide (Ctrl+K)">
+          Rechercher <span class="kbd">Ctrl+K</span>
+        </button>
+        <button id="theme-toggle" class="btn btn-secondary btn-icon" type="button" aria-pressed="false">Mode sombre</button>
+        <a class="btn btn-primary btn-icon" href="https://github.com/devdownin/myarchitect" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-badge">Apache-2.0 · Python 3.11+ · MCP 2.0 · Docker GHCR</div>
+        <h1>Audit d'architecture, Auto-DAT arc42 &amp; Spécifications pilotés par preuves.</h1>
+        <p class="hero-lead">
+          <strong>MyArchitec</strong> combine des skills d'orchestration IA, <strong>3 serveurs MCP isolés</strong> (et un serveur unifié filtrable par <code>--toolsets</code>), un référentiel modulaire jusqu'à <strong>52 exigences</strong>, un moteur <strong>Auto-DAT arc42</strong> et des livrables Word, HTML offline, OpenAPI et Structurizr — sans jamais modifier le dépôt analysé.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#demarrage">Démarrer en 2 minutes</a>
+          <a class="btn btn-secondary" href="#mcp">Explorer les 49 outils MCP</a>
+          <a class="btn btn-secondary" href="https://github.com/devdownin/myarchitect/pkgs/container/myarchitect" target="_blank" rel="noopener">Image Docker GHCR</a>
+        </div>
+
+        <div class="stats-grid" aria-label="Indicateurs clés">
+          <div class="stat-card">
+            <div class="stat-value">49</div>
+            <div class="stat-label">Outils MCP uniques (filtrables via <code>--toolsets</code>)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">10 / 7</div>
+            <div class="stat-label">10 Resources &amp; 7 Prompts MCP natifs</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">52</div>
+            <div class="stat-label">Exigences modulaires (8 packs YAML + porte CAT)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">100 %</div>
+            <div class="stat-label">Lecture seule par défaut · Anti-secrets bloquant</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="piliers" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Capacités</div>
+          <h2>Quatre piliers pour gouverner l'architecture de bout en bout</h2>
+          <p class="section-sub">Conçu en priorité pour les écosystèmes Java / Spring Boot et .NET, et extensible à tout dépôt polyglotte Git ou dossier local.</p>
+        </div>
+
+        <div class="cards-grid">
+          <article class="card">
+            <h3>1. Audit d'architecture 13 axes &amp; Go/No-Go CAT</h3>
+            <p>Pré-audit déterministe CI/CD ou audit complet assisté par IA en 9 phases avec preuves vérifiées <code>fichier:lignes</code>.</p>
+            <ul>
+              <li>AST <code>tree-sitter</code> Java/C#, cycles Tarjan, hotspots dette, EOL, VAP/DAT</li>
+              <li>Rapport Word 13 sections ou <code>executive</code> CODIR/CAT, <code>audit-dashboard.html</code> offline</li>
+              <li>Revue humaine YAML, file d'instruction et export Jira / GitHub Issues</li>
+            </ul>
+            <div class="pill-row">
+              <span class="pill">pre-audit</span>
+              <span class="pill">run_pre_audit</span>
+              <span class="pill">8 packs YAML</span>
+            </div>
+          </article>
+
+          <article class="card">
+            <h3>2. Auto-DAT Engine (arc42) &amp; Portail C4</h3>
+            <p>Génère et maintient un Dossier d'Architecture Technique qualifié sans mélanger code observé et déclaratif.</p>
+            <ul>
+              <li>Qualification explicite : <code>OBSERVED</code>, <code>DECLARED</code>, <code>PROPOSED</code>, <code>DIVERGENT</code></li>
+              <li>Collecte lecture seule Git + Octopus Deploy, registre de mappings gouverné</li>
+              <li>Portail <code>dat.html</code> (C4 SVG zoom/pan, revue ADR/divergences) + onglet Studio Auto-DAT</li>
+            </ul>
+            <div class="pill-row">
+              <span class="pill">myarchitec dat</span>
+              <span class="pill">generate_dat</span>
+              <span class="pill">arc42</span>
+            </div>
+          </article>
+
+          <article class="card">
+            <h3>3. Software Specification Discovery</h3>
+            <p>Découvre les spécifications fonctionnelles &amp; techniques sur 5 topologies (dépôt unique, monorepo, microservices).</p>
+            <ul>
+              <li>Génération <code>01</code>/<code>02</code>/<code>03-*.md</code>, Word unifié, <code>specs-dashboard.html</code> et traçabilité QA</li>
+              <li>Exports <code>openapi-inferred.yaml</code> (OpenAPI 3.1) et <code>workspace.dsl</code> (Structurizr C4)</li>
+              <li>Consolidation en 1 commande via <code>myarchitec dossier</code></li>
+            </ul>
+            <div class="pill-row">
+              <span class="pill">spec-discover</span>
+              <span class="pill">OpenAPI 3.1</span>
+              <span class="pill">Structurizr</span>
+            </div>
+          </article>
+
+          <article class="card">
+            <h3>4. Kafka Landscape &amp; Supervision Argos</h3>
+            <p>Cartographie transverse des flux Kafka multi-dépôts et contrat de supervision vérifiable par empreinte JCS.</p>
+            <ul>
+              <li>Producteurs, topics, consommateurs, groupes partagés et constats <code>KL-*</code></li>
+              <li>Analyse d'impact de commit (<code>commit_impact</code>) et croisement cluster Kex</li>
+              <li>ENF candidates, <code>argos-supervision.yaml</code> et export <code>supervision-manifest</code></li>
+            </ul>
+            <div class="pill-row">
+              <span class="pill">kafka-landscape</span>
+              <span class="pill">commit_impact</span>
+              <span class="pill">Argos</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="demarrage" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Démarrage rapide</div>
+          <h2>Prêt en quelques commandes (CLI, MCP, Docker ou Kex-anHarness)</h2>
+          <p class="section-sub">Choisissez votre mode d'exécution : local en lecture seule, serveur MCP filtré, conteneur air-gapped ou stack agent gouverné.</p>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Modes de démarrage">
+          <button class="tab-btn" role="tab" aria-selected="true" data-tab="cli" type="button">CLI &amp; Studio</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="mcp" type="button">Serveur MCP &amp; --toolsets</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dat" type="button">Auto-DAT arc42</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="docker" type="button">Docker &amp; GHCR</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="kex" type="button">Kex-anHarness</button>
+        </div>
+
+        <div id="tab-cli" class="tab-panel active">
+          <div class="code-block">
+            <button class="copy-btn" type="button">Copier</button>
+            <pre><code># Installation locale (Python 3.11+)
+python -m venv .venv
+./.venv/bin/pip install -e ".[dev]"
+
+# Vérifier l'environnement et configurer Gemini, Claude, Codex &amp; ChatGPT en 1 commande
+myarchitec doctor
+myarchitec setup --client all --write-instructions --target-dir ./mon-projet
+
+# Pré-audit complet (Word + HTML offline + Markdown + portes qualité CI)
+myarchitec pre-audit ./mon-projet --packs auto --out ./audit-output --fail-on-cycles --fail-on-secrets --open
+
+# Lancer le portail Web « MyArchitec Studio » (wizard, Auto-DAT, Ctrl+K, galerie)
+myarchitec ui --reports-dir ./audit-output --open</code></pre>
+          </div>
+        </div>
+
+        <div id="tab-mcp" class="tab-panel">
+          <div class="code-block">
+            <button class="copy-btn" type="button">Copier</button>
+            <pre><code># Serveur MCP unifié en stdio (49 outils, lecture seule par défaut)
+myarchitec mcp --profile read-only
+
+# Restreindre la surface MCP avec --toolsets (audit, specs, dat, kafka, argos, exec)
+myarchitec mcp --toolsets audit,dat
+
+# Streamable HTTP protégé par Bearer token + galerie /reports/ + report_urls automatiques
+export MYARCHITEC_MCP_AUTH_TOKEN="remplacer-par-jeton-aleatoire"
+myarchitec mcp --profile read-only --toolsets all \
+  --transport streamable-http --host 0.0.0.0 --port 8090 --path /mcp \
+  --serve-reports ./audit-output</code></pre>
+          </div>
+        </div>
+
+        <div id="tab-dat" class="tab-panel">
+          <div class="code-block">
+            <button class="copy-btn" type="button">Copier</button>
+            <pre><code># Générer le DAT arc42 qualifié (dat-knowledge.json + dat.md + dat.html interactif)
+myarchitec dat generate ./mon-projet --out ./audit-output/dat --open
+
+# Comparer deux instantanés dat-knowledge.json dans le temps
+myarchitec dat compare ./audit-output/dat-v1/dat-knowledge.json ./audit-output/dat-v2/dat-knowledge.json
+
+# Gérer le registre validé de mappings Git &lt;-&gt; fournisseur de déploiement (ex. Octopus)
+myarchitec dat mapping list
+myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42</code></pre>
+          </div>
+        </div>
+
+        <div id="tab-docker" class="tab-panel">
+          <div class="code-block">
+            <button class="copy-btn" type="button">Copier</button>
+            <pre><code># Image officielle publiée par la CI sur GitHub Container Registry (GHCR)
+docker pull ghcr.io/devdownin/myarchitect:latest
+docker run --rm ghcr.io/devdownin/myarchitect:latest doctor
+
+# Pré-audit air-gapped (sans LLM, cible montée en lecture seule, réseau coupé)
+AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up</code></pre>
+          </div>
+        </div>
+
+        <div id="tab-kex" class="tab-panel">
+          <div class="code-block">
+            <button class="copy-btn" type="button">Copier</button>
+            <pre><code># Stack complète MyArchitec MCP (Streamable HTTP :8090 + /reports/) + Kex-anHarness (:8081)
+cp .env.kex-anharness.example .env
+docker compose -f docker-compose.kex-anharness.yml up
+
+# Sonde et import des 8 compétences natives (kex://skills, &lt;= 3 000 car., SHA-256)
+myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_KEY" --import-skills</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="mcp" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Catalogue MCP</div>
+          <h2>Explorateur des 49 outils MCP, 10 Resources &amp; 7 Prompts</h2>
+          <p class="section-sub">Chaque outil appartient à un serveur isolé par niveau de privilège (<code>read_only</code>, <code>isolated_exec</code>, <code>state_write_output_only</code>) et peut être filtré via <code>--toolsets</code>.</p>
+        </div>
+
+        <div class="explorer-controls">
+          <input id="mcp-search" class="search-input" type="search" placeholder="Filtrer par nom d'outil, description ou mot-clé (ex. dat, kafka, pre_audit, slice)..." aria-label="Rechercher un outil MCP">
+          <select id="mcp-server-filter" class="filter-select" aria-label="Filtrer par serveur MCP">
+            <option value="all">Tous les serveurs</option>
+            <option value="repo">myarchitec-repo-mcp (read_only)</option>
+            <option value="tools">myarchitec-tools-mcp (isolated_exec)</option>
+            <option value="report">myarchitec-report-mcp (output_only)</option>
+          </select>
+          <select id="mcp-toolset-filter" class="filter-select" aria-label="Filtrer par toolset">
+            <option value="all">Tous les toolsets</option>
+            <option value="core">core</option>
+            <option value="audit">audit</option>
+            <option value="specs">specs</option>
+            <option value="dat">dat</option>
+            <option value="kafka">kafka</option>
+            <option value="argos">argos</option>
+            <option value="exec">exec</option>
+          </select>
+          <span id="mcp-tools-count" class="explorer-count">49 / 49 outils affichés</span>
+        </div>
+
+        <div class="tools-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Outil MCP</th>
+                <th>Serveur</th>
+                <th>Toolsets</th>
+                <th>Rôle</th>
+              </tr>
+            </thead>
+            <tbody id="mcp-tools-body"></tbody>
+          </table>
+        </div>
+
+        <div id="resources-prompts" class="split-grid">
+          <div class="tools-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>10 Resources MCP natives</th>
+                  <th>Contenu exposé</th>
+                </tr>
+              </thead>
+              <tbody id="mcp-resources-body"></tbody>
+            </table>
+          </div>
+          <div class="tools-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>7 Prompts MCP natifs</th>
+                  <th>Workflow guidé</th>
+                </tr>
+              </thead>
+              <tbody id="mcp-prompts-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="integrations" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Écosystème &amp; Sécurité</div>
+          <h2>Intégrations IA multi-clients et garanties by design</h2>
+          <p class="section-sub">Conçu pour fonctionner aussi bien avec les assistants IDE qu'en CI/CD sans LLM ou derrière un harness gouverné.</p>
+        </div>
+
+        <div class="cards-grid">
+          <article class="card">
+            <h3>Gemini, Claude, ChatGPT &amp; Codex</h3>
+            <p><code>myarchitec setup --client all</code> génère la configuration MCP, les skills et les fichiers d'instructions (<code>GEMINI.md</code>, <code>CLAUDE.md</code>, <code>AGENTS.md</code>, bundle ChatGPT Streamable HTTP).</p>
+          </article>
+          <article class="card">
+            <h3>Kex-anHarness (gouverné)</h3>
+            <p>Règles <code>governed-only</code> sur les actions sensibles (<code>run_static_analysis</code>, <code>apply_human_review</code>, <code>manage_dat_mapping</code>, <code>review_dat_decision</code>), cache lecture 5–15 min et import 1-clic via <code>kex://skills</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Intégrité &amp; Anti-secrets</h3>
+            <p>Travail systématique en <code>IsolatedWorkspace</code> (<code>git worktree --detach</code> ou copie filtrée), blocage <em>path traversal</em> et masquage automatique des secrets avec QA bloquante <code>SECRET_EXPOSURE_BLOCKED</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Restitution unifiée &amp; Studio</h3>
+            <p>Portail local <code>myarchitec ui</code> (wizard, onglet Auto-DAT, palette <code>Ctrl+K</code>, comparateur), galerie HTTP <code>/reports/</code> avec <code>report_urls</code> et notifications de progression MCP.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="docs" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Documentation</div>
+          <h2>Guides de référence complets</h2>
+          <p class="section-sub">Accédez directement aux contrats formels, guides d'intégration et schémas JSON du dépôt GitHub.</p>
+        </div>
+
+        <div class="cards-grid">
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/mcp-contracts.md" target="_blank" rel="noopener">
+            <strong>Contrats des serveurs MCP</strong>
+            <span>Spécification des 49 outils, 10 Resources, 7 Prompts, --toolsets et codes d'erreur.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md" target="_blank" rel="noopener">
+            <strong>Auto-DAT Engine (arc42)</strong>
+            <span>Modèle AKM, qualification factuelle, Octopus RO, gabarit Handlebars et portail dat.html.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md" target="_blank" rel="noopener">
+            <strong>Intégration Clients IA &amp; Docker</strong>
+            <span>Gemini, Claude, ChatGPT, Codex, Kex-anHarness, SpectraLLM et sidecar Repowise.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/audit.md" target="_blank" rel="noopener">
+            <strong>Processus d'audit d'architecture</strong>
+            <span>Méthodologie 9 phases, preuves vérifiables, invariants v1.2 et revue contradictoire.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/specification-discovery.md" target="_blank" rel="noopener">
+            <strong>Software Specification Discovery</strong>
+            <span>Analyse 5 topologies, livrables 01/02/03, Word, OpenAPI 3.1 et Structurizr DSL.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md" target="_blank" rel="noopener">
+            <strong>Manifeste de supervision Argos</strong>
+            <span>Contrat argos-supervision.yaml, ENF typées, empreinte JCS et workflow CI.</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span><strong>MyArchitec</strong> — Distribué sous licence Apache-2.0.</span>
+      <span>
+        <a href="https://github.com/devdownin/myarchitect" target="_blank" rel="noopener">Dépôt GitHub</a> ·
+        <a href="https://github.com/devdownin/myarchitect/pkgs/container/myarchitect" target="_blank" rel="noopener">GHCR</a> ·
+        <a href="https://github.com/devdownin/myarchitect/actions" target="_blank" rel="noopener">CI Actions</a>
+      </span>
+    </div>
+  </footer>
+
+  <div id="palette-backdrop" class="palette-backdrop" role="dialog" aria-modal="true" aria-label="Recherche rapide">
+    <div class="palette-box">
+      <input id="palette-input" class="palette-input" type="search" placeholder="Aller à une section ou un outil MCP (ex. generate_dat, run_pre_audit)...">
+      <ul id="palette-list" class="palette-list"></ul>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
