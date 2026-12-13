@@ -10,6 +10,8 @@ from typing import Type
 
 from pydantic import BaseModel
 
+from myarchitec.dat.models import ArchitectureKnowledgeModel
+
 from .models import AuditManifest, AuditResults, EvidenceRecord, RequirementCatalog, SpecTraceability
 from .paths import resolve_project_root
 from .supervision_manifest import SupervisionManifest
@@ -21,6 +23,7 @@ SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
     "audit-results.schema.json": AuditResults,
     "spec-traceability.schema.json": SpecTraceability,
     "supervision-manifest.schema.json": SupervisionManifest,
+    "dat-knowledge.schema.json": ArchitectureKnowledgeModel,
 }
 
 

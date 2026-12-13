@@ -1,0 +1,2062 @@
+{
+  "$defs": {
+    "AdrEntry": {
+      "properties": {
+        "adr_id": {
+          "title": "Adr Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "VALIDATED",
+            "PROPOSED_TO_CONFIRM"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "decision": {
+          "title": "Decision",
+          "type": "string"
+        },
+        "rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rationale"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "DECLARED"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Ref"
+        }
+      },
+      "required": [
+        "adr_id",
+        "title",
+        "status",
+        "decision"
+      ],
+      "title": "AdrEntry",
+      "type": "object"
+    },
+    "C4DiagramSpec": {
+      "properties": {
+        "level": {
+          "enum": [
+            "context",
+            "container",
+            "component"
+          ],
+          "title": "Level",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/C4Element"
+          },
+          "title": "Elements",
+          "type": "array"
+        },
+        "relations": {
+          "items": {
+            "$ref": "#/$defs/C4Relation"
+          },
+          "title": "Relations",
+          "type": "array"
+        },
+        "mermaid_code": {
+          "default": "",
+          "title": "Mermaid Code",
+          "type": "string"
+        },
+        "syntax_valid": {
+          "default": true,
+          "title": "Syntax Valid",
+          "type": "boolean"
+        },
+        "syntax_errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Syntax Errors",
+          "type": "array"
+        },
+        "omitted_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Omitted Reason"
+        }
+      },
+      "required": [
+        "level",
+        "title"
+      ],
+      "title": "C4DiagramSpec",
+      "type": "object"
+    },
+    "C4Element": {
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "person",
+            "system",
+            "external_system",
+            "container",
+            "database",
+            "broker",
+            "component"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "technology": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Technology"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "boundary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Boundary"
+        },
+        "status": {
+          "default": "INFERRED",
+          "enum": [
+            "DECLARED",
+            "OBSERVED",
+            "INFERRED",
+            "TO_CONFIRM"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "title": "C4Element",
+      "type": "object"
+    },
+    "C4Relation": {
+      "properties": {
+        "source_id": {
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        },
+        "target_id": {
+          "minLength": 1,
+          "title": "Target Id",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Protocol"
+        },
+        "status": {
+          "default": "INFERRED",
+          "enum": [
+            "DECLARED",
+            "OBSERVED",
+            "INFERRED",
+            "TO_CONFIRM"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_id",
+        "target_id",
+        "label"
+      ],
+      "title": "C4Relation",
+      "type": "object"
+    },
+    "CompletenessAssessment": {
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/CompletenessStatus"
+        },
+        "covered_sections": {
+          "title": "Covered Sections",
+          "type": "integer"
+        },
+        "total_sections": {
+          "title": "Total Sections",
+          "type": "integer"
+        },
+        "qualified_facts_by_status": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Qualified Facts By Status",
+          "type": "object"
+        },
+        "missing_items": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Items",
+          "type": "array"
+        },
+        "conflicts_count": {
+          "default": 0,
+          "title": "Conflicts Count",
+          "type": "integer"
+        },
+        "stale_sources_count": {
+          "default": 0,
+          "title": "Stale Sources Count",
+          "type": "integer"
+        },
+        "human_validations_required": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Human Validations Required",
+          "type": "array"
+        },
+        "calculation_method": {
+          "default": "COMPLETE si 0 conflit, 0 source périmée/indisponible requise, mapping validé (si activé) et <=2 lacunes majeures ; NEEDS_REVIEW si >=1 conflit, mapping non validé/ambigu, ou source périmée ; PARTIAL sinon (aucun pourcentage arbitraire).",
+          "title": "Calculation Method",
+          "type": "string"
+        },
+        "static_and_ai_limits": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Static And Ai Limits",
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "covered_sections",
+        "total_sections"
+      ],
+      "title": "CompletenessAssessment",
+      "type": "object"
+    },
+    "CompletenessStatus": {
+      "enum": [
+        "COMPLETE",
+        "PARTIAL",
+        "NEEDS_REVIEW"
+      ],
+      "title": "CompletenessStatus",
+      "type": "string"
+    },
+    "ConfidenceLevel": {
+      "enum": [
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "NONE"
+      ],
+      "title": "ConfidenceLevel",
+      "type": "string"
+    },
+    "ContainerBlock": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "technology": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Technology"
+        },
+        "responsibility": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Responsibility"
+        },
+        "interfaces": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Interfaces",
+          "type": "array"
+        },
+        "dependencies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "INFERRED"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "title": "ContainerBlock",
+      "type": "object"
+    },
+    "DeploymentArtifact": {
+      "properties": {
+        "package_id": {
+          "title": "Package Id",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        },
+        "feed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Feed"
+        }
+      },
+      "required": [
+        "package_id"
+      ],
+      "title": "DeploymentArtifact",
+      "type": "object"
+    },
+    "DeploymentConnectorMetadata": {
+      "properties": {
+        "provider": {
+          "default": "octopus",
+          "title": "Provider",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "available": {
+          "default": false,
+          "title": "Available",
+          "type": "boolean"
+        },
+        "instance_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instance Url"
+        },
+        "space_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Space Id"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "mapping_status": {
+          "default": "MISSING",
+          "title": "Mapping Status",
+          "type": "string"
+        },
+        "last_sync_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Sync At"
+        }
+      },
+      "title": "DeploymentConnectorMetadata",
+      "type": "object"
+    },
+    "DeploymentExecution": {
+      "properties": {
+        "deployment_id": {
+          "title": "Deployment Id",
+          "type": "string"
+        },
+        "release_id": {
+          "title": "Release Id",
+          "type": "string"
+        },
+        "release_version": {
+          "title": "Release Version",
+          "type": "string"
+        },
+        "environment": {
+          "title": "Environment",
+          "type": "string"
+        },
+        "channel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channel"
+        },
+        "state": {
+          "default": "unknown",
+          "enum": [
+            "queued",
+            "executing",
+            "succeeded",
+            "failed",
+            "canceled",
+            "timed_out",
+            "unknown"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started At"
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completed At"
+        },
+        "is_rollback": {
+          "default": false,
+          "title": "Is Rollback",
+          "type": "boolean"
+        },
+        "commit_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit Sha"
+        },
+        "targets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Targets",
+          "type": "array"
+        },
+        "target_roles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Target Roles",
+          "type": "array"
+        },
+        "steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "deployment_id",
+        "release_id",
+        "release_version",
+        "environment"
+      ],
+      "title": "DeploymentExecution",
+      "type": "object"
+    },
+    "DeploymentMapping": {
+      "properties": {
+        "component_id": {
+          "minLength": 1,
+          "title": "Component Id",
+          "type": "string"
+        },
+        "provider": {
+          "default": "octopus",
+          "title": "Provider",
+          "type": "string"
+        },
+        "instance_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instance Url"
+        },
+        "space_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Space Id"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "pipeline_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Pipeline Ids",
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/MappingStatus",
+          "default": "PROPOSED"
+        },
+        "validated_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validated By"
+        },
+        "validated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validated At"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/MappingHistoryEntry"
+          },
+          "title": "History",
+          "type": "array"
+        }
+      },
+      "required": [
+        "component_id"
+      ],
+      "title": "DeploymentMapping",
+      "type": "object"
+    },
+    "DeploymentRelease": {
+      "properties": {
+        "release_id": {
+          "title": "Release Id",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "channel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channel"
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Created At"
+        },
+        "commit_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit Sha"
+        },
+        "packages": {
+          "items": {
+            "$ref": "#/$defs/DeploymentArtifact"
+          },
+          "title": "Packages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "release_id",
+        "version"
+      ],
+      "title": "DeploymentRelease",
+      "type": "object"
+    },
+    "DeploymentSnapshot": {
+      "properties": {
+        "provider": {
+          "default": "octopus",
+          "title": "Provider",
+          "type": "string"
+        },
+        "instance_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instance Url"
+        },
+        "space_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Space Id"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "synced_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Synced At"
+        },
+        "releases": {
+          "items": {
+            "$ref": "#/$defs/DeploymentRelease"
+          },
+          "title": "Releases",
+          "type": "array"
+        },
+        "executions": {
+          "items": {
+            "$ref": "#/$defs/DeploymentExecution"
+          },
+          "title": "Executions",
+          "type": "array"
+        },
+        "environments": {
+          "items": {
+            "$ref": "#/$defs/EnvironmentActiveState"
+          },
+          "title": "Environments",
+          "type": "array"
+        },
+        "variable_refs": {
+          "items": {
+            "$ref": "#/$defs/DeploymentVariableRef"
+          },
+          "title": "Variable Refs",
+          "type": "array"
+        },
+        "success_metrics": {
+          "$ref": "#/$defs/DeploymentSuccessMetrics"
+        }
+      },
+      "title": "DeploymentSnapshot",
+      "type": "object"
+    },
+    "DeploymentSuccessMetrics": {
+      "properties": {
+        "period_days": {
+          "default": 30,
+          "title": "Period Days",
+          "type": "integer"
+        },
+        "scope": {
+          "default": "all_environments",
+          "title": "Scope",
+          "type": "string"
+        },
+        "total_deployments": {
+          "default": 0,
+          "title": "Total Deployments",
+          "type": "integer"
+        },
+        "succeeded_deployments": {
+          "default": 0,
+          "title": "Succeeded Deployments",
+          "type": "integer"
+        },
+        "failed_deployments": {
+          "default": 0,
+          "title": "Failed Deployments",
+          "type": "integer"
+        },
+        "rollback_count": {
+          "default": 0,
+          "title": "Rollback Count",
+          "type": "integer"
+        },
+        "success_rate_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success Rate Pct"
+        },
+        "calculation_method": {
+          "default": "Nombre de déploiements terminés avec état `succeeded` divisé par le nombre total de déploiements terminés (`succeeded` + `failed` + `timed_out`) sur la période.",
+          "title": "Calculation Method",
+          "type": "string"
+        }
+      },
+      "title": "DeploymentSuccessMetrics",
+      "type": "object"
+    },
+    "DeploymentVariableRef": {
+      "description": "Référence de variable sans JAMAIS stocker sa valeur.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "is_sensitive": {
+          "default": false,
+          "title": "Is Sensitive",
+          "type": "boolean"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Scopes",
+          "type": "array"
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usage"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "DeploymentVariableRef",
+      "type": "object"
+    },
+    "DivergenceRecord": {
+      "properties": {
+        "divergence_id": {
+          "title": "Divergence Id",
+          "type": "string"
+        },
+        "severity": {
+          "default": "medium",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "git_vs_deployment",
+            "stale_source",
+            "unvalidated_mapping",
+            "ambiguous_mapping",
+            "missing_info",
+            "security_gap",
+            "dex_gap",
+            "inferred_unconfirmed"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "declared_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Declared Value"
+        },
+        "observed_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Value"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "recommendation": {
+          "title": "Recommendation",
+          "type": "string"
+        },
+        "requires_human_validation": {
+          "default": false,
+          "title": "Requires Human Validation",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "divergence_id",
+        "category",
+        "title",
+        "description",
+        "recommendation"
+      ],
+      "title": "DivergenceRecord",
+      "type": "object"
+    },
+    "EnvironmentActiveState": {
+      "properties": {
+        "environment": {
+          "title": "Environment",
+          "type": "string"
+        },
+        "active_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Version"
+        },
+        "active_release_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Release Id"
+        },
+        "active_deployment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Deployment Id"
+        },
+        "active_commit_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Commit Sha"
+        },
+        "deployed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deployed At"
+        },
+        "last_attempt_state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Attempt State"
+        },
+        "last_attempt_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Attempt Version"
+        },
+        "rollback_detected": {
+          "default": false,
+          "title": "Rollback Detected",
+          "type": "boolean"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "UNKNOWN"
+        }
+      },
+      "required": [
+        "environment"
+      ],
+      "title": "EnvironmentActiveState",
+      "type": "object"
+    },
+    "FactQualification": {
+      "description": "Qualification épistémique obligatoire d'une information du DAT.",
+      "enum": [
+        "DECLARED",
+        "OBSERVED",
+        "INFERRED",
+        "UNKNOWN",
+        "STALE",
+        "CONFLICT"
+      ],
+      "title": "FactQualification",
+      "type": "string"
+    },
+    "FlowScenario": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "default": "nominal",
+          "enum": [
+            "nominal",
+            "error",
+            "async"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "participants": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Participants",
+          "type": "array"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "INFERRED"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "title": "FlowScenario",
+      "type": "object"
+    },
+    "GenerationMetadata": {
+      "properties": {
+        "generator": {
+          "$ref": "#/$defs/GeneratorMetadata"
+        },
+        "generated_at": {
+          "title": "Generated At",
+          "type": "string"
+        },
+        "template_version": {
+          "default": "1.0.0",
+          "title": "Template Version",
+          "type": "string"
+        },
+        "strict_mode": {
+          "default": false,
+          "title": "Strict Mode",
+          "type": "boolean"
+        },
+        "git": {
+          "$ref": "#/$defs/GitMetadata"
+        },
+        "deployment": {
+          "$ref": "#/$defs/DeploymentConnectorMetadata"
+        }
+      },
+      "required": [
+        "generated_at"
+      ],
+      "title": "GenerationMetadata",
+      "type": "object"
+    },
+    "GeneratorMetadata": {
+      "properties": {
+        "name": {
+          "default": "MyArchitect Auto-DAT Engine",
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "default": "1.0.0",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "title": "GeneratorMetadata",
+      "type": "object"
+    },
+    "GitMetadata": {
+      "properties": {
+        "repository_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repository Url"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "commit_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit Sha"
+        },
+        "commit_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit Date"
+        },
+        "source_kind": {
+          "default": "directory",
+          "enum": [
+            "git",
+            "directory"
+          ],
+          "title": "Source Kind",
+          "type": "string"
+        }
+      },
+      "title": "GitMetadata",
+      "type": "object"
+    },
+    "GlossaryEntry": {
+      "properties": {
+        "term": {
+          "title": "Term",
+          "type": "string"
+        },
+        "definition": {
+          "title": "Definition",
+          "type": "string"
+        }
+      },
+      "required": [
+        "term",
+        "definition"
+      ],
+      "title": "GlossaryEntry",
+      "type": "object"
+    },
+    "MappingHistoryEntry": {
+      "properties": {
+        "timestamp": {
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "proposed",
+            "validated",
+            "rejected",
+            "updated"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "actor": {
+          "title": "Actor",
+          "type": "string"
+        },
+        "previous_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MappingStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "new_status": {
+          "$ref": "#/$defs/MappingStatus"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "timestamp",
+        "action",
+        "actor",
+        "new_status"
+      ],
+      "title": "MappingHistoryEntry",
+      "type": "object"
+    },
+    "MappingStatus": {
+      "enum": [
+        "PROPOSED",
+        "VALIDATED",
+        "REJECTED"
+      ],
+      "title": "MappingStatus",
+      "type": "string"
+    },
+    "Provenance": {
+      "properties": {
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "source_type": {
+          "default": "git",
+          "enum": [
+            "git",
+            "iac",
+            "catalog",
+            "octopus",
+            "deployment",
+            "supervision",
+            "static_analysis",
+            "human",
+            "ai",
+            "unknown"
+          ],
+          "title": "Source Type",
+          "type": "string"
+        },
+        "observed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed At"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "freshness_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Freshness Days"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "QualifiedFact": {
+      "properties": {
+        "fact_id": {
+          "minLength": 1,
+          "title": "Fact Id",
+          "type": "string"
+        },
+        "domain": {
+          "minLength": 1,
+          "title": "Domain",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "default": null,
+          "title": "Value"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "UNKNOWN"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ConfidenceLevel",
+          "default": "NONE"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "fact_id",
+        "domain",
+        "label",
+        "provenance"
+      ],
+      "title": "QualifiedFact",
+      "type": "object"
+    },
+    "QualityDexItem": {
+      "properties": {
+        "metric": {
+          "title": "Metric",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "objective",
+            "configuration",
+            "observation"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "UNKNOWN"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "metric",
+        "category",
+        "value"
+      ],
+      "title": "QualityDexItem",
+      "type": "object"
+    },
+    "QualityDexPosture": {
+      "properties": {
+        "declared_objectives": {
+          "items": {
+            "$ref": "#/$defs/QualityDexItem"
+          },
+          "title": "Declared Objectives",
+          "type": "array"
+        },
+        "declared_configurations": {
+          "items": {
+            "$ref": "#/$defs/QualityDexItem"
+          },
+          "title": "Declared Configurations",
+          "type": "array"
+        },
+        "observed_metrics": {
+          "items": {
+            "$ref": "#/$defs/QualityDexItem"
+          },
+          "title": "Observed Metrics",
+          "type": "array"
+        },
+        "missing_items": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Items",
+          "type": "array"
+        }
+      },
+      "title": "QualityDexPosture",
+      "type": "object"
+    },
+    "RiskItemDat": {
+      "properties": {
+        "risk_id": {
+          "title": "Risk Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "criticality": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ],
+          "title": "Criticality",
+          "type": "string"
+        },
+        "impact": {
+          "title": "Impact",
+          "type": "string"
+        },
+        "probability": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ],
+          "title": "Probability",
+          "type": "string"
+        },
+        "recommendation": {
+          "title": "Recommendation",
+          "type": "string"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "INFERRED"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "risk_id",
+        "title",
+        "criticality",
+        "impact",
+        "probability",
+        "recommendation"
+      ],
+      "title": "RiskItemDat",
+      "type": "object"
+    },
+    "SecurityAxisItem": {
+      "properties": {
+        "axis": {
+          "title": "Axis",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "UNKNOWN"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ConfidenceLevel",
+          "default": "NONE"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "gaps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Gaps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "axis",
+        "summary"
+      ],
+      "title": "SecurityAxisItem",
+      "type": "object"
+    },
+    "SecurityPosture": {
+      "properties": {
+        "axes": {
+          "items": {
+            "$ref": "#/$defs/SecurityAxisItem"
+          },
+          "title": "Axes",
+          "type": "array"
+        },
+        "sensitive_variables_detected": {
+          "default": 0,
+          "title": "Sensitive Variables Detected",
+          "type": "integer"
+        },
+        "secrets_redaction_verified": {
+          "default": true,
+          "title": "Secrets Redaction Verified",
+          "type": "boolean"
+        }
+      },
+      "title": "SecurityPosture",
+      "type": "object"
+    },
+    "SourceSyncRecord": {
+      "properties": {
+        "source_name": {
+          "title": "Source Name",
+          "type": "string"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "configured": {
+          "default": false,
+          "title": "Configured",
+          "type": "boolean"
+        },
+        "available": {
+          "default": false,
+          "title": "Available",
+          "type": "boolean"
+        },
+        "queried": {
+          "default": false,
+          "title": "Queried",
+          "type": "boolean"
+        },
+        "last_sync_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Sync At"
+        },
+        "freshness_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Freshness Days"
+        },
+        "freshness_status": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "UNKNOWN"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        }
+      },
+      "required": [
+        "source_name",
+        "provider"
+      ],
+      "title": "SourceSyncRecord",
+      "type": "object"
+    }
+  },
+  "description": "Modèle de connaissance centralisé dont le DAT est une vue documentaire.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "template_version": {
+      "default": "1.0.0",
+      "title": "Template Version",
+      "type": "string"
+    },
+    "snapshot_hash": {
+      "default": "",
+      "title": "Snapshot Hash",
+      "type": "string"
+    },
+    "generation_metadata": {
+      "$ref": "#/$defs/GenerationMetadata"
+    },
+    "component_id": {
+      "title": "Component Id",
+      "type": "string"
+    },
+    "component_name": {
+      "title": "Component Name",
+      "type": "string"
+    },
+    "system": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "System"
+    },
+    "owner": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Owner"
+    },
+    "identity_qualification": {
+      "$ref": "#/$defs/FactQualification",
+      "default": "INFERRED"
+    },
+    "business_criticality": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/QualifiedFact"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/SourceSyncRecord"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "mapping": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeploymentMapping"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "mapping_issues": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Mapping Issues",
+      "type": "array"
+    },
+    "deployment": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeploymentSnapshot"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "facts": {
+      "items": {
+        "$ref": "#/$defs/QualifiedFact"
+      },
+      "title": "Facts",
+      "type": "array"
+    },
+    "constraints": {
+      "items": {
+        "$ref": "#/$defs/QualifiedFact"
+      },
+      "title": "Constraints",
+      "type": "array"
+    },
+    "architecture_strategy": {
+      "items": {
+        "$ref": "#/$defs/QualifiedFact"
+      },
+      "title": "Architecture Strategy",
+      "type": "array"
+    },
+    "containers": {
+      "items": {
+        "$ref": "#/$defs/ContainerBlock"
+      },
+      "title": "Containers",
+      "type": "array"
+    },
+    "dynamics": {
+      "items": {
+        "$ref": "#/$defs/FlowScenario"
+      },
+      "title": "Dynamics",
+      "type": "array"
+    },
+    "c4_diagrams": {
+      "items": {
+        "$ref": "#/$defs/C4DiagramSpec"
+      },
+      "title": "C4 Diagrams",
+      "type": "array"
+    },
+    "security": {
+      "$ref": "#/$defs/SecurityPosture"
+    },
+    "quality_dex": {
+      "$ref": "#/$defs/QualityDexPosture"
+    },
+    "adrs_validated": {
+      "items": {
+        "$ref": "#/$defs/AdrEntry"
+      },
+      "title": "Adrs Validated",
+      "type": "array"
+    },
+    "adrs_proposed": {
+      "items": {
+        "$ref": "#/$defs/AdrEntry"
+      },
+      "title": "Adrs Proposed",
+      "type": "array"
+    },
+    "divergences": {
+      "items": {
+        "$ref": "#/$defs/DivergenceRecord"
+      },
+      "title": "Divergences",
+      "type": "array"
+    },
+    "risks": {
+      "items": {
+        "$ref": "#/$defs/RiskItemDat"
+      },
+      "title": "Risks",
+      "type": "array"
+    },
+    "glossary": {
+      "items": {
+        "$ref": "#/$defs/GlossaryEntry"
+      },
+      "title": "Glossary",
+      "type": "array"
+    },
+    "completeness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CompletenessAssessment"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "generation_warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Generation Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generation_metadata",
+    "component_id",
+    "component_name"
+  ],
+  "title": "ArchitectureKnowledgeModel",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,1073 @@
+"""Extracteur Architecture Knowledge Model (AKM), moteur de réconciliation et comparateur DAT."""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from typing import Any
+import urllib.error
+
+from myarchitec import __version__
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.redaction import redact_text
+from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+from myarchitec.repo_mcp.catalog_info import IdentityResolver
+from myarchitec.repo_mcp.context_signals import analyze_context_signals
+from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.heuristics import run_heuristics_scan
+from myarchitec.repo_mcp.inventory import collect_repository_inventory
+from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
+from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
+from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
+from myarchitec.repo_mcp.topology import discover_project_topology
+
+from .c4_builder import build_c4_diagrams
+from .models import (
+    DAT_GENERATOR_NAME,
+    DAT_TEMPLATE_VERSION,
+    AdrEntry,
+    ArchitectureKnowledgeModel,
+    CompletenessAssessment,
+    CompletenessStatus,
+    ConfidenceLevel,
+    ContainerBlock,
+    DeploymentConnectorMetadata,
+    DeploymentMapping,
+    DeploymentSnapshot,
+    DivergenceRecord,
+    FactQualification,
+    FlowScenario,
+    GenerationMetadata,
+    GeneratorMetadata,
+    GitMetadata,
+    GlossaryEntry,
+    MappingStatus,
+    Provenance,
+    QualifiedFact,
+    QualityDexItem,
+    QualityDexPosture,
+    RiskItemDat,
+    SecurityAxisItem,
+    SecurityPosture,
+    SourceSyncRecord,
+)
+from .octopus import (
+    OctopusReadOnlyClient,
+    load_deployment_mappings,
+    load_deployment_snapshot,
+    resolve_component_mapping,
+)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _parse_iso_days_ago(raw_ts: str | None) -> int | None:
+    if not raw_ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = datetime.now(timezone.utc) - dt
+        return max(0, delta.days)
+    except ValueError:
+        return None
+
+
+def _git_metadata(root: Path, source_desc: dict[str, Any]) -> GitMetadata:
+    kind = "git" if str(source_desc.get("kind", "")).startswith("git") else "directory"
+    repo_url: str | None = None
+    branch: str | None = source_desc.get("branch") or source_desc.get("ref")
+    commit_sha: str | None = source_desc.get("commit")
+    commit_date: str | None = None
+
+    if kind == "git":
+        def _git(*args: str) -> str | None:
+            try:
+                out = subprocess.check_output(
+                    ["git", "-C", str(root), *args],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=5,
+                ).strip()
+                return out or None
+            except (OSError, subprocess.SubprocessError):
+                return None
+
+        repo_url = _git("remote", "get-url", "origin") or str(source_desc.get("location") or "")
+        if repo_url:
+            # Masquer d'éventuelles credentials embarquées dans l'URL Git
+            repo_url = re.sub(r"://[^/@]+@", "://***@", repo_url)
+        branch = branch or _git("rev-parse", "--abbrev-ref", "HEAD")
+        commit_sha = commit_sha or _git("rev-parse", "HEAD")
+        commit_date = _git("show", "-s", "--format=%cI", "HEAD")
+    else:
+        repo_url = str(source_desc.get("location") or root.name)
+        commit_sha = f"sha256:{source_desc['directory_sha256']}" if source_desc.get("directory_sha256") else None
+
+    return GitMetadata(
+        repository_url=repo_url,
+        branch=branch,
+        commit_sha=commit_sha,
+        commit_date=commit_date,
+        source_kind=kind,  # type: ignore[arg-type]
+    )
+
+
+def _extract_adrs(root: Path) -> tuple[list[AdrEntry], list[AdrEntry]]:
+    validated: list[AdrEntry] = []
+    proposed: list[AdrEntry] = []
+    candidates: list[Path] = []
+    for folder in (root / "docs" / "adr", root / "docs" / "adrs", root / "adr"):
+        if folder.is_dir():
+            candidates.extend(sorted(folder.glob("*.md")))
+    for doc_file in sorted((root / "docs").glob("decisions*.md")) if (root / "docs").is_dir() else []:
+        candidates.append(doc_file)
+
+    for idx, path in enumerate(candidates[:20], start=1):
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        title = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip().startswith("#")), path.stem)
+        rel = path.resolve().relative_to(root.resolve()).as_posix()
+        is_proposed = bool(re.search(r"\b(?:proposed|draft|en\s+discussion|proposé)\b", text[:600], re.IGNORECASE))
+        entry = AdrEntry(
+            adr_id=f"ADR-{idx:03d}",
+            title=redact_text(title).text,
+            status="PROPOSED_TO_CONFIRM" if is_proposed else "VALIDATED",
+            decision=f"Décision documentée dans `{rel}`.",
+            qualification=FactQualification.INFERRED if is_proposed else FactQualification.DECLARED,
+            source_ref=f"{rel}:1",
+        )
+        if is_proposed:
+            proposed.append(entry)
+        else:
+            validated.append(entry)
+    return validated, proposed
+
+
+def _build_security_posture(
+    heuristics: dict[str, Any],
+    context_sig: dict[str, Any],
+    inventory: dict[str, Any],
+    deployment: DeploymentSnapshot | None,
+) -> SecurityPosture:
+    hits = heuristics.get("heuristics", [])
+    by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
+    deps = inventory.get("dependencies", [])
+    dep_names = " ".join(str(d.get("name", "")).lower() for d in deps if isinstance(d, dict))
+    ctx_text = json.dumps(context_sig, ensure_ascii=False).lower()
+
+    has_oidc = any(k in dep_names or k in ctx_text for k in ("oauth", "oidc", "keycloak", "jwt", "security", "auth0", "msal"))
+    has_tls = any(k in ctx_text for k in ("tls", "https", "ssl", "ingress"))
+    has_rbac = any(k in ctx_text for k in ("rbac", "role", "preauthorize", "authorize"))
+    has_sbom = any(
+        "sbom" in str(p).lower() or "cyclonedx" in str(p).lower()
+        for p in inventory.get("ci_cd_files", [])
+    )
+    sec_hits = int((by_rule.get("SEC-001") or {}).get("total_occurrences") or 0)
+    sens_vars = [v for v in (deployment.variable_refs if deployment else []) if v.is_sensitive]
+
+    def _axis(
+        axis: str,
+        summary: str,
+        qual: FactQualification,
+        conf: ConfidenceLevel,
+        refs: list[str] | None = None,
+        gaps: list[str] | None = None,
+    ) -> SecurityAxisItem:
+        return SecurityAxisItem(
+            axis=axis,
+            summary=summary,
+            qualification=qual,
+            confidence=conf,
+            evidence_refs=refs or [],
+            gaps=gaps or [],
+        )
+
+    axes = [
+        _axis(
+            "Authentification & autorisation",
+            "Mécanisme d'authentification détecté (OIDC/JWT/Security) — portée exacte à confirmer." if has_oidc else "Aucun mécanisme d'authentification explicitement identifié dans les manifestes.",
+            FactQualification.INFERRED if has_oidc else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if has_oidc else ConfidenceLevel.NONE,
+            gaps=[] if has_oidc else ["Documenter le protocole d'authentification (OIDC/OAuth2/SAML) et les scopes."],
+        ),
+        _axis(
+            "Authentification interservices",
+            "Mode d'authentification interservices (mTLS, client credentials, API key) non prouvé par le code seul.",
+            FactQualification.UNKNOWN,
+            ConfidenceLevel.NONE,
+            gaps=["Préciser le mécanisme d'authentification entre microservices et vers les systèmes externes."],
+        ),
+        _axis(
+            "Identités techniques & comptes de service",
+            "Comptes de service (Kubernetes ServiceAccount, Managed Identity, IAM Role) non observés.",
+            FactQualification.UNKNOWN,
+            ConfidenceLevel.NONE,
+            gaps=["Recenser les identités techniques et vérifier le principe de moindre privilège."],
+        ),
+        _axis(
+            "Gestion, stockage & rotation des secrets",
+            (
+                f"{len(sens_vars)} variable(s) sensible(s) référencée(s) dans le fournisseur de déploiement "
+                "(noms uniquement, valeurs filtrées)."
+                if sens_vars
+                else "Gestion et politique de rotation des secrets non documentées."
+            )
+            + (f" ATTENTION : {sec_hits} alerte(s) SEC-001 dans le dépôt." if sec_hits else ""),
+            FactQualification.CONFLICT if sec_hits else (FactQualification.DECLARED if sens_vars else FactQualification.UNKNOWN),
+            ConfidenceLevel.HIGH if (sec_hits or sens_vars) else ConfidenceLevel.NONE,
+            gaps=(["Supprimer tout secret en dur détecté par SEC-001."] if sec_hits else [])
+            + ["Documenter le coffre de secrets (Vault/KeyVault/KMS) et la fréquence de rotation."],
+        ),
+        _axis(
+            "Classification & sensibilité des données",
+            "Classification des données (PII, RGPD, confidentiel) non déclarée dans le dépôt.",
+            FactQualification.UNKNOWN,
+            ConfidenceLevel.NONE,
+            gaps=["Qualifier la sensibilité des données manipulées et les durées de rétention RGPD."],
+        ),
+        _axis(
+            "Chiffrement au repos et en transit",
+            "Indices TLS/HTTPS détectés en transit ; chiffrement au repos non vérifiable par analyse statique." if has_tls else "Chiffrement en transit et au repos non prouvé.",
+            FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
+            ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            gaps=["Confirmer TLS 1.2+/1.3 sur tous les flux et le chiffrement au repos des stockages."],
+        ),
+        _axis(
+            "Exposition réseau & segmentation",
+            "Exposition réseau partiellement inférée depuis les manifestes ; règles pare-feu/NetworkPolicy non observées.",
+            FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
+            ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            gaps=["Documenter la zone réseau (DMZ/interne), les Ingress et les NetworkPolicies."],
+        ),
+        _axis(
+            "RBAC & permissions",
+            "Indices de contrôle d'accès par rôles (RBAC) détectés dans le code." if has_rbac else "Matrice RBAC / permissions non identifiée.",
+            FactQualification.INFERRED if has_rbac else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if has_rbac else ConfidenceLevel.NONE,
+            gaps=["Formaliser la matrice rôles × permissions."],
+        ),
+        _axis(
+            "Vulnérabilités & dépendances logicielles",
+            f"{len(deps)} dépendance(s) inventoriée(s) ; analyse CVE temps réel dépend de Trivy/OSV-Scanner.",
+            FactQualification.DECLARED if deps else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if deps else ConfidenceLevel.NONE,
+            gaps=["Exécuter un scan CVE (Trivy / OSV-Scanner) sur chaque release."],
+        ),
+        _axis(
+            "SBOM & chaîne d'approvisionnement",
+            "Référence SBOM détectée dans la CI/CD." if has_sbom else "Génération de SBOM (CycloneDX/SPDX) et signature d'artefacts non détectées.",
+            FactQualification.DECLARED if has_sbom else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if has_sbom else ConfidenceLevel.NONE,
+            gaps=[] if has_sbom else ["Produire un SBOM (Syft/CycloneDX) et signer les images/artefacts."],
+        ),
+        _axis(
+            "Journalisation & audit de sécurité",
+            "Journalisation de sécurité (auth, accès sensibles, rétention SIEM) non prouvée par le code seul.",
+            FactQualification.UNKNOWN,
+            ConfidenceLevel.NONE,
+            gaps=["Documenter les événements d'audit tracés et leur collecte SIEM."],
+        ),
+    ]
+    return SecurityPosture(
+        axes=axes,
+        sensitive_variables_detected=len(sens_vars),
+        secrets_redaction_verified=True,
+    )
+
+
+def _build_quality_dex_posture(
+    nfr_specs_res: dict[str, Any],
+    nfr_cand_res: dict[str, Any],
+    context_sig: dict[str, Any],
+) -> QualityDexPosture:
+    objectives: list[QualityDexItem] = []
+    configs: list[QualityDexItem] = []
+    observations: list[QualityDexItem] = []
+    missing: list[str] = []
+
+    for comp in nfr_specs_res.get("components", []):
+        for nfr in comp.get("nfrs", []):
+            if not isinstance(nfr, dict):
+                continue
+            objectives.append(
+                QualityDexItem(
+                    metric=str(nfr.get("name") or nfr.get("id") or "ENF"),
+                    category="objective",
+                    value=f"{nfr.get('comparator', '')} {nfr.get('threshold', '')} {nfr.get('unit', '')}".strip(),
+                    qualification=FactQualification.DECLARED,
+                    evidence_refs=[str(nfr.get("source"))] if nfr.get("source") else [],
+                    notes=f"Type : {nfr.get('type', 'application')} · Criticité : {nfr.get('criticality', 'medium')}",
+                )
+            )
+
+    for cand in nfr_cand_res.get("candidates", [])[:15]:
+        if not isinstance(cand, dict):
+            continue
+        configs.append(
+            QualityDexItem(
+                metric=str(cand.get("name") or cand.get("config_key") or "Paramètre"),
+                category="configuration",
+                value=f"{cand.get('threshold', cand.get('value', ''))} {cand.get('unit', '')}".strip(),
+                qualification=FactQualification.INFERRED,
+                evidence_refs=[str(cand.get("source"))] if cand.get("source") else [],
+                notes="Seuil de configuration déclaré/inféré — ne constitue pas une preuve de SLA/disponibilité réelle.",
+            )
+        )
+
+    ctx_text = json.dumps(context_sig, ensure_ascii=False).lower()
+    if any(k in ctx_text for k in ("prometheus", "opentelemetry", "micrometer", "actuator", "health")):
+        configs.append(
+            QualityDexItem(
+                metric="Observabilité (métriques / healthchecks)",
+                category="configuration",
+                value="Instrumentation détectée (Actuator / Prometheus / OpenTelemetry)",
+                qualification=FactQualification.INFERRED,
+                notes="Configuration détectée dans le code ; collecte effective à confirmer en exploitation.",
+            )
+        )
+
+    obj_names = " ".join(o.metric.lower() for o in objectives)
+    for required_topic in ("SLI/SLO & disponibilité", "RTO / RPO & reprise après sinistre", "Sauvegarde & restauration", "Runbooks & gestion d'incidents"):
+        token = required_topic.split()[0].lower().split("/")[0]
+        if token not in obj_names:
+            missing.append(f"{required_topic} : non déclaré (UNKNOWN).")
+
+    if not observations:
+        observations.append(
+            QualityDexItem(
+                metric="Mesures d'exploitation (disponibilité, latence P95/P99, taux d'erreur)",
+                category="observation",
+                value="Aucune source APM / supervision temps réel raccordée lors de cette génération.",
+                qualification=FactQualification.UNKNOWN,
+            )
+        )
+
+    return QualityDexPosture(
+        declared_objectives=objectives,
+        declared_configurations=configs,
+        observed_metrics=observations,
+        missing_items=missing,
+    )
+
+
+def reconcile_knowledge(
+    model: ArchitectureKnowledgeModel,
+    *,
+    stale_after_days: int = 7,
+    strict_mode: bool = False,
+) -> ArchitectureKnowledgeModel:
+    """Détecte divergences (CONFLICT/STALE/mappings/lacunes), calcule la complétude et applique le mode strict."""
+    divergences: list[DivergenceRecord] = []
+    human_validations: list[str] = []
+    missing_items: list[str] = []
+    div_seq = 0
+
+    def _add_div(
+        severity: str,
+        category: str,
+        title: str,
+        description: str,
+        recommendation: str,
+        *,
+        declared_value: str | None = None,
+        observed_value: str | None = None,
+        evidence_refs: list[str] | None = None,
+        requires_human_validation: bool = False,
+    ) -> None:
+        nonlocal div_seq
+        div_seq += 1
+        divergences.append(
+            DivergenceRecord(
+                divergence_id=f"DIV-{div_seq:03d}",
+                severity=severity,  # type: ignore[arg-type]
+                category=category,  # type: ignore[arg-type]
+                title=title,
+                description=description,
+                declared_value=declared_value,
+                observed_value=observed_value,
+                evidence_refs=evidence_refs or [],
+                recommendation=recommendation,
+                requires_human_validation=requires_human_validation,
+            )
+        )
+        if requires_human_validation:
+            human_validations.append(f"{title} ({category})")
+
+    # 1. Identité déclarée vs inférée
+    if model.identity_qualification != FactQualification.DECLARED:
+        missing_items.append("Identité composant non déclarée dans `catalog-info.yaml` (identifiant inféré).")
+        human_validations.append(f"Confirmer l'identifiant composant `{model.component_id}` dans `catalog-info.yaml`.")
+
+    # 2. Fraîcheur des sources
+    stale_sources = 0
+    for src in model.sources:
+        if src.queried and src.available and src.last_sync_at:
+            days = _parse_iso_days_ago(src.last_sync_at)
+            src.freshness_days = days
+            if days is not None and days > stale_after_days:
+                src.freshness_status = FactQualification.STALE
+                stale_sources += 1
+                _add_div(
+                    "medium",
+                    "stale_source",
+                    f"Source périmée : {src.source_name}",
+                    f"Dernière synchronisation il y a {days} jour(s) (> seuil {stale_after_days}j).",
+                    f"Resynchroniser la source `{src.source_name}` avant diffusion officielle du DAT.",
+                    requires_human_validation=True,
+                )
+            else:
+                src.freshness_status = FactQualification.OBSERVED if src.provider != "git" else FactQualification.DECLARED
+        elif src.configured and not src.available:
+            src.freshness_status = FactQualification.UNKNOWN
+            missing_items.append(f"Source configurée mais indisponible : {src.source_name} ({src.error or 'erreur inconnue'}).")
+
+    # 3. Mapping Git ↔ Déploiement
+    for issue in model.mapping_issues:
+        cat = "ambiguous_mapping" if "ambigu" in issue.lower() else "unvalidated_mapping"
+        _add_div(
+            "high",
+            cat,
+            "Mapping Git / Déploiement à résoudre",
+            issue,
+            "Valider explicitement le mapping via `myarchitec dat mapping validate`.",
+            requires_human_validation=True,
+        )
+
+    # 4. Conflit Git vs Déploiement observé (uniquement si mapping VALIDATED et déploiement présent)
+    git_sha = model.generation_metadata.git.commit_sha
+    if (
+        model.deployment is not None
+        and model.mapping is not None
+        and model.mapping.status == MappingStatus.VALIDATED
+    ):
+        for env in model.deployment.environments:
+            if env.active_commit_sha and git_sha and not git_sha.startswith("sha256:"):
+                if not (git_sha.startswith(env.active_commit_sha) or env.active_commit_sha.startswith(git_sha)):
+                    _add_div(
+                        "high",
+                        "git_vs_deployment",
+                        f"Divergence Git vs version déployée ({env.environment})",
+                        f"Le commit Git analysé diffère du commit actif observé sur l'environnement `{env.environment}`.",
+                        "Vérifier si une release est en attente de déploiement ou si un rollback a eu lieu.",
+                        declared_value=git_sha[:12],
+                        observed_value=f"{env.active_version or '?'} ({env.active_commit_sha[:12]})",
+                        requires_human_validation=True,
+                    )
+            if env.rollback_detected:
+                _add_div(
+                    "high",
+                    "git_vs_deployment",
+                    f"Rollback détecté sur {env.environment}",
+                    f"Un retour à une version antérieure ({env.active_version}) a été observé sur `{env.environment}`.",
+                    "Documenter la cause racine du rollback et mettre à jour la section Risques.",
+                    observed_value=env.active_version,
+                    requires_human_validation=True,
+                )
+
+    # 5. Lacunes Sécurité & DEX
+    for ax in model.security.axes:
+        if ax.qualification == FactQualification.CONFLICT:
+            _add_div(
+                "critical",
+                "security_gap",
+                f"Conflit sécurité : {ax.axis}",
+                ax.summary,
+                "; ".join(ax.gaps) or "Corriger l'anomalie de sécurité.",
+                requires_human_validation=True,
+            )
+        elif ax.qualification == FactQualification.UNKNOWN:
+            missing_items.append(f"Sécurité — {ax.axis} non renseigné.")
+
+    missing_items.extend(model.quality_dex.missing_items)
+
+    # 6. Propositions ADR & diagrammes C4
+    if model.adrs_proposed:
+        human_validations.append(f"{len(model.adrs_proposed)} proposition(s) d'ADR à valider ou rejeter.")
+    for diag in model.c4_diagrams:
+        if not diag.syntax_valid:
+            _add_div(
+                "critical",
+                "inferred_unconfirmed",
+                f"Diagramme C4 invalide : {diag.title}",
+                "; ".join(diag.syntax_errors),
+                "Corriger la syntaxe Mermaid avant publication.",
+                requires_human_validation=True,
+            )
+
+    model.divergences = divergences
+
+    # Générer les risques architecturaux consolidés à partir des divergences critiques/élevées
+    risks: list[RiskItemDat] = []
+    for idx, div in enumerate(divergences, start=1):
+        if div.severity in ("critical", "high"):
+            risks.append(
+                RiskItemDat(
+                    risk_id=f"RISK-{idx:03d}",
+                    title=div.title,
+                    criticality=div.severity,
+                    impact=div.description,
+                    probability="high" if div.severity == "critical" else "medium",
+                    recommendation=div.recommendation,
+                    qualification=FactQualification.CONFLICT if div.category == "git_vs_deployment" else FactQualification.INFERRED,
+                    evidence_refs=div.evidence_refs,
+                )
+            )
+    model.risks = risks
+
+    # Comptage transparent des qualifications
+    qual_counts: Counter[str] = Counter()
+    for f in model.facts:
+        qual_counts[f.qualification.value] += 1
+    for ax in model.security.axes:
+        qual_counts[ax.qualification.value] += 1
+    for item in [*model.quality_dex.declared_objectives, *model.quality_dex.declared_configurations, *model.quality_dex.observed_metrics]:
+        qual_counts[item.qualification.value] += 1
+
+    conflicts_count = sum(1 for d in divergences if d.category in ("git_vs_deployment", "security_gap") or d.severity == "critical")
+    has_mapping_problem = bool(model.mapping_issues)
+    covered_sections = 13
+    if model.deployment is None:
+        covered_sections -= 1
+    if not model.adrs_validated and not model.adrs_proposed:
+        covered_sections -= 1
+    if not model.quality_dex.declared_objectives:
+        covered_sections -= 1
+
+    if conflicts_count > 0 or stale_sources > 0 or has_mapping_problem:
+        status = CompletenessStatus.NEEDS_REVIEW
+    elif len(missing_items) <= 2 and covered_sections >= 11:
+        status = CompletenessStatus.COMPLETE
+    else:
+        status = CompletenessStatus.PARTIAL
+
+    model.completeness = CompletenessAssessment(
+        status=status,
+        covered_sections=covered_sections,
+        total_sections=13,
+        qualified_facts_by_status=dict(sorted(qual_counts.items())),
+        missing_items=missing_items[:25],
+        conflicts_count=conflicts_count,
+        stale_sources_count=stale_sources,
+        human_validations_required=sorted(set(human_validations)),
+        static_and_ai_limits=[
+            "L'analyse statique ne prouve pas l'état runtime réel (disponibilité effective, règles pare-feu, trafic actif).",
+            "Une dépendance détectée dans le code ou un manifeste n'est pas nécessairement active en production.",
+            "Toute déduction algorithmique ou IA est marquée `INFERRED` et ne constitue jamais un fait établi sans validation humaine.",
+        ],
+    )
+
+    # Mode strict : interdit toute affirmation DECLARED/OBSERVED sans preuve et tout diagramme invalide
+    if strict_mode:
+        violations: list[str] = []
+        for f in model.facts:
+            if f.qualification in (FactQualification.DECLARED, FactQualification.OBSERVED) and not f.provenance.evidence_refs:
+                violations.append(f"Fait '{f.fact_id}' ({f.qualification.value}) sans référence de preuve.")
+        for diag in model.c4_diagrams:
+            if not diag.syntax_valid:
+                violations.append(f"Diagramme '{diag.title}' invalide : {diag.syntax_errors}")
+        if violations:
+            raise AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Mode strict DAT violé ({len(violations)} anomalie(s)) : " + "; ".join(violations[:5]),
+                {"violations": violations},
+            )
+
+    # Empreinte déterministe (exclut generated_at pour reproductibilité sur le même instantané de faits)
+    hash_payload = model.model_dump(
+        mode="json",
+        exclude={"snapshot_hash": True, "generation_metadata": {"generated_at"}},
+    )
+    model.snapshot_hash = "sha256:" + hashlib.sha256(
+        json.dumps(hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return model
+
+
+def build_architecture_knowledge(
+    source_path: str | Path,
+    *,
+    ref: str | None = None,
+    component_id: str | None = None,
+    mapping_file: str | Path | None = None,
+    octopus_url: str | None = None,
+    octopus_space: str | None = None,
+    octopus_project: str | None = None,
+    octopus_api_key: str | None = None,
+    octopus_api_key_env: str = "OCTOPUS_API_KEY",
+    octopus_snapshot_path: str | Path | None = None,
+    stale_after_days: int = 7,
+    strict_mode: bool = False,
+) -> ArchitectureKnowledgeModel:
+    """Extrait, normalise et réconcilie le modèle de connaissance centralisé (AKM)."""
+    now = _now_iso()
+    source_desc = resolve_source(source_path, ref=ref)
+    warnings: list[str] = []
+
+    with IsolatedWorkspace(source_desc) as root:
+        git_meta = _git_metadata(root, source_desc.model_dump(mode="json"))
+
+        inv = collect_repository_inventory(source_path=root)
+        topo = discover_project_topology(source_path=root)
+        deps_graph = extract_dependency_graph(source_path=root)
+        kafka = extract_kafka_flow(source_path=root, write_if_empty=False)
+        heur = run_heuristics_scan(source_path=root, stack="auto")
+        ctx_sig = analyze_context_signals(source_path=root)
+        nfr_specs_res = extract_nfr_specs(source_path=root)
+        nfr_cand_res = propose_nfr_candidates(source_path=root)
+        adrs_val, adrs_prop = _extract_adrs(root)
+
+        # Identité déclarée (catalog-info.yaml) vs inférée
+        resolver = IdentityResolver(root)
+        cat_info = resolver.identity_of(root)
+        identity_declared = bool(cat_info and cat_info.get("status") == "declared" and cat_info.get("component_id"))
+        if identity_declared:
+            resolved_cid = component_id or str(cat_info["component_id"])
+            system_name = cat_info.get("system")
+            owner = cat_info.get("owner")
+            id_qual = FactQualification.DECLARED
+            id_refs = [f"{cat_info.get('source_file', 'catalog-info.yaml')}:1"]
+        else:
+            resolved_cid = component_id or root.name
+            system_name = None
+            owner = None
+            id_qual = FactQualification.INFERRED
+            id_refs = []
+
+        # Sources suivies
+        sources: list[SourceSyncRecord] = [
+            SourceSyncRecord(
+                source_name="Git / Code & IaC",
+                provider="git",
+                configured=True,
+                available=True,
+                queried=True,
+                last_sync_at=git_meta.commit_date or now,
+                freshness_status=FactQualification.DECLARED,
+            ),
+            SourceSyncRecord(
+                source_name="Supervision / APM",
+                provider="supervision",
+                configured=False,
+                available=False,
+                queried=False,
+                freshness_status=FactQualification.UNKNOWN,
+            ),
+        ]
+
+        # Mapping & Connecteur déploiement (Octopus Deploy lecture seule ou snapshot offline)
+        mappings = load_deployment_mappings(mapping_file) if mapping_file else []
+        deployment_configured = bool(octopus_snapshot_path or octopus_url or mapping_file)
+        resolved_mapping: DeploymentMapping | None = None
+        mapping_issues: list[str] = []
+
+        if mapping_file:
+            resolved_mapping, mapping_issues = resolve_component_mapping(resolved_cid, mappings, provider="octopus")
+        elif octopus_snapshot_path or octopus_url:
+            mapping_issues.append(
+                f"Source déploiement fournie sans registre de mapping validé pour '{resolved_cid}' : "
+                "créez et validez un mapping explicite avant d'utiliser ces données comme preuves."
+            )
+
+        deployment_snap: DeploymentSnapshot | None = None
+        octo_available = False
+        octo_error: str | None = None
+        octo_sync_at: str | None = None
+        effective_url = octopus_url or (resolved_mapping.instance_url if resolved_mapping else None)
+        effective_space = octopus_space or (resolved_mapping.space_id if resolved_mapping else None)
+        effective_project = octopus_project or (resolved_mapping.project_id if resolved_mapping else None)
+
+        if deployment_configured:
+            try:
+                if octopus_snapshot_path:
+                    deployment_snap = load_deployment_snapshot(octopus_snapshot_path)
+                    octo_available = True
+                    octo_sync_at = deployment_snap.synced_at
+                    effective_url = effective_url or deployment_snap.instance_url
+                    effective_space = effective_space or deployment_snap.space_id
+                    effective_project = effective_project or deployment_snap.project_id
+                elif effective_url and effective_space and effective_project:
+                    api_key = octopus_api_key or os.environ.get(octopus_api_key_env, "")
+                    if not api_key:
+                        octo_error = f"Variable d'environnement `{octopus_api_key_env}` absente : connecteur Octopus non interrogé."
+                    else:
+                        client = OctopusReadOnlyClient(effective_url, api_key)
+                        deployment_snap = client.fetch_project_snapshot(
+                            space_id=effective_space,
+                            project_id=effective_project,
+                        )
+                        octo_available = True
+                        octo_sync_at = deployment_snap.synced_at
+                else:
+                    octo_error = "Paramètres Octopus incomplets (instance_url, space_id, project_id requis)."
+            except (urllib.error.URLError, OSError, ValueError, AuditError) as exc:
+                octo_error = redact_text(f"Connecteur Octopus indisponible : {exc}").text
+                warnings.append(octo_error)
+
+        sources.append(
+            SourceSyncRecord(
+                source_name="Octopus Deploy (lecture seule)",
+                provider="octopus",
+                configured=deployment_configured,
+                available=octo_available,
+                queried=deployment_configured and octo_error is None,
+                last_sync_at=octo_sync_at,
+                freshness_status=FactQualification.OBSERVED if octo_available else FactQualification.UNKNOWN,
+                error=octo_error,
+            )
+        )
+
+        # Conteneurs, stockages, brokers et systèmes externes
+        raw_mods = inv.get("modules")
+        mods_list = (
+            list(raw_mods.values())
+            if isinstance(raw_mods, dict)
+            else (raw_mods if isinstance(raw_mods, list) else [])
+        )
+        modules = [str(m.get("name") or m.get("path") or "") for m in mods_list if isinstance(m, dict)]
+        stacks = [str(s) for s in inv.get("stacks", [])]
+        raw_containers: list[ContainerBlock] = []
+        for comp in topo.get("components", [])[:14]:
+            if not isinstance(comp, dict):
+                continue
+            cname = str(comp.get("name") or comp.get("id") or resolved_cid)
+            cpath = str(comp.get("path") or ".")
+            raw_containers.append(
+                ContainerBlock(
+                    name=cname,
+                    kind=str(comp.get("kind") or "service"),
+                    technology=", ".join(stacks[:3]) if stacks else "Application",
+                    responsibility=f"Composant détecté dans `{cpath}`.",
+                    qualification=FactQualification.DECLARED if identity_declared else FactQualification.INFERRED,
+                    evidence_refs=[f"{cpath}"] if cpath else [],
+                )
+            )
+        if not raw_containers:
+            raw_containers.append(
+                ContainerBlock(
+                    name=resolved_cid,
+                    kind="application",
+                    technology=", ".join(stacks[:3]) if stacks else "Application",
+                    responsibility="Application principale analysée.",
+                    qualification=id_qual,
+                    evidence_refs=id_refs,
+                )
+            )
+
+        dep_names_low = " ".join(str(d.get("name", "")).lower() for d in inv.get("dependencies", []) if isinstance(d, dict))
+        datastores = [
+            label
+            for kw, label in (
+                ("postgres", "PostgreSQL"),
+                ("mysql", "MySQL"),
+                ("oracle", "Oracle DB"),
+                ("sqlserver", "SQL Server"),
+                ("mongo", "MongoDB"),
+                ("redis", "Redis"),
+                ("elastic", "Elasticsearch"),
+            )
+            if kw in dep_names_low
+        ]
+        brokers: list[str] = []
+        if kafka.get("topics") or "kafka" in dep_names_low:
+            brokers.append("Apache Kafka")
+        if "rabbit" in dep_names_low or "amqp" in dep_names_low:
+            brokers.append("RabbitMQ")
+
+        external_systems: list[tuple[str, str, str]] = []
+        if deployment_snap is not None:
+            external_systems.append(("Octopus Deploy", "CD / REST", "OBSERVED"))
+        for topic in [str(t.get("name") or t) for t in (kafka.get("topics") or [])[:4]]:
+            if topic:
+                external_systems.append((f"Topic {topic}", "Kafka", "INFERRED"))
+
+        ctx_dump = json.dumps(ctx_sig, ensure_ascii=False).lower()
+        has_oidc_or_ingress = any(k in dep_names_low or k in ctx_dump for k in ("oidc", "oauth", "keycloak", "ingress"))
+
+        c4_diagrams = build_c4_diagrams(
+            component_id=resolved_cid,
+            component_name=resolved_cid,
+            system_name=system_name,
+            identity_declared=identity_declared,
+            containers=[
+                {"name": c.name, "technology": c.technology or "Service", "status": c.qualification.value}
+                for c in raw_containers
+            ],
+            datastores=datastores,
+            brokers=brokers,
+            external_systems=external_systems,
+            has_oidc_or_ingress=has_oidc_or_ingress,
+            modules_for_components=modules,
+        )
+
+        # Scénarios dynamiques
+        dynamics: list[FlowScenario] = [
+            FlowScenario(
+                name="Flux synchrone nominal",
+                kind="nominal",
+                description="Requête entrante traitée par les conteneurs applicatifs (détails fonctionnels à confirmer).",
+                participants=[c.name for c in raw_containers[:3]],
+                qualification=FactQualification.INFERRED,
+            ),
+            FlowScenario(
+                name="Gestion des erreurs & mode dégradé",
+                kind="error",
+                description="Stratégie retry / circuit-breaker / fallback non observée en exécution.",
+                participants=[c.name for c in raw_containers[:2]],
+                qualification=FactQualification.UNKNOWN,
+            ),
+        ]
+        if brokers:
+            dynamics.append(
+                FlowScenario(
+                    name="Interactions asynchrones (Messaging)",
+                    kind="async",
+                    description=f"Échanges via {', '.join(brokers)} ({len(kafka.get('topics') or [])} topic(s) détecté(s)).",
+                    participants=[raw_containers[0].name, *brokers],
+                    qualification=FactQualification.INFERRED,
+                )
+            )
+
+        # Faits qualifiés transverses
+        facts: list[QualifiedFact] = [
+            QualifiedFact(
+                fact_id="FACT-IDENTITY",
+                domain="introduction",
+                label="Identité du composant",
+                value=resolved_cid,
+                qualification=id_qual,
+                confidence=ConfidenceLevel.HIGH if identity_declared else ConfidenceLevel.LOW,
+                provenance=Provenance(
+                    source="catalog-info.yaml" if identity_declared else "directory-name",
+                    source_type="catalog" if identity_declared else "static_analysis",
+                    observed_at=now,
+                    evidence_refs=id_refs,
+                ),
+            ),
+            QualifiedFact(
+                fact_id="FACT-STACKS",
+                domain="strategy",
+                label="Stacks technologiques détectées",
+                value=", ".join(stacks) if stacks else "Non identifiée",
+                qualification=FactQualification.DECLARED if stacks else FactQualification.UNKNOWN,
+                confidence=ConfidenceLevel.HIGH if stacks else ConfidenceLevel.NONE,
+                provenance=Provenance(
+                    source="manifestes-build",
+                    source_type="git",
+                    observed_at=now,
+                    evidence_refs=[str(m.get("manifest") or m.get("path") or "repo") for m in mods_list[:5] if isinstance(m, dict)] or ["repository_inventory"],
+                ),
+            ),
+            QualifiedFact(
+                fact_id="FACT-CYCLES",
+                domain="blocks",
+                label="Cycles de dépendances",
+                value=f"{len(deps_graph.get('module_cycles', []))} cycle(s) module, {len(deps_graph.get('package_cycles', []))} cycle(s) package",
+                qualification=FactQualification.INFERRED,
+                confidence=ConfidenceLevel.HIGH,
+                provenance=Provenance(
+                    source="dependency_graph",
+                    source_type="static_analysis",
+                    observed_at=now,
+                    evidence_refs=["dependency_graph"],
+                ),
+            ),
+        ]
+
+        constraints: list[QualifiedFact] = [
+            QualifiedFact(
+                fact_id="CONST-REG",
+                domain="constraints",
+                label="Contraintes réglementaires (RGPD, NIS2, DORA)",
+                value="À confirmer par le RSSI / DPO",
+                qualification=FactQualification.UNKNOWN,
+                confidence=ConfidenceLevel.NONE,
+                provenance=Provenance(source="non-documente", source_type="unknown", observed_at=now),
+            ),
+            QualifiedFact(
+                fact_id="CONST-TECH",
+                domain="constraints",
+                label="Contraintes techniques détectées",
+                value=f"Stacks : {', '.join(stacks)}" if stacks else "Aucune contrainte technique déclarée",
+                qualification=FactQualification.DECLARED if stacks else FactQualification.UNKNOWN,
+                confidence=ConfidenceLevel.MEDIUM if stacks else ConfidenceLevel.NONE,
+                provenance=Provenance(
+                    source="repository_inventory",
+                    source_type="git",
+                    observed_at=now,
+                    evidence_refs=["repository_inventory"] if stacks else [],
+                ),
+            ),
+        ]
+
+        strategy: list[QualifiedFact] = [
+            QualifiedFact(
+                fact_id="STRAT-STYLE",
+                domain="strategy",
+                label="Style architectural",
+                value=f"Topologie détectée : {topo.get('mode', 'single-repo')} ({len(raw_containers)} bloc(s))",
+                qualification=FactQualification.INFERRED,
+                confidence=ConfidenceLevel.MEDIUM,
+                provenance=Provenance(
+                    source="discover_project_topology",
+                    source_type="static_analysis",
+                    observed_at=now,
+                    evidence_refs=["discover_project_topology"],
+                ),
+            )
+        ]
+
+        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap)
+        quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
+
+        mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"
+        gen_meta = GenerationMetadata(
+            generator=GeneratorMetadata(name=DAT_GENERATOR_NAME, version=__version__),
+            generated_at=now,
+            template_version=DAT_TEMPLATE_VERSION,
+            strict_mode=strict_mode,
+            git=git_meta,
+            deployment=DeploymentConnectorMetadata(
+                provider="octopus",
+                enabled=deployment_configured,
+                available=octo_available,
+                instance_url=effective_url,
+                space_id=effective_space,
+                project_id=effective_project,
+                mapping_status=mapping_status_label,
+                last_sync_at=octo_sync_at,
+            ),
+        )
+
+        glossary = [
+            GlossaryEntry(term="DAT", definition="Dossier d'Architecture Technique (structuré selon arc42)."),
+            GlossaryEntry(term="AKM", definition="Architecture Knowledge Model — modèle normalisé de faits qualifiés et sourcés."),
+            GlossaryEntry(term="DECLARED", definition="Information explicitement déclarée dans Git, IaC ou un fichier de catalogue."),
+            GlossaryEntry(term="OBSERVED", definition="Fait constaté dans un environnement ou un outil de déploiement à une date donnée."),
+            GlossaryEntry(term="INFERRED", definition="Déduction issue d'une analyse statique ou d'une IA, à confirmer humainement."),
+            GlossaryEntry(term="CONFLICT", definition="Divergence détectée entre deux sources (ex. Git vs déploiement observé)."),
+            GlossaryEntry(term="STALE", definition="Information connue mais dont la synchronisation dépasse le seuil de fraîcheur."),
+        ]
+
+        model = ArchitectureKnowledgeModel(
+            generation_metadata=gen_meta,
+            component_id=resolved_cid,
+            component_name=resolved_cid,
+            system=system_name,
+            owner=owner,
+            identity_qualification=id_qual,
+            business_criticality=QualifiedFact(
+                fact_id="FACT-CRIT",
+                domain="introduction",
+                label="Criticité applicative métier",
+                value="Non documentée (à confirmer par le Product Owner / Architecte)",
+                qualification=FactQualification.UNKNOWN,
+                confidence=ConfidenceLevel.NONE,
+                provenance=Provenance(source="non-documente", source_type="unknown", observed_at=now),
+            ),
+            sources=sources,
+            mapping=resolved_mapping,
+            mapping_issues=mapping_issues,
+            deployment=deployment_snap,
+            facts=facts,
+            constraints=constraints,
+            architecture_strategy=strategy,
+            containers=raw_containers,
+            dynamics=dynamics,
+            c4_diagrams=c4_diagrams,
+            security=security,
+            quality_dex=quality_dex,
+            adrs_validated=adrs_val,
+            adrs_proposed=adrs_prop,
+            glossary=glossary,
+            generation_warnings=warnings,
+        )
+
+    return reconcile_knowledge(model, stale_after_days=stale_after_days, strict_mode=strict_mode)
+
+
+def compare_dat_snapshots(
+    baseline: ArchitectureKnowledgeModel | str | Path,
+    current: ArchitectureKnowledgeModel | str | Path,
+) -> dict[str, Any]:
+    """Compare deux instantanés `dat-knowledge.json` dans le temps et produit un rapport d'écarts."""
+    def _load(obj: ArchitectureKnowledgeModel | str | Path) -> ArchitectureKnowledgeModel:
+        if isinstance(obj, ArchitectureKnowledgeModel):
+            return obj
+        p = Path(obj).expanduser().resolve()
+        return ArchitectureKnowledgeModel.model_validate(json.loads(p.read_text(encoding="utf-8")))
+
+    base = _load(baseline)
+    curr = _load(current)
+
+    base_cnt = {c.name for c in base.containers}
+    curr_cnt = {c.name for c in curr.containers}
+
+    base_envs = {e.environment: e.active_version for e in (base.deployment.environments if base.deployment else [])}
+    curr_envs = {e.environment: e.active_version for e in (curr.deployment.environments if curr.deployment else [])}
+    env_changes = [
+        {"environment": env, "baseline_version": base_envs.get(env), "current_version": curr_envs.get(env)}
+        for env in sorted(set(base_envs) | set(curr_envs))
+        if base_envs.get(env) != curr_envs.get(env)
+    ]
+
+    base_divs = {d.title: d for d in base.divergences}
+    curr_divs = {d.title: d for d in curr.divergences}
+
+    diff = {
+        "component_id": curr.component_id,
+        "baseline_generated_at": base.generation_metadata.generated_at,
+        "current_generated_at": curr.generation_metadata.generated_at,
+        "baseline_snapshot_hash": base.snapshot_hash,
+        "current_snapshot_hash": curr.snapshot_hash,
+        "identical_knowledge": base.snapshot_hash == curr.snapshot_hash,
+        "completeness_change": {
+            "baseline": base.completeness.status.value if base.completeness else "UNKNOWN",
+            "current": curr.completeness.status.value if curr.completeness else "UNKNOWN",
+        },
+        "containers_added": sorted(curr_cnt - base_cnt),
+        "containers_removed": sorted(base_cnt - curr_cnt),
+        "deployment_version_changes": env_changes,
+        "new_divergences": [curr_divs[k].model_dump(mode="json") for k in sorted(set(curr_divs) - set(base_divs))],
+        "resolved_divergences": [base_divs[k].model_dump(mode="json") for k in sorted(set(base_divs) - set(curr_divs))],
+    }
+
+    lines = [
+        f"# Comparaison DAT — {curr.component_id}",
+        "",
+        f"- **Baseline :** `{base.generation_metadata.generated_at}` (`{diff['completeness_change']['baseline']}`)",
+        f"- **Courant :** `{curr.generation_metadata.generated_at}` (`{diff['completeness_change']['current']}`)",
+        f"- **Instantanés identiques :** `{'oui' if diff['identical_knowledge'] else 'non'}`",
+        "",
+        "## Évolution des conteneurs",
+        f"- Ajoutés : {', '.join(diff['containers_added']) or 'aucun'}",
+        f"- Retirés : {', '.join(diff['containers_removed']) or 'aucun'}",
+        "",
+        "## Versions déployées par environnement",
+    ]
+    if env_changes:
+        for ch in env_changes:
+            lines.append(f"- `{ch['environment']}` : `{ch['baseline_version'] or 'N/A'}` → `{ch['current_version'] or 'N/A'}`")
+    else:
+        lines.append("- Aucun changement de version observé.")
+
+    lines.append("")
+    lines.append(f"## Divergences nouvelles ({len(diff['new_divergences'])}) & résolues ({len(diff['resolved_divergences'])})")
+    for d in diff["new_divergences"]:
+        lines.append(f"- **[NOUVEAU / {d['severity']}]** {d['title']} — {d['description']}")
+    for d in diff["resolved_divergences"]:
+        lines.append(f"- **[RÉSOLU]** {d['title']}")
+
+    diff["markdown"] = "\n".join(lines) + "\n"
+    return diff

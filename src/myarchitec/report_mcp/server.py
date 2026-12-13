@@ -75,6 +75,9 @@ IMPLEMENTED_TOOLS = [
     "build_project_dossier",
     "bootstrap_spec_workspace",
     "export_spec_artifacts",
+    "generate_dat",
+    "compare_dat",
+    "manage_dat_mapping",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -657,6 +660,101 @@ def register_tools(
                 formats=formats,
                 project_name=project_name,
                 ref=ref,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="generate_dat",
+        description=(
+            "Génère un Dossier d'Architecture Technique (DAT arc42) qualifié (DECLARED/OBSERVED/INFERRED/"
+            "UNKNOWN/STALE/CONFLICT) depuis l'Architecture Knowledge Model avec diagrammes C4 validés, "
+            "sécurité 11 axes, DEX et réconciliation Octopus Deploy lecture seule."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def generate_dat_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        component_id: str | None = None,
+        mapping_file: str | None = None,
+        octopus_url: str | None = None,
+        octopus_space: str | None = None,
+        octopus_project: str | None = None,
+        octopus_snapshot_path: str | None = None,
+        stale_after_days: int = 7,
+        strict_mode: bool = False,
+        formats: list[Literal["md", "html", "json"]] = ["md", "html", "json"],
+    ) -> dict[str, Any]:
+        from myarchitec.dat import generate_dat
+
+        try:
+            return generate_dat(
+                source_path=source_path,
+                output_dir=output_dir,
+                ref=ref,
+                component_id=component_id,
+                mapping_file=mapping_file,
+                octopus_url=octopus_url,
+                octopus_space=octopus_space,
+                octopus_project=octopus_project,
+                octopus_snapshot_path=octopus_snapshot_path,
+                stale_after_days=stale_after_days,
+                strict_mode=strict_mode,
+                formats=formats,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="compare_dat",
+        description="Compare deux instantanés `dat-knowledge.json` dans le temps (complétude, versions déployées, divergences).",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def compare_dat_tool(
+        baseline_snapshot_path: str,
+        current_snapshot_path: str,
+    ) -> dict[str, Any]:
+        from myarchitec.dat import compare_dat_snapshots
+
+        try:
+            return compare_dat_snapshots(baseline_snapshot_path, current_snapshot_path)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="manage_dat_mapping",
+        description=(
+            "Gère le registre YAML validé des mappings composant Git ↔ projet de déploiement "
+            "(`list`, `propose`, `validate`, `reject`) avec historique traçable."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def manage_dat_mapping_tool(
+        mapping_file: str,
+        action: Literal["list", "propose", "validate", "reject"] = "list",
+        component_id: str | None = None,
+        provider: str = "octopus",
+        instance_url: str | None = None,
+        space_id: str | None = None,
+        project_id: str | None = None,
+        actor: str = "architect",
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.dat import manage_mapping_record
+
+        try:
+            return manage_mapping_record(
+                mapping_file=mapping_file,
+                action=action,
+                component_id=component_id,
+                provider=provider,
+                instance_url=instance_url,
+                space_id=space_id,
+                project_id=project_id,
+                actor=actor,
+                notes=notes,
             )
         except AuditError as exc:
             return exc.to_dict()

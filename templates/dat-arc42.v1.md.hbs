@@ -1,0 +1,276 @@
+---
+{{{generation_metadata_yaml}}}
+---
+
+# Dossier d'Architecture Technique (DAT) — {{component_name}}
+
+> **État de complétude :** `{{completeness.status}}` · **Identité :** `{{component_id}}` (`{{identity_qualification}}`) · **Instantané AKM :** `{{snapshot_hash}}`
+
+---
+
+## 1. Introduction et objectifs
+
+| Propriété | Valeur | Qualification |
+|---|---|---|
+| Composant | `{{component_id}}` | `{{identity_qualification}}` |
+| Système parent | {{#if system}}{{system}}{{else}}Non déclaré (`UNKNOWN`){{/if}} | `{{identity_qualification}}` |
+| Équipe responsable (`owner`) | {{#if owner}}{{owner}}{{else}}Non déclaré (`UNKNOWN`){{/if}} | `{{identity_qualification}}` |
+| Criticité applicative métier | {{business_criticality.value}} | `{{business_criticality.qualification}}` |
+
+### Faits clés qualifiés
+
+| ID | Libellé | Valeur | Qualification | Confiance | Source |
+|---|---|---|---|---|---|
+{{#each facts}}| `{{fact_id}}` | {{label}} | {{value}} | `{{qualification}}` | `{{confidence}}` | {{provenance.source}} |
+{{else}}| — | Aucun fait collecté | — | `UNKNOWN` | `NONE` | — |
+{{/each}}
+
+---
+
+## 2. Contraintes d'architecture
+
+| ID | Contrainte | Valeur | Qualification | Source |
+|---|---|---|---|---|
+{{#each constraints}}| `{{fact_id}}` | {{label}} | {{value}} | `{{qualification}}` | {{provenance.source}} |
+{{else}}| — | Aucune contrainte déclarée | — | `UNKNOWN` | — |
+{{/each}}
+
+---
+
+## 3. Contexte système et périmètre
+
+{{#if c4_context}}
+### {{c4_context.title}}
+
+```mermaid
+{{{c4_context.mermaid_code}}}
+```
+{{else}}
+_Diagramme de contexte non disponible (`UNKNOWN`)._
+{{/if}}
+
+---
+
+## 4. Stratégie de solution
+
+{{#each architecture_strategy}}- **{{label}}** (`{{qualification}}`, confiance `{{confidence}}`) : {{value}} _(source : {{provenance.source}})_
+{{else}}- Stratégie architecturale non documentée (`UNKNOWN`).
+{{/each}}
+
+---
+
+## 5. Vue des blocs de construction
+
+| Bloc / Conteneur | Type | Technologie | Responsabilité | Qualification |
+|---|---|---|---|---|
+{{#each containers}}| `{{name}}` | {{kind}} | {{technology}} | {{responsibility}} | `{{qualification}}` |
+{{else}}| — | Aucun conteneur identifié | — | — | `UNKNOWN` |
+{{/each}}
+
+{{#if c4_container}}
+### {{c4_container.title}}
+
+```mermaid
+{{{c4_container.mermaid_code}}}
+```
+{{/if}}
+
+{{#if c4_component}}
+### {{c4_component.title}}
+
+{{#if c4_component.omitted_reason}}
+> **Information :** {{c4_component.omitted_reason}}
+{{else}}
+```mermaid
+{{{c4_component.mermaid_code}}}
+```
+{{/if}}
+{{/if}}
+
+---
+
+## 6. Vue dynamique et flux
+
+| Scénario | Type | Participants | Description | Qualification |
+|---|---|---|---|---|
+{{#each dynamics}}| {{name}} | `{{kind}}` | {{participants}} | {{description}} | `{{qualification}}` |
+{{else}}| — | — | — | Aucun scénario dynamique identifié | `UNKNOWN` |
+{{/each}}
+
+---
+
+## 7. Vue de déploiement et réalité opérationnelle
+
+### 7.1 Mapping Git ↔ Fournisseur de déploiement
+
+{{#if mapping}}
+| Propriété | Valeur |
+|---|---|
+| Component ID | `{{mapping.component_id}}` |
+| Fournisseur | `{{mapping.provider}}` |
+| Instance | {{#if mapping.instance_url}}`{{mapping.instance_url}}`{{else}}Non renseignée{{/if}} |
+| Space ID | {{#if mapping.space_id}}`{{mapping.space_id}}`{{else}}Non renseigné{{/if}} |
+| Project ID | {{#if mapping.project_id}}`{{mapping.project_id}}`{{else}}Non renseigné{{/if}} |
+| Statut du mapping | **`{{mapping.status}}`** |
+| Validé par / le | {{#if mapping.validated_by}}{{mapping.validated_by}} ({{mapping.validated_at}}){{else}}Non validé humainement{{/if}} |
+{{else}}
+> **Mapping absent (`UNKNOWN`)** : aucune correspondance Git ↔ fournisseur de déploiement validée.
+{{/if}}
+
+{{#if mapping_issues}}
+**Alertes de mapping :**
+{{#each mapping_issues}}- {{this}}
+{{/each}}
+{{/if}}
+
+### 7.2 État des déploiements observés
+
+{{#if deployment_available}}
+#### Versions actives par environnement _(basées uniquement sur le dernier déploiement `succeeded`)_
+
+| Environnement | Version active | Commit SHA | Déployé le | Dernière tentative | Rollback | Qualification |
+|---|---|---|---|---|---|---|
+{{#each deployment.environments}}| `{{environment}}` | {{#if active_version}}`{{active_version}}`{{else}}Aucune (`UNKNOWN`){{/if}} | {{#if active_commit_sha}}`{{active_commit_sha}}`{{else}}—{{/if}} | {{#if deployed_at}}{{deployed_at}}{{else}}—{{/if}} | {{#if last_attempt_state}}`{{last_attempt_state}}` ({{last_attempt_version}}){{else}}—{{/if}} | {{#if rollback_detected}}Oui{{else}}Non{{/if}} | `{{qualification}}` |
+{{else}}| — | Aucun environnement observé | — | — | — | — | `UNKNOWN` |
+{{/each}}
+
+#### Releases créées _(une release créée ne prouve pas un déploiement)_
+
+| Release ID | Version | Channel | Créée le | Commit SHA |
+|---|---|---|---|---|
+{{#each deployment.releases}}| `{{release_id}}` | `{{version}}` | {{#if channel}}{{channel}}{{else}}—{{/if}} | {{#if created_at}}{{created_at}}{{else}}—{{/if}} | {{#if commit_sha}}`{{commit_sha}}`{{else}}—{{/if}} |
+{{else}}| — | Aucune release récente | — | — | — |
+{{/each}}
+
+#### Indicateurs de déploiement
+
+- **Période :** {{deployment.success_metrics.period_days}} jours · **Périmètre :** {{deployment.success_metrics.scope}}
+- **Total déploiements terminés :** {{deployment.success_metrics.total_deployments}} (réussis : {{deployment.success_metrics.succeeded_deployments}}, échoués : {{deployment.success_metrics.failed_deployments}}, rollbacks : {{deployment.success_metrics.rollback_count}})
+- **Taux de succès :** {{#if deployment_success_rate_label}}{{deployment_success_rate_label}}{{else}}Non calculable (`UNKNOWN`){{/if}}
+- **Méthode de calcul :** {{deployment.success_metrics.calculation_method}}
+{{else}}
+> **Section partielle (`UNKNOWN`)** : données de déploiement non disponibles ou connecteur non configuré. La génération du DAT s'est poursuivie sans bloquer.
+{{/if}}
+
+---
+
+## 8. Concepts transverses et sécurité
+
+> **Règle de sécurité :** aucune valeur de variable sensible (Octopus ou dépôt) n'est jamais stockée ni exposée dans ce document (`sensitive_variables_detected={{security.sensitive_variables_detected}}`, `secrets_redaction_verified={{security.secrets_redaction_verified}}`).
+
+| Axe de sécurité | Constat / Posture | Qualification | Confiance | Lacunes à traiter |
+|---|---|---|---|---|
+{{#each security.axes}}| **{{axis}}** | {{summary}} | `{{qualification}}` | `{{confidence}}` | {{#if gaps}}{{gaps}}{{else}}—{{/if}} |
+{{else}}| — | Aucun axe évalué | `UNKNOWN` | `NONE` | — |
+{{/each}}
+
+---
+
+## 9. Décisions d'architecture (ADR)
+
+### 9.1 Décisions validées
+
+| ID | Titre | Décision | Qualification | Source |
+|---|---|---|---|---|
+{{#each adrs_validated}}| `{{adr_id}}` | {{title}} | {{decision}} | `{{qualification}}` | {{source_ref}} |
+{{else}}| — | Aucune ADR validée détectée dans le dépôt | — | `UNKNOWN` | — |
+{{/each}}
+
+### 9.2 Propositions de décisions à confirmer
+
+| ID | Titre | Proposition | Statut | Source |
+|---|---|---|---|---|
+{{#each adrs_proposed}}| `{{adr_id}}` | {{title}} | {{decision}} | `{{status}}` | {{source_ref}} |
+{{else}}| — | Aucune proposition d'ADR en attente | — | — | — |
+{{/each}}
+
+---
+
+## 10. Exigences de qualité et exploitation (DEX)
+
+> Une configuration déclarée ne constitue pas une preuve de disponibilité réelle : objectifs, configurations et observations sont strictement séparés.
+
+### 10.1 Objectifs déclarés (SLI/SLO, disponibilité, RTO/RPO)
+
+| Métrique / ENF | Objectif | Qualification | Preuves | Notes |
+|---|---|---|---|---|
+{{#each quality_dex.declared_objectives}}| {{metric}} | `{{value}}` | `{{qualification}}` | {{evidence_refs}} | {{notes}} |
+{{else}}| — | Aucun objectif SLO/RTO/RPO déclaré | `UNKNOWN` | — | À formaliser avec l'exploitation |
+{{/each}}
+
+### 10.2 Configurations d'exploitation déclarées / inférées
+
+| Paramètre / Capacité | Valeur / État | Qualification | Notes |
+|---|---|---|---|
+{{#each quality_dex.declared_configurations}}| {{metric}} | {{value}} | `{{qualification}}` | {{notes}} |
+{{else}}| — | Aucune configuration d'exploitation détectée | `UNKNOWN` | — |
+{{/each}}
+
+### 10.3 Observations d'exploitation
+
+{{#each quality_dex.observed_metrics}}- **{{metric}}** (`{{qualification}}`) : {{value}}
+{{else}}- Aucune observation runtime disponible (`UNKNOWN`).
+{{/each}}
+
+---
+
+## 11. Risques, divergences et recommandations
+
+### 11.1 Divergences détectées (Réconciliation)
+
+| ID | Sévérité | Catégorie | Constat | Déclaré vs Observé | Recommandation |
+|---|---|---|---|---|---|
+{{#each divergences}}| `{{divergence_id}}` | `{{severity}}` | `{{category}}` | **{{title}}** — {{description}} | {{#if declared_value}}`{{declared_value}}`{{else}}—{{/if}} / {{#if observed_value}}`{{observed_value}}`{{else}}—{{/if}} | {{recommendation}} |
+{{else}}| — | — | — | Aucune divergence détectée | — | — |
+{{/each}}
+
+### 11.2 Risques architecturaux consolidés
+
+| ID | Risque | Criticité | Probabilité | Impact | Recommandation |
+|---|---|---|---|---|---|
+{{#each risks}}| `{{risk_id}}` | {{title}} | `{{criticality}}` | `{{probability}}` | {{impact}} | {{recommendation}} |
+{{else}}| — | Aucun risque critique ou élevé consolidé | — | — | — | — |
+{{/each}}
+
+---
+
+## 12. Qualité et traçabilité de la génération
+
+- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} sections couvertes)
+- **Méthode de calcul :** {{completeness.calculation_method}}
+- **Conflits détectés :** {{completeness.conflicts_count}} · **Sources périmées :** {{completeness.stale_sources_count}}
+
+### Sources interrogées et fraîcheur
+
+| Source | Fournisseur | Configurée | Disponible | Interrogée | Dernière sync | Statut fraîcheur | Erreur |
+|---|---|---|---|---|---|---|---|
+{{#each sources}}| {{source_name}} | `{{provider}}` | `{{configured}}` | `{{available}}` | `{{queried}}` | {{#if last_sync_at}}{{last_sync_at}}{{else}}—{{/if}} | `{{freshness_status}}` | {{#if error}}{{error}}{{else}}—{{/if}} |
+{{else}}| — | — | — | — | — | — | `UNKNOWN` | — |
+{{/each}}
+
+### Informations manquantes
+
+{{#each completeness.missing_items}}- {{this}}
+{{else}}- Aucune information manquante critique relevée.
+{{/each}}
+
+### Éléments nécessitant une validation humaine
+
+{{#each completeness.human_validations_required}}- {{this}}
+{{else}}- Aucune validation humaine bloquante en attente.
+{{/each}}
+
+### Limites de l'analyse statique et des déductions IA
+
+{{#each completeness.static_and_ai_limits}}- {{this}}
+{{/each}}
+
+---
+
+## 13. Glossaire
+
+| Terme | Définition |
+|---|---|
+{{#each glossary}}| **{{term}}** | {{definition}} |
+{{else}}| — | — |
+{{/each}}

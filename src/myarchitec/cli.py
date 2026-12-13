@@ -869,7 +869,134 @@ def main(argv: list[str] | None = None) -> int:
     p_ui.add_argument("--allow-exec", action="store_true", default=False, help="Autorise l'option outils externes depuis l'UI.")
     p_ui.add_argument("--open", action="store_true", help="Ouvre automatiquement l'interface Studio dans le navigateur.")
 
+    p_dat = sub.add_parser(
+        "dat",
+        help="Génère, compare et gouverne les Dossiers d'Architecture Technique arc42 (Auto-DAT Engine).",
+    )
+    dat_sub = p_dat.add_subparsers(dest="dat_action", required=True)
+
+    p_dat_gen = dat_sub.add_parser("generate", help="Génère un DAT arc42 qualifié (MD/HTML/JSON) depuis le dépôt ou un instantané.")
+    p_dat_gen.add_argument("source", nargs="?", default=".", help="Chemin local ou URL Git (ignoré si --from-snapshot).")
+    p_dat_gen.add_argument("--out", default="./audit-output/dat", help="Dossier de sortie.")
+    p_dat_gen.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_dat_gen.add_argument("--component-id", default=None, help="Identifiant composant explicite.")
+    p_dat_gen.add_argument("--mapping-file", default=None, help="Registre YAML de mappings Git ↔ Déploiement.")
+    p_dat_gen.add_argument("--octopus-url", default=None, help="URL de l'instance Octopus Deploy (lecture seule).")
+    p_dat_gen.add_argument("--octopus-space", default=None, help="Space ID Octopus Deploy.")
+    p_dat_gen.add_argument("--octopus-project", default=None, help="Project ID Octopus Deploy.")
+    p_dat_gen.add_argument("--octopus-api-key-env", default="OCTOPUS_API_KEY", help="Variable d'env portant la clé API Octopus.")
+    p_dat_gen.add_argument("--octopus-snapshot", default=None, help="Snapshot local JSON/YAML de déploiements (offline/CI).")
+    p_dat_gen.add_argument("--from-snapshot", default=None, help="Régénère de façon reproductible depuis un dat-knowledge.json.")
+    p_dat_gen.add_argument("--template", default=None, help="Chemin vers un template Handlebars personnalisé.")
+    p_dat_gen.add_argument("--stale-days", type=int, default=7, help="Seuil de fraîcheur en jours (défaut : 7).")
+    p_dat_gen.add_argument("--strict", action="store_true", help="Mode strict : refuse les affirmations sans preuve.")
+    p_dat_gen.add_argument("--formats", default="md,html,json", help="Formats séparés par virgule : md,html,json.")
+    p_dat_gen.add_argument("--open", action="store_true", help="Ouvre dat.html après génération.")
+    p_dat_gen.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_dat_cmp = dat_sub.add_parser("compare", help="Compare deux instantanés dat-knowledge.json dans le temps.")
+    p_dat_cmp.add_argument("baseline", help="Chemin vers dat-knowledge.json baseline.")
+    p_dat_cmp.add_argument("current", help="Chemin vers dat-knowledge.json courant.")
+    p_dat_cmp.add_argument("--out", default=None, help="Fichier dat-diff.md optionnel à écrire.")
+    p_dat_cmp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_dat_map = dat_sub.add_parser("mapping", help="Gère le registre validé de mappings Git ↔ Fournisseur de déploiement.")
+    p_dat_map.add_argument("action", choices=["list", "propose", "validate", "reject"], help="Action sur le mapping.")
+    p_dat_map.add_argument("--file", required=True, help="Chemin vers le registre YAML des mappings.")
+    p_dat_map.add_argument("--component", default=None, help="Component ID MyArchitect.")
+    p_dat_map.add_argument("--provider", default="octopus", help="Fournisseur de déploiement (défaut : octopus).")
+    p_dat_map.add_argument("--instance-url", default=None, help="URL de l'instance de déploiement.")
+    p_dat_map.add_argument("--space-id", default=None, help="Space ID Octopus.")
+    p_dat_map.add_argument("--project-id", default=None, help="Project ID Octopus.")
+    p_dat_map.add_argument("--reviewer", default="architect", help="Responsable de la proposition / validation.")
+    p_dat_map.add_argument("--notes", default=None, help="Commentaire de traçabilité.")
+    p_dat_map.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "dat":
+        from myarchitec.dat import (
+            compare_dat_snapshots,
+            generate_dat,
+            manage_mapping_record,
+            regenerate_dat_from_snapshot,
+        )
+
+        try:
+            if args.dat_action == "generate":
+                fmts = tuple(
+                    f.strip().lower()
+                    for f in str(args.formats).split(",")
+                    if f.strip().lower() in ("md", "html", "json")
+                ) or ("md", "html", "json")
+                if args.from_snapshot:
+                    res = regenerate_dat_from_snapshot(
+                        snapshot_path=args.from_snapshot,
+                        output_dir=args.out,
+                        template_path=args.template,
+                        formats=fmts,  # type: ignore[arg-type]
+                    )
+                else:
+                    res = generate_dat(
+                        source_path=args.source,
+                        output_dir=args.out,
+                        ref=args.ref,
+                        component_id=args.component_id,
+                        mapping_file=args.mapping_file,
+                        octopus_url=args.octopus_url,
+                        octopus_space=args.octopus_space,
+                        octopus_project=args.octopus_project,
+                        octopus_api_key_env=args.octopus_api_key_env,
+                        octopus_snapshot_path=args.octopus_snapshot,
+                        template_path=args.template,
+                        stale_after_days=args.stale_days,
+                        strict_mode=args.strict,
+                        formats=fmts,  # type: ignore[arg-type]
+                    )
+                if args.open:
+                    html_file = res.get("generated_files", {}).get("html")
+                    _open_in_browser(Path(html_file) if html_file else Path(res["output_dir"]))
+            elif args.dat_action == "compare":
+                res = compare_dat_snapshots(args.baseline, args.current)
+                if args.out:
+                    out_p = Path(args.out).expanduser().resolve()
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text(res["markdown"], encoding="utf-8")
+                    res["diff_file"] = str(out_p)
+            else:
+                res = manage_mapping_record(
+                    mapping_file=args.file,
+                    action=args.action,
+                    component_id=args.component,
+                    provider=args.provider,
+                    instance_url=args.instance_url,
+                    space_id=args.space_id,
+                    project_id=args.project_id,
+                    actor=args.reviewer,
+                    notes=args.notes,
+                )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif args.dat_action == "generate":
+            comp_st = (res.get("completeness") or {}).get("status", "PARTIAL")
+            print(
+                f"DAT généré ({res['component_id']}) -> {res['output_dir']}\n"
+                f"- Complétude : {comp_st} · Divergences : {res['divergences_count']}\n"
+                f"- Instantané : {res['snapshot_hash']}\n"
+                + "\n".join(f"- {k.upper()} : {v}" for k, v in (res.get("generated_files") or {}).items())
+            )
+        elif args.dat_action == "compare":
+            print(res["markdown"])
+        else:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
 
     if args.command == "ui":
         from myarchitec.web_ui import run_studio_server
