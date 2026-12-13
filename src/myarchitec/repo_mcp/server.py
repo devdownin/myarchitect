@@ -10,11 +10,14 @@ from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.mcp_transport import (
     add_transport_args,
     register_health_route,
     run_mcp_server,
 )
+from myarchitec.common.redaction import redact_text
+from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .architecture import build_architecture_map
 from .commit_impact import analyze_commit_impact
@@ -58,6 +61,7 @@ IMPLEMENTED_TOOLS = [
     "propose_nfr_candidates",
     "extract_nfr_specs",
     "export_supervision_manifest",
+    "read_source_slice",
 ]
 
 
@@ -98,15 +102,32 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         extra_excludes: list[str] | None = None,
         include_git_hotspots: bool = True,
         max_hotspots: int = 10,
+        summary_only: bool = False,
     ) -> dict[str, Any]:
         try:
-            return collect_repository_inventory(
+            res = collect_repository_inventory(
                 source_path=source_path,
                 ref=ref,
                 extra_excludes=extra_excludes or (),
                 include_git_hotspots=include_git_hotspots,
                 max_hotspots=max_hotspots,
             )
+            if summary_only:
+                deps = res.get("dependencies") or []
+                mods = res.get("modules") or []
+                return {
+                    "summary_only": True,
+                    "source": res.get("source"),
+                    "stacks": res.get("stacks", []),
+                    "languages": res.get("languages", {}),
+                    "modules_count": len(mods),
+                    "dependencies_count": len(deps),
+                    "dependencies_sample": deps[:15] if isinstance(deps, list) else [],
+                    "ci_cd_files": res.get("ci_cd_files", [])[:10],
+                    "git_hotspots": (res.get("git_hotspots") or [])[:5],
+                    "eol_summary": res.get("eol_summary"),
+                }
+            return res
         except AuditError as exc:
             return exc.to_dict()
 
@@ -174,15 +195,35 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         stack: Literal["auto", "java", "dotnet", "all"] = "auto",
         extra_excludes: list[str] | None = None,
         max_matches_per_rule: int = 50,
+        summary_only: bool = False,
     ) -> dict[str, Any]:
         try:
-            return run_heuristics_scan(
+            res = run_heuristics_scan(
                 source_path=source_path,
                 ref=ref,
                 stack=stack,
                 extra_excludes=extra_excludes or (),
                 max_matches_per_rule=max_matches_per_rule,
             )
+            if summary_only:
+                rules = res.get("heuristics") or []
+                return {
+                    "summary_only": True,
+                    "source": res.get("source"),
+                    "detected_stacks": res.get("detected_stacks", []),
+                    "total_hits": sum(int(r.get("total_occurrences") or 0) for r in rules if isinstance(r, dict)),
+                    "rules": [
+                        {
+                            "rule_id": r.get("rule_id"),
+                            "severity": r.get("severity"),
+                            "total_occurrences": r.get("total_occurrences"),
+                            "sample_matches": (r.get("matches") or [])[:3],
+                        }
+                        for r in rules
+                        if isinstance(r, dict) and int(r.get("total_occurrences") or 0) > 0
+                    ],
+                }
+            return res
         except AuditError as exc:
             return exc.to_dict()
 
@@ -395,15 +436,29 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         formats: list[str] | None = None,
         extra_excludes: list[str] | None = None,
         discover: bool = True,
+        summary_only: bool = False,
     ) -> dict[str, Any]:
         try:
-            return extract_kafka_landscape(
+            res = extract_kafka_landscape(
                 sources,
                 output_dir=output_dir,
                 formats=formats or ("json", "md", "html", "docx"),
                 extra_excludes=extra_excludes or (),
                 discover=discover,
             )
+            if summary_only:
+                topics = res.get("topics") or []
+                findings = res.get("findings") or []
+                return {
+                    "summary_only": True,
+                    "repos_count": len(res.get("repositories") or []),
+                    "topics_count": len(topics),
+                    "topics_sample": [t.get("name") if isinstance(t, dict) else t for t in topics[:20]],
+                    "findings_count": len(findings),
+                    "findings": findings[:20],
+                    "generated_files": res.get("generated_files"),
+                }
+            return res
         except AuditError as exc:
             return exc.to_dict()
         except ValueError as exc:
@@ -518,6 +573,53 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 component_id=component_id,
                 extra_excludes=extra_excludes or (),
             )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="read_source_slice",
+        description=(
+            "Lit en lecture seule une plage de lignes bornée d'un fichier du dépôt cible "
+            "(avec protection anti path-traversal et masquage automatique des secrets). "
+            "Indispensable pour les agents distants (HTTP) qui qualifient les indices F-AUTO-*."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def read_source_slice(
+        source_path: str,
+        rel_path: str,
+        start_line: int = 1,
+        end_line: int = 80,
+        ref: str | None = None,
+        max_lines: int = 200,
+    ) -> dict[str, Any]:
+        try:
+            source_desc = resolve_source(source_path, ref=ref)
+            with IsolatedWorkspace(source_desc) as root:
+                target = ensure_within_root(root, (root / rel_path).resolve())
+                if not target.is_file():
+                    raise AuditError(
+                        ErrorCode.REPO_INACCESSIBLE,
+                        f"Fichier introuvable dans la source : '{rel_path}'.",
+                    )
+                raw_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+                total = len(raw_lines)
+                s_idx = max(1, int(start_line))
+                cap = max(1, min(int(max_lines), 200))
+                e_idx = min(total, max(s_idx, int(end_line)), s_idx + cap - 1)
+                slice_text = "\n".join(
+                    f"{ln}: {raw_lines[ln - 1]}" for ln in range(s_idx, e_idx + 1)
+                )
+                redacted = redact_text(slice_text)
+                return {
+                    "path": target.relative_to(root).as_posix(),
+                    "start_line": s_idx,
+                    "end_line": e_idx,
+                    "total_lines": total,
+                    "truncated": e_idx < min(total, int(end_line)),
+                    "redacted_secrets_count": redacted.redaction_count,
+                    "excerpt": redacted.text,
+                }
         except AuditError as exc:
             return exc.to_dict()
 

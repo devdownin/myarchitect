@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
-from myarchitec.common.errors import AuditError
+from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.mcp_transport import (
     add_transport_args,
+    build_served_report_urls,
+    emit_mcp_progress,
     register_health_route,
     run_mcp_server,
 )
@@ -20,9 +24,11 @@ from .bootstrap import bootstrap_audit_workspace
 from .compare import compare_audit_results
 from .dossier import build_project_dossier
 from .evidence import get_evidence, record_evidence
+from .issue_exporter import export_remediation_issues as export_remediation_issues_impl
 from .report_generator import generate_report
 from .requirements import list_requirement_packs, load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
+from .review_queue import build_review_queue
 from .kafka_crosscheck import import_kafka_crosscheck
 from .sarif import import_sarif_report
 from .spec_bootstrap import bootstrap_spec_workspace
@@ -55,6 +61,7 @@ OUTPUT_WRITE_ANNOTATIONS = ToolAnnotations(
 IMPLEMENTED_TOOLS = [
     "server_info",
     "bootstrap_audit",
+    "run_pre_audit",
     "load_requirements",
     "record_audit_evidence",
     "get_audit_evidence",
@@ -78,6 +85,9 @@ IMPLEMENTED_TOOLS = [
     "generate_dat",
     "compare_dat",
     "manage_dat_mapping",
+    "get_review_queue",
+    "export_remediation_issues",
+    "review_dat_decision",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -122,7 +132,7 @@ def register_tools(
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
-    def bootstrap_audit(
+    async def bootstrap_audit(
         source_path: str,
         output_dir: str,
         project_name: str | None = None,
@@ -138,9 +148,11 @@ def register_tools(
         tags: list[str] | None = None,
         gate: str | None = None,
         pre_evaluate: bool = True,
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
-            return bootstrap_audit_workspace(
+            await emit_mcp_progress(ctx, 1, 3, "Pré-collecte déterministe en cours...")
+            res = bootstrap_audit_workspace(
                 source_path=source_path,
                 output_dir=output_dir,
                 project_name=project_name,
@@ -158,6 +170,99 @@ def register_tools(
                 gate=gate,
                 pre_evaluate=pre_evaluate,
             )
+            await emit_mcp_progress(ctx, 3, 3, "Pré-collecte terminée.")
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="run_pre_audit",
+        description=(
+            "Exécute en 1 seul appel MCP le pré-audit déterministe complet + fiche human-review.yml "
+            "+ génération des livrables Word (.docx), Portail HTML et Markdown (et optionnellement DAT arc42). "
+            "Idéal pour les agents à budget d'appels contraint (ChatGPT, Kex-anHarness)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    async def run_pre_audit_tool(
+        source_path: str,
+        output_dir: str = "./audit-output",
+        ref: str | None = None,
+        referential_path: str | None = None,
+        profiles: list[str] | str | None = None,
+        run_tools: bool = False,
+        allow_build: bool = False,
+        audience: Literal["full", "executive"] = "full",
+        convert_pdf: bool = False,
+        include_dat: bool = False,
+        mapping_file: str | None = None,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        try:
+            total_steps = 4 if include_dat else 3
+            await emit_mcp_progress(ctx, 1, total_steps, "Étape 1 : pré-collecte déterministe (bootstrap_audit)...")
+            boot = bootstrap_audit_workspace(
+                source_path=source_path,
+                output_dir=output_dir,
+                ref=ref,
+                referential_path=referential_path,
+                run_tools=run_tools,
+                allow_exec=allow_exec,
+                allow_build=allow_build,
+                render_png=True,
+                profiles=profiles,
+                pre_evaluate=True,
+            )
+            await emit_mcp_progress(ctx, 2, total_steps, "Étape 2 : export human-review.yml & validation QA...")
+            review_sheet = export_human_review_sheet(audit_results_path=boot["files"]["audit_results"])
+            src_for_report: Path | None = None
+            try:
+                cand = Path(source_path).expanduser()
+                if cand.is_dir():
+                    src_for_report = cand.resolve()
+            except OSError:
+                src_for_report = None
+            await emit_mcp_progress(ctx, 3, total_steps, "Étape 3 : génération Word (.docx), HTML et Markdown...")
+            rep = generate_report(
+                audit_results_path=boot["files"]["audit_results"],
+                output_dir=boot["output_dir"],
+                source_path=src_for_report,
+                referential_path=referential_path,
+                formats=("docx", "md", "html"),
+                convert_pdf=convert_pdf,
+                audience=audience,
+            )
+            files: dict[str, Any] = dict(boot["files"])
+            files.update(rep.get("generated_files") or {})
+            if review_sheet.get("review_sheet_path"):
+                files["review_sheet"] = review_sheet["review_sheet_path"]
+
+            dat_res: dict[str, Any] | None = None
+            if include_dat:
+                from myarchitec.dat import generate_dat
+
+                await emit_mcp_progress(ctx, 4, total_steps, "Étape 4 : génération du DAT arc42...")
+                dat_res = generate_dat(
+                    source_path=source_path,
+                    output_dir=Path(boot["output_dir"]) / "dat",
+                    ref=ref,
+                    mapping_file=mapping_file,
+                )
+                for dk, dv in (dat_res.get("generated_files") or {}).items():
+                    files[f"dat_{dk}"] = dv
+
+            payload: dict[str, Any] = {
+                "audit_id": boot["audit_id"],
+                "output_dir": boot["output_dir"],
+                "overview": boot["overview"],
+                "files": files,
+                "qa_valid": rep.get("qa_valid"),
+                "dat": dat_res,
+            }
+            urls = build_served_report_urls(server, files)
+            if urls:
+                payload["report_urls"] = urls
+            return payload
         except AuditError as exc:
             return exc.to_dict()
 
@@ -433,7 +538,7 @@ def register_tools(
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
-    def generate_audit_report(
+    async def generate_audit_report(
         audit_results_path: str,
         output_dir: str,
         source_path: str | None = None,
@@ -444,9 +549,11 @@ def register_tools(
         convert_pdf: bool = False,
         baseline_results_path: str | None = None,
         audience: Literal["full", "executive"] = "full",
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
-            return generate_report(
+            await emit_mcp_progress(ctx, 1, 2, "Validation QA et génération des rapports Word/HTML/MD...")
+            res = generate_report(
                 audit_results_path=audit_results_path,
                 output_dir=output_dir,
                 source_path=source_path,
@@ -458,6 +565,11 @@ def register_tools(
                 baseline_results_path=baseline_results_path,
                 audience=audience,
             )
+            urls = build_served_report_urls(server, res.get("generated_files") or {})
+            if urls:
+                res["report_urls"] = urls
+            await emit_mcp_progress(ctx, 2, 2, "Rapports générés.")
+            return res
         except AuditError as exc:
             return exc.to_dict()
 
@@ -673,7 +785,7 @@ def register_tools(
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
-    def generate_dat_tool(
+    async def generate_dat_tool(
         source_path: str,
         output_dir: str,
         ref: str | None = None,
@@ -686,11 +798,13 @@ def register_tools(
         stale_after_days: int = 7,
         strict_mode: bool = False,
         formats: list[Literal["md", "html", "json"]] = ["md", "html", "json"],
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         from myarchitec.dat import generate_dat
 
         try:
-            return generate_dat(
+            await emit_mcp_progress(ctx, 1, 2, "Extraction AKM, réconciliation et rendu DAT arc42...")
+            res = generate_dat(
                 source_path=source_path,
                 output_dir=output_dir,
                 ref=ref,
@@ -704,6 +818,11 @@ def register_tools(
                 strict_mode=strict_mode,
                 formats=formats,
             )
+            urls = build_served_report_urls(server, res.get("generated_files") or {})
+            if urls:
+                res["report_urls"] = urls
+            await emit_mcp_progress(ctx, 2, 2, "DAT arc42 généré.")
+            return res
         except AuditError as exc:
             return exc.to_dict()
 
@@ -756,6 +875,111 @@ def register_tools(
                 actor=actor,
                 notes=notes,
             )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_review_queue",
+        description=(
+            "Retourne la file d'instruction priorisée (bloquantes CAT, exigences non vérifiables, "
+            "indices F-AUTO-*) d'un fichier `audit-results.json` pour revue interactive."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_review_queue_tool(audit_results_path: str) -> dict[str, Any]:
+        try:
+            return build_review_queue(audit_results_path)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="export_remediation_issues",
+        description=(
+            "Exporte le plan de remédiation P0–P3 d'un `audit-results.json` vers Jira CSV, "
+            "CSV générique ou GitHub Issues Markdown."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def export_remediation_issues_tool(
+        audit_results_path: str,
+        fmt: Literal["jira-csv", "csv", "github-md"] = "jira-csv",
+        output_path: str | None = None,
+        priorities: list[str] | None = None,
+        quick_wins_only: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            res = export_remediation_issues_impl(
+                audit_results_path=audit_results_path,
+                fmt=fmt,
+                output_path=output_path,
+                priorities=priorities,
+                quick_wins_only=quick_wins_only,
+            )
+            urls = build_served_report_urls(server, {"export": res.get("output_path")})
+            if urls:
+                res["report_urls"] = urls
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="review_dat_decision",
+        description=(
+            "Valide ou rejette une proposition d'ADR (`kind='adr'`, `decision='validate'|'reject'`) "
+            "ou acquitte une divergence humaine (`kind='divergence'`) dans `dat-knowledge.json`, "
+            "puis régénère `dat.md` et `dat.html`."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def review_dat_decision_tool(
+        dat_knowledge_path: str,
+        kind: Literal["adr", "divergence"],
+        item_id: str,
+        decision: Literal["validate", "reject", "ack"] = "validate",
+        reviewer: str = "architect",
+        justification: str = "",
+    ) -> dict[str, Any]:
+        from myarchitec.dat import reconcile_knowledge, render_dat_outputs
+        from myarchitec.dat.models import ArchitectureKnowledgeModel, FactQualification
+
+        try:
+            dat_file = Path(dat_knowledge_path).expanduser().resolve()
+            if not dat_file.is_file():
+                raise AuditError(ErrorCode.VALIDATION_FAILED, f"Fichier dat-knowledge.json introuvable : '{dat_file}'.")
+            model = ArchitectureKnowledgeModel.model_validate(json.loads(dat_file.read_text(encoding="utf-8")))
+            if kind == "adr":
+                idx = next((i for i, a in enumerate(model.adrs_proposed) if a.adr_id == item_id), None)
+                if idx is None:
+                    raise AuditError(ErrorCode.VALIDATION_FAILED, f"ADR proposée introuvable : '{item_id}'.")
+                adr = model.adrs_proposed.pop(idx)
+                if decision == "validate":
+                    adr.status = "VALIDATED"
+                    adr.qualification = FactQualification.DECLARED
+                    adr.rationale = justification or f"Validée par {reviewer}"
+                    model.adrs_validated.append(adr)
+                elif decision == "reject":
+                    model.generation_warnings.append(f"ADR {item_id} rejetée par {reviewer}")
+                else:
+                    raise AuditError(ErrorCode.INVALID_INPUT, f"Décision ADR invalide : '{decision}'.")
+                reconcile_knowledge(model)
+            else:
+                div = next((d for d in model.divergences if d.divergence_id == item_id), None)
+                if div is None:
+                    raise AuditError(ErrorCode.VALIDATION_FAILED, f"Divergence introuvable : '{item_id}'.")
+                div.requires_human_validation = False
+                div.recommendation = f"{div.recommendation} [Acquitté par {reviewer}" + (f": {justification}]" if justification else "]")
+
+            out_res = render_dat_outputs(model, dat_file.parent, formats=("md", "html", "json"))
+            urls = build_served_report_urls(server, out_res.get("generated_files") or {})
+            if urls:
+                out_res["report_urls"] = urls
+            return {
+                "component_id": model.component_id,
+                "adrs_validated_count": len(model.adrs_validated),
+                "adrs_proposed_count": len(model.adrs_proposed),
+                "open_divergences_count": sum(1 for d in model.divergences if d.requires_human_validation),
+                **out_res,
+            }
         except AuditError as exc:
             return exc.to_dict()
 

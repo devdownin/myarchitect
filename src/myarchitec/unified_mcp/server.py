@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -37,60 +38,175 @@ READ_ONLY_ANNOTATIONS = ToolAnnotations(
 )
 
 
-def _unique_tools_list() -> list[str]:
+TOOLSET_GROUPS: dict[str, set[str]] = {
+    "core": {"server_info", "read_source_slice"},
+    "audit": {
+        "server_info",
+        "read_source_slice",
+        "repository_inventory",
+        "dependency_graph",
+        "architecture_map",
+        "scan_heuristics",
+        "analyze_ast",
+        "analyze_debt_hotspots",
+        "analyze_context_signals",
+        "analyze_vap_dat",
+        "bootstrap_audit",
+        "run_pre_audit",
+        "load_requirements",
+        "record_audit_evidence",
+        "get_audit_evidence",
+        "upsert_finding",
+        "set_compliance_status",
+        "upsert_risk",
+        "upsert_remediation_action",
+        "set_human_review",
+        "get_review_queue",
+        "export_review_sheet",
+        "apply_human_review",
+        "validate_audit_results",
+        "generate_audit_report",
+        "compare_audits",
+        "import_sarif",
+        "export_remediation_issues",
+        "build_project_dossier",
+    },
+    "specs": {
+        "server_info",
+        "read_source_slice",
+        "discover_topology",
+        "extract_spec_surfaces",
+        "bootstrap_spec_workspace",
+        "validate_and_render_specs",
+        "generate_spec_report",
+        "export_spec_artifacts",
+        "build_project_dossier",
+    },
+    "dat": {
+        "server_info",
+        "read_source_slice",
+        "generate_dat",
+        "compare_dat",
+        "manage_dat_mapping",
+        "review_dat_decision",
+    },
+    "kafka": {
+        "server_info",
+        "read_source_slice",
+        "kafka_flow_graph",
+        "kafka_landscape",
+        "import_kafka_crosscheck",
+    },
+    "argos": {
+        "server_info",
+        "read_source_slice",
+        "commit_impact",
+        "propose_nfr_candidates",
+        "extract_nfr_specs",
+        "export_supervision_manifest",
+    },
+    "exec": {
+        "server_info",
+        "list_available_tools",
+        "run_static_analysis",
+        "run_architecture_rules",
+    },
+}
+
+
+def resolve_allowed_tools(toolsets: Sequence[str] | str | None) -> tuple[list[str], set[str] | None]:
+    """Résout la liste des toolsets actifs et l'ensemble des noms d'outils autorisés (`None` = tous)."""
+    if not toolsets:
+        return ["all"], None
+    raw_list = [t.strip().lower() for t in (toolsets.split(",") if isinstance(toolsets, str) else toolsets) if str(t).strip()]
+    if not raw_list or "all" in raw_list:
+        return ["all"], None
+    allowed: set[str] = {"server_info"}
+    active: list[str] = []
+    for ts in raw_list:
+        if ts in TOOLSET_GROUPS:
+            active.append(ts)
+            allowed.update(TOOLSET_GROUPS[ts])
+    if not active:
+        return ["all"], None
+    return active, allowed
+
+
+def _unique_tools_list(allowed: set[str] | None = None) -> list[str]:
     ordered: list[str] = ["server_info"]
     for group in (REPO_TOOLS, EXEC_TOOLS, REPORT_TOOLS):
         for name in group:
             if name not in ordered:
                 ordered.append(name)
+    if allowed is not None:
+        return [name for name in ordered if name in allowed]
     return ordered
 
 
-def get_unified_server_info(profile: Literal["read-only", "full"]) -> dict[str, Any]:
+def get_unified_server_info(
+    profile: Literal["read-only", "full"],
+    toolsets: Sequence[str] | str | None = None,
+) -> dict[str, Any]:
     """Retourne les métadonnées du serveur MCP unifié."""
     allow_exec = profile == "full"
+    active_ts, allowed = resolve_allowed_tools(toolsets)
     return {
         "name": "myarchitec-mcp",
         "version": __version__,
         "profile": profile,
         "allow_exec": allow_exec,
+        "active_toolsets": active_ts,
+        "available_toolsets": sorted(TOOLSET_GROUPS.keys()),
         "permission_mode": "unified_full" if allow_exec else "unified_read_only",
-        "implemented_tools": _unique_tools_list(),
+        "implemented_tools": _unique_tools_list(allowed),
         "planned_tools": [],
         "schema_version": "1.2",
     }
 
 
-def create_unified_server(profile: Literal["read-only", "full"] = "read-only") -> MCPServer:
-    """Construit le serveur MCP unifié selon le profil de sécurité demandé."""
+def create_unified_server(
+    profile: Literal["read-only", "full"] = "read-only",
+    toolsets: Sequence[str] | str | None = None,
+) -> MCPServer:
+    """Construit le serveur MCP unifié selon le profil de sécurité et les toolsets demandés."""
     allow_exec = profile == "full"
+    _, allowed = resolve_allowed_tools(toolsets)
     server = MCPServer(
         name="myarchitec-mcp",
         version=__version__,
         instructions=(
             "Serveur MCP unifié MyArchitec (inventaire, graphes, cartographie, "
-            "heuristiques, preuves, QA Phase 8, génération DOCX/MD et outils isolés)."
+            "heuristiques, preuves, QA Phase 8, génération DOCX/MD/DAT et outils isolés)."
         ),
     )
 
     @server.tool(
         name="server_info",
-        description="Retourne le profil, le statut allow_exec et la liste complète des outils unifiés.",
+        description="Retourne le profil, le statut allow_exec, les toolsets actifs et la liste des outils.",
         annotations=READ_ONLY_ANNOTATIONS,
     )
     def server_info() -> dict[str, Any]:
-        return get_unified_server_info(profile=profile)
+        return get_unified_server_info(profile=profile, toolsets=toolsets)
 
     register_repo_tools(server, include_server_info=False)
     register_exec_tools(server, allow_exec=allow_exec, include_server_info=False)
     register_report_tools(server, allow_exec=allow_exec, include_server_info=False)
+
+    if allowed is not None:
+        tool_mgr = getattr(server, "_tool_manager", None)
+        tools_dict = getattr(tool_mgr, "_tools", None)
+        if isinstance(tools_dict, dict):
+            for name in list(tools_dict.keys()):
+                if name not in allowed:
+                    del tools_dict[name]
+
     register_resources_and_prompts(server)
-    register_health_route(server, lambda: get_unified_server_info(profile=profile))
+    register_health_route(server, lambda: get_unified_server_info(profile=profile, toolsets=toolsets))
     return server
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Parse `--profile` / `--allow-exec` et démarre le serveur MCP unifié."""
+    """Parse `--profile` / `--allow-exec` / `--toolsets` et démarre le serveur MCP unifié."""
     parser = argparse.ArgumentParser(description="Serveur MCP unifié MyArchitec")
     parser.add_argument(
         "--profile",
@@ -104,10 +220,15 @@ def main(argv: list[str] | None = None) -> None:
         default=False,
         help="Alias pour --profile full.",
     )
+    parser.add_argument(
+        "--toolsets",
+        default=None,
+        help="Sous-ensembles d'outils à exposer (virgule) : all, audit, specs, dat, kafka, argos, exec.",
+    )
     add_transport_args(parser)
     args = parser.parse_args(argv)
     profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
-    server = create_unified_server(profile=profile)
+    server = create_unified_server(profile=profile, toolsets=args.toolsets)
     run_mcp_server(server, args)
 
 

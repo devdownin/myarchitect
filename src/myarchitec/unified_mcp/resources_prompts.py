@@ -75,6 +75,36 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         return _read_asset("schemas/audit-results.schema.json")
 
     @server.resource(
+        "myarchitec://schemas/dat-knowledge",
+        name="dat_knowledge_schema",
+        title="JSON Schema dat-knowledge v1.0 (Auto-DAT AKM)",
+        description="Schéma JSON canonique du modèle Architecture Knowledge Model (`dat-knowledge.json`).",
+        mime_type="application/json",
+    )
+    def dat_schema_resource() -> str:
+        return _read_asset("schemas/dat-knowledge.schema.json")
+
+    @server.resource(
+        "myarchitec://schemas/supervision-manifest",
+        name="supervision_manifest_schema",
+        title="JSON Schema supervision-manifest v1.0 (ARGOS)",
+        description="Schéma JSON du manifeste de supervision exporté vers Kex-anHarness / ARGOS.",
+        mime_type="application/json",
+    )
+    def supervision_schema_resource() -> str:
+        return _read_asset("schemas/supervision-manifest.schema.json")
+
+    @server.resource(
+        "myarchitec://templates/dat-arc42",
+        name="dat_arc42_template",
+        title="Template Handlebars arc42 v1 (MyArchitect Auto-DAT)",
+        description="Template versionné arc42 13 sections utilisé par `generate_dat`.",
+        mime_type="text/markdown",
+    )
+    def dat_template_resource() -> str:
+        return _read_asset("templates/dat-arc42.v1.md.hbs")
+
+    @server.resource(
         "myarchitec://skill/software-specification-discovery",
         name="software_specification_discovery_skill",
         title="Skill Software Specification Discovery",
@@ -214,4 +244,61 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             "`02-functional-specifications.md`, `03-technical-specifications.md`).\n"
             f"5. Appelle `validate_and_render_specs(output_dir={output_dir!r}, source_path={source_path!r}, "
             f"audit_results_path={audit_results_path or None!r}, verify_references=True)`."
+        )
+
+    @server.prompt(
+        name="dat-generate",
+        title="Génération d'un DAT arc42 qualifié (Auto-DAT)",
+        description="Orchestre la génération d'un DAT arc42 avec qualification des faits, C4 validé et réconciliation déploiement.",
+    )
+    def prompt_dat_generate(
+        source_path: str,
+        output_dir: str = "./audit-output/dat",
+        mapping_file: str = "",
+        strict_mode: bool = False,
+    ) -> str:
+        return (
+            f"Génère un Dossier d'Architecture Technique (DAT arc42) qualifié pour `{source_path}` "
+            f"dans `{output_dir}`.\n\n"
+            "Règles impératives :\n"
+            "1. Lis `myarchitec://schemas/dat-knowledge` pour les qualifications (`DECLARED`, `OBSERVED`, `INFERRED`, `UNKNOWN`, `STALE`, `CONFLICT`).\n"
+            "2. Ne transforme jamais une déduction IA en fait `DECLARED` ou `OBSERVED` sans preuve.\n"
+            f"3. Appelle `generate_dat(source_path={source_path!r}, output_dir={output_dir!r}, "
+            f"mapping_file={mapping_file or None!r}, strict_mode={strict_mode})`.\n"
+            "4. Synthétise l'état de complétude (`COMPLETE` / `PARTIAL` / `NEEDS_REVIEW`), les divergences détectées "
+            "et les validations humaines attendues (mapping Octopus, ADR proposées)."
+        )
+
+    @server.prompt(
+        name="dat-review-divergences",
+        title="Instruction des divergences et ADR proposées d'un DAT",
+        description="Guide la revue humaine interactive des conflits Git/Déploiement, sources périmées et ADR proposées.",
+    )
+    def prompt_dat_review_divergences(dat_knowledge_path: str) -> str:
+        return (
+            f"Conduis la revue humaine de l'instantané DAT `{dat_knowledge_path}`.\n\n"
+            "Procédure :\n"
+            "1. Lis les divergences (`CONFLICT`, `STALE`, `unvalidated_mapping`) et les ADR proposées (`adrs_proposed`).\n"
+            "2. Pour chaque élément, présente le fait déclaré vs observé et demande confirmation à l'utilisateur.\n"
+            "3. Applique chaque décision validée via `review_dat_decision(...)` ou `manage_dat_mapping(...)`."
+        )
+
+    @server.prompt(
+        name="kafka-and-argos-review",
+        title="Revue transverse Kafka & manifeste de supervision ARGOS",
+        description="Enchaîne kafka_flow_graph / kafka_landscape, extract_nfr_specs et export_supervision_manifest.",
+    )
+    def prompt_kafka_and_argos_review(
+        source_path: str,
+        output_dir: str = "./audit-output",
+    ) -> str:
+        return (
+            f"Analyse les flux Kafka et le contrat de supervision ARGOS sur `{source_path}` "
+            f"(livrables dans `{output_dir}`).\n\n"
+            "Procédure :\n"
+            f"1. Appelle `kafka_landscape(source_path={source_path!r}, output_dir={output_dir!r}, summary_only=True)` "
+            "(ou `kafka_flow_graph` pour un dépôt unique).\n"
+            f"2. Appelle `extract_nfr_specs(source_path={source_path!r})` puis `propose_nfr_candidates(source_path={source_path!r})`.\n"
+            f"3. Appelle `export_supervision_manifest(source_path={source_path!r}, output_dir={output_dir!r})` "
+            "et liste les topics observés non déclarés ainsi que les ENF manquantes."
         )

@@ -673,6 +673,11 @@ def main(argv: list[str] | None = None) -> int:
         default=False,
         help="Alias pour --profile full.",
     )
+    p_mcp.add_argument(
+        "--toolsets",
+        default=None,
+        help="Sous-ensembles d'outils à exposer (virgule) : all, audit, specs, dat, kafka, argos, exec.",
+    )
     add_transport_args(p_mcp)
 
     p_kex = sub.add_parser(
@@ -1441,7 +1446,7 @@ def main(argv: list[str] | None = None) -> int:
         from myarchitec.unified_mcp.server import create_unified_server
 
         profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
-        server = create_unified_server(profile=profile)
+        server = create_unified_server(profile=profile, toolsets=args.toolsets)
         run_mcp_server(server, args)
         return 0
 

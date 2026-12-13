@@ -90,6 +90,7 @@ def register_reports_routes(server: MCPServer, reports_dir: str | Path) -> None:
         return
 
     root = Path(reports_dir).resolve()
+    setattr(server, "_served_reports_root", root)
 
     async def reports_index(_request: Request) -> Response:
         from myarchitec.report_mcp.studio_gallery import render_reports_gallery_html
@@ -264,6 +265,40 @@ def build_uvicorn_log_config() -> dict[str, Any]:
         err_filters.append("ignore_benign_upgrade")
     err_logger["filters"] = err_filters
     return cfg
+
+
+def build_served_report_urls(
+    server: MCPServer | None,
+    paths_by_key: dict[str, Any],
+) -> dict[str, str]:
+    """Construit les URLs `/reports/<rel>` pour les livrables situés sous `--serve-reports`."""
+    if server is None:
+        return {}
+    served_root = getattr(server, "_served_reports_root", None)
+    if served_root is None:
+        return {}
+    root = Path(served_root).resolve()
+    urls: dict[str, str] = {}
+    for key, raw_path in paths_by_key.items():
+        if not raw_path or not isinstance(raw_path, (str, Path)):
+            continue
+        try:
+            rel = Path(raw_path).expanduser().resolve().relative_to(root).as_posix()
+            urls[key] = f"/reports/{rel}"
+        except (ValueError, OSError):
+            continue
+    return urls
+
+
+async def emit_mcp_progress(ctx: Any, progress: float, total: float, message: str) -> None:
+    """Émet une notification MCP `notifications/progress` + `info` (sans erreur hors session)."""
+    if ctx is None:
+        return
+    try:
+        await ctx.report_progress(progress, total, message)
+        await ctx.info(message)
+    except (ValueError, RuntimeError, AttributeError):
+        pass
 
 
 def run_mcp_server(server: MCPServer, args: argparse.Namespace) -> None:
