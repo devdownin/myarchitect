@@ -1,6 +1,6 @@
 # MyArchitec — Audit d'architecture logicielle assisté par IA & serveurs MCP
 
-> **Site web & documentation GitHub Pages :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Image Docker officielle :** `ghcr.io/devdownin/myarchitect:latest`
+> **Site web & documentation GitHub Pages :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Image Docker officielle :** `ghcr.io/devdownin/myarchitect:latest`
 
 **MyArchitec** est un dispositif complet d'audit d'architecture logicielle, de **génération Auto-DAT (arc42)** et de **découverte de spécifications fonctionnelles & techniques** combinant :
 - un **skill d'audit d'architecture** ([`skills/software-architecture-audit/SKILL.md`](skills/software-architecture-audit/SKILL.md)) et un **skill maître de spécifications** ([`skills/software-specification-discovery/SKILL.md`](skills/software-specification-discovery/SKILL.md)) complété par **6 skills spécialisés** (`spec-*`),
@@ -178,6 +178,13 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 # Démarrer le serveur MCP unifié en Streamable HTTP (avec Bearer auth, --toolsets et /reports/)
 .\.venv\Scripts\myarchitec.exe mcp --profile read-only --toolsets audit,specs,dat --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports .\audit-output
 
+# ARGOS : exporter le manifeste de supervision de chaque composant déclaré, puis le publier
+.\.venv\Scripts\myarchitec.exe supervision-manifest C:\repos\order-service --out .\manifests-out
+$env:ARGOS_MANIFESTS_TOKEN="…"; .\.venv\Scripts\myarchitec.exe publish-manifests .\manifests-out --repository http://localhost:8095 --events-out .\manifests-out\events.txt
+
+# Vue transverse Kafka sur tous les dépôts d'un dossier parent
+.\.venv\Scripts\myarchitec.exe kafka-landscape C:\repos --out .\audit-output\kafka-landscape
+
 # Vérifier l'intégration dans Kex-anHarness et exporter les compétences condensées (<= 3000 car.)
 .\.venv\Scripts\myarchitec.exe kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
 .\.venv\Scripts\myarchitec.exe kex-probe --skill-only --export-skill .\kex-skill.md
@@ -213,6 +220,31 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
     $env:REPOWISE_ACCEPT_AGPL_LICENSE = "true"
     docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml up --build
     ```
+
+---
+
+## ARGOS : de la conception à la supervision
+
+MyArchitec est le volet **conception** d'[ARGOS](https://devdownin.github.io/Argos/), qui vérifie que ce
+qui tourne sur Kafka est ce que l'architecture avait prévu. Ce dépôt lit ce que l'équipe déclare et le
+remet à [Kex-anHarness](https://github.com/devdownin/Kex-anHarness) sous forme d'un manifeste de
+supervision ; rien n'est déduit du code. Le détail est dans
+[`docs/supervision-manifest.md`](docs/supervision-manifest.md).
+
+| Élément | Rôle |
+|---|---|
+| `catalog-info.yaml` | Identité du composant au format Backstage (`metadata.name` = `component_id`, `spec.system`, `spec.owner`, annotation facultative `argos.io/previous-ids`). Un fichier qui déclare un `Component` marque une application, à toute profondeur d'un monodépôt |
+| `argos-supervision.yaml` | Contrat de supervision, à côté du `catalog-info.yaml` : topics `kafka` produits et consommés, `flow_links`, `nfrs` typées, `environments` (noms physiques). Chaque entrée est citée comme source |
+| `propose_nfr_candidates` | Outil MCP : seuils chiffrés de la configuration (`.properties`, `.yml`, `appsettings*.json`, `*.config`) mis en forme d'ENF candidates. Une candidate n'a ni source de mesure ni criticité : un responsable la valide avant de l'écrire dans `argos-supervision.yaml` |
+| `extract_nfr_specs` | Outil MCP : ENF déclarées lues en spécifications typées ; sans `data_source`, `NON_SUPERVISED` |
+| `myarchitec supervision-manifest` | Export d'un manifeste par composant déclaré, avec son empreinte RFC 8785 (`content_hash`) ; code 1 sur un refus motivé. Outil MCP : `export_supervision_manifest` |
+| `myarchitec publish-manifests` | Dépôt de chaque manifeste, revérifié, dans le dépôt des manifestes (`/manifests/<component_id>/<commit>.json`, immuable) et écriture des événements « manifeste publié » |
+| `supervision-manifest.yml` | Workflow réutilisable : export → signature Sigstore sans clé → publication → événement, sur un merge du dépôt décrit |
+| `myarchitec kafka-landscape` | Vue transverse Kafka sur plusieurs dépôts : topics, producteurs, consommateurs, groupes et constats `KL-*`. Outil MCP : `kafka_landscape` |
+
+Côté Kex, un manifeste reçu devient une proposition qu'un ADMIN ou le propriétaire déclaré du composant
+approuve, puis des métriques gérées dans Kafka Explorer : voir les
+[concepts d'ARGOS](https://github.com/devdownin/Argos/blob/main/docs/concepts.md).
 
 ---
 

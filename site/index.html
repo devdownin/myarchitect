@@ -19,6 +19,7 @@
         <a href="#demarrage">Démarrage</a>
         <a href="#mcp">49 outils MCP</a>
         <a href="#integrations">Intégrations IA</a>
+        <a href="#argos">ARGOS</a>
         <a href="#docs">Documentation</a>
       </nav>
       <div class="header-actions">
@@ -330,7 +331,52 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
       </div>
     </section>
 
-    <section id="docs" class="section">
+    <section id="argos" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">ARGOS · supervision</div>
+          <h2>De la conception à la supervision, sans rien déduire du code</h2>
+          <p class="section-sub">MyArchitec est le volet conception d'<a href="https://devdownin.github.io/Argos/">ARGOS</a> : il lit ce que l'équipe déclare à côté de chaque composant et le remet à Kex-anHarness sous forme d'un manifeste de supervision signé, appliqué à Kafka Explorer après validation humaine.</p>
+        </div>
+
+        <div class="cards-grid">
+          <article class="card">
+            <h3>1. Déclarer</h3>
+            <p><code>catalog-info.yaml</code> (format Backstage) porte l'identité : <code>metadata.name</code> = <code>component_id</code>, <code>spec.system</code>, <code>spec.owner</code>. Un fichier qui déclare un <code>Component</code> marque une application, à toute profondeur d'un monodépôt.</p>
+            <p><code>argos-supervision.yaml</code>, à côté, porte le contrat : topics <code>kafka</code>, <code>flow_links</code>, <code>nfrs</code> typées, <code>environments</code>.</p>
+          </article>
+          <article class="card">
+            <h3>2. Amorcer les ENF</h3>
+            <p><code>propose_nfr_candidates</code> lit les seuils chiffrés de la configuration (<code>.properties</code>, <code>.yml</code>, <code>appsettings*.json</code>, <code>*.config</code>) et les met en forme d'ENF candidates, chacune sourcée <code>fichier:ligne</code>.</p>
+            <p>Une candidate n'a ni source de mesure ni criticité : un responsable la valide avant de l'écrire dans le contrat.</p>
+          </article>
+          <article class="card">
+            <h3>3. Exporter &amp; publier</h3>
+            <p><code>myarchitec supervision-manifest</code> exporte un manifeste par composant, avec son empreinte RFC 8785, ou le refuse avec ses raisons (code 1).</p>
+            <p><code>myarchitec publish-manifests</code> le revérifie et le dépose, immuable, par composant et commit. Le workflow <code>supervision-manifest.yml</code> enchaîne export, signature Sigstore, publication et événement.</p>
+          </article>
+          <article class="card">
+            <h3>4. Voir Kafka en entier</h3>
+            <p><code>myarchitec kafka-landscape</code> lit tous les dépôts d'un dossier parent et rend, pour chaque topic, producteurs, consommateurs et groupes, avec les constats <code>KL-*</code> (groupe partagé, topic sans producteur…).</p>
+          </article>
+        </div>
+
+        <div class="code-block" style="margin-top: 1.5rem">
+          <button class="copy-btn" type="button">Copier</button>
+          <pre><code># Exporter le manifeste de chaque composant déclaré (code 1 sur un refus)
+myarchitec supervision-manifest ./mon-depot --out manifests-out
+
+# Le publier dans le dépôt des manifestes d'ARGOS
+ARGOS_MANIFESTS_TOKEN=… myarchitec publish-manifests manifests-out \
+  --repository http://localhost:8095 --events-out manifests-out/events.txt
+
+# Vue transverse Kafka sur plusieurs dépôts
+myarchitec kafka-landscape ./depots --out ./audit-output/kafka-landscape</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="docs" class="section section-alt">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Documentation</div>

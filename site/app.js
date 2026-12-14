@@ -201,6 +201,7 @@
     { label: "Section : Explorateur des 49 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
     { label: "Section : 10 Resources & 7 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
+    { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },
     { label: "Section : Documentation complète", meta: "#docs", action: () => { location.hash = "#docs"; } },
     ...MCP_TOOLS.map((t) => ({
       label: `Outil MCP : ${t.name}`,
