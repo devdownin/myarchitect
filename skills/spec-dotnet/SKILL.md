@@ -1,6 +1,6 @@
 ---
 name: spec-dotnet
-description: Skill spécialisé .NET / C# / VB.NET : analyse des solutions `.sln`/`.csproj`, contrôleurs ASP.NET Core & Minimal APIs, EF Core, BackgroundService, Polly/Resilience et NetArchTest.
+description: "Skill spécialisé .NET / C# / VB.NET : analyse des solutions `.sln`/`.csproj`, contrôleurs ASP.NET Core & Minimal APIs, EF Core, BackgroundService, Polly/Resilience et NetArchTest."
 ---
 
 # Skill Spécialisé : Écosystème .NET & C# (`spec-dotnet`)

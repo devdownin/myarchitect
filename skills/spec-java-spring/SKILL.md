@@ -1,6 +1,6 @@
 ---
 name: spec-java-spring
-description: Skill spécialisé Java / Kotlin / Spring Boot : lecture des contrôleurs Spring MVC/WebFlux, Spring AI MCP, @ConfigurationProperties, Flink/Kafka, résilience et packaging Maven/Gradle.
+description: "Skill spécialisé Java / Kotlin / Spring Boot : lecture des contrôleurs Spring MVC/WebFlux, Spring AI MCP, @ConfigurationProperties, Flink/Kafka, résilience et packaging Maven/Gradle."
 ---
 
 # Skill Spécialisé : Écosystème Java & Spring Boot (`spec-java-spring`)

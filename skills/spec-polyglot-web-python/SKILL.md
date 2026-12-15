@@ -1,6 +1,6 @@
 ---
 name: spec-polyglot-web-python
-description: Skill spécialisé frontends SPA (React/TypeScript/Angular/Vite) et microservices Python (FastAPI/Flask/workers ML) : cartographie des écrans UI, parité contrats API et intégration conteneurisée.
+description: "Skill spécialisé frontends SPA (React/TypeScript/Angular/Vite) et microservices Python (FastAPI/Flask/workers ML) : cartographie des écrans UI, parité contrats API et intégration conteneurisée."
 ---
 
 # Skill Spécialisé : Frontends SPA & Services Python (`spec-polyglot-web-python`)

@@ -1,6 +1,6 @@
 ---
 name: spec-data-analyst
-description: Skill spécialisé d'analyse des données et de la persistance : entités, DTOs, tables SQL, migrations Flyway/Liquibase/EF Core, fichiers locaux, caches et topics d'état pour `03-technical-specifications.md`.
+description: "Skill spécialisé d'analyse des données et de la persistance : entités, DTOs, tables SQL, migrations Flyway/Liquibase/EF Core, fichiers locaux, caches et topics d'état pour `03-technical-specifications.md`."
 ---
 
 # Skill Spécialisé : Modèle de Données & Persistance (`spec-data-analyst`)
