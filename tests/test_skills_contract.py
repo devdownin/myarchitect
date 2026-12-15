@@ -178,3 +178,16 @@ def test_trigger_eval_set_is_balanced() -> None:
     assert by_expected.get("software-architecture-audit", 0) >= 6
     assert by_expected.get("software-specification-discovery", 0) >= 6
     assert by_expected.get(None, 0) >= 5
+
+
+def test_spec_skill_completeness_status_matches_model() -> None:
+    from typing import get_args
+
+    from myarchitec.common.models import SpecTraceability
+
+    field = SpecTraceability.model_fields["completeness_status"]
+    values = set(get_args(field.annotation))
+    assert values == {"draft", "instructed"}
+    text = SPEC.read_text(encoding="utf-8")
+    assert "`completeness_status`" in text and "`draft_markers`" in text
+    assert '`completeness_status == "instructed"`' in text

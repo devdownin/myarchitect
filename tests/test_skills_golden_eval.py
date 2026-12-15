@@ -98,6 +98,8 @@ def test_spec_draft_is_valid_but_not_instructed(tmp_path: Path, capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert "spec-java-spring" in payload["recommended_skills"]
     assert payload["rendered"]["valid"] is True, "le brouillon passe la QA de traçabilité"
+    assert payload["rendered"]["completeness_status"] == "draft"
+    assert any("Brouillon non instruit" in w for w in payload["rendered"]["warnings"])
     functional = (out / "02-functional-specifications.md").read_text(encoding="utf-8")
     assert DRAFT_MARKERS.search(functional), (
         "le brouillon doit garder des marqueurs « à compléter » : c'est ce qui permet au skill "
