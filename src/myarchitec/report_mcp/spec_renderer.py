@@ -83,6 +83,33 @@ def _strip_accents_lower(text: str) -> str:
     return out
 
 
+DRAFT_MARKER_RE = re.compile(r"\b[àÀ] (?:compléter|détailler|préciser|vérifier)\b", re.IGNORECASE)
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+
+
+def count_draft_markers(md_text: str) -> int:
+    """Compte les marqueurs de brouillon (« à compléter », « à détailler »…) hors des zones d'ombre.
+
+    La section « Zones d'ombre & hypothèses » est le seul endroit où une question ouverte est attendue :
+    ses marqueurs ne comptent pas. Ailleurs, chaque marqueur signale un contenu non instruit.
+    """
+    count = 0
+    skip_level: int | None = None
+    for line in md_text.splitlines():
+        m = _HEADING_RE.match(line)
+        if m:
+            level = len(m.group(1))
+            if skip_level is not None and level <= skip_level:
+                skip_level = None
+            title = _strip_accents_lower(m.group(2))
+            if skip_level is None and ("zones d'ombre" in title or "zones d’ombre" in title):
+                skip_level = level
+            continue
+        if skip_level is None:
+            count += len(DRAFT_MARKER_RE.findall(line))
+    return count
+
+
 def _extract_h2_headings(md_text: str) -> list[str]:
     headings: list[str] = []
     in_code_block = False
@@ -586,6 +613,17 @@ def validate_and_render_spec_bundle(
     elif verify_references and not cited_refs and docs_text:
         warnings.append("Aucune citation `fichier:ligne` n'a été détectée dans les spécifications.")
 
+    # Complétude : un brouillon peut être traçable (valid) sans être instruit.
+    draft_markers = {fname: count_draft_markers(text) for fname, text in docs_text.items()}
+    draft_markers = {k: v for k, v in draft_markers.items() if v}
+    completeness_status = "draft" if draft_markers else "instructed"
+    if draft_markers:
+        detail = ", ".join(f"{k} : {v}" for k, v in sorted(draft_markers.items()))
+        warnings.append(
+            f"Brouillon non instruit : {sum(draft_markers.values())} marqueur(s) « à compléter / à détailler » "
+            f"hors des zones d'ombre ({detail})."
+        )
+
     # Vérification additionnelle : si audit_results_path fourni, s'assurer que les identifiants audités ou constats sont cohérents
     linked_audit: dict[str, Any] | None = None
     if audit_data is not None:
@@ -611,6 +649,8 @@ def validate_and_render_spec_bundle(
             "citations": cited_refs,
             "errors": errors,
             "warnings": warnings,
+            "completeness_status": completeness_status,
+            "draft_markers": draft_markers,
         }
     ).model_dump(mode="json")
     traceability_path.write_text(
@@ -648,6 +688,8 @@ def validate_and_render_spec_bundle(
         "figures": docx_info["figures"] if docx_info else {},
         "images_embedded": docx_info["images_embedded"] if docx_info else 0,
         "traceability_path": str(traceability_path),
+        "completeness_status": completeness_status,
+        "draft_markers": draft_markers,
         "stats": {
             "feat_count": len(spec_ids["FEAT"]),
             "uc_count": len(spec_ids["UC"]),

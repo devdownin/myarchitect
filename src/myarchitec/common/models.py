@@ -509,3 +509,11 @@ class SpecTraceability(StrictModel):
     citations: list[SpecCitation] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    completeness_status: Literal["draft", "instructed"] = Field(
+        default="instructed",
+        description="`draft` tant qu'il reste des marqueurs « à compléter » hors des zones d'ombre.",
+    )
+    draft_markers: dict[str, int] = Field(
+        default_factory=dict,
+        description="Marqueurs de brouillon par document, hors section « Zones d'ombre & hypothèses ».",
+    )

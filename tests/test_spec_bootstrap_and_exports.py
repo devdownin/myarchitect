@@ -183,3 +183,40 @@ def test_compose_depends_on_in_spec_bootstrap_and_structurizr(tmp_path: Path) ->
 
     exports = export_spec_artifacts(output_dir=out, source_path=repo, formats=("openapi", "structurizr"))
     assert Path(exports["artifacts"]["structurizr"]["path"]).is_file()
+
+
+def test_draft_markers_ignore_zones_d_ombre() -> None:
+    from myarchitec.report_mcp.spec_renderer import count_draft_markers
+
+    md = (
+        "# 02\n\n## 3. Cas d'usage\n- Préconditions : À compléter par lecture des gardes.\n"
+        "- Flux : à détailler.\n\n## 6. Zones d'ombre & hypothèses\n- Règle de remise à préciser avec le métier.\n"
+        "### Sous-question\n- Seuil à vérifier.\n\n## 7. Annexes\n- Codes à vérifier.\n"
+    )
+    assert count_draft_markers(md) == 3
+    assert count_draft_markers("## 1. Domaines\nAucun marqueur ici, je vérifie à part.\n") == 0
+
+
+def test_rendered_draft_is_flagged_until_instructed(tmp_path: Path) -> None:
+    from myarchitec.report_mcp.spec_renderer import DRAFT_MARKER_RE, validate_and_render_spec_bundle
+
+    proj = _create_polyglot_sample(tmp_path)
+    out_dir = tmp_path / "specs"
+    res = bootstrap_spec_workspace(source_path=proj, output_dir=out_dir, render_initial_docs=True)
+    rendered = res["rendered"]
+    assert rendered["valid"] is True, "le brouillon reste traçable"
+    assert rendered["completeness_status"] == "draft"
+    assert rendered["draft_markers"]
+    assert any("Brouillon non instruit" in w for w in rendered["warnings"])
+    trace = json.loads((out_dir / "spec-traceability.json").read_text(encoding="utf-8"))
+    assert trace["completeness_status"] == "draft"
+
+    # Une fois les marqueurs instruits, le dossier passe « instructed ».
+    for name in ("01-project-overview.md", "02-functional-specifications.md", "03-technical-specifications.md"):
+        path = out_dir / name
+        path.write_text(DRAFT_MARKER_RE.sub("instruit", path.read_text(encoding="utf-8")), encoding="utf-8")
+    again = validate_and_render_spec_bundle(output_dir=out_dir, source_path=proj, generate_docx=False)
+    assert again["valid"] is True
+    assert again["completeness_status"] == "instructed"
+    assert again["draft_markers"] == {}
+    assert not any("Brouillon non instruit" in w for w in again["warnings"])
