@@ -1,6 +1,6 @@
 ---
 name: spec-api-events-analyst
-description: Skill spécialisé d'analyse des interfaces : API REST/GraphQL/gRPC, outils MCP, WebSockets/SSE, topics/queues messaging, schémas de contrats et formats d'erreur pour `03-technical-specifications.md` et `02-functional-specifications.md`.
+description: "Skill spécialisé d'analyse des interfaces : API REST/GraphQL/gRPC, outils MCP, WebSockets/SSE, topics/queues messaging, schémas de contrats et formats d'erreur pour `03-technical-specifications.md` et `02-functional-specifications.md`."
 ---
 
 # Skill Spécialisé : Interfaces, API & Événements (`spec-api-events-analyst`)

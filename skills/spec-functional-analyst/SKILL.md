@@ -1,6 +1,6 @@
 ---
 name: spec-functional-analyst
-description: Skill spécialisé de découverte fonctionnelle : acteurs, domaines métier (FEAT-*), cas d'usage (UC-*), règles métier (RG-*), machines à états, calculs, seuils et parcours dégradés extraits du code, des validateurs et des tests.
+description: "Skill spécialisé de découverte fonctionnelle : acteurs, domaines métier (FEAT-*), cas d'usage (UC-*), règles métier (RG-*), machines à états, calculs, seuils et parcours dégradés extraits du code, des validateurs et des tests."
 ---
 
 # Skill Spécialisé : Analyse Fonctionnelle (`spec-functional-analyst`)
