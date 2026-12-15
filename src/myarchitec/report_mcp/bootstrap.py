@@ -330,6 +330,8 @@ def bootstrap_audit_workspace(
             tags=list(req.get("tags") or []),
             gate=req.get("gate", "recommended"),
             weight=float(req.get("weight") or 1.0),
+            # Statut posé par l'outil, pas par un auditeur : `set_compliance_status` repasse à `auditor`.
+            origin="deterministic",
         )
         for req in catalog["requirements"]
     ]
