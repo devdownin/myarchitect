@@ -120,3 +120,20 @@ def test_docx_section5_groups_unverifiable_requirements(tmp_path: Path) -> None:
     body = "\n".join(p.text for p in document.paragraphs)
     assert "Initialisé par bootstrap_audit" not in body
     assert "Preuves citées par les constats" in body
+
+
+def test_bootstrap_initial_statuses_are_not_attributed_to_auditor(tmp_path: Path) -> None:
+    """Les exigences initialisées à « non vérifiable » par l'outil ne doivent pas passer pour une évaluation."""
+    src = _make_repo(tmp_path, with_cycle=False)
+    for pre_evaluate in (True, False):
+        out = tmp_path / f"out-{pre_evaluate}"
+        boot = bootstrap_audit_workspace(source_path=src, output_dir=out, render_png=False, pre_evaluate=pre_evaluate)
+        results_path = Path(boot["files"]["audit_results"])
+        data = json.loads(results_path.read_text(encoding="utf-8"))
+        assert data["compliance_matrix"]
+        assert all(e["origin"] == "deterministic" for e in data["compliance_matrix"])
+
+    # Instruire une exigence non vérifiable la rend à l'auditeur.
+    nv = next(e for e in data["compliance_matrix"] if e["status"] == "not_verifiable")
+    upd = set_compliance_entry(results_path, nv["req_id"], "not_applicable", "high", "Hors périmètre.")
+    assert upd["entry"]["origin"] == "auditor"
