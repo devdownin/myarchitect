@@ -215,6 +215,24 @@
       },
       "title": "Warnings",
       "type": "array"
+    },
+    "completeness_status": {
+      "default": "instructed",
+      "description": "`draft` tant qu'il reste des marqueurs « à compléter » hors des zones d'ombre.",
+      "enum": [
+        "draft",
+        "instructed"
+      ],
+      "title": "Completeness Status",
+      "type": "string"
+    },
+    "draft_markers": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Marqueurs de brouillon par document, hors section « Zones d'ombre & hypothèses ».",
+      "title": "Draft Markers",
+      "type": "object"
     }
   },
   "required": [

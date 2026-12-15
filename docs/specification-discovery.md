@@ -45,6 +45,9 @@ Les sources sont décodées en `utf-8-sig` : un fichier écrit avec un BOM UTF-8
 | **4. Validation QA & Word/HTML** | `validate_and_render_specs(..., verify_references=True, generate_docx=True)` / `myarchitec spec-docx` | `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `specifications-<slug>-<date>.docx`, `figures/*.png`, `specs-dashboard.html`, `spec-traceability.json` |
 | **5. Exports SI & Dossier unifié** | `export_spec_artifacts` (`myarchitec spec-export`), `build_project_dossier` (`myarchitec dossier`) | `openapi-inferred.yaml`, `workspace.dsl`, `audit-dashboard.html` à onglets, `dossier-index.md` |
 
+
+> **Traçable ≠ instruit.** `valid == true` garantit sections, citations vérifiées et absence de secret. `spec-traceability.json` porte aussi `completeness_status` : `draft` tant que des marqueurs « à compléter / à détailler / à préciser / à vérifier » subsistent hors de la section *Zones d'ombre & hypothèses* (détail par document dans `draft_markers`, avertissement « Brouillon non instruit »), `instructed` sinon. Un rendu direct `spec-discover --bootstrap-draft --render-docs` est toujours `draft`.
+
 ---
 
 ## 3. Collection des 6 skills spécialisés
