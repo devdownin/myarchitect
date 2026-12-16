@@ -29,7 +29,7 @@ services:
     source: ../billing-service
 ```
 
-Les preuves citées dans les livrables de type `multi_microservices` portent automatiquement le préfixe `<service>/chemin/relatif:debut-fin`.
+Les preuves citées dans les livrables de type `multi_microservices` portent automatiquement le préfixe `<service>/chemin/relatif:debut-fin`. `validate_and_render_specs` retrouve ces services par la même règle, dépôts rangés par domaine compris.
 
 Les sources sont décodées en `utf-8-sig` : un fichier écrit avec un BOM UTF-8 (cas par défaut de Visual Studio pour `.cs` et `appsettings.json`) est lu comme les autres.
 
@@ -46,7 +46,34 @@ Les sources sont décodées en `utf-8-sig` : un fichier écrit avec un BOM UTF-8
 | **5. Exports SI & Dossier unifié** | `export_spec_artifacts` (`myarchitec spec-export`), `build_project_dossier` (`myarchitec dossier`) | `openapi-inferred.yaml`, `workspace.dsl`, `audit-dashboard.html` à onglets, `dossier-index.md` |
 
 
-> **Traçable ≠ instruit.** `valid == true` garantit sections, citations vérifiées et absence de secret. `spec-traceability.json` porte aussi `completeness_status` : `draft` tant que des marqueurs « à compléter / à détailler / à préciser / à vérifier » subsistent hors de la section *Zones d'ombre & hypothèses* (détail par document dans `draft_markers`, avertissement « Brouillon non instruit »), `instructed` sinon. Un rendu direct `spec-discover --bootstrap-draft --render-docs` est toujours `draft`.
+**Cas d'usage du brouillon.** `bootstrap_spec_workspace` part de tous les déclencheurs lus (`repo_mcp/triggers.py`, `report_mcp/spec_triggers.py`) :
+
+| Famille | Source |
+|---|---|
+| Routes HTTP | Spring MVC, ASP.NET (`[Route]`, `[RoutePrefix]`, Minimal API), FastAPI |
+| Outils MCP | `@McpTool` |
+| Opérations WCF | méthodes `[OperationContract]` d'une interface `[ServiceContract]` ; les contrats générés d'un service appelé sont écartés, un contrat recopié dans plusieurs projets reste une opération |
+| Messages consommés | Kafka, `@JmsListener` / `MessageListener.onMessage`, `@RabbitListener` |
+| Tâches planifiées | `@Scheduled`, jobs Quartz Java et .NET ; pour Quartz.NET, horaire et description viennent du XML `job-scheduling-data` (planifications commentées ignorées) |
+| Services de fond | `BackgroundService` / `IHostedService` concrets, hors ceux déjà décrits par un message consommé |
+
+Chaque domaine reçoit au moins un cas d'usage, pris à tour de rôle jusqu'à 60, et chaque `UC-*` cite sa `FEAT-*`. La section « Couverture du brouillon » de `02-functional-specifications.md` donne, par famille, les éléments détectés et repris, ainsi que toute coupe ou extraction plafonnée (`max_items_per_category`, 2 000 par défaut). Les appels HTTP émis par un frontend, les écrans et `@Async` ne sont pas des déclencheurs. Un topic présent seulement dans la configuration n'en est pas un non plus : rien ne dit qui le lit.
+
+**Ce que `valid` contrôle.** Au-delà des sections et des secrets, chaque `FEAT-*`, `UC-*` et `RG-*` de `02-functional-specifications.md` est vérifié (`report_mcp/spec_checks.py`) :
+
+| Contrôle | Résultat |
+|---|---|
+| aucun `FEAT-*` ou aucun `UC-*` défini | erreur (le rendu n'insère plus de ligne fictive) ; aucun `RG-*` : avertissement |
+| identifiant défini deux fois | erreur |
+| élément sans citation `fichier:ligne` | erreur |
+| `fact` prouvé seulement par de la documentation (`.md`, `.adoc`, `.rst`, `.txt`) | erreur : citer le code, ou déclarer `deduction` / `hypothesis` |
+| niveau d'information autre que `fact`, `deduction`, `hypothesis` | erreur ; niveau absent d'un `UC-*` ou `RG-*` : avertissement |
+| citation vers un fichier ou une ligne inexistants | erreur, y compris pour `.config`, `.cshtml`, `.gradle`, `.wsdl`… et les chemins avec espaces ou accents |
+| citation d'un type de fichier inconnu | avertissement « Citation non vérifiée » |
+
+Un élément est *défini* par un titre (`### UC-001 — …`) ou par une ligne d'un tableau dont la première colonne est `ID` ; une simple mention ne compte pas. Dans `spec_data`, un niveau absent vaut `hypothesis` et une confiance absente vaut `low`. Une preuve qui existe ne démontre pas que la règle est vraie : la relecture métier reste nécessaire.
+
+> **Traçable ≠ instruit.** `valid == true` garantit sections, contenu prouvé, citations vérifiées et absence de secret. `spec-traceability.json` porte aussi `completeness_status` : `draft` tant que des marqueurs « à compléter / à détailler / à préciser / à vérifier » subsistent hors de la section *Zones d'ombre & hypothèses* (détail par document dans `draft_markers`, avertissement « Brouillon non instruit »), `instructed` sinon. Un rendu direct `spec-discover --bootstrap-draft --render-docs` est toujours `draft`.
 
 ---
 

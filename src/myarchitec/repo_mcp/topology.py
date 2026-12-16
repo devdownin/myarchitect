@@ -609,33 +609,42 @@ def _find_repo_roots(parent_dir: Path, extra_excludes: Sequence[str], depth: int
     return roots
 
 
+def multi_repo_service_roots(parent_dir: Path, extra_excludes: Sequence[str] = ()) -> dict[str, Path]:
+    """Les dépôts d'un dossier parent sans manifeste, par nom de service ; vide si ce n'en est pas un.
+
+    Ce nom préfixe les chemins cités : l'extraction et la vérification des preuves doivent partager la
+    même règle, sinon aucune citation ne se retrouve.
+    """
+    if (parent_dir / ".git").exists() or _has_root_manifest(parent_dir):
+        return {}
+    service_dirs = _find_repo_roots(parent_dir, extra_excludes)
+    if len(service_dirs) < 2:
+        return {}
+    # Deux dépôts du même nom dans deux dossiers de regroupement restent deux services.
+    leaf_names = [d.name for d in service_dirs]
+    return {
+        (d.relative_to(parent_dir).as_posix() if leaf_names.count(d.name) > 1 else d.name): d
+        for d in service_dirs
+    }
+
+
 def _discover_multi_repo_parent_dir(
     parent_dir: Path,
     extra_excludes: Sequence[str],
 ) -> dict[str, Any] | None:
     """Détecte un dossier parent contenant plusieurs services/repos indépendants (sans manifeste racine)."""
-    if (parent_dir / ".git").exists() or _has_root_manifest(parent_dir):
+    service_roots = multi_repo_service_roots(parent_dir, extra_excludes)
+    if not service_roots:
         return None
-
-    service_dirs = _find_repo_roots(parent_dir, extra_excludes)
-    if len(service_dirs) < 2:
-        return None
-    # Deux dépôts du même nom dans deux dossiers de regroupement restent deux services.
-    leaf_names = [d.name for d in service_dirs]
-
-    def _service_name(svc_dir: Path) -> str:
-        if leaf_names.count(svc_dir.name) > 1:
-            return svc_dir.relative_to(parent_dir).as_posix()
-        return svc_dir.name
 
     apps: list[dict[str, Any]] = []
     service_sources: list[dict[str, Any]] = []
     total_source_files = 0
-    for idx, svc_dir in enumerate(service_dirs, 1):
+    for idx, (svc_name, svc_dir) in enumerate(service_roots.items(), 1):
         desc = resolve_source(svc_dir, extra_excludes=extra_excludes)
         entry = _build_app_entry(
             app_id=f"SVC-{idx:02d}",
-            name=_service_name(svc_dir),
+            name=svc_name,
             app_root=svc_dir,
             base_root=parent_dir,
             ecosystem="microservice",
@@ -646,7 +655,7 @@ def _discover_multi_repo_parent_dir(
         )
         entry["source"] = desc.model_dump(mode="json")
         apps.append(entry)
-        service_sources.append({"name": _service_name(svc_dir), "source": desc.model_dump(mode="json")})
+        service_sources.append({"name": svc_name, "source": desc.model_dump(mode="json")})
         total_source_files += entry["source_files_count"]
 
     all_files = list(iter_audit_files(parent_dir, extra_excludes=extra_excludes))

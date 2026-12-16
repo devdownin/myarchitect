@@ -732,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
     p_spec.add_argument("--out", default="./audit-output/specs", help="Dossier de sortie.")
     p_spec.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_spec.add_argument("--audit-results", default=None, help="Chemin optionnel vers audit-results.json.")
-    p_spec.add_argument("--max-items", type=int, default=200, help="Plafond par catégorie de surfaces.")
+    p_spec.add_argument("--max-items", type=int, default=2000, help="Plafond par catégorie de surfaces.")
     p_spec.add_argument("--bootstrap-draft", action="store_true", help="Génère aussi work/spec-data.draft.json pré-rempli.")
     p_spec.add_argument("--render-docs", action="store_true", help="Rend immédiatement les 3 spécifications + DOCX depuis le brouillon (--bootstrap-draft).")
     p_spec.add_argument("--export-openapi", action="store_true", help="Exporte openapi-inferred.yaml (OpenAPI 3.1.0).")
