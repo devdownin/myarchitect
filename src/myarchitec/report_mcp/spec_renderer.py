@@ -13,9 +13,10 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.models import SourceKind, SpecTraceability
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, prepare_output_dir, resolve_source
-from myarchitec.repo_mcp.topology import WORKSPACE_MANIFEST_NAMES, _load_workspace_manifest
+from myarchitec.repo_mcp.topology import WORKSPACE_MANIFEST_NAMES, _load_workspace_manifest, multi_repo_service_roots
 
 from .evidence import verify_source_slice
+from .spec_checks import CODE_REF_RE, check_functional_content, unchecked_references
 from .spec_docx_generator import generate_spec_docx
 
 SPEC_FILENAMES = (
@@ -51,13 +52,6 @@ REQUIRED_SECTION_KEYWORDS: dict[str, list[tuple[str, tuple[str, ...]]]] = {
     ],
 }
 
-KNOWN_EXTENSIONS = (
-    "java|kt|cs|vb|fs|py|ts|tsx|js|jsx|go|yml|yaml|json|xml|sql|md|properties|csproj|sln|toml|sh|ps1"
-)
-# Capture uniquement les références backtickées `path/to/file.ext:10` ou `path/to/file.ext:10-25` ou `Dockerfile:10`
-CODE_REF_RE = re.compile(
-    rf"`((?:[A-Za-z0-9_.\-]+/)*(?:[A-Za-z0-9_.\-]+\.(?:{KNOWN_EXTENSIONS})|Dockerfile(?:\.[A-Za-z0-9_.\-]+)?)):(\d+)(?:-(\d+))?`"
-)
 SPEC_ID_RE = re.compile(r"\b(FEAT-\d+|UC-\d+|RG-\d+|NFR-\d+)\b")
 
 
@@ -143,6 +137,12 @@ def _load_audit_summary(audit_results_path: str | Path | None) -> dict[str, Any]
         ) from exc
 
 
+def _cell(value: Any) -> str:
+    """Une valeur sur une ligne de tableau : ni saut de ligne, ni barre qui ouvrirait une colonne."""
+    text = " ".join(str(value if value not in (None, "") else "-").split())
+    return re.sub(r"(?<!\\)\|", r"\\|", text)
+
+
 def _render_from_spec_data(
     spec_data: dict[str, Any],
     audit_data: dict[str, Any] | None,
@@ -153,7 +153,7 @@ def _render_from_spec_data(
     branch = str(spec_data.get("branch") or "N/A")
     commit = str(spec_data.get("commit") or "N/A")
     generated_at = str(spec_data.get("generated_at") or date.today().isoformat())
-    confidence = str(spec_data.get("overall_confidence") or "high")
+    confidence = str(spec_data.get("overall_confidence") or "low")
 
     purpose = str(spec_data.get("purpose") or "Synthèse extraite statiquement depuis le code et les configurations du projet.")
     in_scope = spec_data.get("in_scope") or ["Périmètre principal extrait des manifests et points d'entrée."]
@@ -202,19 +202,19 @@ def _render_from_spec_data(
 
     # 01-project-overview.md
     actor_rows = "\n".join(
-        f"| {a.get('name', '-')} | {a.get('role', '-')} | {a.get('auth', '-')} | {a.get('evidence', '-')} |"
+        f"| {_cell(a.get('name', '-'))} | {_cell(a.get('role', '-'))} | {_cell(a.get('auth', '-'))} | {_cell(a.get('evidence', '-'))} |"
         for a in actors
-    ) or "| Utilisateur / Opérateur | Usage applicatif | Selon config | `README.md:1` |"
+    ) or "| - | Aucun acteur recensé | - | - |"
     ext_rows = "\n".join(
-        f"| {e.get('name', '-')} | {e.get('protocol', '-')} | {e.get('purpose', '-')} | {e.get('evidence', '-')} |"
+        f"| {_cell(e.get('name', '-'))} | {_cell(e.get('protocol', '-'))} | {_cell(e.get('purpose', '-'))} | {_cell(e.get('evidence', '-'))} |"
         for e in external_systems
     ) or "| - | - | Aucun système externe détecté | - |"
     app_rows = "\n".join(
-        f"| {ap.get('id', '-')} | {ap.get('name', '-')} | {ap.get('role', '-')} | {ap.get('stack', '-')} | {ap.get('path', '.')} |"
+        f"| {_cell(ap.get('id', '-'))} | {_cell(ap.get('name', '-'))} | {_cell(ap.get('role', '-'))} | {_cell(ap.get('stack', '-'))} | {_cell(ap.get('path', '.'))} |"
         for ap in applications
     ) or f"| APP-01 | {project_name} | Application | - | `.` |"
     gloss_rows = "\n".join(
-        f"| {g.get('term', '-')} | {g.get('definition', '-')} | {g.get('evidence', '-')} |"
+        f"| {_cell(g.get('term', '-'))} | {_cell(g.get('definition', '-'))} | {_cell(g.get('evidence', '-'))} |"
         for g in glossary
     ) or "| - | Aucun terme spécifique recensé | - |"
 
@@ -273,19 +273,19 @@ def _render_from_spec_data(
 
     # 02-functional-specifications.md
     feat_rows = "\n".join(
-        f"| {d.get('id', '-')} | {d.get('domain', '-')} | {d.get('name', '-')} | {d.get('summary', '-')} | {d.get('evidence', '-')} |"
+        f"| {_cell(d.get('id', '-'))} | {_cell(d.get('domain', '-'))} | {_cell(d.get('name', '-'))} | {_cell(d.get('summary', '-'))} | {_cell(d.get('evidence', '-'))} |"
         for d in domains
-    ) or "| FEAT-001 | Cœur applicatif | Fonctions principales | Extrait du code source | - |"
+    ) or "| - | - | Aucune fonctionnalité recensée | - | - |"
     perm_rows = "\n".join(
-        f"| {p.get('actor', '-')} | {p.get('surface', '-')} | {p.get('rights', '-')} | {p.get('evidence', '-')} |"
+        f"| {_cell(p.get('actor', '-'))} | {_cell(p.get('surface', '-'))} | {_cell(p.get('rights', '-'))} | {_cell(p.get('evidence', '-'))} |"
         for p in permissions
-    ) or "| Opérateur | API / UI | Selon politique de sécurité | - |"
+    ) or "| - | - | Aucun droit recensé | - |"
 
     uc_blocks: list[str] = []
     for uc in use_cases:
         uc_blocks.append(
             f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}
-- **Niveau d'information** : `{uc.get('info_level', 'fact')}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
+- **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
 - **Acteurs** : {uc.get('actor', '-')}
 - **Déclencheur** : {uc.get('trigger', '-')}
 - **Préconditions** : {uc.get('preconditions', '-')}
@@ -293,12 +293,12 @@ def _render_from_spec_data(
 - **Flux alternatifs / erreurs** : {uc.get('error_flows', '-')}
 - **Postconditions** : {uc.get('postconditions', '-')}"""
         )
-    uc_section = "\n\n".join(uc_blocks) if uc_blocks else "### UC-001 — Flux principal\n- Aucun cas d'usage détaillé fourni."
+    uc_section = "\n\n".join(uc_blocks) if uc_blocks else "*Aucun cas d'usage recensé.*"
 
     rg_rows = "\n".join(
-        f"| {r.get('id', '-')} | {r.get('rule', '-')} | {r.get('values', '-')} | {r.get('info_level', 'fact')} | {r.get('evidence', '-')} |"
+        f"| {_cell(r.get('id', '-'))} | {_cell(r.get('rule', '-'))} | {_cell(r.get('values', '-'))} | {_cell(r.get('info_level') or 'hypothesis')} | {_cell(r.get('evidence', '-'))} |"
         for r in business_rules
-    ) or "| RG-001 | Aucune règle métier explicite extraite | - | fact | - |"
+    ) or "| - | Aucune règle métier recensée | - | - | - |"
 
     doc02 = f"""# 02 — Spécifications fonctionnelles : {project_name}
 
@@ -335,19 +335,19 @@ def _render_from_spec_data(
 
     # 03-technical-specifications.md
     stack_rows = "\n".join(
-        f"| {s.get('component', '-')} | {s.get('version', '-')} | {s.get('role', '-')} | {s.get('evidence', '-')} |"
+        f"| {_cell(s.get('component', '-'))} | {_cell(s.get('version', '-'))} | {_cell(s.get('role', '-'))} | {_cell(s.get('evidence', '-'))} |"
         for s in tech_stack
     ) or "| Runtime | - | Détecté dans les manifests | - |"
     iface_rows = "\n".join(
-        f"| {i.get('kind', '-')} | {i.get('name', '-')} | {i.get('contract', '-')} | {i.get('auth', '-')} | {i.get('evidence', '-')} |"
+        f"| {_cell(i.get('kind', '-'))} | {_cell(i.get('name', '-'))} | {_cell(i.get('contract', '-'))} | {_cell(i.get('auth', '-'))} | {_cell(i.get('evidence', '-'))} |"
         for i in interfaces
     ) or "| HTTP/API | - | Aucune interface recensée | - | - |"
     data_rows = "\n".join(
-        f"| {m.get('store', '-')} | {m.get('name', '-')} | {m.get('role', '-')} | {m.get('retention', '-')} | {m.get('evidence', '-')} |"
+        f"| {_cell(m.get('store', '-'))} | {_cell(m.get('name', '-'))} | {_cell(m.get('role', '-'))} | {_cell(m.get('retention', '-'))} | {_cell(m.get('evidence', '-'))} |"
         for m in data_models
     ) or "| - | - | Aucun modèle de données recensé | - | - |"
     risk_rows = "\n".join(
-        f"| {r.get('id', '-')} | {r.get('severity', '-')} | {r.get('title', '-')} | {r.get('impact', '-')} |"
+        f"| {_cell(r.get('id', '-'))} | {_cell(r.get('severity', '-'))} | {_cell(r.get('title', '-'))} | {_cell(r.get('impact', '-'))} |"
         for r in tech_risks
     ) or "| - | info | Aucune dette ou risque technique renseigné | - |"
 
@@ -441,6 +441,15 @@ def _build_source_roots(source_path: str | Path) -> tuple[dict[str, Path], list[
                 roots[svc_name] = Path(svc_root)
             return roots, cms
 
+        if local_candidate.is_dir():
+            # Dépôts sans manifeste de workspace : mêmes noms de service que l'extraction, même rangés
+            # par domaine (`domaine/équipe/depot` cité `depot/…`). La racine sert aux chemins complets.
+            services = multi_repo_service_roots(local_candidate.resolve())
+            if services:
+                roots.update(services)
+                roots[""] = local_candidate.resolve()
+                return roots, cms
+
     desc = resolve_source(source_path)
     cm = IsolatedWorkspace(desc) if desc.kind == SourceKind.GIT_REMOTE else nullcontext(Path(desc.resolved_root))
     cms.append(cm)
@@ -451,12 +460,16 @@ def _build_source_roots(source_path: str | Path) -> tuple[dict[str, Path], list[
 
 
 def _resolve_ref_in_roots(rel_path: str, roots: dict[str, Path]) -> tuple[Path, str] | None:
+    # Le nom de service le plus long d'abord : un service homonyme se nomme par son chemin (`lapi/api`).
+    services = [svc for svc in sorted(roots, key=len, reverse=True) if svc and rel_path.startswith(f"{svc}/")]
+    for svc in services:
+        sub = rel_path[len(svc) + 1 :]
+        if (roots[svc] / sub).is_file():
+            return roots[svc], sub
     if "" in roots:
         return roots[""], rel_path
-    if "/" in rel_path:
-        svc, sub = rel_path.split("/", 1)
-        if svc in roots:
-            return roots[svc], sub
+    if services:
+        return roots[services[0]], rel_path[len(services[0]) + 1 :]
     for r in roots.values():
         candidate = r / rel_path
         if candidate.is_file():
@@ -575,6 +588,23 @@ def validate_and_render_spec_bundle(
                     "verified": False,
                 }
             )
+
+        for ref in dict.fromkeys(unchecked_references(text)):
+            warnings.append(f"Citation non vérifiée dans '{fname}' : type de fichier inconnu (`{ref}`).")
+
+    # Contenu : chaque FEAT/UC/RG est unique, prouvé et qualifié.
+    functional_text = docs_text.get("02-functional-specifications.md")
+    if functional_text is not None:
+        content_errors, content_warnings = check_functional_content(functional_text)
+        warnings.extend(content_warnings)
+        errors.extend(
+            {
+                "code": ErrorCode.VALIDATION_FAILED.value,
+                "message": message,
+                "context": {"file": "02-functional-specifications.md", "item": item_id},
+            }
+            for item_id, message in content_errors
+        )
 
     verified_count = 0
     if source_path is not None and verify_references and cited_refs:

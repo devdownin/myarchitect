@@ -130,7 +130,7 @@ def build_draft_spec_data(
             "name": a.get("name", proj),
             "role": a.get("role", "application"),
             "stack": ", ".join(a.get("frameworks") or []) or a.get("ecosystem", "-"),
-            "path": f"`{a.get('path', '.')}:1`",
+            "path": str(a.get("path") or "."),
         }
         for idx, a in enumerate(apps, start=1)
     ]

@@ -61,9 +61,10 @@ def _split_md_row(line: str) -> list[str]:
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
-    if stripped.endswith("|"):
+    if stripped.endswith("|") and not stripped.endswith("\\|"):
         stripped = stripped[:-1]
-    return [c.strip() for c in stripped.split("|")]
+    # `\|` est une barre du contenu, pas une séparation de colonne.
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", stripped)]
 
 
 def _is_separator_row(cells: list[str]) -> bool:
