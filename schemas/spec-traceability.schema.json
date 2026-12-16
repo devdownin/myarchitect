@@ -233,6 +233,20 @@
       "description": "Marqueurs de brouillon par document, hors section « Zones d'ombre & hypothèses ».",
       "title": "Draft Markers",
       "type": "object"
+    },
+    "coverage": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Couverture du brouillon (`spec-bootstrap`) : déclencheurs, domaines et règles trouvés / retenus, extraction plafonnée. `partial` quand quelque chose a été laissé de côté.",
+      "title": "Coverage"
     }
   },
   "required": [
