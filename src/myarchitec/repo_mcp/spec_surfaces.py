@@ -44,6 +44,14 @@ from .kafka_topics import (
     resolve_code_topics,
 )
 from .topology import discover_project_topology
+from .triggers import (
+    MAX_XML_BYTES,
+    cs_attributes,
+    extract_csharp_triggers,
+    extract_java_triggers,
+    link_quartz_schedules,
+    parse_quartz_xml,
+)
 
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())
@@ -56,7 +64,7 @@ CONFIG_PROPS_RE = re.compile(r'@ConfigurationProperties\s*\(\s*(?:prefix\s*=\s*)
 VALUE_PROP_RE = re.compile(r'@Value\s*\(\s*"\$\{([^}:]+)')
 
 CS_ATTR_ROUTE_RE = re.compile(
-    r"\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\s*(?:\(\s*\"([^\"]*)\")?"
+    r"\b(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\b\s*(?:\(\s*\"([^\"]*)\")?"
 )
 CS_MINIMAL_API_RE = re.compile(
     r"""\bMap(Get|Post|Put|Delete|Patch)\s*\(\s*"([^"]+)\""""
@@ -183,6 +191,9 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                             "details": {"has_pre_authorize": "@PreAuthorize" in mods_txt},
                         }
                     )
+
+            if not is_test:
+                extract_java_triggers(node, raw, text, rel, buckets)
 
             # Business rule hints: enum states & Policy/Validator/Guard/Eligibility classes
             if not is_test and (
@@ -389,6 +400,8 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
         return
 
     for node in _walk(tree.root_node):
+        if node.type in ("class_declaration", "interface_declaration"):
+            extract_csharp_triggers(node, raw, rel, buckets)
         if node.type == "class_declaration":
             name_node = node.child_by_field_name("name")
             sym = _node_text(name_node, raw) if name_node else path.stem
@@ -408,17 +421,6 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                         "details": {"dbsets": re.findall(r"DbSet<(\w+)>", _node_text(node, raw))},
                     }
                 )
-            if "IHostedService" in head_txt or "BackgroundService" in head_txt:
-                buckets["scheduled_and_async_jobs"].append(
-                    {
-                        "kind": "dotnet_hosted_service",
-                        "symbol": sym,
-                        "path": rel,
-                        "start_line": s_line,
-                        "end_line": min(e_line, s_line + 10),
-                        "details": {},
-                    }
-                )
             if "[Authorize" in head_txt or "AddJwtBearer" in text or "AuthorizationPolicy" in text:
                 buckets["security_boundaries"].append(
                     {
@@ -432,7 +434,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                 )
 
             class_prefix = ""
-            m_rt = re.search(r"""\[Route\s*\(\s*"([^"]*)"\s*\)\s*\]""", head_txt)
+            m_rt = re.search(r'\bRoute(?:Prefix)?\s*\(\s*"([^"]*)"', cs_attributes(node, raw))
             if m_rt:
                 class_prefix = m_rt.group(1).replace("[controller]", sym.removesuffix("Controller").lower())
 
@@ -441,8 +443,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                     m_name = sub.child_by_field_name("name")
                     msym = f"{sym}.{_node_text(m_name, raw)}" if m_name else sym
                     ms = sub.start_point[0] + 1
-                    ctx_txt = "\n".join(lines_list[max(0, ms - 4) : min(len(lines_list), ms + 4)])
-                    for hm in CS_ATTR_ROUTE_RE.finditer(ctx_txt):
+                    for hm in CS_ATTR_ROUTE_RE.finditer(cs_attributes(sub, raw)):
                         attr = hm.group(1)
                         if attr == "Route":
                             continue
@@ -687,6 +688,9 @@ def _scan_root(
     service_of = service_names(root, [f.relative_to(root).as_posix() for f in files], prefix or label,
                                nested_prefix=prefix)
     first_event = len(buckets["messaging_and_events"])
+    first_job = len(buckets["scheduled_and_async_jobs"])
+    first_endpoint = len(buckets["endpoints"])
+    planned: list[dict[str, Any]] = []
     rel_service: dict[str, str] = {}
     for f in files:
         rel = f.relative_to(root).as_posix()
@@ -711,9 +715,16 @@ def _scan_root(
             settings = f.read_text(encoding="utf-8-sig", errors="replace")
             buckets["messaging_and_events"].extend(extract_yaml_topics(settings, rel_prefixed))
             buckets["messaging_and_events"].extend(extract_yaml_groups(settings, rel_prefixed))
+        elif ext in (".xml", ".config") and f.stat().st_size <= MAX_XML_BYTES:
+            planned.extend(parse_quartz_xml(f.read_text(encoding="utf-8-sig", errors="replace"), rel_prefixed))
         if on_file is not None:
             on_file(f, rel, rel_prefixed, rel_service[rel_prefixed])
     for entry in buckets["messaging_and_events"][first_event:]:
+        entry["service"] = rel_service.get(entry["path"], prefix or label)
+    jobs = buckets["scheduled_and_async_jobs"][first_job:]
+    link_quartz_schedules(jobs, planned)
+    buckets["scheduled_and_async_jobs"][first_job:] = jobs
+    for entry in [*jobs, *buckets["endpoints"][first_endpoint:]]:
         entry["service"] = rel_service.get(entry["path"], prefix or label)
     return len(files)
 

@@ -46,6 +46,19 @@ Les sources sont décodées en `utf-8-sig` : un fichier écrit avec un BOM UTF-8
 | **5. Exports SI & Dossier unifié** | `export_spec_artifacts` (`myarchitec spec-export`), `build_project_dossier` (`myarchitec dossier`) | `openapi-inferred.yaml`, `workspace.dsl`, `audit-dashboard.html` à onglets, `dossier-index.md` |
 
 
+**Cas d'usage du brouillon.** `bootstrap_spec_workspace` part de tous les déclencheurs lus (`repo_mcp/triggers.py`, `report_mcp/spec_triggers.py`) :
+
+| Famille | Source |
+|---|---|
+| Routes HTTP | Spring MVC, ASP.NET (`[Route]`, `[RoutePrefix]`, Minimal API), FastAPI |
+| Outils MCP | `@McpTool` |
+| Opérations WCF | méthodes `[OperationContract]` d'une interface `[ServiceContract]` ; les contrats générés d'un service appelé sont écartés, un contrat recopié dans plusieurs projets reste une opération |
+| Messages consommés | Kafka, `@JmsListener` / `MessageListener.onMessage`, `@RabbitListener` |
+| Tâches planifiées | `@Scheduled`, jobs Quartz Java et .NET ; pour Quartz.NET, horaire et description viennent du XML `job-scheduling-data` (planifications commentées ignorées) |
+| Services de fond | `BackgroundService` / `IHostedService` concrets, hors ceux déjà décrits par un message consommé |
+
+Chaque domaine reçoit au moins un cas d'usage, pris à tour de rôle jusqu'à 60, et chaque `UC-*` cite sa `FEAT-*`. La section « Couverture du brouillon » de `02-functional-specifications.md` donne, par famille, les éléments détectés et repris, ainsi que toute coupe ou extraction plafonnée (`max_items_per_category`, 2 000 par défaut). Les appels HTTP émis par un frontend, les écrans et `@Async` ne sont pas des déclencheurs. Un topic présent seulement dans la configuration n'en est pas un non plus : rien ne dit qui le lit.
+
 **Ce que `valid` contrôle.** Au-delà des sections et des secrets, chaque `FEAT-*`, `UC-*` et `RG-*` de `02-functional-specifications.md` est vérifié (`report_mcp/spec_checks.py`) :
 
 | Contrôle | Résultat |

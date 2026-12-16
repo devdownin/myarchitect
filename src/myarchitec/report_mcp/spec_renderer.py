@@ -286,7 +286,7 @@ def _render_from_spec_data(
         uc_blocks.append(
             f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}
 - **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
-- **Acteurs** : {uc.get('actor', '-')}
+{f"- **Fonctionnalité liée** : `{uc['feature']}`{chr(10)}" if uc.get('feature') else ''}- **Acteurs** : {uc.get('actor', '-')}
 - **Déclencheur** : {uc.get('trigger', '-')}
 - **Préconditions** : {uc.get('preconditions', '-')}
 - **Flux nominal** : {uc.get('main_flow', '-')}
@@ -300,6 +300,20 @@ def _render_from_spec_data(
         for r in business_rules
     ) or "| - | Aucune règle métier recensée | - | - | - |"
 
+    # Un brouillon dit ce qu'il a laissé de côté ; une spécification rédigée peut omettre le bloc.
+    coverage_block = ""
+    if spec_data.get("coverage"):
+        coverage_lines = "\n".join(
+            f"| {_cell(c.get('label', '-'))} | {_cell(c.get('found', '-'))} | {_cell(c.get('kept', '-'))} |"
+            for c in spec_data["coverage"]
+        )
+        notes = spec_data.get("coverage_notes") or []
+        coverage_block = (
+            "\n### Couverture du brouillon\n\n"
+            f"| Élément | Détectés dans le code | Repris dans les documents |\n|---|---|---|\n{coverage_lines}\n"
+            + (f"\n{_bullets(notes)}\n" if notes else "")
+        )
+
     doc02 = f"""# 02 — Spécifications fonctionnelles : {project_name}
 
 ## 1. Domaines fonctionnels & fonctionnalités (`FEAT-*`)
@@ -307,7 +321,7 @@ def _render_from_spec_data(
 | ID | Domaine | Fonctionnalité | Description | Preuves |
 |---|---|---|---|---|
 {feat_rows}
-
+{coverage_block}
 ## 2. Matrice acteurs, rôles & permissions
 
 | Acteur / Client | Surface | Droits / garde-fous constatés | Preuves |

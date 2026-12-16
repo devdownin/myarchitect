@@ -17,7 +17,7 @@ from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
-HTTP_KINDS = {"spring_http", "csharp_http", "csharp_minimal_api", "python_http"}
+HTTP_KINDS = {"spring_http", "aspnet_controller", "aspnet_minimal_api", "python_http"}
 VALID_HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 _PATH_PARAM_RE = re.compile(r"\{([A-Za-z0-9_.\-]+)\}")
 

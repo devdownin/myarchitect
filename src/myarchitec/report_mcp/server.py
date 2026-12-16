@@ -734,7 +734,7 @@ def register_tools(
         ref: str | None = None,
         audit_results_path: str | None = None,
         project_name: str | None = None,
-        max_items_per_category: int = 200,
+        max_items_per_category: int = 2000,
         render_initial_docs: bool = False,
     ) -> dict[str, Any]:
         try:

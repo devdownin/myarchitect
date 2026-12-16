@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from datetime import date
 import json
 from pathlib import Path
@@ -16,6 +15,12 @@ from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
 from .spec_renderer import validate_and_render_spec_bundle
+from .spec_triggers import FAMILIES, MAX_DOMAINS, collect_triggers, coverage_rows, group_by_domain, select_use_cases
+
+# Plafonds du brouillon. Toute coupe est écrite dans la section « Couverture du brouillon ».
+MAX_RULES = 25
+MAX_INTERFACES = {"endpoints": 40, "messaging": 15, "jobs": 15}
+MAX_DATA_MODELS = 40
 
 
 def _fmt_ev(item: dict[str, Any] | None) -> str:
@@ -191,54 +196,45 @@ def build_draft_spec_data(
                 seen_ext.add(br)
                 ext_systems.append({"name": br, "protocol": "Messaging / Broker", "purpose": "Événements asynchrones", "evidence": _fmt_ev(messaging[0]) if messaging else first_ev})
 
-    # 4. Domaines fonctionnels FEAT-* regroupés par contrôleur / préfixe de route
-    grouped_eps: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for ep in endpoints:
-        route = str(ep.get("details", {}).get("route") or "")
-        segs = [s for s in route.strip("/").split("/") if s and not s.startswith("{")]
-        domain = segs[1] if len(segs) >= 2 and segs[0] in ("api", "v1", "v2") else (segs[0] if segs else str(ep.get("symbol") or "Cœur"))
-        grouped_eps[domain].append(ep)
-
+    # 4. Domaines fonctionnels FEAT-* : tous les déclencheurs, regroupés par domaine
+    triggers, ignored_templates = collect_triggers(surfaces)
+    groups = group_by_domain(triggers)
     func_domains: list[dict[str, str]] = []
-    for f_idx, (dom, eps) in enumerate(list(grouped_eps.items())[:20], start=1):
-        routes_preview = ", ".join(
-            f"{e.get('details', {}).get('method', '')} {e.get('details', {}).get('route', e.get('symbol', ''))}".strip()
-            for e in eps[:4]
-        )
+    for f_idx, group in enumerate(groups[:MAX_DOMAINS], start=1):
+        preview = ", ".join(t.title for t in group[:4]) + (", …" if len(group) > 4 else "")
         func_domains.append(
             {
                 "id": f"FEAT-{f_idx:03d}",
-                "domain": dom,
-                "name": f"Gestion {dom}",
-                "summary": f"{len(eps)} surface(s) détectée(s) ({routes_preview})",
-                "evidence": _fmt_ev(eps[0]),
+                "domain": group[0].domain,
+                "name": f"Gestion {group[0].domain}",
+                "summary": f"{len(group)} déclencheur(s) ({preview})",
+                "evidence": _fmt_ev(group[0].entries[0]),
             }
         )
 
-    # 5. Cas d'usage UC-* (deduction depuis endpoints représentatifs)
+    # 5. Cas d'usage UC-*, répartis entre les domaines
+    selected = select_use_cases(groups[:MAX_DOMAINS])
     use_cases: list[dict[str, Any]] = []
-    for u_idx, ep in enumerate(endpoints[:12], start=1):
-        det = ep.get("details") or {}
-        method = str(det.get("method") or ep.get("kind") or "ACTION")
-        route = str(det.get("route") or det.get("tool_name") or ep.get("symbol") or "/")
+    for u_idx, (group_idx, trig) in enumerate(selected, start=1):
         use_cases.append(
             {
                 "id": f"UC-{u_idx:03d}",
-                "title": f"{method} {route}",
+                "title": trig.title,
+                "feature": f"FEAT-{group_idx + 1:03d}",
                 "info_level": "deduction",
-                "evidence": [_fmt_ev(ep)],
-                "actor": "Client / Opérateur",
-                "trigger": f"Invocation `{method} {route}` (`{ep.get('symbol', '-')}`)",
-                "preconditions": "À compléter par lecture des gardes d'accès.",
-                "main_flow": f"1. Réception sur `{route}`.\n2. Traitement métier par `{ep.get('symbol', '-')}` (à détailler).",
-                "error_flows": "Codes HTTP / exceptions à vérifier dans le contrôleur.",
-                "postconditions": "Réponse retournée ou événement émis.",
+                "evidence": list(dict.fromkeys(_fmt_ev(e) for e in trig.entries)),
+                "actor": FAMILIES[trig.family][1],
+                "trigger": trig.trigger,
+                "preconditions": "À compléter par lecture des gardes d'accès et de la configuration.",
+                "main_flow": f"Traitement par `{trig.symbol}` (à détailler).",
+                "error_flows": "Erreurs, reprises et rejets à vérifier dans le code.",
+                "postconditions": "À compléter : état persisté, réponse ou message émis.",
             }
         )
 
     # 6. Règles métier RG-* depuis business_rules_hints
     business_rules: list[dict[str, str]] = []
-    for r_idx, hint in enumerate(rule_hints[:25], start=1):
+    for r_idx, hint in enumerate(rule_hints[:MAX_RULES], start=1):
         det = hint.get("details") or {}
         rule_name = str(hint.get("symbol") or hint.get("kind") or f"Règle {r_idx}")
         val = str(det.get("value") or det.get("values") or hint.get("kind") or "-")
@@ -273,7 +269,7 @@ def build_draft_spec_data(
             "auth": "Voir matrice permissions",
             "evidence": _fmt_ev(ep),
         }
-        for ep in endpoints[:40]
+        for ep in endpoints[: MAX_INTERFACES["endpoints"]]
     ] + [
         {
             "kind": str(ev_item.get("kind", "Event")),
@@ -282,7 +278,7 @@ def build_draft_spec_data(
             "auth": "Interne broker",
             "evidence": _fmt_ev(ev_item),
         }
-        for ev_item in messaging[:15]
+        for ev_item in messaging[: MAX_INTERFACES["messaging"]]
     ] + [
         {
             "kind": str(job.get("kind", "Job")),
@@ -291,7 +287,7 @@ def build_draft_spec_data(
             "auth": "Tâche interne planifiée",
             "evidence": _fmt_ev(job),
         }
-        for job in jobs[:15]
+        for job in jobs[: MAX_INTERFACES["jobs"]]
     ]
 
     models_list = [
@@ -302,8 +298,36 @@ def build_draft_spec_data(
             "retention": "-",
             "evidence": _fmt_ev(dm),
         }
-        for dm in data_models[:40]
+        for dm in data_models[:MAX_DATA_MODELS]
     ]
+
+    # Couverture : ce qui a été détecté, ce qui est dans les documents
+    found = surfaces_res.get("counts") or {}
+    coverage = [
+        *coverage_rows(triggers, selected),
+        {"label": "Indices de règles métier", "found": found.get("business_rules_hints", len(rule_hints)), "kept": len(business_rules)},
+        {"label": "Interfaces techniques", "found": sum(found.get(k, len(v)) for k, v in (("endpoints", endpoints), ("messaging_and_events", messaging), ("scheduled_and_async_jobs", jobs))), "kept": len(interfaces)},
+        {"label": "Modèles de données", "found": found.get("data_models", len(data_models)), "kept": len(models_list)},
+    ]
+    coverage = [row for row in coverage if row["found"]]
+    coverage_notes: list[str] = []
+    cut = [k for k, truncated in (surfaces_res.get("truncated") or {}).items() if truncated]
+    if cut:
+        coverage_notes.append(
+            f"Extraction plafonnée pour {', '.join(f'`{k}`' for k in cut)} : les nombres de déclencheurs sont des minimums "
+            "(relever `max_items_per_category`)."
+        )
+    if len(selected) < len(triggers):
+        coverage_notes.append(
+            f"{len(triggers) - len(selected)} déclencheur(s) sans cas d'usage rédigé : la sélection prend chaque domaine à tour "
+            "de rôle. La liste complète est dans `work/spec-surfaces.json`."
+        )
+    if len(groups) > MAX_DOMAINS:
+        coverage_notes.append(f"{len(groups) - MAX_DOMAINS} domaine(s) non repris sur {len(groups)}.")
+    if ignored_templates:
+        coverage_notes.append(f"{ignored_templates} route(s) du modèle de projet ASP.NET (`WeatherForecast`) écartée(s).")
+    if not triggers:
+        coverage_notes.append("Aucun déclencheur lu : l'absence de détection ne prouve pas l'absence de fonction.")
 
     risks: list[dict[str, str]] = []
     if audit_data:
@@ -337,6 +361,8 @@ def build_draft_spec_data(
         "functional_domains": func_domains,
         "permissions_matrix": permissions,
         "use_cases": use_cases,
+        "coverage": coverage,
+        "coverage_notes": coverage_notes,
         "business_rules": business_rules,
         "degraded_modes": ["Gestion d'erreurs et modes dégradés à compléter par lecture des handlers/contrôleurs."],
         "hypotheses": ["[DÉDUCTION] Ce brouillon initial (`spec-bootstrap`) doit être enrichi fonctionnellement par analyse des services cœur."],
@@ -364,7 +390,7 @@ def bootstrap_spec_workspace(
     ref: str | None = None,
     audit_results_path: str | Path | None = None,
     project_name: str | None = None,
-    max_items_per_category: int = 200,
+    max_items_per_category: int = 2000,
     render_initial_docs: bool = False,
 ) -> dict[str, Any]:
     """Pré-collecte topologie + surfaces et génère `spec-data.draft.json` (et optionnellement les docs initiaux)."""
@@ -424,6 +450,8 @@ def bootstrap_spec_workspace(
         "applications_count": len(topo.get("applications") or []),
         "recommended_skills": topo.get("recommended_skills") or [],
         "surface_counts": surf.get("counts") or {},
+        "coverage": draft["coverage"],
+        "coverage_notes": draft["coverage_notes"],
         "files": {
             "topology": str(topo_file),
             "surfaces": str(surf_file),
