@@ -12,6 +12,7 @@ from typing import Any
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
@@ -172,6 +173,91 @@ def _topic_of(item: dict[str, Any]) -> str:
     if det.get("candidates"):
         return " | ".join(det["candidates"])
     return "topic non résolu"
+
+
+MAX_TECHNICAL = 40
+# Un nom de constante qui désigne un réglage du mécanisme, pas une règle du métier.
+TECHNICAL_NAME_RE = re.compile(
+    r"TIMEOUT|RETR(Y|IES)|ATTEMPT|POOL|BUFFER|CACHE|THREAD|BATCH|TOP_?[PK]|TEMPERATURE|TOKEN|PORT|CONNECT|BACKOFF"
+    r"|INTERVAL|DELAY|TTL|LOG|PAGE|CHUNK|QUEUE|HEARTBEAT|POLL|SOCKET|MEMORY|HEAP|BYTES|CONCURREN|PARALLEL|WORKER"
+    r"|WORD|CHAR|EMBEDDING|VECTOR|PROMPT|MODEL|LLM|SAMPLE|PREVIEW|WIDTH|HEIGHT|DEPTH|BACKLOG"
+    r"|PATH|FILE|DIR|URL|HOST|SNAPSHOT|HISTORY",
+    re.IGNORECASE,
+)
+_TRIVIAL_CONSTRAINT_RE = re.compile(r"^(?:@NotBlank|@NotEmpty|\[Required\])(?:\s+(?:@NotBlank|@NotEmpty|\[Required\]))*$")
+
+
+def _constant_words(name: str) -> str:
+    # MaxRetryCount → MAX_RETRY_COUNT : un seul motif pour les deux conventions.
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
+
+
+def is_technical_setting(name: str) -> bool:
+    return bool(TECHNICAL_NAME_RE.search(_constant_words(name)))
+
+
+def _split_rules(
+    hints: list[dict[str, Any]], nfr_candidates: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Règles métier candidates, rangées par force de preuve, et réglages techniques à part.
+
+    Le brouillon présentait `DEFAULT_TOP_P` ou une longueur minimale de mot comme des règles métier
+    « fait », et une énumération d'états par son seul nom.
+    """
+    ranked: list[tuple[int, dict[str, Any]]] = []
+    technical: list[dict[str, str]] = []
+    for hint in hints:
+        det = hint.get("details") or {}
+        kind = hint.get("kind")
+        sym = str(hint.get("symbol") or "-")
+        ev = _fmt_ev(hint)
+        if kind == "state_enum":
+            values = [str(v) for v in det.get("values") or []]
+            transitions = det.get("transitions") or []
+            row = {"rule": f"États de `{sym}`", "values": " · ".join(values)[:160] or "-",
+                   "info_level": "fact", "evidence": ev}
+            states = {"name": sym, "values": values, "transitions": transitions, "assigned": det.get("assigned") or {},
+                      "evidence": ev} if values else None
+            # Sans transition ni affectation lue, c'est une classification : pas de diagramme à en tirer.
+            if states and not transitions and not states["assigned"]:
+                states = None
+            ranked.append((0 if transitions else 3, {"row": row, "states": states}))
+        elif kind == "validation_constraint":
+            value = str(det.get("value") or "-")
+            trivial = bool(_TRIVIAL_CONSTRAINT_RE.match(value))
+            ranked.append((5 if trivial else 1, {"row": {
+                "rule": f"`{sym}` {'obligatoire' if trivial else 'contraint'}", "values": value[:120],
+                "info_level": "fact", "evidence": ev}}))
+        elif kind == "threshold_constant":
+            value = str(det.get("value") or "-")
+            # Un seuil est un nombre : un chemin ou une chaîne ne se compare à rien.
+            if is_technical_setting(sym) or not re.search(r"\d", value):
+                technical.append({"name": sym, "value": value[:80], "evidence": ev})
+            else:
+                ranked.append((2, {"row": {"rule": f"Seuil `{sym}`", "values": value[:80],
+                                           "info_level": "deduction", "evidence": ev}}))
+        elif kind == "rule_component":
+            ranked.append((4, {"row": {"rule": f"Composant de règles `{sym}` (contenu à détailler)", "values": "-",
+                                       "info_level": "hypothesis", "evidence": ev}}))
+    for cand in nfr_candidates:
+        if cand.get("type") != "business":
+            continue
+        thr = cand.get("threshold") or {}
+        value = f"{thr.get('comparator', '')} {thr.get('value')} {cand.get('unit') or ''}".strip() if thr else str(cand.get("raw_value"))
+        ranked.append((2, {"row": {"rule": f"Seuil de configuration `{cand['key']}` ({cand.get('why')})",
+                                   "values": value[:80], "info_level": "deduction",
+                                   "evidence": f"`{cand['source']}`"}}))
+    # À tour de rôle entre les familles : vingt énumérations ne doivent pas évincer les seuils.
+    groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for rank, cand in ranked:
+        groups[rank].append(cand)
+    ordered: list[dict[str, Any]] = []
+    queues = [groups[k] for k in sorted(groups)]
+    while any(queues):
+        for queue in queues:
+            if queue:
+                ordered.append(queue.pop(0))
+    return ordered, technical
 
 
 def _titled(det: dict[str, Any], fallback: str) -> str:
@@ -439,6 +525,7 @@ def build_draft_spec_data(
     source_path: str | Path,
     audit_data: dict[str, Any] | None = None,
     project_name: str | None = None,
+    nfr_candidates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble un dictionnaire `spec_data` complet pré-rempli à partir des extractions statiques."""
     proj = _derive_project_name(project_name, topology, audit_data, source_path)
@@ -534,21 +621,16 @@ def build_draft_spec_data(
             }
         )
 
-    # 6. Règles métier RG-* depuis business_rules_hints
+    # 6. Règles métier RG-* : états, contraintes de validation, seuils métier, composants de règles.
+    # Les réglages techniques (timeouts, pools, paramètres de modèle) vont au document technique.
+    rule_candidates, technical_settings = _split_rules(rule_hints, nfr_candidates or [])
     business_rules: list[dict[str, str]] = []
-    for r_idx, hint in enumerate(rule_hints[:MAX_RULES], start=1):
-        det = hint.get("details") or {}
-        rule_name = str(hint.get("symbol") or hint.get("kind") or f"Règle {r_idx}")
-        val = str(det.get("value") or det.get("values") or hint.get("kind") or "-")
-        business_rules.append(
-            {
-                "id": f"RG-{r_idx:03d}",
-                "rule": f"Contrainte / constante `{rule_name}`",
-                "values": val[:80],
-                "info_level": "fact",
-                "evidence": _fmt_ev(hint),
-            }
-        )
+    state_machines: list[dict[str, Any]] = []
+    for r_idx, cand in enumerate(rule_candidates[:MAX_RULES], start=1):
+        rg_id = f"RG-{r_idx:03d}"
+        business_rules.append({"id": rg_id, **cand["row"]})
+        if cand.get("states"):
+            state_machines.append({"rule": rg_id, **cand["states"]})
 
     # 7. Stack technique, Interfaces, Modèles de données, Dettes
     tech_stack: list[dict[str, str]] = []
@@ -615,7 +697,8 @@ def build_draft_spec_data(
                 }
             )
 
-    coverage = _coverage(surfaces_res, triggers, ranked, use_cases, rule_hints, business_rules, ignored)
+    coverage = _coverage(surfaces_res, triggers, ranked, use_cases, rule_candidates, business_rules, ignored)
+    coverage["technical_settings"] = len(technical_settings)
     hypotheses = [
         "[DÉDUCTION] Ce brouillon initial (`spec-bootstrap`) doit être enrichi fonctionnellement par analyse des services cœur."
     ]
@@ -645,6 +728,9 @@ def build_draft_spec_data(
         "permissions_matrix": permissions,
         "use_cases": use_cases,
         "business_rules": business_rules,
+        "state_machines": state_machines,
+        "technical_settings": technical_settings[:MAX_TECHNICAL],
+        "nfr_candidates": [c for c in (nfr_candidates or []) if c.get("type") != "business"][:MAX_TECHNICAL],
         "degraded_modes": ["Gestion d'erreurs et modes dégradés à compléter par lecture des handlers/contrôleurs."],
         "hypotheses": hypotheses,
         "architecture_summary": f"Topologie `{topology.get('topology')}` regroupant {len(apps)} application(s)/module(s) et {len(endpoints)} point(s) d'entrée.",
@@ -705,12 +791,14 @@ def bootstrap_spec_workspace(
     topo_file.write_text(redact_text(json.dumps(topo, indent=2, ensure_ascii=False)).text, encoding="utf-8")
     surf_file.write_text(redact_text(json.dumps(surf, indent=2, ensure_ascii=False)).text, encoding="utf-8")
 
+    nfr = propose_nfr_candidates(source_path, ref=ref)
     draft = build_draft_spec_data(
         topo,
         surf,
         source_path=source_path,
         audit_data=audit_data,
         project_name=project_name,
+        nfr_candidates=nfr.get("candidates") or [],
     )
     draft_file.write_text(redact_text(json.dumps(draft, indent=2, ensure_ascii=False)).text, encoding="utf-8")
 

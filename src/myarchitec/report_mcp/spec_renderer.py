@@ -296,6 +296,55 @@ def render_coverage(coverage: dict[str, Any] | None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_state_machines(machines: list[dict[str, Any]]) -> str:
+    """Un diagramme par énumération d'états, avec les seules transitions lues dans le code."""
+    out: list[str] = []
+    for sm in machines:
+        out += ["", f"### États de `{sm['name']}` ({sm['rule']})", ""]
+        transitions = sm.get("transitions") or []
+        if transitions:
+            out += ["```mermaid", "stateDiagram-v2"]
+            out += [f"    {t['from']} --> {t['to']} : {t['by'].rsplit('.', 1)[-1]}" for t in transitions]
+            out += ["```", ""]
+            out += [f"- `{t['from']}` → `{t['to']}` par `{t['by']}` (`{t['path']}:{t['line']}`)" for t in transitions]
+        else:
+            out.append(f"Valeurs : {', '.join(f'`{v}`' for v in sm.get('values') or [])}.")
+        assigned = sm.get("assigned") or {}
+        lone = [v for v in assigned if not any(t["to"] == v for t in transitions)]
+        if lone:
+            out.append("- Affectés sans état d'origine lisible : " + ", ".join(f"`{v}` (`{assigned[v]}`)" for v in lone) + ".")
+        unseen = [v for v in sm.get("values") or [] if v not in assigned]
+        if unseen:
+            out.append(f"- Non vus affectés dans le code lu : {', '.join(f'`{v}`' for v in unseen)}. Transitions à compléter.")
+    return "\n".join(out) + ("\n" if out else "")
+
+
+def render_nfr_candidates(candidates: list[dict[str, Any]]) -> str:
+    if not candidates:
+        return ""
+    rows = []
+    for c in candidates:
+        thr = c.get("threshold") or {}
+        seuil = f"{thr.get('comparator', '')} {thr.get('value')} {c.get('unit') or ''}".strip() if thr else "valeur de déploiement"
+        rows.append(f"| {c['id']} | {c.get('type', '-')} | {c.get('metric', '-')} | {seuil} | `{c['key']}` | `{c['source']}` |")
+    return "\n".join([
+        "", "### ENF candidates (seuils de configuration)", "",
+        "Des candidates, pas des exigences : seuil, fenêtre et criticité restent à valider par un responsable.", "",
+        "| Candidate | Type | Métrique | Seuil | Clé | Source |", "|---|---|---|---|---|---|", *rows, "",
+    ])
+
+
+def render_technical_settings(settings: list[dict[str, Any]]) -> str:
+    if not settings:
+        return ""
+    rows = [f"| `{t['name']}` | {t['value']} | {t['evidence']} |" for t in settings]
+    return "\n".join([
+        "", "### Réglages techniques relevés", "",
+        "Constantes du mécanisme (délais, reprises, tailles, paramètres de modèle) : elles ne sont pas des règles métier.",
+        "", "| Constante | Valeur | Preuve |", "|---|---|---|", *rows, "",
+    ])
+
+
 def coverage_warning(coverage: dict[str, Any] | None) -> str | None:
     if not coverage or not coverage.get("partial"):
         return None
@@ -484,7 +533,7 @@ def _render_from_spec_data(
 ## 4. Règles métier (`RG-*`), seuils & états
 
 {_table("| ID | Règle métier | Paramètres / seuils | Niveau | Preuves |", rg_rows, "Aucune règle métier extraite.")}
-
+{render_state_machines(spec_data.get("state_machines") or [])}
 ## 5. Interfaces, comportements dégradés & hypothèses à valider
 
 ### Comportements dégradés & gestion d'erreurs fonctionnelles
@@ -535,7 +584,7 @@ def _render_from_spec_data(
 - **Sécurité & authentification** : {nfrs.get('security', 'Non spécifié.')}
 - **Résilience, timeouts & limites** : {nfrs.get('resilience', 'Non spécifié.')}
 - **Observabilité (logs, métriques, probes)** : {nfrs.get('observability', 'Non spécifié.')}
-
+{render_nfr_candidates(spec_data.get("nfr_candidates") or [])}{render_technical_settings(spec_data.get("technical_settings") or [])}
 ## 6. Build, tests, CI/CD & déploiement
 
 - **Build & outillage** : {build_ci.get('build', 'Non spécifié.')}

@@ -26,6 +26,7 @@ from .kafka_polyglot import (
     resolve_csharp_options,
 )
 from .kafka_topics import (
+    blank_java_comments,
     extract_config_class_topic_defaults,
     extract_function_beans,
     extract_function_definitions,
@@ -226,6 +227,71 @@ def cs_method_meta(member: Node, raw: bytes, m_attrs: str, class_attrs: str) -> 
     return meta
 
 
+# --- Règles métier (lot 4) ------------------------------------------------------------------------------
+
+STATE_ENUM_TOKENS = ("Status", "State", "Statut", "Etat", "Mode", "Outcome", "Phase", "Level", "Severity", "Direction",
+                     "Step", "Etape", "Stage")
+JAVA_CONSTRAINT_RE = re.compile(
+    r"@(Min|Max|Size|Pattern|DecimalMin|DecimalMax|Positive|PositiveOrZero|Negative|NegativeOrZero|Email|Past|"
+    r"PastOrPresent|Future|FutureOrPresent|Digits|NotBlank|NotEmpty)\b(\s*\((?:[^()]|\([^()]*\))*\))?"
+    r"((?:\s*@\w+(?:\s*\((?:[^()]|\([^()]*\))*\))?)*)\s+(?:final\s+)?[\w.<>\[\],? ]+?\s+(\w+)\s*[,;)=]"
+)
+CS_CONSTRAINT_RE = re.compile(
+    r"\[(Range|StringLength|MaxLength|MinLength|RegularExpression|EmailAddress|Required|Compare)\b"
+    r"(\s*\((?:[^()\]]|\([^()]*\))*\))?\s*\]"
+    r"((?:\s*\[[^\]]*\])*)\s*public\s+[\w.<>\[\],? ]+?\s+(\w+)\s*\{"
+)
+CS_FLUENT_RULE_RE = re.compile(r"RuleFor\s*\(\s*\w+\s*=>\s*\w+\.(\w+)\s*\)((?:\s*\.\s*\w+\s*(?:<[^>]*>)?\s*\((?:[^()]|\([^()]*\))*\))+)")
+CS_CONST_RE = re.compile(
+    r"\b(?:const|static\s+readonly)\s+[\w.<>]+\s+((?:Max|Min|Default|Limit|Timeout|Retention|Seuil|Plafond|Delai|Nb|Nombre)"
+    r"\w*)\s*=\s*([^;]{1,60});"
+)
+
+
+def _enum_values(node: Node, raw: bytes) -> list[str]:
+    body = node.child_by_field_name("body")
+    if body is None:
+        return []
+    member_type = "enum_constant" if body.type == "enum_body" else "enum_member_declaration"
+    values = []
+    for c in body.children:
+        if c.type == member_type:
+            ident = c.child_by_field_name("name") or next((x for x in c.children if x.type == "identifier"), None)
+            if ident is not None:
+                values.append(_node_text(ident, raw))
+    return values
+
+
+def _line_of(text: str, pos: int) -> int:
+    return text[:pos].count("\n") + 1
+
+
+def _constraint_hints(text: str, rel: str, owner: str, lang: str) -> list[dict[str, Any]]:
+    """Contraintes de validation déclarées sur un champ : `@Min(1) int qty`, `[Range(1, 99)] public int Qty`."""
+    out: list[dict[str, Any]] = []
+
+    def add(pos: int, field: str, constraints: list[str]) -> None:
+        ln = _line_of(text, pos)
+        out.append({"kind": "validation_constraint", "symbol": f"{owner}.{field}", "path": rel, "start_line": ln,
+                    "end_line": ln, "details": {"field": field, "value": redact_text(" ".join(constraints)).text[:120]}})
+
+    if lang == "java":
+        for m in JAVA_CONSTRAINT_RE.finditer(text):
+            others = re.findall(r"@(?!NotNull\b|Valid\b|JsonProperty\b)\w+(?:\s*\((?:[^()]|\([^()]*\))*\))?", m.group(3) or "")
+            add(m.start(), m.group(4), [f"@{m.group(1)}{(m.group(2) or '').strip()}", *others])
+    else:
+        for m in CS_CONSTRAINT_RE.finditer(text):
+            others = re.findall(r"\[(?:Range|StringLength|MaxLength|MinLength|RegularExpression|EmailAddress|Required)[^\]]*\]",
+                                m.group(3) or "")
+            add(m.start(), m.group(4), [f"[{m.group(1)}{(m.group(2) or '').strip()}]", *others])
+        for m in CS_FLUENT_RULE_RE.finditer(text):
+            chain = re.findall(r"\.\s*(\w+\s*(?:<[^>]*>)?\s*\((?:[^()]|\([^()]*\))*\))", m.group(2))
+            chain = [c for c in chain if not c.startswith(("WithMessage", "WithName", "WithErrorCode", "When", "Unless"))]
+            if chain:
+                add(m.start(), m.group(1), [" ".join(chain)])
+    return out
+
+
 def _cs_attributes(node: Node, raw: bytes) -> str:
     """Les attributs C# portés par la déclaration elle-même (`[HttpGet]`, `[ServiceContract]`…)."""
     return " ".join(_node_text(c, raw) for c in node.children if c.type == "attribute_list")
@@ -341,7 +407,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
             # Business rule hints: enum states & Policy/Validator/Guard/Eligibility classes
             if not is_test and (
                 node.type == "enum_declaration"
-                and any(k in sym for k in ("Status", "State", "Mode", "Outcome", "Phase", "Level", "Severity", "Direction"))
+                and any(k in sym for k in STATE_ENUM_TOKENS)
             ):
                 buckets["business_rules_hints"].append(
                     {
@@ -350,7 +416,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                         "path": rel,
                         "start_line": s_line,
                         "end_line": min(e_line, s_line + 15),
-                        "details": {"type": "enum"},
+                        "details": {"type": "enum", "values": _enum_values(node, raw)},
                     }
                 )
             elif not is_test and node.type == "class_declaration" and any(
@@ -572,7 +638,8 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                     "details": {"property": m_val.group(1)},
                 }
             )
-        for m_lim in CONST_LIMIT_RE.finditer(text):
+        # Hors commentaires : une Javadoc qui cite « MAX_TOPICS = 30} beside… » n'est pas une constante.
+        for m_lim in CONST_LIMIT_RE.finditer(blank_java_comments(text)):
             ln = text[: m_lim.start()].count("\n") + 1
             buckets["business_rules_hints"].append(
                 {
@@ -584,6 +651,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                     "details": {"value": redact_text(m_lim.group(2).strip()).text},
                 }
             )
+        buckets["business_rules_hints"].extend(_constraint_hints(blank_java_comments(text), rel, path.stem, "java"))
 
 
 def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str, list[dict[str, Any]]]) -> None:
@@ -594,10 +662,37 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
     if is_test:
         return
 
+    code = blank_java_comments(text)  # mêmes délimiteurs de commentaires en C#
+    buckets["business_rules_hints"].extend(_constraint_hints(code, rel, path.stem, "csharp"))
+    for m_const in CS_CONST_RE.finditer(code):
+        ln = _line_of(text, m_const.start())
+        buckets["business_rules_hints"].append(
+            {"kind": "threshold_constant", "symbol": m_const.group(1), "path": rel, "start_line": ln, "end_line": ln,
+             "details": {"value": redact_text(m_const.group(2).strip()).text}}
+        )
     for node in _walk(tree.root_node):
+        if node.type == "enum_declaration":
+            name_node = node.child_by_field_name("name")
+            sym = _node_text(name_node, raw) if name_node else path.stem
+            if any(k in sym for k in STATE_ENUM_TOKENS):
+                s_line = node.start_point[0] + 1
+                buckets["business_rules_hints"].append(
+                    {"kind": "state_enum", "symbol": sym, "path": rel, "start_line": s_line,
+                     "end_line": min(node.end_point[0] + 1, s_line + 15),
+                     "details": {"type": "enum", "values": _enum_values(node, raw)}}
+                )
         if node.type == "class_declaration":
             name_node = node.child_by_field_name("name")
             sym = _node_text(name_node, raw) if name_node else path.stem
+            base_node = next((c for c in node.children if c.type == "base_list"), None)
+            if any(k in sym for k in ("Validator", "Policy", "Rule", "Specification", "Eligibility", "Guard")) or (
+                base_node is not None and "AbstractValidator<" in _node_text(base_node, raw)
+            ):
+                s_line = node.start_point[0] + 1
+                buckets["business_rules_hints"].append(
+                    {"kind": "rule_component", "symbol": sym, "path": rel, "start_line": s_line,
+                     "end_line": min(node.end_point[0] + 1, s_line + 15), "details": {"type": "class"}}
+                )
             s_line = node.start_point[0] + 1
             e_line = node.end_point[0] + 1
             lines_list = text.splitlines()
@@ -1102,15 +1197,12 @@ def apply_path_rules(buckets: dict[str, list[dict[str, Any]]], prefixes: Sequenc
                 break
 
 
-def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], files: list[tuple[str, bytes]]) -> None:
+def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> None:
     """Ce qu'un déclencheur appelle dans le dépôt, sur deux niveaux, avec le graphe de `commit_impact`.
 
     Un cas d'usage écrit « traitement par `XController.create` (à détailler) » ne dit rien du métier ;
     le service appelé, cité `fichier:ligne`, en est le premier fait.
     """
-    if not files:
-        return
-    graph = build_call_graph(files)
     # Dans l'ordre des lignes de l'appelant : le flux se lit comme le code.
     by_source: dict[str, list[tuple[int, str]]] = {}
     for target, edges in graph.reverse.items():
@@ -1160,6 +1252,70 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], files: list[tuple
             item.setdefault("details", {})["calls"] = calls[:MAX_CALLS]
 
 
+MAX_TRANSITIONS = 15
+
+
+def link_state_transitions(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> None:
+    """Transitions d'une énumération d'états, lues méthode par méthode, sans en inventer.
+
+    Une méthode qui compare l'état à `A` puis l'affecte à `B` donne `A --> B` ; une affectation dans
+    un constructeur ou une méthode de création sans comparaison donne l'état initial. Une affectation
+    sans état d'origine lisible est seulement relevée (`assigned`) : elle ne devient pas une flèche.
+    """
+    enums = [h for h in buckets["business_rules_hints"] if h.get("kind") == "state_enum" and (h.get("details") or {}).get("values")]
+    if not enums:
+        return
+    members = [(m, parsed.ctx.path) for parsed in graph.files.values() for m in parsed.members]
+    for hint in enums:
+        name = str(hint["symbol"])
+        values = set(hint["details"]["values"])
+        esc = re.escape(name)
+        # Seule une affectation d'un champ d'état compte : `x = E.A` dans une variable locale ou un
+        # `return` de correspondance n'est pas un changement d'état.
+        assign_re = re.compile(
+            rf"(?:\bset\w*(?:status|state|etat|statut)\s*\(|\b\w*(?:status|state|etat|statut)\w*\s*=(?!=))\s*{esc}\.(\w+)",
+            re.IGNORECASE,
+        )
+        guard_re = re.compile(
+            rf"(?:==|!=|\bequals\s*\(|\bcase\b|\bis\b)\s*\(?\s*{esc}\.(\w+)|{esc}\.(\w+)\s*(?:==|!=|\.\s*equals\b)"
+        )
+        transitions: list[dict[str, Any]] = []
+        assigned: dict[str, str] = {}
+        for member, path in members:
+            body = member.src[member.node.start_byte : member.node.end_byte].decode("utf-8", errors="replace")
+            if name not in body:
+                continue
+            base_line = member.node.start_point[0] + 1
+            targets = [(m.group(1), base_line + body[: m.start()].count("\n")) for m in assign_re.finditer(body)
+                       if m.group(1) in values]
+            if not targets:
+                continue
+            # Une méthode qui teste ou affecte beaucoup de valeurs est une correspondance (switch,
+            # conversion), pas une transition : elle produirait toutes les paires.
+            if len({t for t, _ln in targets}) > 1:
+                continue
+            first_assign = min(m.start() for m in assign_re.finditer(body) if m.group(1) in values)
+            guards = {g for m in guard_re.finditer(body) if m.start() < first_assign for g in m.groups() if g in values}
+            if len(guards) > 2:
+                continue
+            method = member.key.rsplit(".", 1)[-1].replace("#", ".")
+            simple = member.key.rsplit("#", 1)[-1]
+            for target, line in targets:
+                assigned.setdefault(target, f"{path}:{line}")
+                sources = sorted(guards - {target})
+                if not sources and (simple == CONSTRUCTOR or re.match(r"(?i)(create|new|init|open|register|submit)", simple)):
+                    sources = ["[*]"]
+                for src in sources:
+                    if len(transitions) < MAX_TRANSITIONS and not any(
+                        t["from"] == src and t["to"] == target for t in transitions
+                    ):
+                        transitions.append({"from": src, "to": target, "by": method, "path": path, "line": line})
+        if assigned:
+            hint["details"]["assigned"] = assigned
+        if transitions:
+            hint["details"]["transitions"] = transitions
+
+
 def extract_specification_surfaces(
     source_path: str | Path,
     ref: str | None = None,
@@ -1181,7 +1337,10 @@ def extract_specification_surfaces(
         prefixes = [prefix for _root, prefix, _label in roots]
     resolve_messaging(buckets)
     apply_path_rules(buckets, prefixes)
-    link_entry_calls(buckets, code_files)
+    if code_files:
+        graph = build_call_graph(code_files)
+        link_entry_calls(buckets, graph)
+        link_state_transitions(buckets, graph)
 
     cap = max(1, max_items_per_category)
     counts: dict[str, int] = {}
