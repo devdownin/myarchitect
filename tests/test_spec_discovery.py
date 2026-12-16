@@ -382,3 +382,36 @@ def test_enfants_directs_a_manifeste_sans_manifeste_racine(tmp_path: Path) -> No
     assert topo["topology"] == "monorepo"
     roles = {a["name"]: a["role"] for a in topo["applications"]}
     assert roles == {"reranker": "service", "backend": "app", "frontend": "app", "tests": "test"}
+
+
+def test_properties_files_feed_config_surfaces_without_values(tmp_path: Path) -> None:
+    res_dir = tmp_path / "src" / "main" / "resources"
+    res_dir.mkdir(parents=True)
+    (tmp_path / "pom.xml").write_text("<project><artifactId>demo</artifactId></project>\n", encoding="utf-8")
+    (res_dir / "application.properties").write_text(
+        "# commentaire\nspring.application.name=demo\nspring.jpa.open-in-view=false\n"
+        "management.endpoints.web.exposure.include=health\nserver.port: 8081\n",
+        encoding="utf-8",
+    )
+    (res_dir / "application-prod.properties").write_text(
+        "spring.datasource.url=jdbc:postgresql://db/prod\nspring.datasource.password=SuperSecret123\n",
+        encoding="utf-8",
+    )
+    test_res = tmp_path / "src" / "test" / "resources"
+    test_res.mkdir(parents=True)
+    (test_res / "application.properties").write_text("test.only=true\n", encoding="utf-8")
+
+    result = extract_specification_surfaces(tmp_path)
+    cfg = [c for c in result["surfaces"]["config_properties"] if c["kind"] == "properties_root_section"]
+    by_key = {(Path(c["path"]).name, c["symbol"]): c for c in cfg}
+    assert set(by_key) == {
+        ("application.properties", "spring"),
+        ("application.properties", "management"),
+        ("application.properties", "server"),
+        ("application-prod.properties", "spring"),
+    }
+    spring = by_key[("application.properties", "spring")]
+    assert (spring["start_line"], spring["end_line"], spring["details"]["keys"]) == (2, 3, 2)
+    assert by_key[("application-prod.properties", "spring")]["details"]["profile"] == "prod"
+    assert "profile" not in spring["details"]
+    assert "SuperSecret123" not in json.dumps(result)
