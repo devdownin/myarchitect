@@ -55,12 +55,16 @@ MCP_TOOL_RE = re.compile(r"@McpTool\s*\((.*?)\)", re.DOTALL)
 CONFIG_PROPS_RE = re.compile(r'@ConfigurationProperties\s*\(\s*(?:prefix\s*=\s*)?"([^"]+)"')
 VALUE_PROP_RE = re.compile(r'@Value\s*\(\s*"\$\{([^}:]+)')
 
-CS_ATTR_ROUTE_RE = re.compile(
-    r"\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\s*(?:\(\s*\"([^\"]*)\")?"
-)
 CS_MINIMAL_API_RE = re.compile(
     r"""\bMap(Get|Post|Put|Delete|Patch)\s*\(\s*"([^"]+)\""""
 )
+CS_CLASS_ROUTE_RE = re.compile(r'\b(?:RoutePrefix|Route)\s*\(\s*@?"([^"]*)"')
+CS_ROUTE_ATTR_RE = re.compile(r'\bRoute\s*\(\s*@?"([^"]*)"')
+CS_HTTP_VERB_RE = re.compile(r"""\bHttp(Get|Post|Put|Delete|Patch)\b(?:\s*\(\s*@?"([^"]*)")?""")
+CS_SERVICE_CONTRACT_RE = re.compile(r"\bServiceContract(?:Attribute)?\b")
+CS_OPERATION_CONTRACT_RE = re.compile(r"\bOperationContract(?:Attribute)?\b")
+CS_QUARTZ_JOB_RE = re.compile(r"\b(?:Quartz\.)?IJob\b")
+JAVA_QUARTZ_BASE_RE = re.compile(r"\bextends\s+QuartzJobBean\b|\bimplements\b[^{]*\b(?:org\.quartz\.)?Job\b")
 PY_ROUTE_RE = re.compile(
     r"""^\s*@(?:app|router)\.(get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']""",
     re.MULTILINE,
@@ -89,6 +93,25 @@ def _walk(node: Node):
     yield node
     for ch in node.children:
         yield from _walk(ch)
+
+
+def _cs_attributes(node: Node, raw: bytes) -> str:
+    """Les attributs C# portés par la déclaration elle-même (`[HttpGet]`, `[ServiceContract]`…)."""
+    return " ".join(_node_text(c, raw) for c in node.children if c.type == "attribute_list")
+
+
+def _cs_members(node: Node) -> list[Node]:
+    """Les méthodes déclarées directement dans un type (pas celles des types imbriqués)."""
+    body = next((c for c in node.children if c.type == "declaration_list"), None)
+    return [c for c in body.children if c.type == "method_declaration"] if body is not None else []
+
+
+def _cs_method(node: Node, name: str) -> Node | None:
+    for member in _cs_members(node):
+        n = member.child_by_field_name("name")
+        if n is not None and n.text is not None and n.text.decode("utf-8", errors="replace") == name:
+            return member
+    return None
 
 
 def _first_string_arg(arg_text: str | None) -> str:
@@ -212,6 +235,23 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                         "details": {"type": "class"},
                     }
                 )
+
+            # Tâche Quartz : `extends QuartzJobBean`, ou `implements Job` quand org.quartz est importé.
+            if node.type == "class_declaration" and not is_test:
+                header = raw[node.start_byte : (node.child_by_field_name("body") or node).start_byte].decode(
+                    "utf-8", errors="replace"
+                )
+                if JAVA_QUARTZ_BASE_RE.search(header) and ("QuartzJobBean" in header or "org.quartz" in text):
+                    buckets["scheduled_and_async_jobs"].append(
+                        {
+                            "kind": "quartz_job",
+                            "symbol": sym,
+                            "path": rel,
+                            "start_line": s_line,
+                            "end_line": min(e_line, s_line + 10),
+                            "details": {"framework": "Quartz"},
+                        }
+                    )
 
             # Controller endpoints inside class
             if node.type == "class_declaration" and not is_test:
@@ -431,33 +471,81 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                     }
                 )
 
-            class_prefix = ""
-            m_rt = re.search(r"""\[Route\s*\(\s*"([^"]*)"\s*\)\s*\]""", head_txt)
-            if m_rt:
-                class_prefix = m_rt.group(1).replace("[controller]", sym.removesuffix("Controller").lower())
+            class_attrs = _cs_attributes(node, raw)
+            base_list = next((c for c in node.children if c.type == "base_list"), None)
+            bases = _node_text(base_list, raw) if base_list is not None else ""
+            if CS_QUARTZ_JOB_RE.search(bases):
+                execute = _cs_method(node, "Execute")
+                buckets["scheduled_and_async_jobs"].append(
+                    {
+                        "kind": "quartz_job",
+                        "symbol": sym,
+                        "path": rel,
+                        "start_line": (execute.start_point[0] + 1) if execute is not None else s_line,
+                        "end_line": min(e_line, ((execute.start_point[0] + 1) if execute is not None else s_line) + 5),
+                        "details": {"framework": "Quartz.NET"},
+                    }
+                )
 
-            for sub in _walk(node):
-                if sub.type == "method_declaration":
-                    m_name = sub.child_by_field_name("name")
-                    msym = f"{sym}.{_node_text(m_name, raw)}" if m_name else sym
-                    ms = sub.start_point[0] + 1
-                    ctx_txt = "\n".join(lines_list[max(0, ms - 4) : min(len(lines_list), ms + 4)])
-                    for hm in CS_ATTR_ROUTE_RE.finditer(ctx_txt):
-                        attr = hm.group(1)
-                        if attr == "Route":
-                            continue
-                        verb = attr.removeprefix("Http").upper()
-                        route = _join_route(class_prefix, hm.group(2) or "")
-                        buckets["endpoints"].append(
-                            {
-                                "kind": "aspnet_controller",
-                                "symbol": msym,
-                                "path": rel,
-                                "start_line": ms,
-                                "end_line": min(sub.end_point[0] + 1, ms + 5),
-                                "details": {"method": verb, "route": route},
-                            }
-                        )
+            # [RoutePrefix] (Web API 2) comme [Route] (ASP.NET Core) : sans lui, les routes d'un
+            # contrôleur Web API 2 étaient réduites à « / ».
+            class_prefix = ""
+            m_rt = CS_CLASS_ROUTE_RE.search(class_attrs)
+            if m_rt:
+                class_prefix = re.sub(
+                    r"\[controller\]", sym.removesuffix("Controller").lower(), m_rt.group(1), flags=re.IGNORECASE
+                )
+
+            for member in _cs_members(node):
+                m_name = member.child_by_field_name("name")
+                name = _node_text(m_name, raw) if m_name else sym
+                msym = f"{sym}.{name}"
+                ms = member.start_point[0] + 1
+                # Les attributs du membre lui-même : une fenêtre de lignes autour de la méthode
+                # attrapait ceux de la méthode voisine.
+                m_attrs = _cs_attributes(member, raw)
+                verbs = [(v.upper(), path) for v, path in CS_HTTP_VERB_RE.findall(m_attrs)]
+                m_route = CS_ROUTE_ATTR_RE.search(m_attrs)
+                if not verbs and m_route:
+                    prefix_verb = re.match(r"(Get|Post|Put|Delete|Patch)", name)
+                    verbs = [(prefix_verb.group(1).upper() if prefix_verb else "ANY", "")]
+                for verb, sub_path in verbs:
+                    sub_path = sub_path or (m_route.group(1) if m_route else "")
+                    if sub_path.startswith(("~/", "/")):
+                        route = _join_route("", sub_path.lstrip("~"))
+                    else:
+                        route = _join_route(class_prefix, sub_path)
+                    buckets["endpoints"].append(
+                        {
+                            "kind": "aspnet_controller",
+                            "symbol": msym,
+                            "path": rel,
+                            "start_line": ms,
+                            "end_line": min(member.end_point[0] + 1, ms + 5),
+                            "details": {"method": verb, "route": route},
+                        }
+                    )
+
+        elif node.type == "interface_declaration" and CS_SERVICE_CONTRACT_RE.search(_cs_attributes(node, raw)):
+            # Contrat WCF : chaque [OperationContract] est un point d'entrée, que l'extraction HTTP ne voit pas.
+            name_node = node.child_by_field_name("name")
+            contract = _node_text(name_node, raw) if name_node else path.stem
+            for member in _cs_members(node):
+                if not CS_OPERATION_CONTRACT_RE.search(_cs_attributes(member, raw)):
+                    continue
+                m_name = member.child_by_field_name("name")
+                op = _node_text(m_name, raw) if m_name else "?"
+                ms = member.start_point[0] + 1
+                buckets["endpoints"].append(
+                    {
+                        "kind": "wcf_operation",
+                        "symbol": f"{contract}.{op}",
+                        "path": rel,
+                        "start_line": ms,
+                        "end_line": min(member.end_point[0] + 1, ms + 3),
+                        "details": {"method": "SOAP", "route": f"{contract}/{op}", "contract": contract, "operation": op},
+                    }
+                )
 
     for m_min in CS_MINIMAL_API_RE.finditer(text):
         ln = text[: m_min.start()].count("\n") + 1

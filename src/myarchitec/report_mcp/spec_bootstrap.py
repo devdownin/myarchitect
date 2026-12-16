@@ -103,6 +103,211 @@ def _derive_project_name(
     return "Projet"
 
 
+# Plafonds du brouillon. Ce qui les dépasse est compté dans `coverage` et affiché dans le document.
+MAX_DOMAINS = 20
+MAX_USE_CASES = 30
+MAX_RULES = 25
+
+# Points d'entrée côté serveur. Une route d'écran ou un appel client n'est pas un déclencheur.
+SERVER_ENDPOINT_KINDS = ("spring_http", "aspnet_controller", "aspnet_minimal_api", "python_http")
+CONSUMER_KINDS = ("kafka_listener", "kafka_consumer", "scs_stream_listener")
+# @Async exécute en arrière-plan ce qu'un autre appelle : ce n'est pas un déclencheur.
+JOB_KINDS = ("spring_scheduled", "dotnet_hosted_service", "quartz_job")
+_TOPIC_IN_ANNOTATION_RE = re.compile(r'topics?\s*=\s*\{?\s*"([^"]+)"')
+_VERSION_SEG_RE = re.compile(r"^v\d+$", re.IGNORECASE)
+# Contrôleur d'exemple des modèles ASP.NET : ce n'est pas une fonctionnalité.
+_SAMPLE_SYMBOL_RE = re.compile(r"^WeatherForecast(?:Controller)?\b")
+
+TRIGGER_FAMILIES = (
+    ("http", "Points d'entrée HTTP"),
+    ("mcp", "Outils MCP"),
+    ("wcf", "Opérations WCF"),
+    ("consumer", "Consommateurs de messages"),
+    ("job", "Tâches planifiées et de fond"),
+)
+
+
+def _owner(symbol: str) -> str:
+    return symbol.rsplit(".", 1)[0] if "." in symbol else symbol
+
+
+def _route_segments(ep: dict[str, Any]) -> list[str]:
+    route = str((ep.get("details") or {}).get("route") or "")
+    segs = [s for s in route.strip("/").split("/") if s and not s.startswith("{")]
+    while segs and (segs[0].lower() == "api" or _VERSION_SEG_RE.match(segs[0])):
+        segs = segs[1:]
+    return segs
+
+
+def _assign_http_domains(http: list[dict[str, Any]]) -> None:
+    """Domaine = premier segment de route qui distingue.
+
+    Un préfixe porté par presque toutes les routes (`/api/agent/…`) n'est pas un domaine : il rangeait
+    184 routes en 4 domaines, dont un de 180. On le retire tant qu'il couvre 80 % des routes et que
+    les routes qu'il couvre se répartissent ensuite sur plusieurs segments.
+    """
+    segs = {id(t): _route_segments(t["item"]) for t in http}
+    while True:
+        firsts = [sg[0] for sg in segs.values() if len(sg) >= 2]
+        if not firsts:
+            break
+        head, n = max(((h, firsts.count(h)) for h in set(firsts)), key=lambda hn: (hn[1], hn[0]))
+        nexts = {sg[1] for sg in segs.values() if len(sg) >= 2 and sg[0] == head}
+        if n < 0.8 * len(segs) or len(nexts) < 2:
+            break
+        segs = {k: (sg[1:] if len(sg) >= 2 and sg[0] == head else sg) for k, sg in segs.items()}
+    for t in http:
+        sg = segs[id(t)]
+        t["domain"] = sg[0] if sg else (_owner(str(t["item"].get("symbol") or "Cœur")).removesuffix("Controller") or "Cœur")
+
+
+def _topic_of(item: dict[str, Any]) -> str:
+    det = item.get("details") or {}
+    for key in ("topic", "topic_pattern", "property", "property_hint"):
+        if det.get(key):
+            return str(det[key])
+    m = _TOPIC_IN_ANNOTATION_RE.search(str(det.get("annotation") or ""))
+    if m:
+        return m.group(1)
+    if det.get("candidates"):
+        return " | ".join(det["candidates"])
+    return "topic non résolu"
+
+
+def _collect_triggers(
+    endpoints: list[dict[str, Any]],
+    messaging: list[dict[str, Any]],
+    jobs: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Chaque déclencheur avec sa famille, son domaine et le texte de son cas d'usage."""
+    triggers: list[dict[str, Any]] = []
+    ignored: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+
+    def add(item: dict[str, Any], **fields: Any) -> None:
+        key = (fields["family"], item.get("path"), item.get("start_line"), item.get("symbol"))
+        if key not in seen:
+            seen.add(key)
+            triggers.append({"item": item, **fields})
+
+    for ep in endpoints:
+        kind = str(ep.get("kind") or "")
+        det = ep.get("details") or {}
+        sym = str(ep.get("symbol") or "-")
+        if _SAMPLE_SYMBOL_RE.match(sym) or "weatherforecast" in str(det.get("route") or "").lower():
+            if not any(i["symbol"] == _owner(sym) for i in ignored):
+                ignored.append({**ep, "symbol": _owner(sym), "reason": "contrôleur d'exemple du modèle ASP.NET"})
+            continue
+        if kind in SERVER_ENDPOINT_KINDS:
+            method = str(det.get("method") or "ACTION")
+            route = str(det.get("route") or "/")
+            add(
+                ep, family="http", domain="", label=f"{method} {route}", title=f"{method} {route}",
+                actor="Client / Opérateur", trigger=f"Invocation `{method} {route}` (`{sym}`)",
+                main_flow=f"1. Réception sur `{route}`.\n2. Traitement métier par `{sym}` (à détailler).",
+                error_flows="Codes HTTP / exceptions à vérifier dans le contrôleur.",
+                postconditions="Réponse retournée ou événement émis.",
+            )
+        elif kind == "mcp_tool":
+            tool = str(det.get("tool_name") or sym)
+            # Un domaine par classe d'outils : chaque outil formait sinon son propre domaine.
+            add(
+                ep, family="mcp", domain=_owner(sym), label=tool, title=f"Outil MCP {tool}",
+                actor="Agent / client MCP", trigger=f"Appel de l'outil `{tool}` (`{sym}`)",
+                main_flow=f"1. Appel de `{tool}`.\n2. Traitement par `{sym}` (à détailler).",
+                error_flows="Erreurs d'outil à vérifier dans l'implémentation.",
+                postconditions="Résultat d'outil retourné.",
+            )
+        elif kind == "wcf_operation":
+            contract = str(det.get("contract") or _owner(sym))
+            op = str(det.get("operation") or sym)
+            domain = re.sub(r"^I(?=[A-Z])", "", contract).removesuffix("Service").removesuffix("Contract") or contract
+            add(
+                ep, family="wcf", domain=domain, label=f"{contract}.{op}", title=f"Opération WCF {contract}.{op}",
+                actor="Client SOAP", trigger=f"Appel de l'opération `{op}` du contrat `{contract}`",
+                main_flow=f"1. Réception de `{op}`.\n2. Traitement par l'implémentation de `{contract}` (à détailler).",
+                error_flows="Fautes SOAP (`FaultContract`) à vérifier dans l'implémentation.",
+                postconditions="Réponse SOAP retournée.",
+            preconditions="À compléter par lecture du binding et de la sécurité WCF.",
+            )
+
+    _assign_http_domains([t for t in triggers if t["family"] == "http"])
+
+    for ev in messaging:
+        if str(ev.get("kind") or "") not in CONSUMER_KINDS:
+            continue
+        topic = _topic_of(ev)
+        sym = str(ev.get("symbol") or "-")
+        domain = str(ev.get("service") or "") or topic.split(".", 1)[0]
+        add(
+            ev, family="consumer", domain=domain, label=f"lecture {topic}", title=f"Traiter les messages de {topic}",
+            actor=f"Producteur du topic `{topic}`", trigger=f"Message reçu sur `{topic}` (`{sym}`)",
+            main_flow=f"1. Lecture du message sur `{topic}`.\n2. Traitement par `{sym}` (à détailler).",
+            error_flows="Rejeu, DLQ ou abandon à vérifier dans le consommateur.",
+            postconditions="Message traité et offset validé (à vérifier).",
+            preconditions="À compléter (format du message attendu, groupe de consommateurs).",
+        )
+
+    for job in jobs:
+        kind = str(job.get("kind") or "")
+        if kind not in JOB_KINDS:
+            continue
+        sym = str(job.get("symbol") or "-")
+        det = job.get("details") or {}
+        if kind == "quartz_job":
+            actor, how = f"Planificateur {det.get('framework') or 'Quartz'}", "déclenchement planifié (planning à lire dans la configuration Quartz)"
+        elif kind == "spring_scheduled":
+            actor, how = "Planificateur Spring", f"planification `@Scheduled({det.get('config') or ''})`"
+        else:
+            actor, how = "Hôte .NET", "démarrage du service hébergé"
+        add(
+            job, family="job", domain="Traitements planifiés", label=sym, title=f"Tâche {sym}",
+            actor=actor, trigger=f"{how[0].upper()}{how[1:]} (`{sym}`)",
+            main_flow=f"1. Déclenchement de `{sym}`.\n2. Traitement (à détailler).",
+            error_flows="Échec, reprise et exécution concurrente à vérifier.",
+            postconditions="Traitement terminé (effets à préciser).",
+            preconditions="À compléter (planning, état ou configuration requis).",
+        )
+    return triggers, ignored
+
+
+def _coverage(
+    surfaces_res: dict[str, Any],
+    triggers: list[dict[str, Any]],
+    ranked_domains: list[tuple[str, list[dict[str, Any]]]],
+    use_cases: list[dict[str, Any]],
+    rule_hints: list[dict[str, Any]],
+    business_rules: list[dict[str, Any]],
+    ignored: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Ce qui a été trouvé et ce qui a été retenu : le brouillon dit ce qu'il a laissé de côté."""
+    selected = {(uc["evidence"][0], uc["title"]) for uc in use_cases}
+    families = []
+    for family, label in TRIGGER_FAMILIES:
+        found = [t for t in triggers if t["family"] == family]
+        kept = [t for t in found if (_fmt_ev(t["item"]), t["title"]) in selected]
+        families.append({"family": family, "label": label, "found": len(found), "kept": len(kept)})
+    counts = surfaces_res.get("counts") or {}
+    surfaces = surfaces_res.get("surfaces") or {}
+    capped = {
+        k: {"found": counts.get(k, len(v)), "read": len(v)}
+        for k, v in surfaces.items()
+        if (surfaces_res.get("truncated") or {}).get(k)
+    }
+    return {
+        "triggers": families,
+        "domains": {"found": len(ranked_domains), "kept": min(len(ranked_domains), MAX_DOMAINS)},
+        "use_cases": {"found": len(triggers), "kept": len(use_cases)},
+        "business_rules": {"found": len(rule_hints), "kept": len(business_rules)},
+        "extraction_capped": capped,
+        "ignored": [{"symbol": i["symbol"], "reason": i["reason"]} for i in ignored],
+        "partial": bool(capped)
+        or len(use_cases) < len(triggers)
+        or len(ranked_domains) > MAX_DOMAINS
+        or len(business_rules) < len(rule_hints),
+    }
+
+
 def build_draft_spec_data(
     topology: dict[str, Any],
     surfaces_res: dict[str, Any],
@@ -191,54 +396,61 @@ def build_draft_spec_data(
                 seen_ext.add(br)
                 ext_systems.append({"name": br, "protocol": "Messaging / Broker", "purpose": "Événements asynchrones", "evidence": _fmt_ev(messaging[0]) if messaging else first_ev})
 
-    # 4. Domaines fonctionnels FEAT-* regroupés par contrôleur / préfixe de route
-    grouped_eps: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for ep in endpoints:
-        route = str(ep.get("details", {}).get("route") or "")
-        segs = [s for s in route.strip("/").split("/") if s and not s.startswith("{")]
-        domain = segs[1] if len(segs) >= 2 and segs[0] in ("api", "v1", "v2") else (segs[0] if segs else str(ep.get("symbol") or "Cœur"))
-        grouped_eps[domain].append(ep)
+    # 4-5. Déclencheurs → domaines (FEAT-*) et cas d'usage (UC-*). Tous les déclencheurs, pas seulement
+    # HTTP : un consommateur Kafka, une tâche Quartz ou une opération WCF est un cas d'usage.
+    triggers, ignored = _collect_triggers(endpoints, messaging, jobs)
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for trig in triggers:
+        grouped[trig["domain"]].append(trig)
+    # Les plus gros domaines d'abord ; le reste est compté dans la couverture, jamais coupé en silence.
+    ranked = sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    kept_domains = ranked[:MAX_DOMAINS]
 
     func_domains: list[dict[str, str]] = []
-    for f_idx, (dom, eps) in enumerate(list(grouped_eps.items())[:20], start=1):
-        routes_preview = ", ".join(
-            f"{e.get('details', {}).get('method', '')} {e.get('details', {}).get('route', e.get('symbol', ''))}".strip()
-            for e in eps[:4]
-        )
+    feat_of: dict[str, str] = {}
+    for f_idx, (dom, trigs) in enumerate(kept_domains, start=1):
+        feat_id = f"FEAT-{f_idx:03d}"
+        feat_of[dom] = feat_id
         func_domains.append(
             {
-                "id": f"FEAT-{f_idx:03d}",
+                "id": feat_id,
                 "domain": dom,
                 "name": f"Gestion {dom}",
-                "summary": f"{len(eps)} surface(s) détectée(s) ({routes_preview})",
-                "evidence": _fmt_ev(eps[0]),
+                "summary": f"{len(trigs)} déclencheur(s) ({', '.join(t['label'] for t in trigs[:4])})",
+                "evidence": _fmt_ev(trigs[0]["item"]),
             }
         )
 
-    # 5. Cas d'usage UC-* (deduction depuis endpoints représentatifs)
+    # Sélection répartie : un déclencheur par domaine à tour de rôle, au lieu des N premiers dans
+    # l'ordre des fichiers, qui laissait des domaines entiers sans cas d'usage.
+    selected: list[dict[str, Any]] = []
+    queues = [list(trigs) for _dom, trigs in kept_domains]
+    while len(selected) < MAX_USE_CASES and any(queues):
+        for queue in queues:
+            if queue and len(selected) < MAX_USE_CASES:
+                selected.append(queue.pop(0))
+
     use_cases: list[dict[str, Any]] = []
-    for u_idx, ep in enumerate(endpoints[:12], start=1):
-        det = ep.get("details") or {}
-        method = str(det.get("method") or ep.get("kind") or "ACTION")
-        route = str(det.get("route") or det.get("tool_name") or ep.get("symbol") or "/")
+    for u_idx, trig in enumerate(selected, start=1):
         use_cases.append(
             {
                 "id": f"UC-{u_idx:03d}",
-                "title": f"{method} {route}",
+                "feature": feat_of.get(trig["domain"]),
+                "title": trig["title"],
                 "info_level": "deduction",
-                "evidence": [_fmt_ev(ep)],
-                "actor": "Client / Opérateur",
-                "trigger": f"Invocation `{method} {route}` (`{ep.get('symbol', '-')}`)",
-                "preconditions": "À compléter par lecture des gardes d'accès.",
-                "main_flow": f"1. Réception sur `{route}`.\n2. Traitement métier par `{ep.get('symbol', '-')}` (à détailler).",
-                "error_flows": "Codes HTTP / exceptions à vérifier dans le contrôleur.",
-                "postconditions": "Réponse retournée ou événement émis.",
+                "evidence": [_fmt_ev(trig["item"])],
+                "actor": trig["actor"],
+                "trigger": trig["trigger"],
+                "preconditions": trig.get("preconditions") or "À compléter par lecture des gardes d'accès.",
+                "main_flow": trig["main_flow"],
+                "error_flows": trig["error_flows"],
+                "postconditions": trig["postconditions"],
             }
         )
 
     # 6. Règles métier RG-* depuis business_rules_hints
     business_rules: list[dict[str, str]] = []
-    for r_idx, hint in enumerate(rule_hints[:25], start=1):
+    for r_idx, hint in enumerate(rule_hints[:MAX_RULES], start=1):
         det = hint.get("details") or {}
         rule_name = str(hint.get("symbol") or hint.get("kind") or f"Règle {r_idx}")
         val = str(det.get("value") or det.get("values") or hint.get("kind") or "-")
@@ -317,7 +529,16 @@ def build_draft_spec_data(
                 }
             )
 
+    coverage = _coverage(surfaces_res, triggers, ranked, use_cases, rule_hints, business_rules, ignored)
+    hypotheses = [
+        "[DÉDUCTION] Ce brouillon initial (`spec-bootstrap`) doit être enrichi fonctionnellement par analyse des services cœur."
+    ]
+    hypotheses.extend(
+        f"[DÉDUCTION] `{ign['symbol']}` ignoré : {ign['reason']} ({_fmt_ev(ign)})." for ign in ignored
+    )
+
     return {
+        "coverage": coverage,
         "project_name": proj,
         "topology": str(topology.get("topology") or "single_repo_local"),
         "repository": str(src.get("location") or source_path),
@@ -339,7 +560,7 @@ def build_draft_spec_data(
         "use_cases": use_cases,
         "business_rules": business_rules,
         "degraded_modes": ["Gestion d'erreurs et modes dégradés à compléter par lecture des handlers/contrôleurs."],
-        "hypotheses": ["[DÉDUCTION] Ce brouillon initial (`spec-bootstrap`) doit être enrichi fonctionnellement par analyse des services cœur."],
+        "hypotheses": hypotheses,
         "architecture_summary": f"Topologie `{topology.get('topology')}` regroupant {len(apps)} application(s)/module(s) et {len(endpoints)} point(s) d'entrée.",
         "tech_stack": tech_stack,
         "interfaces": interfaces,

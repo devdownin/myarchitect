@@ -270,6 +270,44 @@ def _load_audit_summary(audit_results_path: str | Path | None) -> dict[str, Any]
         ) from exc
 
 
+def render_coverage(coverage: dict[str, Any] | None) -> str:
+    """Ce que le brouillon a trouvé et retenu, et ce qu'il a coupé : une coupe silencieuse se lisait
+    comme une couverture complète (12 points d'entrée sur 141, sans un mot)."""
+    if not coverage:
+        return ""
+    rows = [f"| {t['label']} | {t['found']} | {t['kept']} |" for t in coverage.get("triggers") or [] if t.get("found")]
+    for key, label in (("domains", "Domaines fonctionnels (FEAT)"), ("business_rules", "Indices de règles métier (RG)")):
+        if (coverage.get(key) or {}).get("found"):
+            rows.append(f"| {label} | {coverage[key]['found']} | {coverage[key]['kept']} |")
+    lines = ["", "### Couverture du brouillon", ""]
+    if rows:
+        lines += ["| Élément | Trouvés | Retenus |", "|---|---|---|", *rows]
+    else:
+        lines.append("*Aucun déclencheur trouvé (HTTP, MCP, WCF, message, tâche planifiée).*")
+    if coverage.get("extraction_capped") or coverage.get("ignored"):
+        lines.append("")
+    for cat, n in sorted((coverage.get("extraction_capped") or {}).items()):
+        lines.append(f"- Extraction plafonnée : `{cat}` {n['found']} trouvés, {n['read']} lus.")
+    for ign in coverage.get("ignored") or []:
+        lines.append(f"- Ignoré : `{ign['symbol']}` ({ign['reason']}).")
+    if coverage.get("partial"):
+        lines.append("")
+        lines.append("Couverture partielle : les éléments non retenus restent à spécifier.")
+    return "\n".join(lines) + "\n"
+
+
+def coverage_warning(coverage: dict[str, Any] | None) -> str | None:
+    if not coverage or not coverage.get("partial"):
+        return None
+    parts = [f"{t['label']} {t['kept']}/{t['found']}" for t in coverage.get("triggers") or [] if t["kept"] < t["found"]]
+    for key, label in (("domains", "domaines"), ("business_rules", "règles")):
+        c = coverage.get(key) or {}
+        if c and c.get("kept", 0) < c.get("found", 0):
+            parts.append(f"{label} {c['kept']}/{c['found']}")
+    parts += [f"extraction `{k}` {v['read']}/{v['found']}" for k, v in sorted((coverage.get("extraction_capped") or {}).items())]
+    return "Couverture partielle du brouillon (retenus/trouvés) : " + ", ".join(parts) + "."
+
+
 def _render_from_spec_data(
     spec_data: dict[str, Any],
     audit_data: dict[str, Any] | None,
@@ -411,9 +449,10 @@ def _render_from_spec_data(
 
     uc_blocks: list[str] = []
     for uc in use_cases:
+        feature_line = f"- **Fonctionnalité liée** : {uc['feature']}\n" if uc.get("feature") else ""
         uc_blocks.append(
             f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}
-- **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
+{feature_line}- **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
 - **Acteurs** : {uc.get('actor', '-')}
 - **Déclencheur** : {uc.get('trigger', '-')}
 - **Préconditions** : {uc.get('preconditions', '-')}
@@ -433,7 +472,7 @@ def _render_from_spec_data(
 ## 1. Domaines fonctionnels & fonctionnalités (`FEAT-*`)
 
 {_table("| ID | Domaine | Fonctionnalité | Description | Preuves |", feat_rows, "Aucune fonctionnalité extraite.")}
-
+{render_coverage(spec_data.get("coverage"))}
 ## 2. Matrice acteurs, rôles & permissions
 
 {_table("| Acteur / Client | Surface | Droits / garde-fous constatés | Preuves |", perm_rows, "Aucune permission relevée.")}
@@ -724,6 +763,11 @@ def validate_and_render_spec_bundle(
         if bannered != text:
             (out / fname).write_text(bannered, encoding="utf-8")
 
+    coverage = spec_data.get("coverage") if isinstance(spec_data, dict) else None
+    cov_warning = coverage_warning(coverage)
+    if cov_warning:
+        warnings.append(cov_warning)
+
     # Vérification additionnelle : si audit_results_path fourni, s'assurer que les identifiants audités ou constats sont cohérents
     linked_audit: dict[str, Any] | None = None
     if audit_data is not None:
@@ -751,6 +795,7 @@ def validate_and_render_spec_bundle(
             "warnings": warnings,
             "completeness_status": completeness_status,
             "draft_markers": draft_markers,
+            "coverage": coverage,
         }
     ).model_dump(mode="json")
     traceability_path.write_text(
