@@ -43,6 +43,7 @@ from .kafka_topics import (
     is_application_config,
     resolve_code_topics,
 )
+from .call_graph import CONSTRUCTOR, build_call_graph, innermost_spans
 from .topology import discover_project_topology
 
 JAVA_LANGUAGE = Language(ts_java.language())
@@ -93,6 +94,136 @@ def _walk(node: Node):
     yield node
     for ch in node.children:
         yield from _walk(ch)
+
+
+# --- Ce que dit une méthode d'entrée sur elle-même : titre, droits d'accès, erreurs (lot 3) -------------
+
+JAVA_OPERATION_RE = re.compile(r"@Operation\s*\((.*?)\)\s*(?:@|public|protected|private|$)", re.DOTALL)
+JAVA_PREAUTHORIZE_RE = re.compile(r'@PreAuthorize\s*\(\s*"((?:[^"\\]|\\.)*)"')
+JAVA_SECURED_RE = re.compile(r"@(Secured|RolesAllowed)\s*\(([^)]*)\)")
+JAVA_ROLE_RE = re.compile(r"""has(?:Any)?(?:Role|Authority)\s*\(([^)]*)\)""")
+JAVA_API_RESPONSE_RE = re.compile(r'@ApiResponse\s*\(\s*(?:responseCode\s*=\s*)?"([45]\d\d)"(?:[^)]*?description\s*=\s*"([^"]*)")?')
+JAVA_RESPONSE_STATUS_RE = re.compile(r"@ResponseStatus\s*\(\s*(?:(?:code|value)\s*=\s*)?HttpStatus\.(\w+)")
+JAVA_BODY_STATUS_RE = re.compile(
+    r"ResponseStatusException\s*\(\s*HttpStatus\.(\w+)|ResponseEntity\s*\.\s*status\s*\(\s*HttpStatus\.(\w+)"
+    r"|ResponseEntity\s*\.\s*(notFound|badRequest|unprocessableEntity|internalServerError)\s*\("
+)
+JAVA_PATH_RULE_RE = re.compile(
+    r"\b(?:requestMatchers|antMatchers|mvcMatchers|pathMatchers)\s*\(((?:[^()]|\([^()]*\))*)\)\s*"
+    r"\.\s*(permitAll|authenticated|denyAll|hasRole|hasAnyRole|hasAuthority|hasAnyAuthority)\s*\(([^)]*)\)"
+)
+THROW_RE = re.compile(r"\bthrow\s+new\s+([A-Z]\w*(?:Exception|Error|Fault))\b")
+CS_SUMMARY_RE = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
+CS_AUTHORIZE_RE = re.compile(r"\bAuthorize(?:Attribute)?\b(?:\s*\(([^)]*)\))?")
+CS_PRODUCES_RE = re.compile(r"ProducesResponseType\s*\(([^)]*)\)")
+CS_RESULT_ERROR_RE = re.compile(
+    r"\b(NotFound|BadRequest|Unauthorized|Forbid|Conflict|UnprocessableEntity|ValidationProblem|Problem)\s*\("
+    r"|\bStatusCode\s*\(\s*(?:StatusCodes\.Status|\(int\)\s*HttpStatusCode\.)?(\w+)"
+)
+CS_FAULT_CONTRACT_RE = re.compile(r"FaultContract\s*\(\s*typeof\s*\(\s*(\w+)\s*\)")
+MAX_ERRORS = 8
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(i for i in items if i))[:MAX_ERRORS]
+
+
+def _quoted(text: str) -> list[str]:
+    return re.findall(r"""["']([^"']+)["']""", text)
+
+
+def _cs_summary(node: Node, raw: bytes) -> str:
+    """Le `/// <summary>` qui précède une déclaration C#, ramené à sa première phrase."""
+    parts: list[str] = []
+    prev = node.prev_sibling
+    while prev is not None and prev.type == "comment":
+        parts.insert(0, _node_text(prev, raw))
+        prev = prev.prev_sibling
+    doc = "\n".join(re.sub(r"^\s*///\s?", "", ln) for ln in "\n".join(parts).splitlines() if ln.strip().startswith("///"))
+    m = CS_SUMMARY_RE.search(doc)
+    if not m:
+        return ""
+    text = " ".join(re.sub(r"<[^>]*?(?:cref|name)=\"([^\"]+)\"[^>]*/?>|<[^>]+>", r"\1", m.group(1)).split())
+    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+    return redact_text(first[:160]).text
+
+
+def java_method_meta(member: Node, raw: bytes, m_mods: str, class_mods: str) -> dict[str, Any]:
+    meta: dict[str, Any] = {}
+    m_op = JAVA_OPERATION_RE.search(m_mods)
+    summary = ""
+    if m_op:
+        m_sum = re.search(r'(?:summary|description)\s*=\s*"([^"]*)"', m_op.group(1))
+        summary = m_sum.group(1) if m_sum else ""
+    # Pas de repli sur la Javadoc : sa première phrase décrit souvent un cas limite (« 404 sans
+    # manifeste… »), pas l'opération. `@Operation` est écrit pour être un titre.
+    if summary:
+        meta["summary"] = summary
+    for scope, mods in (("method", m_mods), ("class", class_mods)):
+        m_pre = JAVA_PREAUTHORIZE_RE.search(mods)
+        m_sec = JAVA_SECURED_RE.search(mods)
+        if m_pre:
+            roles = [r for args in JAVA_ROLE_RE.findall(m_pre.group(1)) for r in _quoted(args)]
+            meta["access"] = {"scope": scope, "rule": f"@PreAuthorize(\"{m_pre.group(1)}\")", "roles": roles,
+                              "anonymous": "permitAll" in m_pre.group(1)}
+        elif m_sec:
+            meta["access"] = {"scope": scope, "rule": f"@{m_sec.group(1)}({m_sec.group(2).strip()})",
+                              "roles": _quoted(m_sec.group(2)), "anonymous": False}
+        elif re.search(r"@PermitAll\b", mods):
+            meta["access"] = {"scope": scope, "rule": "@PermitAll", "roles": [], "anonymous": True}
+        if "access" in meta:
+            break
+    body = member.child_by_field_name("body")
+    body_txt = _node_text(body, raw) if body is not None else ""
+    errors = [f"{code} {desc}".strip() for code, desc in JAVA_API_RESPONSE_RE.findall(m_mods)]
+    errors += [f"HTTP {st}" for st in JAVA_RESPONSE_STATUS_RE.findall(m_mods) if not st.startswith(("OK", "CREATED", "ACCEPTED", "NO_CONTENT"))]
+    for groups in JAVA_BODY_STATUS_RE.findall(body_txt):
+        st = next(g for g in groups if g)
+        if not st.startswith(("OK", "CREATED", "ACCEPTED", "NO_CONTENT")):
+            errors.append(f"HTTP {st}")
+    # Son statut est déjà relevé par JAVA_BODY_STATUS_RE.
+    errors += [e for e in THROW_RE.findall(body_txt) if e != "ResponseStatusException"]
+    if errors := _dedupe(errors):
+        meta["errors"] = errors
+    return meta
+
+
+def cs_method_meta(member: Node, raw: bytes, m_attrs: str, class_attrs: str) -> dict[str, Any]:
+    meta: dict[str, Any] = {}
+    summary = _cs_summary(member, raw)
+    if summary:
+        meta["summary"] = summary
+    for scope, attrs in (("method", m_attrs), ("class", class_attrs)):
+        if re.search(r"\bAllowAnonymous\b", attrs):
+            meta["access"] = {"scope": scope, "rule": "[AllowAnonymous]", "roles": [], "anonymous": True}
+            break
+        m_auth = CS_AUTHORIZE_RE.search(attrs)
+        if m_auth:
+            args = m_auth.group(1) or ""
+            roles = [r.strip() for v in re.findall(r'Roles\s*=\s*"([^"]+)"', args) for r in v.split(",")]
+            policies = re.findall(r'Policy\s*=\s*"([^"]+)"', args) or [
+                q for q in re.findall(r'^\s*"([^"]+)"', args)
+            ]
+            meta["access"] = {"scope": scope, "rule": f"[Authorize{f'({args.strip()})' if args.strip() else ''}]",
+                              "roles": roles + policies, "anonymous": False}
+            break
+    body = member.child_by_field_name("body")
+    body_txt = _node_text(body, raw) if body is not None else ""
+    errors: list[str] = []
+    for args in CS_PRODUCES_RE.findall(m_attrs):
+        m_code = re.search(r"Status([45]\d\d)|\b([45]\d\d)\b", args)
+        if m_code:
+            errors.append(m_code.group(1) or m_code.group(2))
+    for name, code in CS_RESULT_ERROR_RE.findall(body_txt):
+        if name:
+            errors.append(f"{name}()")
+        elif code and not code.startswith(("2", "OK", "Created", "Accepted", "NoContent")):
+            errors.append(f"StatusCode({code})")
+    errors += [f"FaultContract({f})" for f in CS_FAULT_CONTRACT_RE.findall(m_attrs)]
+    errors += THROW_RE.findall(body_txt)
+    if errors := _dedupe(errors):
+        meta["errors"] = errors
+    return meta
 
 
 def _cs_attributes(node: Node, raw: bytes) -> str:
@@ -271,6 +402,11 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                         m_mods = _node_text(m_mods_node, raw) if m_mods_node else ""
                         ms = member.start_point[0] + 1
                         me = member.end_point[0] + 1
+                        meta = (
+                            java_method_meta(member, raw, m_mods, mods_txt)
+                            if ("Mapping" in m_mods or "@McpTool" in m_mods)
+                            else {}
+                        )
 
                         if is_ctrl or "@RequestMapping" in m_mods or "Mapping" in m_mods:
                             for mm in SPRING_MAPPING_RE.finditer(m_mods):
@@ -293,6 +429,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                             "method": verb,
                                             "route": full_route,
                                             "validated": "@Valid" in params_txt or "@Validated" in params_txt,
+                                            **meta,
                                         },
                                     }
                                 )
@@ -300,6 +437,9 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                         mmcp = MCP_TOOL_RE.search(m_mods)
                         if mmcp:
                             tname_m = re.search(r"""name\s*=\s*"([^"]+)\"""", mmcp.group(1))
+                            tdesc_m = re.search(r'description\s*=\s*"([^"]+)"', mmcp.group(1))
+                            if tdesc_m and "summary" not in meta:
+                                meta = {**meta, "summary": redact_text(tdesc_m.group(1)[:160]).text}
                             buckets["endpoints"].append(
                                 {
                                     "kind": "mcp_tool",
@@ -310,6 +450,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                     "details": {
                                         "tool_name": tname_m.group(1) if tname_m else m_sym,
                                         "read_only": "readOnlyHint = true" in mmcp.group(1),
+                                        **meta,
                                     },
                                 }
                             )
@@ -359,6 +500,31 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                             )
 
     if not is_test:
+        # Règles d'accès par chemin d'une chaîne de filtres : `requestMatchers(GET, "/x").hasRole("A")`,
+        # `.permitAll()` (chemin ouvert sans authentification). L'ordre compte : la première gagne.
+        for m_rule in JAVA_PATH_RULE_RE.finditer(text):
+            paths = _quoted(m_rule.group(1))
+            if not paths:
+                continue
+            verb = re.search(r"HttpMethod\.(\w+)", m_rule.group(1))
+            ln = text[: m_rule.start()].count("\n") + 1
+            buckets["security_boundaries"].append(
+                {
+                    "kind": "path_rule",
+                    "symbol": ", ".join(paths)[:120],
+                    "path": rel,
+                    "start_line": ln,
+                    "end_line": text[: m_rule.end()].count("\n") + 1,
+                    "details": {
+                        "paths": paths,
+                        "http_method": verb.group(1) if verb else None,
+                        "rule": f"{m_rule.group(2)}({m_rule.group(3).strip()})",
+                        "roles": _quoted(m_rule.group(3)),
+                        "anonymous": m_rule.group(2) == "permitAll",
+                        "denied": m_rule.group(2) == "denyAll",
+                    },
+                }
+            )
         for m in SQL_CREATE_TABLE_RE.finditer(text):
             ln = text[: m.start()].count("\n") + 1
             buckets["data_models"].append(
@@ -509,6 +675,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                 if not verbs and m_route:
                     prefix_verb = re.match(r"(Get|Post|Put|Delete|Patch)", name)
                     verbs = [(prefix_verb.group(1).upper() if prefix_verb else "ANY", "")]
+                meta = cs_method_meta(member, raw, m_attrs, class_attrs) if verbs else {}
                 for verb, sub_path in verbs:
                     sub_path = sub_path or (m_route.group(1) if m_route else "")
                     if sub_path.startswith(("~/", "/")):
@@ -522,7 +689,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                             "path": rel,
                             "start_line": ms,
                             "end_line": min(member.end_point[0] + 1, ms + 5),
-                            "details": {"method": verb, "route": route},
+                            "details": {"method": verb, "route": route, **meta},
                         }
                     )
 
@@ -543,7 +710,13 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                         "path": rel,
                         "start_line": ms,
                         "end_line": min(member.end_point[0] + 1, ms + 3),
-                        "details": {"method": "SOAP", "route": f"{contract}/{op}", "contract": contract, "operation": op},
+                        "details": {
+                            "method": "SOAP",
+                            "route": f"{contract}/{op}",
+                            "contract": contract,
+                            "operation": op,
+                            **cs_method_meta(member, raw, _cs_attributes(member, raw), ""),
+                        },
                     }
                 )
 
@@ -877,6 +1050,116 @@ def resolve_messaging(buckets: dict[str, list[dict[str, Any]]], constants: Any =
     resolve_code_topics(events, lambda p: by_path.get(p, ""))
 
 
+# Déclencheurs dont on suit les appels vers le code du dépôt.
+CALL_TRACED_KINDS = frozenset(
+    {"spring_http", "aspnet_controller", "mcp_tool", "wcf_operation", "kafka_listener", "kafka_consumer",
+     "scs_stream_listener", "spring_scheduled", "quartz_job", "dotnet_hosted_service"}
+)
+CALL_DEPTH = 2
+MAX_CALLS = 6
+JOB_ENTRY_METHODS = ("execute", "Execute", "executeInternal", "ExecuteAsync", "StartAsync")
+
+
+def _ant_match(pattern: str, route: str) -> bool:
+    """Motif Spring (`/a/*/b`, `/a/**`) contre une route extraite (`/a/{id}/b`)."""
+    pat = pattern.rstrip("/") or "/"
+    regex = "".join(
+        ".*" if tok == "**" else "[^/]+" if tok == "*" else re.escape(tok)
+        for tok in re.split(r"(\*\*|\*)", pat)
+    )
+    regex = regex.replace("/.*", "(?:/.*)?")
+    concrete = re.sub(r"\{[^}]+\}", "x", route.rstrip("/") or "/")
+    return re.fullmatch(regex, concrete) is not None
+
+
+def apply_path_rules(buckets: dict[str, list[dict[str, Any]]], prefixes: Sequence[str]) -> None:
+    """Rattache à chaque route HTTP sans règle de méthode la première règle de chemin qui la couvre."""
+    rules = [b for b in buckets["security_boundaries"] if b.get("kind") == "path_rule"]
+    if not rules:
+        return
+
+    def root_of(path: str) -> str:
+        return max((p for p in prefixes if p and path.startswith(p + "/")), key=len, default="")
+
+    for ep in buckets["endpoints"]:
+        det = ep.get("details") or {}
+        if ep.get("kind") != "spring_http" or det.get("access"):
+            continue
+        for rule in rules:
+            rd = rule["details"]
+            if root_of(rule["path"]) != root_of(ep["path"]):
+                continue
+            if rd.get("http_method") and rd["http_method"] != det.get("method"):
+                continue
+            if any(_ant_match(pat, str(det.get("route") or "")) for pat in rd["paths"]):
+                det["access"] = {
+                    "scope": "config",
+                    "rule": rd["rule"],
+                    "roles": rd["roles"],
+                    "anonymous": rd["anonymous"],
+                    "evidence": {"path": rule["path"], "start_line": rule["start_line"], "end_line": rule["end_line"]},
+                }
+                break
+
+
+def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], files: list[tuple[str, bytes]]) -> None:
+    """Ce qu'un déclencheur appelle dans le dépôt, sur deux niveaux, avec le graphe de `commit_impact`.
+
+    Un cas d'usage écrit « traitement par `XController.create` (à détailler) » ne dit rien du métier ;
+    le service appelé, cité `fichier:ligne`, en est le premier fait.
+    """
+    if not files:
+        return
+    graph = build_call_graph(files)
+    # Dans l'ordre des lignes de l'appelant : le flux se lit comme le code.
+    by_source: dict[str, list[tuple[int, str]]] = {}
+    for target, edges in graph.reverse.items():
+        for edge in edges:
+            if edge.kind == "call":
+                by_source.setdefault(edge.source, []).append((edge.line, target))
+    forward = {src: list(dict.fromkeys(t for _ln, t in sorted(pairs))) for src, pairs in by_source.items()}
+    spans_by_path = {path: [sp for sp in parsed.spans if sp.kind == "method"] for path, parsed in graph.files.items()}
+    type_spans = {path: [sp for sp in parsed.spans if sp.kind == "type"] for path, parsed in graph.files.items()}
+
+    def entry_keys(item: dict[str, Any]) -> list[str]:
+        path, line = item.get("path"), int(item.get("start_line") or 0)
+        keys = [sp.key for sp in innermost_spans(spans_by_path.get(path, []), line)]
+        if item.get("kind") == "wcf_operation":
+            # Le contrat est une interface : ce sont ses implémentations qui appellent quelque chose.
+            iface = keys[0].split("#", 1)[0] if keys else None
+            op = (item.get("details") or {}).get("operation")
+            keys = [f"{sub}#{op}" for sub in sorted(graph.subtypes.get(iface or "", ()))] if iface and op else []
+        elif not keys:
+            for sp in innermost_spans(type_spans.get(path, []), line):
+                keys += [f"{sp.key}#{m}" for m in JOB_ENTRY_METHODS if f"{sp.key}#{m}" in graph.symbol_loc]
+        return keys
+
+    def short(key: str) -> str:
+        owner, _, name = key.partition("#")
+        return f"{owner.rsplit('.', 1)[-1]}.{name}"
+
+    items = [it for bucket in ("endpoints", "messaging_and_events", "scheduled_and_async_jobs")
+             for it in buckets[bucket] if it.get("kind") in CALL_TRACED_KINDS]
+    for item in items:
+        starts = entry_keys(item)
+        seen = set(starts)
+        frontier = list(starts)
+        calls: list[dict[str, Any]] = []
+        for _ in range(CALL_DEPTH):
+            nxt: list[str] = []
+            for key in frontier:
+                for target in forward.get(key, []):
+                    if target in seen or target.endswith("#" + CONSTRUCTOR) or target not in graph.symbol_loc:
+                        continue
+                    seen.add(target)
+                    nxt.append(target)
+                    t_path, t_start, _t_end, _kind = graph.symbol_loc[target]
+                    calls.append({"symbol": short(target), "path": t_path, "line": t_start})
+            frontier = nxt
+        if calls:
+            item.setdefault("details", {})["calls"] = calls[:MAX_CALLS]
+
+
 def extract_specification_surfaces(
     source_path: str | Path,
     ref: str | None = None,
@@ -886,10 +1169,19 @@ def extract_specification_surfaces(
     """Extrait endpoints, modèles de données, messaging, jobs, sécurité, config et règles métier."""
     buckets = new_buckets()
     files_scanned = 0
+    code_files: list[tuple[str, bytes]] = []
+
+    def keep_code(f: Path, _rel: str, rel_prefixed: str, _service: str) -> None:
+        if f.suffix.lower() in (".java", ".cs") and "/src/test/" not in f"/{rel_prefixed}":
+            code_files.append((rel_prefixed, f.read_bytes()))
+
     with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (topology, roots):
         for root, prefix, label in roots:
-            files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label)
+            files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label, on_file=keep_code)
+        prefixes = [prefix for _root, prefix, _label in roots]
     resolve_messaging(buckets)
+    apply_path_rules(buckets, prefixes)
+    link_entry_calls(buckets, code_files)
 
     cap = max(1, max_items_per_category)
     counts: dict[str, int] = {}

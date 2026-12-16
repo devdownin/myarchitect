@@ -174,6 +174,125 @@ def _topic_of(item: dict[str, Any]) -> str:
     return "topic non résolu"
 
 
+def _titled(det: dict[str, Any], fallback: str) -> str:
+    """Le titre écrit par les développeurs (`@Operation`, `<summary>`, Javadoc), sinon la route."""
+    summary = str(det.get("summary") or "").strip().rstrip(".")
+    return f"{summary} ({fallback})" if summary else fallback
+
+
+def _ref(path: str, line: int) -> str:
+    return f"`{path}:{line}`"
+
+
+def _uc_evidence(item: dict[str, Any]) -> list[str]:
+    det = item.get("details") or {}
+    refs = [_fmt_ev(item)]
+    access_ev = (det.get("access") or {}).get("evidence")
+    if access_ev:
+        refs.append(_fmt_ev(access_ev))
+    refs += [_ref(c["path"], c["line"]) for c in (det.get("calls") or [])[:3]]
+    return list(dict.fromkeys(refs))
+
+
+def _access_text(item: dict[str, Any]) -> str | None:
+    access = (item.get("details") or {}).get("access")
+    if not access:
+        return None
+    rule = f"`{access['rule']}`"
+    if access.get("evidence"):
+        rule += f" ({_fmt_ev(access['evidence'])})"
+    if access.get("anonymous"):
+        return f"Accès ouvert sans authentification : {rule}."
+    if access.get("roles"):
+        return f"Rôle {' ou '.join(access['roles'])} requis : {rule}."
+    return f"Appelant authentifié : {rule}."
+
+
+def _access_actor(item: dict[str, Any]) -> str | None:
+    access = (item.get("details") or {}).get("access")
+    if not access:
+        return None
+    if access.get("anonymous"):
+        return "Anonyme"
+    return ", ".join(access.get("roles") or []) or "Utilisateur authentifié"
+
+
+def _calls_flow(trig: dict[str, Any]) -> str | None:
+    calls = (trig["item"].get("details") or {}).get("calls") or []
+    if not calls:
+        return None
+    steps = [f"1. {trig['entry']}"] + [
+        f"{i}. Appelle `{c['symbol']}` ({_ref(c['path'], c['line'])})." for i, c in enumerate(calls, start=2)
+    ]
+    return "\n".join(steps)
+
+
+def _errors_text(item: dict[str, Any]) -> str | None:
+    errors = (item.get("details") or {}).get("errors") or []
+    return "Relevés dans le code : " + ", ".join(f"`{e}`" for e in errors) + "." if errors else None
+
+
+def _actors_and_permissions(
+    triggers: list[dict[str, Any]], sec_bounds: list[dict[str, Any]]
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Acteurs = rôles et politiques lus dans le code, jamais une classe de configuration.
+
+    Le brouillon présentait `SecurityConfig` comme un acteur et ne relevait ni les politiques par
+    méthode ni les chemins ouverts sans authentification.
+    """
+    permissions: list[dict[str, str]] = []
+    roles: dict[str, str] = {}
+    for sb in sec_bounds:
+        if sb.get("kind") != "path_rule":
+            continue
+        det = sb.get("details") or {}
+        actor = "Anonyme" if det.get("anonymous") else (", ".join(det.get("roles") or []) or "Utilisateur authentifié")
+        verb = f"{det['http_method']} " if det.get("http_method") else ""
+        permissions.append(
+            {"actor": actor, "surface": verb + ", ".join(f"`{p}`" for p in det.get("paths") or []),
+             "rights": f"`{det.get('rule')}`", "evidence": _fmt_ev(sb)}
+        )
+        for r in det.get("roles") or []:
+            roles.setdefault(r, _fmt_ev(sb))
+    by_rule: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    undetermined: list[dict[str, Any]] = []
+    for trig in triggers:
+        if trig["family"] not in ("http", "mcp", "wcf"):
+            continue
+        access = (trig["item"].get("details") or {}).get("access")
+        if not access:
+            undetermined.append(trig)
+        elif access.get("scope") != "config":
+            by_rule[access["rule"]].append(trig)
+    for rule, trigs in by_rule.items():
+        access = trigs[0]["item"]["details"]["access"]
+        actor = _access_actor(trigs[0]["item"]) or "-"
+        surfaces = ", ".join(t["label"] for t in trigs[:5]) + (f" (+{len(trigs) - 5})" if len(trigs) > 5 else "")
+        permissions.append(
+            {"actor": actor, "surface": surfaces, "rights": f"`{rule}` ({access['scope']})",
+             "evidence": _fmt_ev(trigs[0]["item"])}
+        )
+        for r in access.get("roles") or []:
+            roles.setdefault(r, _fmt_ev(trigs[0]["item"]))
+    if undetermined:
+        permissions.append(
+            {"actor": "Non déterminé", "surface": f"{len(undetermined)} point(s) d'entrée",
+             "rights": "À préciser : aucune règle d'accès détectée par méthode ni par chemin",
+             "evidence": _fmt_ev(undetermined[0]["item"])}
+        )
+    actors = [
+        {"name": r, "role": "Rôle applicatif", "auth": "Lu dans les règles d'accès", "evidence": ev}
+        for r, ev in roles.items()
+    ]
+    if any(p["actor"] == "Anonyme" for p in permissions):
+        actors.append({"name": "Anonyme", "role": "Appelant non authentifié", "auth": "Aucune",
+                       "evidence": next(p["evidence"] for p in permissions if p["actor"] == "Anonyme")})
+    if not actors and triggers:
+        actors.append({"name": "Utilisateur / Client API", "role": "Consomme les points d'entrée exposés",
+                       "auth": "À confirmer par lecture sécurité", "evidence": _fmt_ev(triggers[0]["item"])})
+    return actors, permissions[:40]
+
+
 def _collect_triggers(
     endpoints: list[dict[str, Any]],
     messaging: list[dict[str, Any]],
@@ -202,7 +321,8 @@ def _collect_triggers(
             method = str(det.get("method") or "ACTION")
             route = str(det.get("route") or "/")
             add(
-                ep, family="http", domain="", label=f"{method} {route}", title=f"{method} {route}",
+                ep, family="http", domain="", label=f"{method} {route}", title=_titled(det, f"{method} {route}"),
+                entry=f"Réception sur `{route}`.",
                 actor="Client / Opérateur", trigger=f"Invocation `{method} {route}` (`{sym}`)",
                 main_flow=f"1. Réception sur `{route}`.\n2. Traitement métier par `{sym}` (à détailler).",
                 error_flows="Codes HTTP / exceptions à vérifier dans le contrôleur.",
@@ -212,7 +332,8 @@ def _collect_triggers(
             tool = str(det.get("tool_name") or sym)
             # Un domaine par classe d'outils : chaque outil formait sinon son propre domaine.
             add(
-                ep, family="mcp", domain=_owner(sym), label=tool, title=f"Outil MCP {tool}",
+                ep, family="mcp", domain=_owner(sym), label=tool, title=_titled(det, f"Outil MCP {tool}"),
+                entry=f"Appel de `{tool}`.",
                 actor="Agent / client MCP", trigger=f"Appel de l'outil `{tool}` (`{sym}`)",
                 main_flow=f"1. Appel de `{tool}`.\n2. Traitement par `{sym}` (à détailler).",
                 error_flows="Erreurs d'outil à vérifier dans l'implémentation.",
@@ -223,7 +344,8 @@ def _collect_triggers(
             op = str(det.get("operation") or sym)
             domain = re.sub(r"^I(?=[A-Z])", "", contract).removesuffix("Service").removesuffix("Contract") or contract
             add(
-                ep, family="wcf", domain=domain, label=f"{contract}.{op}", title=f"Opération WCF {contract}.{op}",
+                ep, family="wcf", domain=domain, label=f"{contract}.{op}",
+                title=_titled(det, f"Opération WCF {contract}.{op}"), entry=f"Réception de `{op}`.",
                 actor="Client SOAP", trigger=f"Appel de l'opération `{op}` du contrat `{contract}`",
                 main_flow=f"1. Réception de `{op}`.\n2. Traitement par l'implémentation de `{contract}` (à détailler).",
                 error_flows="Fautes SOAP (`FaultContract`) à vérifier dans l'implémentation.",
@@ -241,6 +363,7 @@ def _collect_triggers(
         domain = str(ev.get("service") or "") or topic.split(".", 1)[0]
         add(
             ev, family="consumer", domain=domain, label=f"lecture {topic}", title=f"Traiter les messages de {topic}",
+            entry=f"Lecture du message sur `{topic}`.",
             actor=f"Producteur du topic `{topic}`", trigger=f"Message reçu sur `{topic}` (`{sym}`)",
             main_flow=f"1. Lecture du message sur `{topic}`.\n2. Traitement par `{sym}` (à détailler).",
             error_flows="Rejeu, DLQ ou abandon à vérifier dans le consommateur.",
@@ -262,6 +385,7 @@ def _collect_triggers(
             actor, how = "Hôte .NET", "démarrage du service hébergé"
         add(
             job, family="job", domain="Traitements planifiés", label=sym, title=f"Tâche {sym}",
+            entry=f"Déclenchement de `{sym}`.",
             actor=actor, trigger=f"{how[0].upper()}{how[1:]} (`{sym}`)",
             main_flow=f"1. Déclenchement de `{sym}`.\n2. Traitement (à détailler).",
             error_flows="Échec, reprise et exécution concurrente à vérifier.",
@@ -340,48 +464,6 @@ def build_draft_spec_data(
         for idx, a in enumerate(apps, start=1)
     ]
 
-    # 2. Acteurs & permissions
-    actors: list[dict[str, str]] = []
-    permissions: list[dict[str, str]] = []
-    if sec_bounds:
-        for idx, sb in enumerate(sec_bounds[:10], start=1):
-            ev = _fmt_ev(sb)
-            sym = str(sb.get("symbol") or f"Politique {idx}")
-            actors.append(
-                {
-                    "name": f"Client / Acteur ({sym})",
-                    "role": f"Accès via {sb.get('kind', 'security_boundary')}",
-                    "auth": str(sb.get("details", {}).get("annotation") or sb.get("kind") or "Selon config"),
-                    "evidence": ev,
-                }
-            )
-            permissions.append(
-                {
-                    "actor": f"Client ({sym})",
-                    "surface": str(sb.get("path", "-")),
-                    "rights": f"Contrôlé par `{sym}`",
-                    "evidence": ev,
-                }
-            )
-    elif endpoints:
-        ev = _fmt_ev(endpoints[0])
-        actors.append(
-            {
-                "name": "Utilisateur / Client API",
-                "role": "Consomme les points d'entrée exposés",
-                "auth": "À confirmer par lecture sécurité",
-                "evidence": ev,
-            }
-        )
-        permissions.append(
-            {
-                "actor": "Utilisateur / Client API",
-                "surface": str(endpoints[0].get("details", {}).get("route") or "/"),
-                "rights": "À préciser (aucune annotation sécurité dédiée détectée)",
-                "evidence": ev,
-            }
-        )
-
     # 3. Systèmes externes
     ext_systems: list[dict[str, str]] = []
     seen_ext: set[str] = set()
@@ -421,6 +503,8 @@ def build_draft_spec_data(
             }
         )
 
+    actors, permissions = _actors_and_permissions(triggers, sec_bounds)
+
     # Sélection répartie : un déclencheur par domaine à tour de rôle, au lieu des N premiers dans
     # l'ordre des fichiers, qui laissait des domaines entiers sans cas d'usage.
     selected: list[dict[str, Any]] = []
@@ -438,12 +522,14 @@ def build_draft_spec_data(
                 "feature": feat_of.get(trig["domain"]),
                 "title": trig["title"],
                 "info_level": "deduction",
-                "evidence": [_fmt_ev(trig["item"])],
-                "actor": trig["actor"],
+                "evidence": _uc_evidence(trig["item"]),
+                "actor": _access_actor(trig["item"]) or trig["actor"],
                 "trigger": trig["trigger"],
-                "preconditions": trig.get("preconditions") or "À compléter par lecture des gardes d'accès.",
-                "main_flow": trig["main_flow"],
-                "error_flows": trig["error_flows"],
+                "preconditions": _access_text(trig["item"])
+                or trig.get("preconditions")
+                or "À compléter par lecture des gardes d'accès.",
+                "main_flow": _calls_flow(trig) or trig["main_flow"],
+                "error_flows": _errors_text(trig["item"]) or trig["error_flows"],
                 "postconditions": trig["postconditions"],
             }
         )
