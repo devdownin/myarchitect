@@ -27,6 +27,7 @@ from myarchitec.common.models import (
     Severity,
 )
 
+from .eol_findings import eol_signals, std034_status
 from .evidence import verify_source_slice
 from .kafka_findings import kafka_flow_signals
 
@@ -147,6 +148,7 @@ def pre_evaluate(
     ast_analysis: dict[str, Any],
     dep_graph: dict[str, Any],
     kafka_flow: dict[str, Any] | None = None,
+    eol_assessment: dict[str, Any] | None = None,
 ) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
     """Retourne (matrice mise à jour, constats candidats, points forts détectés)."""
     by_req = {e.req_id: e for e in matrix}
@@ -156,7 +158,11 @@ def pre_evaluate(
     rules_for_req: dict[str, list[str]] = {}
     confidence_for_req: dict[str, Confidence] = {}
 
-    for sig in _signals(heuristics, ast_analysis) + kafka_flow_signals(kafka_flow):
+    for sig in (
+        _signals(heuristics, ast_analysis)
+        + kafka_flow_signals(kafka_flow)
+        + eol_signals(eol_assessment, source_root)
+    ):
         reqs = [r for r in sig["requirements"] if r in by_req]
         if not reqs:
             continue
@@ -166,7 +172,8 @@ def pre_evaluate(
         structural = sig.get("structural", sig["rule_id"] in STRUCTURAL_RULES)
         confidence = Confidence.MEDIUM if structural else Confidence.LOW
         primary = by_req[reqs[0]]
-        severity = _cap_severity(primary.severity, Severity.HIGH if structural else Severity.MEDIUM)
+        cap = sig.get("severity_cap") or (Severity.HIGH if structural else Severity.MEDIUM)
+        severity = _cap_severity(primary.severity, cap)
         fid = f"F-AUTO-{len(findings) + 1:03d}"
         findings.append(
             Finding(
@@ -226,6 +233,16 @@ def pre_evaluate(
                 origin="deterministic",
             )
             strengths.append("Aucune dépendance circulaire entre modules ni entre packages (algorithme de Tarjan).")
+        elif entry.req_id == "STD-034" and (eol_status := std034_status(eol_assessment)):
+            status, justification = eol_status
+            data.update(
+                status=status,
+                confidence=Confidence.MEDIUM.value if status == "compliant" else Confidence.LOW.value,
+                justification=justification,
+                origin="deterministic",
+            )
+            if status == "compliant":
+                strengths.append("Runtimes et frameworks détectés sur des versions supportées (catalogue EOL).")
         updated.append(ComplianceEntry.model_validate(data))
     return updated, findings, strengths
 
