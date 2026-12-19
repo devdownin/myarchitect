@@ -79,10 +79,21 @@ def _validate_rendered_dat_markdown(markdown_text: str, model: ArchitectureKnowl
         )
 
 
-def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) -> str:
+def _render_offline_html(
+    model: ArchitectureKnowledgeModel,
+    markdown_text: str,
+    *,
+    graph_context: dict[str, Any] | None = None,
+) -> str:
     """Construit un portail DAT HTML interactif autonome offline (0 CDN, 0 script externe)."""
     status = model.completeness.status.value if model.completeness else "PARTIAL"
     pill_cls = "pill-ok" if status == "COMPLETE" else ("pill-bad" if status == "NEEDS_REVIEW" else "pill-warn")
+
+    if graph_context is None:
+        from myarchitec.report_mcp.graph_view import build_component_context_index
+
+        graph_context = build_component_context_index(None, dat_model=model)
+    graph_context_json = json.dumps(graph_context, ensure_ascii=False).replace("</", "<\\/")
 
     c4_svg_by_code = {
         d.mermaid_code.strip(): render_c4_svg(d)
@@ -253,9 +264,17 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
   .b-inf {{ background:#FEF3C7; color:#92400E; }} .b-unk {{ background:#E2E8F0; color:#334155; }}
   .b-stale {{ background:#FFEDD5; color:#9A3412; }} .b-conf {{ background:#FEE2E2; color:#991B1B; }}
   .hidden-row {{ display:none !important; }}
+  .c4-node:hover rect, .c4-node:focus rect {{ stroke-width:2.6; filter:drop-shadow(0 2px 5px rgba(27,54,93,0.22)); }}
+  #c4ContextDrawer {{ position:fixed; top:0; right:0; width:min(460px,95vw); height:100vh; background:var(--card); border-left:2px solid var(--border); box-shadow:-8px 0 28px rgba(15,23,42,0.18); z-index:90; display:none; flex-direction:column; }}
+  #c4ContextDrawer.open {{ display:flex; }}
+  .drawer-head {{ padding:14px 18px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:8px; }}
+  .drawer-body {{ padding:14px 18px; overflow-y:auto; flex:1; font-size:0.86rem; }}
+  .drawer-sec {{ margin-bottom:14px; }}
+  .drawer-sec h4 {{ margin:0 0 6px 0; color:var(--primary); font-size:0.84rem; text-transform:uppercase; letter-spacing:0.03em; }}
+  .drawer-item {{ padding:6px 8px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; background:var(--bg); }}
   @media (max-width: 900px) {{ .shell {{ grid-template-columns:1fr; }} #datSidebar {{ position:static; max-height:none; }} }}
   @media print {{
-    #datSidebar, #datQualFilters, .hdr-actions, .mermaid-src {{ display:none !important; }}
+    #datSidebar, #datQualFilters, #c4ContextDrawer, .hdr-actions, .mermaid-src {{ display:none !important; }}
     .shell {{ display:block; max-width:none; margin:0; padding:0; }}
     main {{ border:none; padding:0; }}
     h2 {{ page-break-before:auto; break-after:avoid; }}
@@ -282,8 +301,71 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
     {"".join(body_lines)}
   </main>
 </div>
+<aside id="c4ContextDrawer" role="dialog" aria-labelledby="c4DrawerTitle" aria-hidden="true">
+  <div class="drawer-head">
+    <div><strong id="c4DrawerTitle">Composant C4</strong><div id="c4DrawerMeta" style="font-size:0.78rem;color:var(--muted);"></div></div>
+    <button type="button" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le panneau composant">Fermer</button>
+  </div>
+  <div class="drawer-body" id="c4DrawerBody"></div>
+</aside>
 <script>
+window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_context_json};
 let DAT_QFILTER = 'ALL';
+function _escHtml(s) {{ return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}
+function _normKey(s) {{ return String(s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, ''); }}
+function closeC4Drawer() {{
+  const d = document.getElementById('c4ContextDrawer');
+  if (!d) return;
+  d.classList.remove('open');
+  d.setAttribute('aria-hidden', 'true');
+}}
+function openC4Drawer(compId, compName, compKind, compStatus) {{
+  const ctx = window.__MYARCHITEC_GRAPH_CONTEXT__ || {{}};
+  const comps = ctx.components || {{}};
+  const kName = _normKey(compName);
+  const kId = _normKey(compId);
+  let rec = comps[kName] || comps[kId] || comps[_normKey(ctx.project_slug)] || Object.values(comps)[0] || null;
+  document.getElementById('c4DrawerTitle').textContent = compName || compId || 'Composant';
+  document.getElementById('c4DrawerMeta').textContent = (compKind || 'component') + ' · ' + (compStatus || (rec && rec.status) || 'OBSERVED') + (ctx.commit ? ' · ' + String(ctx.commit).slice(0, 8) : '');
+  const parts = [];
+  if (rec) {{
+    if (rec.requirements && rec.requirements.length) {{
+      parts.push('<div class="drawer-sec"><h4>Exigences (' + rec.requirements.length + ')</h4>' + rec.requirements.map(r => '<div class="drawer-item"><strong>' + _escHtml(r.id) + '</strong> · <span class="qbadge b-obs">' + _escHtml(r.status) + '</span><div>' + _escHtml(r.title) + '</div></div>').join('') + '</div>');
+    }}
+    if (rec.spec_items && rec.spec_items.length) {{
+      parts.push('<div class="drawer-sec"><h4>Règles métier & Specs (' + rec.spec_items.length + ')</h4>' + rec.spec_items.map(s => '<div class="drawer-item"><strong>' + _escHtml(s.id) + '</strong> · <span class="qbadge b-inf">' + _escHtml(s.qualification) + '</span><div>' + _escHtml(s.title) + '</div></div>').join('') + '</div>');
+    }}
+    if (rec.adrs && rec.adrs.length) {{
+      parts.push('<div class="drawer-sec"><h4>Décisions ADR (' + rec.adrs.length + ')</h4>' + rec.adrs.map(a => '<div class="drawer-item"><strong>' + _escHtml(a.id) + '</strong> · ' + _escHtml(a.status) + '<div>' + _escHtml(a.title) + '</div></div>').join('') + '</div>');
+    }}
+    if (rec.divergences && rec.divergences.length) {{
+      parts.push('<div class="drawer-sec"><h4>Divergences & Évolutions (' + rec.divergences.length + ')</h4>' + rec.divergences.map(dv => '<div class="drawer-item"><strong>' + _escHtml(dv.id) + '</strong> · ' + _escHtml(dv.severity) + '<div>' + _escHtml(dv.title) + '</div></div>').join('') + '</div>');
+    }}
+    if (rec.sources && rec.sources.length) {{
+      parts.push('<div class="drawer-sec"><h4>Evidence Viewer (' + rec.sources.length + ')</h4>' + rec.sources.map(src => '<div class="drawer-item"><code>' + _escHtml(src.file) + ':' + _escHtml(src.start_line) + '</code>' + (src.symbol ? ' — ' + _escHtml(src.symbol) : '') + '</div>').join('') + '</div>');
+    }}
+  }}
+  if (!parts.length) parts.push('<p style="color:var(--muted);">Aucun élément associé dans le graphe pour ce nœud.</p>');
+  if (ctx.truncated) parts.push('<p style="font-size:0.76rem;color:var(--muted);">Index inline tronqué (budget HTML offline) — voir <code>' + _escHtml(ctx.graph_file || 'myarchitec-graph.json') + '</code>.</p>');
+  document.getElementById('c4DrawerBody').innerHTML = parts.join('');
+  const d = document.getElementById('c4ContextDrawer');
+  d.classList.add('open');
+  d.setAttribute('aria-hidden', 'false');
+}}
+document.addEventListener('click', ev => {{
+  const node = ev.target.closest('.c4-node[data-component-id]');
+  if (node) {{
+    openC4Drawer(node.dataset.componentId, node.dataset.componentName, node.dataset.componentKind, node.dataset.componentStatus);
+  }}
+}});
+document.addEventListener('keydown', ev => {{
+  if (ev.key === 'Escape') closeC4Drawer();
+  if ((ev.key === 'Enter' || ev.key === ' ') && document.activeElement && document.activeElement.classList.contains('c4-node')) {{
+    ev.preventDefault();
+    const n = document.activeElement;
+    openC4Drawer(n.dataset.componentId, n.dataset.componentName, n.dataset.componentKind, n.dataset.componentStatus);
+  }}
+}});
 function applyDatDark(isDark) {{
   document.body.classList.toggle('dark-mode', Boolean(isDark));
   const btn = document.getElementById('btnDatDark');
@@ -381,8 +463,11 @@ def render_dat_outputs(
         generated["md"] = str(md_path)
 
     if "html" in formats:
+        from myarchitec.report_mcp.graph_view import build_component_context_index
+
         html_path = out / "dat.html"
-        html_text = _render_offline_html(model, rendered_md)
+        g_ctx = build_component_context_index(out, dat_model=model)
+        html_text = _render_offline_html(model, rendered_md, graph_context=g_ctx)
         if contains_unredacted_secret(html_text):
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dat.html.")
         html_path.write_text(html_text, encoding="utf-8")

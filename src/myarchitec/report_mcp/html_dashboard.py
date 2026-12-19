@@ -30,6 +30,7 @@ from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.repo_mcp.kafka_flow import kafka_flow_table, load_kafka_flow
 
 from .docx_theme import clean_md_inline
+from .graph_view import build_component_context_index
 from .spec_charts import parse_spec_metrics
 
 _DIFF_STATUS_RANK: dict[ComplianceStatus, int] = {
@@ -1343,6 +1344,37 @@ def build_html_dashboard(
         ensure_ascii=False,
     ).replace("</", "<\\/")
 
+    # Contexte AKM v2 & diagramme C4 SVG interactif (si dat-knowledge.json présent)
+    out_path = Path(output_dir)
+    dat_model_for_c4 = None
+    c4_interactive_html = ""
+    for dat_cand in (out_path / "dat-knowledge.json", out_path / "dat" / "dat-knowledge.json"):
+        if dat_cand.is_file():
+            try:
+                from myarchitec.dat.c4_builder import render_c4_svg
+                from myarchitec.dat.models import ArchitectureKnowledgeModel
+
+                dat_model_for_c4 = ArchitectureKnowledgeModel.model_validate(
+                    json.loads(dat_cand.read_text(encoding="utf-8"))
+                )
+                svgs = [
+                    f'<div class="vis-card"><h4>{_esc(d.title)}</h4>{render_c4_svg(d)}</div>'
+                    for d in dat_model_for_c4.c4_diagrams
+                    if d.elements and d.syntax_valid
+                ]
+                if svgs:
+                    c4_interactive_html = (
+                        '<div class="vis-grid" id="c4InteractiveGrid">'
+                        + "".join(svgs)
+                        + "</div>"
+                    )
+            except Exception:
+                dat_model_for_c4 = None
+            break
+
+    graph_ctx = build_component_context_index(out_path, dat_model=dat_model_for_c4)
+    graph_ctx_json = json.dumps(graph_ctx, ensure_ascii=False).replace("</", "<\\/")
+
     page = f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -1365,6 +1397,7 @@ def build_html_dashboard(
     </div>
   </div>
   <div class="header-actions">
+    <button type="button" class="btn-toolbar btn-ghost" id="btnDashCmd" onclick="openDashCmd()" aria-label="Recherche rapide Ctrl+K">Recherche (Ctrl+K)</button>
     <button type="button" class="btn-toolbar btn-ghost" id="btnViewMode" onclick="toggleExecutiveMode(this)">Vue Exécutive</button>
     <button type="button" class="btn-toolbar btn-ghost" id="btnDarkMode" onclick="toggleDarkMode(this)">Mode sombre</button>
     <button type="button" class="btn-toolbar" id="btnExportReviewYaml" onclick="exportReviewYaml()">Exporter human-review.yml</button>
@@ -1422,8 +1455,9 @@ def build_html_dashboard(
     </section>
     {f'''<section id="sec-architecture">
       <h2>Architecture existante <span class="count-pill">{len(diagram_cards)} diagramme(s)</span></h2>
+      {c4_interactive_html}
       <div class="vis-grid">{''.join(diagram_cards)}</div>
-    </section>''' if diagram_cards else ''}
+    </section>''' if (diagram_cards or c4_interactive_html) else ''}
     {kafka_html}
 
     <section id="sec-matrix">
@@ -1516,6 +1550,24 @@ def build_html_dashboard(
   <div class="drawer-body" id="reqDrawerBody"></div>
 </aside>
 
+<aside class="drawer" id="c4ContextDrawer" role="dialog" aria-labelledby="c4DrawerTitle" aria-hidden="true">
+  <div class="drawer-head">
+    <div><h3 id="c4DrawerTitle">Composant C4</h3><div class="vis-hint" id="c4DrawerMeta"></div></div>
+    <button type="button" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le contexte composant">Fermer</button>
+  </div>
+  <div class="drawer-body" id="c4DrawerBody"></div>
+</aside>
+
+<div id="dashCmdModal" role="dialog" aria-label="Recherche rapide Ctrl+K" aria-hidden="true" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:120;align-items:flex-start;justify-content:center;padding-top:10vh;">
+  <div style="background:var(--card,#fff);color:var(--text,#1e293b);width:min(620px,94vw);border-radius:10px;border:1px solid var(--border,#e2e8f0);padding:14px;box-shadow:0 18px 40px rgba(0,0,0,0.28);">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+      <input type="search" id="dashCmdInput" placeholder="Rechercher STD-*, F-*, RG-*, ADR-*, composant ou fichier..." style="flex:1;padding:8px 10px;border:1px solid var(--border,#cbd5e1);border-radius:6px;" oninput="renderDashCmdResults()" />
+      <button type="button" class="btn-sm" onclick="closeDashCmd()" aria-label="Fermer">Échap</button>
+    </div>
+    <div id="dashCmdList" style="max-height:52vh;overflow-y:auto;font-size:0.86rem;"></div>
+  </div>
+</div>
+
 <div id="lightbox" onclick="this.style.display='none'">
   <img id="lightboxImg" src="" alt="" />
   <p id="lightboxCaption"></p>
@@ -1523,7 +1575,63 @@ def build_html_dashboard(
 
 <script>
 window.__MYARCHITEC_AUDIT_META__ = {audit_meta_json};
+window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_ctx_json};
 {js}
+(function() {{
+  function _e(s) {{ return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}
+  function _nk(s) {{ return String(s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, ''); }}
+  window.closeC4Drawer = function() {{
+    const d = document.getElementById('c4ContextDrawer');
+    if (d) {{ d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }}
+  }};
+  window.openC4Drawer = function(compId, compName, compKind, compStatus) {{
+    const ctx = window.__MYARCHITEC_GRAPH_CONTEXT__ || {{}};
+    const comps = ctx.components || {{}};
+    const rec = comps[_nk(compName)] || comps[_nk(compId)] || comps[_nk(ctx.project_slug)] || Object.values(comps)[0] || null;
+    document.getElementById('c4DrawerTitle').textContent = compName || compId || 'Composant';
+    document.getElementById('c4DrawerMeta').textContent = (compKind || 'component') + ' · ' + (compStatus || (rec && rec.status) || 'OBSERVED');
+    const htmlParts = [];
+    if (rec) {{
+      if (rec.requirements && rec.requirements.length) htmlParts.push('<h4>Exigences (' + rec.requirements.length + ')</h4><ul>' + rec.requirements.map(r => '<li><strong>' + _e(r.id) + '</strong> (' + _e(r.status) + ') — ' + _e(r.title) + '</li>').join('') + '</ul>');
+      if (rec.spec_items && rec.spec_items.length) htmlParts.push('<h4>Règles métier & Specs (' + rec.spec_items.length + ')</h4><ul>' + rec.spec_items.map(s => '<li><strong>' + _e(s.id) + '</strong> [' + _e(s.qualification) + '] — ' + _e(s.title) + '</li>').join('') + '</ul>');
+      if (rec.adrs && rec.adrs.length) htmlParts.push('<h4>Décisions ADR (' + rec.adrs.length + ')</h4><ul>' + rec.adrs.map(a => '<li><strong>' + _e(a.id) + '</strong> (' + _e(a.status) + ') — ' + _e(a.title) + '</li>').join('') + '</ul>');
+      if (rec.sources && rec.sources.length) htmlParts.push('<h4>Evidence Viewer (' + rec.sources.length + ')</h4><ul>' + rec.sources.map(src => '<li><code>' + _e(src.file) + ':' + _e(src.start_line) + '</code></li>').join('') + '</ul>');
+    }}
+    if (!htmlParts.length) htmlParts.push('<p>Aucun élément lié dans le graphe AKM v2.</p>');
+    document.getElementById('c4DrawerBody').innerHTML = htmlParts.join('');
+    const d = document.getElementById('c4ContextDrawer');
+    d.classList.add('open');
+    d.setAttribute('aria-hidden', 'false');
+  }};
+  window.openDashCmd = function() {{
+    const m = document.getElementById('dashCmdModal');
+    if (!m) return;
+    m.style.display = 'flex';
+    m.setAttribute('aria-hidden', 'false');
+    const inp = document.getElementById('dashCmdInput');
+    if (inp) {{ inp.value = ''; inp.focus(); }}
+    window.renderDashCmdResults();
+  }};
+  window.closeDashCmd = function() {{
+    const m = document.getElementById('dashCmdModal');
+    if (m) {{ m.style.display = 'none'; m.setAttribute('aria-hidden', 'true'); }}
+  }};
+  window.renderDashCmdResults = function() {{
+    const q = (document.getElementById('dashCmdInput')?.value || '').trim().toLowerCase();
+    const list = (window.__MYARCHITEC_GRAPH_CONTEXT__?.search_index || []).filter(it => !q || (it.id + ' ' + it.label + ' ' + it.kind + ' ' + it.component).toLowerCase().includes(q)).slice(0, 30);
+    const box = document.getElementById('dashCmdList');
+    if (!box) return;
+    box.innerHTML = list.length ? list.map(it => '<div style="padding:6px 8px;border-bottom:1px solid var(--border,#e2e8f0);cursor:pointer;" onclick="closeDashCmd();if(\\'' + _e(it.kind) + '\\'===\\'component\\')openC4Drawer(\\'' + _e(it.id) + '\\',\\'' + _e(it.label) + '\\',\\'component\\',\\'' + _e(it.status) + '\\');"><span class="badge badge-muted">' + _e(it.kind) + '</span> <strong>' + _e(it.id) + '</strong> — ' + _e(it.label) + '</div>').join('') : '<p style="color:var(--muted);">Aucun résultat.</p>';
+  }};
+  document.addEventListener('click', ev => {{
+    const node = ev.target.closest('.c4-node[data-component-id]');
+    if (node) openC4Drawer(node.dataset.componentId, node.dataset.componentName, node.dataset.componentKind, node.dataset.componentStatus);
+  }});
+  document.addEventListener('keydown', ev => {{
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {{ ev.preventDefault(); openDashCmd(); }}
+    if (ev.key === 'Escape') {{ closeC4Drawer(); closeDashCmd(); }}
+  }});
+}})();
 </script>
 </body>
 </html>
