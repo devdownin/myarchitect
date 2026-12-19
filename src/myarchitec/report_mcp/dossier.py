@@ -11,6 +11,7 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
+from .graph_builder import build_unified_graph
 from .report_generator import generate_report
 from .spec_docx_generator import SPEC_FILENAMES, generate_spec_docx
 
@@ -114,6 +115,16 @@ def build_project_dossier(
 
     coherence = _check_coherence(audit_data, resolved_specs, resolved_slug)
 
+    spec_reg_candidate = (resolved_specs / "spec-registry.json") if resolved_specs else None
+    spec_trace_candidate = (resolved_specs / "spec-traceability.json") if resolved_specs else None
+    graph_res = build_unified_graph(
+        out,
+        audit_results_path=resolved_audit,
+        spec_registry_path=spec_reg_candidate if (spec_reg_candidate and spec_reg_candidate.is_file()) else None,
+        spec_traceability_path=spec_trace_candidate if (spec_trace_candidate and spec_trace_candidate.is_file()) else None,
+        write_file=True,
+    )
+
     # Rédaction de dossier-index.md (point d'entrée unique)
     lines = [
         f"# Dossier d'ingénierie logicielle — {resolved_proj}",
@@ -158,6 +169,18 @@ def build_project_dossier(
             lines.append(f"- **Document source :** [`{rel_dir}/{fn}`]({rel_dir}/{fn})")
         lines.append(f"- **Traçabilité QA :** [`{rel_dir}/spec-traceability.json`]({rel_dir}/spec-traceability.json)")
 
+    if graph_res.get("graph_path"):
+        g_name = Path(graph_res["graph_path"]).name
+        gs = graph_res["stats"]
+        lines.extend(
+            [
+                "",
+                "## Graphe de connaissances unifié (AKM v2)",
+                "",
+                f"- **Graphe canonique JSON :** [`{g_name}`]({g_name}) (`{gs['nodes_total']}` nœuds · `{gs['edges_total']}` arêtes)",
+            ]
+        )
+
     if coherence["warnings"]:
         lines.extend(["", "## Points d'attention de cohérence", ""])
         for w in coherence["warnings"]:
@@ -179,6 +202,8 @@ def build_project_dossier(
         "project_slug": resolved_slug,
         "output_dir": str(out),
         "index_path": str(index_path),
+        "graph_path": graph_res.get("graph_path"),
+        "graph_stats": graph_res.get("stats"),
         "coherence": coherence,
         "audit": audit_res,
         "specs": spec_res,

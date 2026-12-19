@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import date as date_cls, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.models import ComplianceStatus, HumanReviewStatus, Severity
+from myarchitec.common.models import ComplianceStatus, HumanReview, HumanReviewStatus, Severity
+from myarchitec.dat.models import FactQualification
 
 from .report_generator import generate_report
+from .spec_registry import find_spec_registry, load_spec_registry, save_spec_registry
 from .state import _load_audit_results, set_human_review_status
 
 
@@ -18,6 +21,7 @@ def export_human_review_sheet(
     audit_results_path: str | Path,
     output_path: str | Path | None = None,
     include_all_findings: bool = False,
+    spec_registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Exporte les constats prioritaires et exigences non vérifiables vers un YAML de revue."""
     results_file, results = _load_audit_results(audit_results_path)
@@ -78,7 +82,39 @@ def export_human_review_sheet(
                 }
             )
 
-    payload = {
+    resolved_spec_reg = (
+        Path(spec_registry_path).expanduser().resolve()
+        if spec_registry_path is not None
+        else find_spec_registry(results_file.parent)
+    )
+    spec_rows: list[dict[str, Any]] = []
+    if resolved_spec_reg is not None and resolved_spec_reg.is_file():
+        spec_reg = load_spec_registry(resolved_spec_reg)
+        for sp in spec_reg.items:
+            if (
+                sp.qualification == FactQualification.INFERRED
+                or sp.human_review.status != HumanReviewStatus.PENDING
+                or include_all_findings
+            ):
+                spec_rows.append(
+                    {
+                        "spec_id": sp.id,
+                        "type": sp.type.value,
+                        "title": sp.title,
+                        "qualification": sp.qualification.value,
+                        "status": sp.human_review.status.value,
+                        "reviewer": sp.human_review.reviewer or "",
+                        "comment": sp.human_review.comment or "",
+                        "waiver_reason": sp.human_review.waiver_reason or "",
+                        "waiver_expires_at": (
+                            sp.human_review.waiver_expires_at.isoformat()
+                            if sp.human_review.waiver_expires_at
+                            else ""
+                        ),
+                    }
+                )
+
+    payload: dict[str, Any] = {
         "audit_id": results.audit_id,
         "project": results.metadata.project,
         "instructions": (
@@ -88,6 +124,8 @@ def export_human_review_sheet(
         "findings": findings_rows,
         "requirements": req_rows,
     }
+    if spec_rows:
+        payload["spec_items"] = spec_rows
     header = "# Fiche de revue contradictoire humaine — MyArchitec\n"
     body = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
     target_path.write_text(header + body, encoding="utf-8")
@@ -96,6 +134,7 @@ def export_human_review_sheet(
         "review_sheet_path": str(target_path),
         "findings_count": len(findings_rows),
         "requirements_count": len(req_rows),
+        "spec_items_count": len(spec_rows),
     }
 
 
@@ -105,6 +144,7 @@ def apply_human_review_sheet(
     regenerate_report: bool = False,
     output_dir: str | Path | None = None,
     source_path: str | Path | None = None,
+    spec_registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Applique les décisions d'un YAML de revue dans `audit-results.json` et regénère si demandé."""
     results_file, _ = _load_audit_results(audit_results_path)
@@ -125,6 +165,7 @@ def apply_human_review_sheet(
 
     applied_findings: list[str] = []
     applied_requirements: list[str] = []
+    applied_spec_items: list[str] = []
     last_summary: dict[str, Any] | None = None
 
     for item in data.get("findings") or []:
@@ -165,6 +206,45 @@ def apply_human_review_sheet(
         applied_requirements.append(str(item["req_id"]))
         last_summary = res["summary"]
 
+    raw_spec_items = data.get("spec_items") or []
+    if raw_spec_items:
+        resolved_spec_reg = (
+            Path(spec_registry_path).expanduser().resolve()
+            if spec_registry_path is not None
+            else find_spec_registry(results_file.parent)
+        )
+        if resolved_spec_reg is not None and resolved_spec_reg.is_file():
+            spec_reg = load_spec_registry(resolved_spec_reg)
+            by_id = {sp.id: idx for idx, sp in enumerate(spec_reg.items)}
+            updated_items = list(spec_reg.items)
+            for item in raw_spec_items:
+                if not isinstance(item, dict) or not item.get("spec_id"):
+                    continue
+                sid = str(item["spec_id"]).strip()
+                if sid not in by_id:
+                    continue
+                status_str = str(item.get("status") or "pending").strip()
+                if status_str == HumanReviewStatus.PENDING.value and not item.get("comment"):
+                    continue
+                exp_raw = str(item.get("waiver_expires_at") or "").strip()
+                exp_val = date_cls.fromisoformat(exp_raw) if exp_raw else None
+                new_hr = HumanReview(
+                    status=HumanReviewStatus(status_str),
+                    reviewer=str(item.get("reviewer") or "").strip() or None,
+                    reviewed_at=datetime.now(timezone.utc),
+                    comment=str(item.get("comment") or "").strip() or None,
+                    waiver_reason=str(item.get("waiver_reason") or "").strip() or None,
+                    waiver_expires_at=exp_val,
+                )
+                idx = by_id[sid]
+                updated_items[idx] = updated_items[idx].model_copy(update={"human_review": new_hr})
+                applied_spec_items.append(sid)
+            if applied_spec_items:
+                save_spec_registry(
+                    spec_reg.model_copy(update={"items": updated_items}),
+                    resolved_spec_reg,
+                )
+
     if last_summary is None:
         _, refreshed = _load_audit_results(results_file)
         last_summary = refreshed.summary.model_dump(mode="json")
@@ -181,6 +261,7 @@ def apply_human_review_sheet(
     return {
         "applied_findings": applied_findings,
         "applied_requirements": applied_requirements,
+        "applied_spec_items": applied_spec_items,
         "summary": last_summary,
         "regenerated_files": regenerated,
     }

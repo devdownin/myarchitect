@@ -43,6 +43,7 @@ from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.dossier import build_project_dossier
+from myarchitec.report_mcp.graph_builder import build_unified_graph, migrate_dossier_to_graph
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
 from myarchitec.report_mcp.requirements import (
@@ -917,7 +918,44 @@ def main(argv: list[str] | None = None) -> int:
     p_dat_map.add_argument("--notes", default=None, help="Commentaire de traçabilité.")
     p_dat_map.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_graph = sub.add_parser(
+        "graph",
+        help="Construit ou migre un dossier vers le graphe de connaissances unifié AKM v2 (myarchitec-graph.json).",
+    )
+    graph_sub = p_graph.add_subparsers(dest="graph_action", required=True)
+    for g_cmd, g_help in (
+        ("build", "Construit myarchitec-graph.json depuis les livrables d'un dossier."),
+        ("migrate", "Migre en lecture seule un dossier existant vers myarchitec-graph.json."),
+    ):
+        pg = graph_sub.add_parser(g_cmd, help=g_help)
+        pg.add_argument("output_dir", help="Répertoire du dossier contenant les livrables JSON.")
+        pg.add_argument("--out", default=None, help="Chemin du fichier myarchitec-graph.json à écrire.")
+        pg.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "graph":
+        try:
+            res_g = (
+                migrate_dossier_to_graph(args.output_dir, output_path=args.out)
+                if args.graph_action == "migrate"
+                else build_unified_graph(args.output_dir, output_path=args.out, write_file=True)
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(res_g, indent=2, ensure_ascii=False))
+        else:
+            gs = res_g["stats"]
+            print(
+                f"Graphe AKM v2 ({res_g['graph_id']}) -> {res_g['graph_path']}\n"
+                f"- Nœuds : {gs['nodes_total']} · Arêtes : {gs['edges_total']} · Artefacts : {len(res_g['source_artifacts'])}"
+            )
+        return 0
 
     if args.command == "dat":
         from myarchitec.dat import (

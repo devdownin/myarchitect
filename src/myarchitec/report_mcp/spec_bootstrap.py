@@ -15,7 +15,23 @@ from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
+from .spec_registry import build_spec_registry_from_draft, load_spec_registry, save_spec_registry
 from .spec_renderer import validate_and_render_spec_bundle
+
+
+def _anchor_dict(item: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not item or not item.get("path"):
+        return []
+    s_line = max(1, int(item.get("start_line") or 1))
+    e_line = max(s_line, int(item.get("end_line") or s_line))
+    return [
+        {
+            "file": str(item["path"]).replace("\\", "/"),
+            "symbol": str(item.get("symbol") or "").strip() or None,
+            "start_line": s_line,
+            "end_line": e_line,
+        }
+    ]
 
 
 def _fmt_ev(item: dict[str, Any] | None) -> str:
@@ -211,6 +227,8 @@ def build_draft_spec_data(
                 "domain": dom,
                 "name": f"Gestion {dom}",
                 "summary": f"{len(eps)} surface(s) détectée(s) ({routes_preview})",
+                "symbol": str(eps[0].get("symbol") or dom),
+                "source_anchors": _anchor_dict(eps[0]),
                 "evidence": _fmt_ev(eps[0]),
             }
         )
@@ -226,6 +244,8 @@ def build_draft_spec_data(
                 "id": f"UC-{u_idx:03d}",
                 "title": f"{method} {route}",
                 "info_level": "deduction",
+                "symbol": str(ep.get("symbol") or f"{method} {route}"),
+                "source_anchors": _anchor_dict(ep),
                 "evidence": [_fmt_ev(ep)],
                 "actor": "Client / Opérateur",
                 "trigger": f"Invocation `{method} {route}` (`{ep.get('symbol', '-')}`)",
@@ -237,7 +257,7 @@ def build_draft_spec_data(
         )
 
     # 6. Règles métier RG-* depuis business_rules_hints
-    business_rules: list[dict[str, str]] = []
+    business_rules: list[dict[str, Any]] = []
     for r_idx, hint in enumerate(rule_hints[:25], start=1):
         det = hint.get("details") or {}
         rule_name = str(hint.get("symbol") or hint.get("kind") or f"Règle {r_idx}")
@@ -248,6 +268,8 @@ def build_draft_spec_data(
                 "rule": f"Contrainte / constante `{rule_name}`",
                 "values": val[:80],
                 "info_level": "fact",
+                "symbol": rule_name,
+                "source_anchors": _anchor_dict(hint),
                 "evidence": _fmt_ev(hint),
             }
         )
@@ -407,6 +429,11 @@ def bootstrap_spec_workspace(
     )
     draft_file.write_text(redact_text(json.dumps(draft, indent=2, ensure_ascii=False)).text, encoding="utf-8")
 
+    registry_file = out / "spec-registry.json"
+    prev_registry = load_spec_registry(registry_file) if registry_file.is_file() else None
+    registry, _ = build_spec_registry_from_draft(draft, previous_registry=prev_registry)
+    save_spec_registry(registry, registry_file)
+
     rendered: dict[str, Any] | None = None
     if render_initial_docs:
         rendered = validate_and_render_spec_bundle(
@@ -428,6 +455,7 @@ def bootstrap_spec_workspace(
             "topology": str(topo_file),
             "surfaces": str(surf_file),
             "draft": str(draft_file),
+            "registry": str(registry_file),
         },
         "rendered": rendered,
     }

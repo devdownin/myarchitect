@@ -8,8 +8,10 @@ from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import compute_cat_verdict, evaluated_coverage, format_score
-from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReviewStatus
+from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReview, HumanReviewStatus
+from myarchitec.dat.models import FactQualification
 
+from .spec_registry import find_spec_registry, load_spec_registry, save_spec_registry
 from .state import _load_audit_results, set_compliance_entry, set_human_review_status
 
 AUTO_TITLE_PREFIX = "[Indice automatique]"
@@ -59,9 +61,12 @@ def _queue_summary(results: AuditResults, items: list[dict[str, Any]]) -> dict[s
     }
 
 
-def build_review_queue(audit_results_path: str | Path) -> dict[str, Any]:
-    """Construit la file d'instruction ordonnée : CAT d'abord, puis criticité, puis constats AUTO."""
-    _, results = _load_audit_results(audit_results_path)
+def build_review_queue(
+    audit_results_path: str | Path,
+    spec_registry_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Construit la file d'instruction ordonnée : CAT d'abord, puis criticité, puis constats AUTO, puis specs."""
+    results_file, results = _load_audit_results(audit_results_path)
     findings_by_id = {f.finding_id: f for f in results.findings}
 
     req_items: list[dict[str, Any]] = []
@@ -135,7 +140,36 @@ def build_review_queue(audit_results_path: str | Path) -> dict[str, Any]:
         )
     finding_items.sort(key=lambda it: (_SEVERITY_RANK.get(it["severity"], 9), it["id"]))
 
-    items = req_items + finding_items
+    resolved_spec_reg = (
+        Path(spec_registry_path).expanduser().resolve()
+        if spec_registry_path is not None
+        else find_spec_registry(results_file.parent)
+    )
+    spec_items: list[dict[str, Any]] = []
+    if resolved_spec_reg is not None and resolved_spec_reg.is_file():
+        spec_reg = load_spec_registry(resolved_spec_reg)
+        for sp in spec_reg.items:
+            reviewed = sp.human_review.status != HumanReviewStatus.PENDING
+            if not (sp.qualification == FactQualification.INFERRED or reviewed):
+                continue
+            spec_items.append(
+                {
+                    "kind": "spec_item",
+                    "id": sp.id,
+                    "title": sp.title,
+                    "spec_type": sp.type.value,
+                    "qualification": sp.qualification.value,
+                    "confidence": sp.confidence.value,
+                    "description": sp.description,
+                    "sources": [s.model_dump(mode="json") for s in sp.sources[:3]],
+                    "limits": list(sp.limits),
+                    "review": _review_dict(sp.human_review),
+                    "done": reviewed,
+                }
+            )
+        spec_items.sort(key=lambda it: (0 if not it["done"] else 1, it["id"]))
+
+    items = req_items + finding_items + spec_items
     return {
         "summary": _queue_summary(results, items),
         "items": items,
@@ -146,7 +180,11 @@ def build_review_queue(audit_results_path: str | Path) -> dict[str, Any]:
     }
 
 
-def apply_review_decision(audit_results_path: str | Path, payload: dict[str, Any]) -> dict[str, Any]:
+def apply_review_decision(
+    audit_results_path: str | Path,
+    payload: dict[str, Any],
+    spec_registry_path: str | Path | None = None,
+) -> dict[str, Any]:
     """Enregistre une décision d'instruction dans `audit-results.json` puis renvoie la file à jour.
 
     - exigence : `compliant | partially_compliant | non_compliant | not_applicable` (statut instruit,
@@ -221,7 +259,43 @@ def apply_review_decision(audit_results_path: str | Path, payload: dict[str, Any
             reviewer=reviewer,
             comment=note or None,
         )
+    elif kind == "spec_item":
+        results_file, _ = _load_audit_results(audit_results_path)
+        resolved_spec_reg = (
+            Path(spec_registry_path).expanduser().resolve()
+            if spec_registry_path is not None
+            else find_spec_registry(results_file.parent)
+        )
+        if resolved_spec_reg is None or not resolved_spec_reg.is_file():
+            raise AuditError(ErrorCode.VALIDATION_FAILED, "Aucun fichier spec-registry.json trouvé.")
+        spec_reg = load_spec_registry(resolved_spec_reg)
+        idx = next((i for i, sp in enumerate(spec_reg.items) if sp.id == target_id), None)
+        if idx is None:
+            raise AuditError(ErrorCode.VALIDATION_FAILED, f"Élément de spécification '{target_id}' introuvable.")
+        if decision == "confirm":
+            new_status = HumanReviewStatus.VALIDATED
+        elif decision == "dismiss":
+            if not note:
+                raise AuditError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "Une justification est obligatoire pour rejeter une règle/spécification inférée.",
+                )
+            new_status = HumanReviewStatus.CONTESTED
+        else:
+            raise AuditError(ErrorCode.VALIDATION_FAILED, f"Décision inconnue pour une spécification : '{decision}'.")
+        updated_items = list(spec_reg.items)
+        updated_items[idx] = updated_items[idx].model_copy(
+            update={
+                "human_review": HumanReview(
+                    status=new_status,
+                    reviewer=reviewer,
+                    reviewed_at=datetime.now(timezone.utc),
+                    comment=note or None,
+                )
+            }
+        )
+        save_spec_registry(spec_reg.model_copy(update={"items": updated_items}), resolved_spec_reg)
     else:
         raise AuditError(ErrorCode.VALIDATION_FAILED, f"Type de cible inconnu : '{kind}'.")
 
-    return build_review_queue(audit_results_path)
+    return build_review_queue(audit_results_path, spec_registry_path=spec_registry_path)

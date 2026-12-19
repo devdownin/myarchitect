@@ -1,0 +1,391 @@
+{
+  "$defs": {
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "FactQualification": {
+      "description": "Qualification épistémique obligatoire d'une information du DAT.",
+      "enum": [
+        "DECLARED",
+        "OBSERVED",
+        "INFERRED",
+        "UNKNOWN",
+        "STALE",
+        "CONFLICT"
+      ],
+      "title": "FactQualification",
+      "type": "string"
+    },
+    "HumanReview": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/HumanReviewStatus",
+          "default": "pending"
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewer"
+        },
+        "reviewed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewed At"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        },
+        "waiver_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiver Reason"
+        },
+        "waiver_expires_at": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiver Expires At"
+        }
+      },
+      "title": "HumanReview",
+      "type": "object"
+    },
+    "HumanReviewStatus": {
+      "enum": [
+        "pending",
+        "validated",
+        "contested",
+        "waived"
+      ],
+      "title": "HumanReviewStatus",
+      "type": "string"
+    },
+    "SpecExtractionMeta": {
+      "additionalProperties": false,
+      "description": "Métadonnées sur la méthode d'extraction d'une spécification ou règle métier.",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/SpecExtractionMethod",
+          "default": "deterministic"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "deterministic_anchors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Deterministic Anchors",
+          "type": "array"
+        }
+      },
+      "title": "SpecExtractionMeta",
+      "type": "object"
+    },
+    "SpecExtractionMethod": {
+      "enum": [
+        "deterministic",
+        "llm_bounded",
+        "hybrid",
+        "human"
+      ],
+      "title": "SpecExtractionMethod",
+      "type": "string"
+    },
+    "SpecItemRecord": {
+      "additionalProperties": false,
+      "description": "Élément typé de spécification (`FEAT-*`, `UC-*`, `RG-*`, `NFR-*`) avec provenance et revue humaine.",
+      "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "fingerprint": {
+          "minLength": 1,
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SpecItemType"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "domain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Domain"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Values"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "OBSERVED"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence",
+          "default": "medium"
+        },
+        "extraction": {
+          "$ref": "#/$defs/SpecExtractionMeta"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SpecSourceAnchor"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "limits": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Limits",
+          "type": "array"
+        },
+        "linked_components": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Components",
+          "type": "array"
+        },
+        "linked_features": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Features",
+          "type": "array"
+        },
+        "linked_requirements": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Requirements",
+          "type": "array"
+        },
+        "last_verified_commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Verified Commit"
+        },
+        "human_review": {
+          "$ref": "#/$defs/HumanReview"
+        }
+      },
+      "required": [
+        "id",
+        "fingerprint",
+        "type",
+        "title",
+        "description"
+      ],
+      "title": "SpecItemRecord",
+      "type": "object"
+    },
+    "SpecItemType": {
+      "enum": [
+        "feature",
+        "use_case",
+        "business_rule",
+        "nfr"
+      ],
+      "title": "SpecItemType",
+      "type": "string"
+    },
+    "SpecSourceAnchor": {
+      "additionalProperties": false,
+      "description": "Ancre source vérifiable pour un élément de spécification ou un nœud du graphe.",
+      "properties": {
+        "file": {
+          "minLength": 1,
+          "title": "File",
+          "type": "string"
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol"
+        },
+        "start_line": {
+          "minimum": 1,
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "end_line": {
+          "minimum": 1,
+          "title": "End Line",
+          "type": "integer"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        }
+      },
+      "required": [
+        "file",
+        "start_line",
+        "end_line"
+      ],
+      "title": "SpecSourceAnchor",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Registre canonique versionné des spécifications et règles métier (`spec-registry.json`).",
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "project_name": {
+      "minLength": 1,
+      "title": "Project Name",
+      "type": "string"
+    },
+    "project_slug": {
+      "minLength": 1,
+      "title": "Project Slug",
+      "type": "string"
+    },
+    "commit": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Commit"
+    },
+    "generated_at": {
+      "minLength": 1,
+      "title": "Generated At",
+      "type": "string"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/SpecItemRecord"
+      },
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "project_name",
+    "project_slug",
+    "generated_at"
+  ],
+  "title": "SpecRegistry",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
