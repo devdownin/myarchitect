@@ -2,6 +2,17 @@
 
 Le moteur **Auto-DAT** (`myarchitec.dat`) génère, réconcilie et maintient un **Dossier d'Architecture Technique (DAT)** structuré selon **arc42** à partir des faits observables du dépôt, des déclarations du projet et, en option, des métadonnées de déploiement **Octopus Deploy** (en lecture seule).
 
+> **Étape 2 / 6 du parcours recommandé** ([`parcours-utilisation.md`](./parcours-utilisation.md)) — *Documenter l'architecture vivante après la découverte des spécifications ([`specification-discovery.md`](./specification-discovery.md)).*  
+> **Étape suivante :** évaluer la conformité et la dette technique dans l'**audit 13 axes** ([`audit.md`](./audit.md)), puis unifier le tout dans le graphe **AKM v2** (`myarchitec graph build`).
+
+```mermaid
+flowchart LR
+    Code["Code & Configs\n(OBSERVED)"] --> Engine["Moteur Auto-DAT\nreconcile_knowledge()"]
+    Decl["catalog-info / ADR / VAP\n(DECLARED)"] --> Engine
+    Octo["Octopus Deploy RO\n(optionnel)"] --> Engine
+    Engine --> Out["dat-knowledge.json\ndat.md (arc42)\ndat.html (C4 SVG interactif)"]
+```
+
 ---
 
 ## 1. Principes et qualification factuelle

@@ -14,6 +14,32 @@ Il cible en priorité les applications **Java / Spring Boot** (Maven, Gradle) et
 
 ---
 
+## Parcours recommandé en 6 étapes (ordre logique)
+
+> **Nouveau sur MyArchitec ?** Commencez par le guide pédagogique détaillé [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) (routage par profil, exemples pas-à-pas et glossaire des statuts).
+
+Avant de juger une architecture, on commence par **comprendre ce que fait le système** (spécifications & contrats), puis on documente son architecture vivante (**Auto-DAT arc42**), on l'audite, on unifie et valide le dossier (**AKM v2**), et enfin on le gouverne en continu (PR & portefeuille SI) :
+
+```mermaid
+flowchart LR
+    E1["1. Découvrir & Spécifier\nspec-discover · spec-export"] --> E2["2. Documenter (Auto-DAT)\ndat generate"]
+    E2 --> E3["3. Auditer & Prioriser\npre-audit · export-issues"]
+    E3 --> E4["4. Unifier & Valider\ngraph build · validate-dossier · dossier"]
+    E4 --> E5["5. Contrôler les PR\nimpact-pr (STALE)"]
+    E5 --> E6["6. Piloter le SI & ARGOS\nsystem-landscape · supervision-manifest"]
+```
+
+| Étape | Question métier | Commandes CLI clés | Livrables principaux | Guide dédié |
+|---|---|---|---|---|
+| **1. Découvrir & Spécifier** | *Que fait le système ?* | `spec-discover`, `spec-export`, `spec-docx` | `01/02/03-*.md`, `spec-registry.json`, OpenAPI 3.1, Structurizr, FINOS CALM, TechDocs | [`docs/specification-discovery.md`](docs/specification-discovery.md) |
+| **2. Auto-DAT arc42** | *Comment est-il architecturé ?* | `dat generate`, `dat mapping` | `dat-knowledge.json`, `dat.md`, `dat.html` (C4 SVG interactif + ADR MADR) | [`docs/dat-engine.md`](docs/dat-engine.md) |
+| **3. Auditer conformité & dette** | *Est-il conforme et maîtrisé ?* | `packs recommend`, `pre-audit`, `export-issues` | `audit-results.json`, rapport `.docx` 13 sections, `audit-dashboard.html`, `human-review.yml` | [`docs/audit.md`](docs/audit.md) |
+| **4. Unifier & Valider (AKM v2)** | *Tout est-il cohérent et présentable ?* | `graph build`, `validate-dossier`, `dossier`, `ui` | `myarchitec-graph.json`, `dossier-index.md`, dossier `full`/`executive`, Studio Web | [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) |
+| **5. Gouverner les PR** | *Qu'est-ce qui dérive ?* | `impact-pr`, `dat compare` | Résumé PR `STALE` sans LLM, tendances multi-audits | [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) |
+| **6. Piloter le SI & ARGOS** | *Comment s'intègre-t-il dans le SI ?* | `system-landscape`, `kafka-landscape`, `supervision-manifest` | Cartographies multi-dépôts (`SL-SHARED-DB`, `KL-*`), manifeste signé RFC 8785 | [`docs/supervision-manifest.md`](docs/supervision-manifest.md) |
+
+---
+
 ## Architecture globale
 
 ```mermaid
@@ -133,81 +159,48 @@ Une fois le skill et les serveurs MCP connectés à votre agent :
 - **Audit avec outils externes + comparaison historique :**
   > Audite `C:\repos\order-service` avec exécution isolée des outils statiques (`gitleaks`, `semgrep`, `trivy`, sans build) puis compare les résultats avec `C:\audits\previous\audit-results.json` via `compare_audits`.
 
-### 4. Commandes CLI utiles
+### 4. Commandes CLI utiles (ordonnées selon le parcours 1 → 6)
 
 ```powershell
-# Diagnostic de l'environnement et configuration auto d'un client
+# 0. Diagnostic de l'environnement et configuration auto des clients IA
 .\.venv\Scripts\myarchitec.exe doctor
-.\.venv\Scripts\myarchitec.exe setup --client claude --target-dir .
+.\.venv\Scripts\myarchitec.exe setup --client all --write-instructions --target-dir .
 
-# Lancer le serveur MCP unifié (1 seule connexion) ou les serveurs séparés sur stdio
-.\.venv\Scripts\myarchitec-mcp.exe --profile read-only
-.\.venv\Scripts\myarchitec-repo-mcp.exe
-.\.venv\Scripts\myarchitec-tools-mcp.exe --allow-exec
-.\.venv\Scripts\myarchitec-report-mcp.exe
-
-# Vérifier que les JSON Schemas sont synchronisés avec les modèles Pydantic
-.\.venv\Scripts\python.exe -m myarchitec.common.export_schemas --check
-
-# Régénérer le template Word par défaut
-.\.venv\Scripts\python.exe -m myarchitec.report_mcp.template_builder
-
-# Lister les packs YAML ou recommander les packs adaptés à un dépôt
-.\.venv\Scripts\myarchitec.exe packs
-.\.venv\Scripts\myarchitec.exe packs recommend C:\repos\order-service
-
-# Exécuter le pré-audit déterministe CI/CD (sans LLM) avec packs auto et portes qualité
-.\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --packs auto --out .\audit-output --fail-on-cycles --fail-on-secrets
-
-# Découvrir topologie (5 modes), surfaces et générer le brouillon + exports OpenAPI/Structurizr/FINOS CALM/TechDocs
-.\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs --bootstrap-draft --export-openapi --export-structurizr
+# Étape 1 — Découvrir topologie (5 modes), surfaces, spécifications & exports SI (OpenAPI, Structurizr, FINOS CALM, TechDocs)
+.\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs --bootstrap-draft --render-docs --export-openapi --export-structurizr
 .\.venv\Scripts\myarchitec.exe spec-export .\audit-output\specs --formats openapi,structurizr,calm,techdocs
 
-# Générer le document Word de spécifications + figures PNG haute résolution + specs-dashboard.html
-.\.venv\Scripts\myarchitec.exe spec-docx .\audit-output\specs --audit-results .\audit-output\audit-results.json --open
-
-# Consolider en 1 commande le dossier complet Audit + Spécifications et ouvrir le portail HTML (--audience full|executive)
-.\.venv\Scripts\myarchitec.exe dossier .\audit-output --audience full --open
-.\.venv\Scripts\myarchitec.exe dossier .\audit-output --audience executive
-
-# Exporter le plan de remédiation P0-P3 vers Jira CSV, CSV ou GitHub Issues Markdown
-.\.venv\Scripts\myarchitec.exe export-issues .\audit-output\audit-results.json --format jira-csv --priority P0,P1
-
-# Lancer le portail Web local « MyArchitec Studio » (wizard 3 étapes, onglet Auto-DAT, Ctrl+K & galerie multi-projets)
-.\.venv\Scripts\myarchitec.exe ui --reports-dir .\audit-output --open
-
-# Générer, comparer et gouverner un Dossier d'Architecture Technique (Auto-DAT arc42)
+# Étape 2 — Générer, comparer et gouverner le Dossier d'Architecture Technique (Auto-DAT arc42)
 .\.venv\Scripts\myarchitec.exe dat generate C:\repos\order-service --out .\audit-output\dat --open
-.\.venv\Scripts\myarchitec.exe dat compare .\audit-output\dat-v1\dat-knowledge.json .\audit-output\dat-v2\dat-knowledge.json
 .\.venv\Scripts\myarchitec.exe dat mapping list
 
-# Démarrer le serveur MCP unifié en Streamable HTTP (avec Bearer auth, --toolsets et /reports/)
-.\.venv\Scripts\myarchitec.exe mcp --profile read-only --toolsets audit,specs,dat --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports .\audit-output
+# Étape 3 — Auditer la conformité (packs auto, pré-audit CI/CD sans LLM, Word specs lié à l'audit & export issues)
+.\.venv\Scripts\myarchitec.exe packs recommend C:\repos\order-service
+.\.venv\Scripts\myarchitec.exe pre-audit C:\repos\order-service --packs auto --out .\audit-output --fail-on-cycles --fail-on-secrets
+.\.venv\Scripts\myarchitec.exe spec-docx .\audit-output\specs --audit-results .\audit-output\audit-results.json
+.\.venv\Scripts\myarchitec.exe export-issues .\audit-output\audit-results.json --format jira-csv --priority P0,P1
 
-# ARGOS : exporter le manifeste de supervision de chaque composant déclaré, puis le publier
+# Étape 4 — Unifier dans le graphe AKM v2, valider la cohérence croisée, consolider le dossier & ouvrir Studio
+.\.venv\Scripts\myarchitec.exe graph build .\audit-output
+.\.venv\Scripts\myarchitec.exe validate-dossier .\audit-output --source C:\repos\order-service
+.\.venv\Scripts\myarchitec.exe dossier .\audit-output --audience full --open
+.\.venv\Scripts\myarchitec.exe dossier .\audit-output --audience executive
+.\.venv\Scripts\myarchitec.exe ui --reports-dir .\audit-output --open
+
+# Étape 5 — Gouverner en continu sur chaque PR (éléments STALE sans LLM) & comparer les DAT
+.\.venv\Scripts\myarchitec.exe impact-pr C:\repos\order-service --baseline .\audit-output --base main --head HEAD --out .\pr-impact
+.\.venv\Scripts\myarchitec.exe dat compare .\audit-output\dat-v1\dat-knowledge.json .\audit-output\dat-v2\dat-knowledge.json
+
+# Étape 6 — Cartographie multi-dépôts SI (Kafka, HTTP/REST, BDD partagées, Backstage) & manifeste ARGOS
+.\.venv\Scripts\myarchitec.exe system-landscape C:\repos --out .\audit-output\_transverse\system-landscape
+.\.venv\Scripts\myarchitec.exe kafka-landscape C:\repos --out .\audit-output\_transverse\kafka-landscape
 .\.venv\Scripts\myarchitec.exe supervision-manifest C:\repos\order-service --out .\manifests-out
 $env:ARGOS_MANIFESTS_TOKEN="…"; .\.venv\Scripts\myarchitec.exe publish-manifests .\manifests-out --repository http://localhost:8095 --events-out .\manifests-out\events.txt
 
-# Construire ou migrer un dossier vers le graphe unifié AKM v2 (myarchitec-graph.json)
-.\.venv\Scripts\myarchitec.exe graph build .\audit-output
-.\.venv\Scripts\myarchitec.exe graph migrate .\audit-output
-
-# Calculer l'impact architectural & documentaire (éléments STALE) d'une PR sans LLM
-.\.venv\Scripts\myarchitec.exe impact-pr C:\repos\order-service --baseline .\audit-output --base main --head HEAD --out .\pr-impact
-
-# Exécuter les 5 contrôles de validation croisée inter-livrables sur un dossier
-.\.venv\Scripts\myarchitec.exe validate-dossier .\audit-output --source C:\repos\order-service
-
-# Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées SL-SHARED-DB & Backstage)
-.\.venv\Scripts\myarchitec.exe system-landscape C:\repos --out .\audit-output\system-landscape
-
-# Vue transverse Kafka sur tous les dépôts d'un dossier parent
-.\.venv\Scripts\myarchitec.exe kafka-landscape C:\repos --out .\audit-output\kafka-landscape
-
-# Vérifier l'intégration dans Kex-anHarness et exporter les compétences condensées (<= 3000 car.)
+# Serveurs MCP (unifié stdio/HTTP avec --toolsets ou séparés) & sonde Kex-anHarness
+.\.venv\Scripts\myarchitec-mcp.exe --profile read-only
+.\.venv\Scripts\myarchitec.exe mcp --profile read-only --toolsets specs,dat,audit --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports .\audit-output
 .\.venv\Scripts\myarchitec.exe kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
-.\.venv\Scripts\myarchitec.exe kex-probe --skill-only --export-skill .\kex-skill.md
-.\.venv\Scripts\myarchitec.exe kex-probe --skill-only --skill-kind specs --export-skill .\kex-specs-skill.md
 ```
 
 ### 5. Prompts & Resources MCP natifs, URLs Git distantes, revue YAML & Docker
@@ -354,14 +347,15 @@ myarchitec/
 │   ├── repowise-sidecar.yml             # Surcouche Compose opt-in Repowise (flux, graphe d'appels, code mort)
 │   └── spectrallm-overlay.yml           # Surcouche Compose pour raccorder SpectraLLM (0.10.0+)
 ├── docs/
-│   ├── audit.md                    # Processus de référence complet d'audit
-│   ├── dat-engine.md               # Guide complet Auto-DAT Engine (arc42, AKM v2, C4 interactif, Octopus RO, portail dat.html)
-│   ├── specification-discovery.md  # Guide complet Software Specification Discovery, spec-registry, Word, OpenAPI, Structurizr, CALM & TechDocs
-│   ├── supervision-manifest.md     # Contrat du manifeste de supervision Argos (`argos-supervision.yaml`)
-│   ├── decisions-alignement.md     # Arbitrages V1/V1.2/Evol 3 (Java/.NET/Python/TS, AKM v2, schémas, licence sidecar)
-│   ├── evol3-plan-realisation.md   # Plan de réalisation Evol 3 (Phases 1 à 5 livrées)
+│   ├── parcours-utilisation.md     # Guide pédagogique du parcours logique en 6 étapes (Specs → DAT → Audit → AKM v2 → PR → SI)
+│   ├── specification-discovery.md  # Étape 1 : Software Specification Discovery, spec-registry, Word, OpenAPI, Structurizr, CALM & TechDocs
+│   ├── dat-engine.md               # Étape 2 & 4 : Auto-DAT Engine (arc42, AKM v2, C4 interactif, Octopus RO, portail dat.html)
+│   ├── audit.md                    # Étape 3 : Processus de référence complet d'audit
+│   ├── supervision-manifest.md     # Étape 6 : Contrat du manifeste de supervision Argos (`argos-supervision.yaml`)
 │   ├── mcp-contracts.md            # Contrats formels des 3 serveurs MCP + unifié (59 outils, 12 Resources, 11 Prompts)
-│   └── integration-clients.md      # Guide MCP générique, Gemini, Claude, ChatGPT, Codex, kex-anharness et Docker
+│   ├── integration-clients.md      # Guide MCP générique, Gemini, Claude, ChatGPT, Codex, kex-anharness et Docker
+│   ├── decisions-alignement.md     # Arbitrages V1/V1.2/Evol 3 (Java/.NET/Python/TS, AKM v2, schémas, licence sidecar)
+│   └── evol3-plan-realisation.md   # Plan de réalisation Evol 3 (Phases 1 à 5 livrées)
 ├── site/                           # Site web statique déployé sur GitHub Pages (`index.html`, `styles.css`, `app.js`)
 ├── skills/                         # 13 Agent Skills (publiés sur `kex://skills`)
 │   ├── software-architecture-audit/
@@ -408,16 +402,17 @@ Exécuter la suite de tests complète, le lint `ruff` et vérifier la synchronis
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Documentation détaillée :
+Documentation détaillée (dans l'ordre recommandé de lecture) :
 - Site web & portail GitHub Pages : [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/)
-- Processus de gouvernance d'audit : [`docs/audit.md`](docs/audit.md)
-- Moteur Auto-DAT (arc42 & C4) : [`docs/dat-engine.md`](docs/dat-engine.md)
-- Guide `Software Specification Discovery` : [`docs/specification-discovery.md`](docs/specification-discovery.md)
-- Manifeste de supervision Argos : [`docs/supervision-manifest.md`](docs/supervision-manifest.md)
-- Contrats des outils MCP : [`docs/mcp-contracts.md`](docs/mcp-contracts.md)
+- **Guide de démarrage & parcours en 6 étapes :** [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md)
+- **Étape 1 — Spécifications :** [`docs/specification-discovery.md`](docs/specification-discovery.md)
+- **Étapes 2 & 4 — Auto-DAT (arc42) & Graphe AKM v2 :** [`docs/dat-engine.md`](docs/dat-engine.md)
+- **Étape 3 — Processus d'audit d'architecture :** [`docs/audit.md`](docs/audit.md)
+- **Étape 6 — Manifeste de supervision Argos :** [`docs/supervision-manifest.md`](docs/supervision-manifest.md)
+- Contrats des outils MCP (59 outils, 12 Resources, 11 Prompts) : [`docs/mcp-contracts.md`](docs/mcp-contracts.md)
+- Guide d'intégration clients IA, CI & Docker : [`docs/integration-clients.md`](docs/integration-clients.md)
 - Arbitrages techniques et taxonomie v1.2 / Evol 3 : [`docs/decisions-alignement.md`](docs/decisions-alignement.md)
 - Plan de réalisation Evol 3 (Phases 1 à 5) : [`docs/evol3-plan-realisation.md`](docs/evol3-plan-realisation.md)
-- Guide d'intégration clients : [`docs/integration-clients.md`](docs/integration-clients.md)
 
 ## Licence
 

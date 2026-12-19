@@ -1,5 +1,8 @@
 # Manifeste de supervision — règles de version et d'empreinte
 
+> **En bref — Étape 6 / 6 du parcours recommandé ([`parcours-utilisation.md`](./parcours-utilisation.md)) :**  
+> Le manifeste de supervision transforme ce que l'équipe **déclare** (`catalog-info.yaml` + `argos-supervision.yaml`) en un contrat JSON immuable et signé (`content_hash` RFC 8785) transmis à **ARGOS / Kex-anHarness** pour vérifier que la production Kafka correspond bien à l'architecture prévue. Rien n'y est deviné depuis le code : les seuils lus dans la configuration restent des *ENF candidates* (`propose_nfr_candidates`) tant qu'un humain ne les a pas validés.
+
 Ce document fixe les règles du `supervision-manifest` que MyArchitec produit pour Kex-anHarness
 (projet ARGOS, action A0.6). Le modèle Pydantic est
 `src/myarchitec/common/supervision_manifest.py` et le schéma généré

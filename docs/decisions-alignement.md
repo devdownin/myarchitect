@@ -2,7 +2,7 @@
 
 **Version :** 1.2  
 **Date :** 2026-12-07  
-**Références :** [audit.md](./audit.md) · [specification-discovery.md](./specification-discovery.md) · [mcp-contracts.md](./mcp-contracts.md) · [SKILL.md](../skills/software-architecture-audit/SKILL.md) · [Spec SKILL.md](../skills/software-specification-discovery/SKILL.md)
+**Références :** [parcours-utilisation.md](./parcours-utilisation.md) · [audit.md](./audit.md) · [specification-discovery.md](./specification-discovery.md) · [mcp-contracts.md](./mcp-contracts.md) · [SKILL.md](../skills/software-architecture-audit/SKILL.md) · [Spec SKILL.md](../skills/software-specification-discovery/SKILL.md)
 
 Ce document formalise les arbitrages pris pour résoudre les écarts entre la spécification de gouvernance (`docs/audit.md`) et le skill d'exécution initial (`skills/software-architecture-audit/SKILL.md`).
 

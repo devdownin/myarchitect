@@ -2,6 +2,16 @@
 
 Ce guide explique comment brancher les skills [`software-architecture-audit`](../skills/software-architecture-audit/SKILL.md) et [`software-specification-discovery`](../skills/software-specification-discovery/SKILL.md) (avec les 6 skills `spec-*`) ainsi que les serveurs MCP `myarchitec` dans **Gemini (Gemini CLI & Antigravity)**, **Claude (Claude Code, Claude Desktop & Projects)**, **ChatGPT (Streamable HTTP & Custom GPT)**, **OpenAI Codex CLI** et **`kex-anharness`**.
 
+> **Quel mode d'exécution choisir ?** (Voir aussi le parcours complet en 6 étapes dans [`parcours-utilisation.md`](./parcours-utilisation.md).)
+>
+> | Besoin | Mode recommandé | Pourquoi ? |
+> |---|---|---|
+> | **Analyser vite en local ou sans LLM** | CLI `myarchitec` + Studio (`myarchitec ui`) | Déterministe, 100 % offline, idéal pour démarrer en 2 min |
+> | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 59 outils MCP + 13 skills en lecture seule |
+> | **Contrôler chaque Pull Request automatiquement** | GitHub Actions (`pre-audit`, `impact-pr`) | Zéro coût LLM, détection `STALE` et portes qualité bloquantes |
+> | **Exécuter en environnement isolé / air-gapped** | Docker (`docker-compose.audit.yml`) | Cible montée `:ro`, réseau coupé, image GHCR reproductible |
+> | **Gouverner une équipe avec validation humaine** | Stack `Kex-anHarness` + MCP HTTP (`--serve-reports`) | Politique `governed-only`, Bearer/OIDC, cache lecture et galerie `/reports/` |
+
 ---
 
 ## 1. Prérequis
