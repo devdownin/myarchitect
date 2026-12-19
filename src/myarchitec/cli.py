@@ -42,6 +42,8 @@ from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
+from myarchitec.report_mcp.cross_validator import validate_dossier_consistency
+from myarchitec.report_mcp.doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from myarchitec.report_mcp.dossier import build_project_dossier
 from myarchitec.report_mcp.graph_builder import build_unified_graph, migrate_dossier_to_graph
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
@@ -831,6 +833,9 @@ def main(argv: list[str] | None = None) -> int:
         default="full",
         help="Profil Word : full (13 sections, défaut) ou executive (synthèse CODIR/CAT).",
     )
+    p_dos.add_argument("--source", default=None, help="Dépôt source pour la validation croisée API/C4/preuves.")
+    p_dos.add_argument("--baseline", default=None, help="Dossier baseline pour vérifier la reproductibilité du diff.")
+    p_dos.add_argument("--no-strict-validation", action="store_true", help="N'interrompt pas la consolidation en cas d'écart QA croisé.")
     p_dos.add_argument("--open", action="store_true", help="Ouvre audit-dashboard.html (ou specs-dashboard.html) dans le navigateur.")
     p_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -932,7 +937,103 @@ def main(argv: list[str] | None = None) -> int:
         pg.add_argument("--out", default=None, help="Chemin du fichier myarchitec-graph.json à écrire.")
         pg.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_imp = sub.add_parser(
+        "impact-pr",
+        help="Calcule l'impact architectural & documentaire (éléments STALE) d'une PR/commit sans LLM.",
+    )
+    p_imp.add_argument("repo", help="Chemin vers le dépôt Git local.")
+    p_imp.add_argument("--baseline", required=True, help="Dossier baseline contenant myarchitec-graph.json (ou livrables JSON).")
+    p_imp.add_argument("--base", default=None, help="Référence Git de base (défaut : premier parent de --head).")
+    p_imp.add_argument("--head", default="HEAD", help="Référence Git cible (défaut : HEAD).")
+    p_imp.add_argument("--current-audit", default=None, help="Fichier audit-results.json courant optionnel pour calculer le delta.")
+    p_imp.add_argument("--current-dat", default=None, help="Fichier dat-knowledge.json courant optionnel pour calculer le delta.")
+    p_imp.add_argument("--out", default=None, help="Dossier de sortie pour écrire pr-impact.json et pr-impact.md.")
+    p_imp.add_argument("--apply-stale", action="store_true", help="Écrit dans --out les copies du graphe/registre avec statut STALE.")
+    p_imp.add_argument("--fail-on-regression", action="store_true", help="Retourne le code 2 en cas de régression d'audit.")
+    p_imp.add_argument("--fail-on-stale", action="store_true", help="Retourne le code 2 si au moins un élément devient STALE.")
+    p_imp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_val_dos = sub.add_parser(
+        "validate-dossier",
+        help="Exécute les 5 contrôles de validation croisée inter-livrables sur un dossier MyArchitec.",
+    )
+    p_val_dos.add_argument("output_dir", help="Dossier contenant les livrables MyArchitec.")
+    p_val_dos.add_argument("--source", default=None, help="Chemin vers le dépôt source pour vérifier API/preuves.")
+    p_val_dos.add_argument("--baseline", default=None, help="Dossier baseline pour vérifier la reproductibilité du diff.")
+    p_val_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "impact-pr":
+        try:
+            res_imp = compute_documentation_impact(
+                repo_path=args.repo,
+                baseline_dir=args.baseline,
+                base_ref=args.base,
+                head_ref=args.head,
+                current_audit_results_path=args.current_audit,
+                current_dat_knowledge_path=args.current_dat,
+                apply_stale=args.apply_stale,
+                output_dir=args.out,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        md_text = render_pr_impact_markdown(res_imp)
+        if args.out:
+            out_p = Path(args.out).expanduser().resolve()
+            out_p.mkdir(parents=True, exist_ok=True)
+            json_file = out_p / "pr-impact.json"
+            md_file = out_p / "pr-impact.md"
+            json_file.write_text(json.dumps(res_imp, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            md_file.write_text(md_text, encoding="utf-8")
+            res_imp["written_files"]["impact_json"] = str(json_file)
+            res_imp["written_files"]["impact_md"] = str(md_file)
+
+        if args.json:
+            print(json.dumps(res_imp, indent=2, ensure_ascii=False))
+        else:
+            print(md_text, end="")
+
+        s = res_imp["summary"]
+        stale_total = s["stale_specs_count"] + s["stale_requirements_count"] + s["stale_adrs_count"]
+        if args.fail_on_regression and s.get("has_audit_regression"):
+            return 2
+        if args.fail_on_stale and stale_total > 0:
+            return 2
+        return 0
+
+    if args.command == "validate-dossier":
+        try:
+            res_cv = validate_dossier_consistency(
+                output_dir=args.output_dir,
+                source_path=args.source,
+                baseline_dir=args.baseline,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_cv, indent=2, ensure_ascii=False))
+        else:
+            sm = res_cv["summary"]
+            print(
+                f"Validation croisée : {'VALIDE' if res_cv['valid'] else 'ÉCHEC'} "
+                f"({sm['passed']} réussis, {sm['failed']} échecs, {sm['skipped']} ignorés)"
+            )
+            for err in res_cv["errors"]:
+                print(f"  [ERR] ({err['check']}) {err['message']}", file=sys.stderr)
+            for w in res_cv["warnings"]:
+                print(f"  [WARN] {w}")
+        return 0 if res_cv["valid"] else 2
 
     if args.command == "graph":
         try:
@@ -1150,6 +1251,9 @@ def main(argv: list[str] | None = None) -> int:
                 project_name=args.project_name,
                 convert_pdf=args.convert_pdf,
                 audience=args.audience,
+                source_path=args.source,
+                baseline_dir=args.baseline,
+                strict_cross_validation=not args.no_strict_validation,
             )
         except AuditError as exc:
             if args.json:

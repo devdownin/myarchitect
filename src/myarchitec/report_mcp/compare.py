@@ -192,3 +192,29 @@ def compare_audit_results(
             "waived_or_contested": waived_or_contested,
         },
     }
+
+
+def compare_with_documentation_impact(
+    repo_path: str | Path,
+    baseline_dir: str | Path,
+    *,
+    base_ref: str | None = None,
+    head_ref: str = "HEAD",
+    current_audit_results_path: str | Path | None = None,
+    current_dat_knowledge_path: str | Path | None = None,
+    apply_stale: bool = False,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Combine la comparaison d'audits/DAT avec le calcul d'impact documentaire (`STALE`)."""
+    from .doc_impact import compute_documentation_impact
+
+    return compute_documentation_impact(
+        repo_path=repo_path,
+        baseline_dir=baseline_dir,
+        base_ref=base_ref,
+        head_ref=head_ref,
+        current_audit_results_path=current_audit_results_path,
+        current_dat_knowledge_path=current_dat_knowledge_path,
+        apply_stale=apply_stale,
+        output_dir=output_dir,
+    )
