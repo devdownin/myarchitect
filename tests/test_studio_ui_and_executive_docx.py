@@ -285,7 +285,7 @@ def test_studio_gallery_api_wizard_jobs_compare_and_path_security(tmp_path: Path
         assert st_h == 200 and health["status"] == "ok"
 
         st_p, packs = _http_json(f"{base_url}/api/packs")
-        assert st_p == 200 and len(packs["packs"]) == 8 and packs["total_requirements"] == 52
+        assert st_p == 200 and len(packs["packs"]) == 10 and packs["total_requirements"] == 60
 
         st_pr, projects = _http_json(f"{base_url}/api/projects")
         assert st_pr == 200 and len(projects["projects"]) == 2

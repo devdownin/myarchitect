@@ -75,6 +75,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_component_context",
         "get_documentation_impact",
         "validate_dossier_consistency",
+        "system_landscape",
     },
     "specs": {
         "server_info",
@@ -104,6 +105,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "kafka_flow_graph",
         "kafka_landscape",
         "import_kafka_crosscheck",
+        "system_landscape",
     },
     "argos": {
         "server_info",

@@ -271,6 +271,7 @@ def build_kex_skills_catalog(
             "cross-deliverable-validation",
             "adr-lifecycle",
             "architecture-review-brief",
+            "multi-repository-mapping",
         )
         skill_dirs = list(sorted(skills_dir.glob("spec-*"))) + [
             skills_dir / name for name in extra_skill_names if (skills_dir / name).is_dir()

@@ -33,6 +33,7 @@ from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
 from .supervision_export import export_supervision_manifests
 from .spec_surfaces import extract_specification_surfaces
+from .system_landscape import extract_system_landscape
 from .topology import discover_project_topology
 from .vap_dat import analyze_vap_dat_documents
 
@@ -62,6 +63,7 @@ IMPLEMENTED_TOOLS = [
     "extract_nfr_specs",
     "export_supervision_manifest",
     "read_source_slice",
+    "system_landscape",
 ]
 
 
@@ -620,6 +622,34 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                     "redacted_secrets_count": redacted.redaction_count,
                     "excerpt": redacted.text,
                 }
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="system_landscape",
+        description=(
+            "Cartographie transverse multi-dépôts : agrège flux Kafka, appels HTTP/REST, "
+            "bases de données partagées (`SL-SHARED-DB`) et relations Backstage `catalog-info.yaml`."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def system_landscape_tool(
+        sources: list[str],
+        output_dir: str | None = None,
+        formats: list[str] = ["json", "md", "mmd"],
+        extra_excludes: list[str] | None = None,
+        discover: bool = True,
+        summary_only: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return extract_system_landscape(
+                sources=sources,
+                output_dir=output_dir,
+                formats=formats,
+                extra_excludes=extra_excludes or (),
+                discover=discover,
+                summary_only=summary_only,
+            )
         except AuditError as exc:
             return exc.to_dict()
 

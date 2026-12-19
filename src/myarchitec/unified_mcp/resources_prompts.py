@@ -53,8 +53,8 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "myarchitec://referential/packs",
         name="referential_packs",
-        title="Packs YAML modulaires du référentiel d'architecture (52 exigences)",
-        description="Catalogue JSON des 8 packs YAML disponibles (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`) avec tags et portes CAT.",
+        title="Packs YAML modulaires du référentiel d'architecture (60 exigences)",
+        description="Catalogue JSON des 10 packs YAML disponibles (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`, `banking-dora`, `healthcare-hds`) avec tags et portes CAT.",
         mime_type="application/json",
     )
     def referential_packs_resource() -> str:
@@ -148,7 +148,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         name="kex_skills_catalogue",
         title="Catalogue Agent Skills MyArchitec (Kex-anHarness)",
         description=(
-            "Manifeste JSON des 8 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
+            "Manifeste JSON des 13 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
             "pour import natif dans Kex-anHarness."
         ),
         mime_type="application/json",

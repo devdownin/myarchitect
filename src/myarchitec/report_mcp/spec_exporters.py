@@ -310,10 +310,81 @@ def export_madr_files(
     return {"output_dir": str(out), "count": len(files), "files": files}
 
 
+def export_backstage_techdocs(
+    output_dir: str | Path,
+    techdocs_dir: str | Path | None = None,
+    *,
+    project_name: str = "Application",
+) -> dict[str, Any]:
+    """Génère un bundle Backstage TechDocs (`mkdocs.yml` + `docs/`) depuis un dossier MyArchitec."""
+    src_root = Path(output_dir).expanduser().resolve()
+    target_root = Path(techdocs_dir).expanduser().resolve() if techdocs_dir else src_root / "techdocs"
+    docs_dir = target_root / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+
+    nav_entries: list[dict[str, str]] = [{"Accueil": "index.md"}]
+    copied_docs: list[str] = []
+
+    candidates = [
+        ("Vue d'ensemble projet", "01-project-overview.md", [src_root / "01-project-overview.md", src_root / "specs" / "01-project-overview.md"]),
+        ("Spécifications fonctionnelles", "02-functional-specifications.md", [src_root / "02-functional-specifications.md", src_root / "specs" / "02-functional-specifications.md"]),
+        ("Spécifications techniques", "03-technical-specifications.md", [src_root / "03-technical-specifications.md", src_root / "specs" / "03-technical-specifications.md"]),
+        ("Synthèse Audit d'architecture", "architecture-overview.md", [src_root / "architecture-overview.md", src_root.parent / "architecture-overview.md"]),
+        ("DAT arc42", "dat.md", [src_root / "dat.md", src_root / "dat" / "dat.md", src_root.parent / "dat" / "dat.md"]),
+    ]
+
+    for title, dest_name, paths in candidates:
+        found = next((p for p in paths if p.is_file()), None)
+        if found is None:
+            continue
+        content = found.read_text(encoding="utf-8", errors="replace")
+        leaked = contains_unredacted_secret(content)
+        if leaked:
+            raise AuditError(
+                ErrorCode.SECRET_EXPOSURE_BLOCKED,
+                f"Secret non masqué détecté lors de l'export TechDocs ({found.name}): {', '.join(leaked)}.",
+            )
+        (docs_dir / dest_name).write_text(content, encoding="utf-8")
+        nav_entries.append({title: dest_name})
+        copied_docs.append(dest_name)
+
+    # Page d'accueil docs/index.md
+    index_lines = [
+        f"# {project_name} — Documentation d'architecture (MyArchitec)",
+        "",
+        "Documentation générée automatiquement pour **Backstage TechDocs**.",
+        "",
+        "## Documents inclus",
+        "",
+    ]
+    for entry in nav_entries[1:]:
+        for k, v in entry.items():
+            index_lines.append(f"- [{k}]({v})")
+    if len(nav_entries) == 1:
+        index_lines.append("- *Aucun livrable Markdown source trouvé dans le dossier.*")
+    index_txt = "\n".join(index_lines) + "\n"
+    (docs_dir / "index.md").write_text(index_txt, encoding="utf-8")
+
+    mkdocs_cfg = {
+        "site_name": f"{project_name} — MyArchitec",
+        "plugins": ["techdocs-core"],
+        "nav": nav_entries,
+    }
+    mkdocs_path = target_root / "mkdocs.yml"
+    mkdocs_path.write_text(yaml.safe_dump(mkdocs_cfg, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+    return {
+        "path": str(target_root),
+        "mkdocs_path": str(mkdocs_path),
+        "docs_count": len(copied_docs) + 1,
+        "docs": ["index.md", *copied_docs],
+    }
+
+
 def export_spec_artifacts(
     output_dir: str | Path,
     source_path: str | Path | None = None,
-    formats: Sequence[Literal["openapi", "structurizr", "calm"]] = ("openapi", "structurizr"),
+    formats: Sequence[Literal["openapi", "structurizr", "calm", "techdocs"]] = ("openapi", "structurizr"),
     project_name: str | None = None,
     ref: str | None = None,
 ) -> dict[str, Any]:
@@ -360,6 +431,12 @@ def export_spec_artifacts(
             topo,
             surf,
             out / "calm.json",
+            project_name=str(resolved_name),
+        )
+    if "techdocs" in formats:
+        exported["techdocs"] = export_backstage_techdocs(
+            out,
+            out / "techdocs",
             project_name=str(resolved_name),
         )
 

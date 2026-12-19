@@ -773,14 +773,14 @@ def register_tools(
         name="export_spec_artifacts",
         description=(
             "Exporte des contrats techniques standardisés depuis `work/` ou `source_path` : "
-            "OpenAPI 3.1 inféré (`openapi-inferred.yaml`), Structurizr DSL C4 (`workspace.dsl`) et FINOS CALM (`calm.json`)."
+            "OpenAPI 3.1 (`openapi-inferred.yaml`), Structurizr DSL (`workspace.dsl`), FINOS CALM (`calm.json`) et Backstage TechDocs (`techdocs/`)."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
     def export_spec_artifacts_tool(
         output_dir: str,
         source_path: str | None = None,
-        formats: list[Literal["openapi", "structurizr", "calm"]] = ["openapi", "structurizr"],
+        formats: list[Literal["openapi", "structurizr", "calm", "techdocs"]] = ["openapi", "structurizr"],
         project_name: str | None = None,
         ref: str | None = None,
     ) -> dict[str, Any]:

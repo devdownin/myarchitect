@@ -21,6 +21,7 @@
     { name: "extract_nfr_specs", server: "repo", toolsets: ["argos"], desc: "Lecture et validation des ENF déclarées dans argos-supervision.yaml." },
     { name: "export_supervision_manifest", server: "repo", toolsets: ["argos"], desc: "Export du manifeste de supervision Argos avec empreinte JCS vérifiable." },
     { name: "read_source_slice", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Lecture bornée (≤ 200 lignes) en lecture seule avec blocage path traversal et masquage des secrets." },
+    { name: "system_landscape", server: "repo", toolsets: ["audit", "kafka"], desc: "Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées SL-SHARED-DB et Backstage catalog-info.yaml)." },
 
     // tools_mcp (3 unique tools beyond server_info)
     { name: "list_available_tools", server: "tools", toolsets: ["exec"], desc: "Détection des binaires externes (gitleaks, semgrep, trivy, syft, osv-scanner, hadolint, soffice…)." },

@@ -798,11 +798,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_sexp = sub.add_parser(
         "spec-export",
-        help="Exporte OpenAPI 3.1 (`openapi-inferred.yaml`), Structurizr DSL (`workspace.dsl`) et/ou FINOS CALM (`calm.json`).",
+        help="Exporte OpenAPI 3.1, Structurizr DSL, FINOS CALM (`calm.json`) et/ou Backstage TechDocs (`techdocs/`).",
     )
     p_sexp.add_argument("target", help="Dossier specs/ existant (contenant work/) ou source (chemin/URL Git/manifeste).")
     p_sexp.add_argument("--out", default=None, help="Dossier de sortie (défaut: <target> si specs/, sinon ./audit-output/specs).")
-    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr,calm.")
+    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr,calm,techdocs.")
     p_sexp.add_argument("--project-name", default=None, help="Nom du projet dans les exports.")
     p_sexp.add_argument("--ref", default=None, help="Branche, tag ou commit cible si target est une source.")
     p_sexp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -962,7 +962,41 @@ def main(argv: list[str] | None = None) -> int:
     p_val_dos.add_argument("--baseline", default=None, help="Dossier baseline pour vérifier la reproductibilité du diff.")
     p_val_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_sland = sub.add_parser(
+        "system-landscape",
+        help="Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées et Backstage catalog-info.yaml).",
+    )
+    p_sland.add_argument("sources", nargs="+", help="Dossier(s) parent(s) ou chemins de dépôts.")
+    p_sland.add_argument("--out", default=None, help="Dossier de sortie pour system-landscape.{json,md,mmd}.")
+    p_sland.add_argument("--no-discover", action="store_true", help="Traite chaque source directement sans découverte de sous-dépôts.")
+    p_sland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "system-landscape":
+        from myarchitec.repo_mcp.system_landscape import extract_system_landscape
+
+        try:
+            res_sl = extract_system_landscape(
+                sources=args.sources,
+                output_dir=args.out,
+                discover=not args.no_discover,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(res_sl, indent=2, ensure_ascii=False))
+        else:
+            sm = res_sl["summary"]
+            print(
+                f"System Landscape : {sm['applications_count']} app(s), {sm['edges_count']} relation(s), "
+                f"{sm['shared_datastores_count']} BDD partagée(s), {sm['findings_count']} constat(s)"
+            )
+        return 0
 
     if args.command == "impact-pr":
         try:
