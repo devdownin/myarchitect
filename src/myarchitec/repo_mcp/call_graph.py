@@ -784,6 +784,7 @@ class _MemberWalker:
         self.interest = interest
         self.locals: dict[str, str | Node | object | None] = {}
         self._evaluating: set[str] = set()
+        self._active_cs_nodes: set[tuple[int, int, str]] = set()
 
     def run(self) -> None:
         self._collect_locals()
@@ -1081,42 +1082,77 @@ class _MemberWalker:
             self._record_type_ref(n, _text(n.child_by_field_name("name"), src))
 
     # --- C#
+    def _cs_conditional_holder(self, n: Node) -> Node | None:
+        """Retourne le `conditional_access_expression` englobant dont `n` vient de la branche droite."""
+        child: Node = n
+        holder = n.parent
+        while holder is not None:
+            if holder.type == "conditional_access_expression":
+                cond = holder.named_children[0] if holder.named_children else None
+                if cond is None or _node_id(child) != _node_id(cond):
+                    return holder
+            child = holder
+            holder = holder.parent
+        return None
+
     def _cs_expr(self, n: Node | None) -> _Receiver:
         if n is None:
             return _Receiver("unresolved", reason="receveur absent")
-        t, src = n.type, self.src
-        text = _text(n, src)
-        if t in ("identifier", "this_expression", "base_expression") or text in ("this", "base"):
-            return self._identifier(text)
-        if t == "generic_name":
-            return self._identifier(_text(n.named_children[0], src))
-        if t == "member_access_expression":
-            obj = self._cs_expr(n.child_by_field_name("expression"))
-            name_node = n.child_by_field_name("name")
-            if name_node is not None and name_node.type == "generic_name":
-                name_node = name_node.named_children[0]
-            return self._member_of(obj, _text(name_node, src))
-        if t == "invocation_expression":
-            recv, name = self._cs_callee(n)
-            if name is None:
-                return _Receiver("unresolved", reason="appel non nommé")
-            cat, targets, reason = self._resolve_call(recv, name)
-            if cat == "resolved":
-                return self._call_result(targets)
-            if cat == "external":
-                return _Receiver("external_chain", reason="résultat d'un appel externe")
-            return _Receiver(cat, reason=reason)
-        if t == "object_creation_expression":
-            return self._type(_text(n.child_by_field_name("type"), src))
-        if t in ("parenthesized_expression",) and n.named_children:
-            return self._cs_expr(n.named_children[0])
-        if t == "cast_expression":
-            return self._type(_text(n.child_by_field_name("type"), src))
-        if t in ("predefined_type", "string_literal", "interpolated_string_expression"):
-            return _Receiver("external")
-        if t == "qualified_name":
-            return self._identifier(text)
-        return _Receiver("unresolved", reason=f"receveur non typé ({t})")
+        nid = _node_id(n)
+        if nid in self._active_cs_nodes or len(self._active_cs_nodes) > 40:
+            return _Receiver("unresolved", reason="récursion accès conditionnel")
+        self._active_cs_nodes.add(nid)
+        try:
+            t, src = n.type, self.src
+            text = _text(n, src)
+            if t in ("identifier", "this_expression", "base_expression") or text in ("this", "base"):
+                return self._identifier(text)
+            if t == "generic_name":
+                return self._identifier(_text(n.named_children[0], src))
+            if t == "member_access_expression":
+                obj = self._cs_expr(n.child_by_field_name("expression"))
+                name_node = n.child_by_field_name("name")
+                if name_node is not None and name_node.type == "generic_name":
+                    name_node = name_node.named_children[0]
+                return self._member_of(obj, _text(name_node, src))
+            if t == "conditional_access_expression":
+                if n.named_children:
+                    return self._cs_expr(n.named_children[-1])
+                return _Receiver("unresolved", reason="accès conditionnel")
+            if t == "member_binding_expression":
+                name_node = n.child_by_field_name("name")
+                if name_node is not None and name_node.type == "generic_name":
+                    name_node = name_node.named_children[0]
+                holder = self._cs_conditional_holder(n)
+                recv = (
+                    self._cs_expr(holder.named_children[0])
+                    if holder is not None and holder.named_children
+                    else _Receiver("unresolved", reason="accès conditionnel")
+                )
+                return self._member_of(recv, _text(name_node, src))
+            if t == "invocation_expression":
+                recv, name = self._cs_callee(n)
+                if name is None:
+                    return _Receiver("unresolved", reason="appel non nommé")
+                cat, targets, reason = self._resolve_call(recv, name)
+                if cat == "resolved":
+                    return self._call_result(targets)
+                if cat == "external":
+                    return _Receiver("external_chain", reason="résultat d'un appel externe")
+                return _Receiver(cat, reason=reason)
+            if t == "object_creation_expression":
+                return self._type(_text(n.child_by_field_name("type"), src))
+            if t in ("parenthesized_expression",) and n.named_children:
+                return self._cs_expr(n.named_children[0])
+            if t == "cast_expression":
+                return self._type(_text(n.child_by_field_name("type"), src))
+            if t in ("predefined_type", "string_literal", "interpolated_string_expression"):
+                return _Receiver("external")
+            if t == "qualified_name":
+                return self._identifier(text)
+            return _Receiver("unresolved", reason=f"receveur non typé ({t})")
+        finally:
+            self._active_cs_nodes.discard(nid)
 
     def _cs_callee(self, n: Node) -> tuple[_Receiver | None, str | None]:
         fn = n.child_by_field_name("function")
@@ -1132,14 +1168,16 @@ class _MemberWalker:
             if name_node is not None and name_node.type == "generic_name":
                 name_node = name_node.named_children[0]
             return self._cs_expr(fn.child_by_field_name("expression")), _text(name_node, src)
-        if fn.type == "member_binding_expression":  # a?.M()
+        if fn.type == "member_binding_expression":  # a?.M() / a?.B()?.C()
             name_node = fn.child_by_field_name("name")
             if name_node is not None and name_node.type == "generic_name":
                 name_node = name_node.named_children[0]
-            holder = n.parent
-            while holder is not None and holder.type != "conditional_access_expression":
-                holder = holder.parent
-            recv = self._cs_expr(holder.named_children[0]) if holder is not None and holder.named_children else _Receiver("unresolved", reason="accès conditionnel")
+            holder = self._cs_conditional_holder(n)
+            recv = (
+                self._cs_expr(holder.named_children[0])
+                if holder is not None and holder.named_children
+                else _Receiver("unresolved", reason="accès conditionnel")
+            )
             return recv, _text(name_node, src)
         return _Receiver("unresolved", reason=f"appelé non typé ({fn.type})"), _text(fn, src).rsplit(".", 1)[-1][:60]
 

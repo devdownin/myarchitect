@@ -219,3 +219,29 @@ def test_cross_validation_blocks_phantom_openapi_and_broken_proof_and_c4_and_com
     # CLI validate-dossier retourne 2
     rc = cli_main(["validate-dossier", str(out), "--source", str(repo)])
     assert rc == 2
+
+
+def test_cross_validation_normalizes_sha256_prefix_on_plain_directories(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path / "repo")
+    # 1. Même empreinte avec préfixe sha256: dans DAT vs hex brut dans spec-registry/graph -> valide
+    out_ok = _make_dossier(tmp_path / "dossier-ok", commit="edaa1c900001", spec_commit="edaa1c900001")
+    dat_ok = ArchitectureKnowledgeModel(
+        generation_metadata=GenerationMetadata(
+            generated_at="2026-12-19T12:00:00+00:00",
+            git=GitMetadata(commit_sha="sha256:edaa1c900001", source_kind="directory"),
+        ),
+        component_id="orders",
+        component_name="Orders",
+    )
+    (out_ok / "dat" / "dat-knowledge.json").write_text(
+        json.dumps(dat_ok.model_dump(mode="json"), indent=2), encoding="utf-8"
+    )
+    res_ok = validate_dossier_consistency(out_ok, source_path=repo)
+    assert res_ok["valid"] is True
+    assert res_ok["checks"]["word_html_json_alignment"]["status"] == "passed"
+
+    # 2. Deux empreintes sha256: distinctes -> doit ÉCHOUER (pas de faux positif 'sha256:' == 'sha256:')
+    out_ko = _make_dossier(tmp_path / "dossier-ko", commit="sha256:aaaaaaa1111", spec_commit="sha256:bbbbbbb2222")
+    res_ko = validate_dossier_consistency(out_ko, source_path=repo)
+    assert res_ko["valid"] is False
+    assert res_ko["checks"]["word_html_json_alignment"]["status"] == "failed"
