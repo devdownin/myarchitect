@@ -2,13 +2,13 @@
   "use strict";
 
   const MCP_TOOLS = [
-    // repo_mcp (18 tools, including server_info)
+    // repo_mcp (19 tools, including server_info)
     { name: "server_info", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos", "exec"], desc: "Métadonnées, version, profil d'autorisation et capacités du serveur MCP." },
     { name: "repository_inventory", server: "repo", toolsets: ["audit"], desc: "Inventaire technique, modules, langages, CI/K8s, hotspots Git et évaluation EOL (supporte summary_only)." },
     { name: "dependency_graph", server: "repo", toolsets: ["audit"], desc: "Graphe de dépendances Java/.NET, détection de cycles (Tarjan) et métriques de centralité." },
     { name: "architecture_map", server: "repo", toolsets: ["audit"], desc: "Cartographie C4, séquences critiques et flux Kafka en Mermaid/PNG haute résolution." },
     { name: "scan_heuristics", server: "repo", toolsets: ["audit"], desc: "Indices statiques géolocalisés par stack issus de heuristiques-detection.md (supporte summary_only)." },
-    { name: "analyze_ast", server: "repo", toolsets: ["audit"], desc: "Analyse AST tree-sitter (Java & C#) : complexité cyclomatique, God Classes, catch vides, @Transactional." },
+    { name: "analyze_ast", server: "repo", toolsets: ["audit"], desc: "Analyse AST polyglotte (Java, C#, Python & TypeScript) : complexité cyclomatique, God Classes, catch vides, @Transactional, AST-PY-001..005 et AST-TS-001..005." },
     { name: "analyze_debt_hotspots", server: "repo", toolsets: ["audit"], desc: "Classement des fichiers à risque (taille × churn Git × AST × couplage × couverture JaCoCo/Cobertura)." },
     { name: "analyze_context_signals", server: "repo", toolsets: ["audit"], desc: "Signaux transverses (ADR, OpenAPI/AsyncAPI, Flyway/Liquibase/EF Core, RGPD, Shared DB, VAP/DAT)." },
     { name: "analyze_vap_dat", server: "repo", toolsets: ["audit"], desc: "Extraction des tableaux/cases à cocher VAP & DAT (.docx/.md) et croisement déclaratif ↔ code." },
@@ -16,7 +16,7 @@
     { name: "extract_spec_surfaces", server: "repo", toolsets: ["specs"], desc: "Extraction déterministe des surfaces fonctionnelles/techniques (API, modèles, événements, jobs, sécurité)." },
     { name: "kafka_flow_graph", server: "repo", toolsets: ["kafka"], desc: "Graphe producteurs → topics → consommateurs, groupes et accès BDD par service." },
     { name: "kafka_landscape", server: "repo", toolsets: ["kafka"], desc: "Vue transverse Kafka multi-dépôts, groupes partagés et constats KL-* (supporte summary_only)." },
-    { name: "commit_impact", server: "repo", toolsets: ["argos"], desc: "Analyse d'impact d'un commit par composant via graphe d'appels tree-sitter Java/C#." },
+    { name: "commit_impact", server: "repo", toolsets: ["argos"], desc: "Analyse d'impact d'un commit par composant via graphe d'appels polyglotte Java/C#/Python/TS." },
     { name: "propose_nfr_candidates", server: "repo", toolsets: ["argos"], desc: "Proposition d'ENF candidates à partir des seuils chiffrés de configuration." },
     { name: "extract_nfr_specs", server: "repo", toolsets: ["argos"], desc: "Lecture et validation des ENF déclarées dans argos-supervision.yaml." },
     { name: "export_supervision_manifest", server: "repo", toolsets: ["argos"], desc: "Export du manifeste de supervision Argos avec empreinte JCS vérifiable." },
@@ -28,12 +28,12 @@
     { name: "run_static_analysis", server: "tools", toolsets: ["exec"], desc: "Exécution isolée (opt-in --allow-exec) de gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint." },
     { name: "run_architecture_rules", server: "tools", toolsets: ["exec"], desc: "Règles statiques ARCH-001..004 et exécution isolée ArchUnit / NetArchTest." },
 
-    // report_mcp (28 unique tools beyond server_info)
+    // report_mcp (34 unique tools beyond server_info)
     { name: "bootstrap_audit", server: "report", toolsets: ["audit"], desc: "Pré-collecte complète Phases 1–3, heuristiques, VAP/DAT et initialisation de audit-results.json." },
     { name: "run_pre_audit", server: "report", toolsets: ["audit"], desc: "Point d'entrée 1-appel : bootstrap_audit + fiche de revue + rapports Word/HTML/MD (+ DAT optionnel)." },
-    { name: "load_requirements", server: "report", toolsets: ["audit"], desc: "Chargement du référentiel modulaire (35 exigences défaut, jusqu'à 52 via 8 packs YAML)." },
+    { name: "load_requirements", server: "report", toolsets: ["audit"], desc: "Chargement du référentiel modulaire (35 exigences défaut, jusqu'à 60 via 10 packs YAML dont DORA & HDS)." },
     { name: "record_audit_evidence", server: "report", toolsets: ["audit"], desc: "Archivage d'une preuve vérifiée et masquée dans evidence-index.json." },
-    { name: "get_audit_evidence", server: "report", toolsets: ["audit"], desc: "Consultation filtrée des preuves archivées d'un audit." },
+    { name: "get_audit_evidence", server: "report", toolsets: ["audit"], desc: "Consultation filtrée et paginée (req_id, rule_id, cursor/limit) des preuves archivées d'un audit." },
     { name: "upsert_finding", server: "report", toolsets: ["audit"], desc: "Création/mise à jour d'un constat avec vérification verbatim et recalcul du score." },
     { name: "set_compliance_status", server: "report", toolsets: ["audit"], desc: "Mise à jour de la matrice de conformité selon les invariants v1.2." },
     { name: "upsert_risk", server: "report", toolsets: ["audit"], desc: "Ajout/édition d'un risque architectural (auto-numérotation R-NNN)." },
@@ -50,7 +50,7 @@
     { name: "generate_spec_report", server: "report", toolsets: ["specs"], desc: "Génération du dossier Word de spécifications, figures PNG et specs-dashboard.html." },
     { name: "build_project_dossier", server: "report", toolsets: ["audit", "specs"], desc: "Consolidation unifiée Audit + Spécifications (.docx, HTML à onglets, dossier-index.md)." },
     { name: "bootstrap_spec_workspace", server: "report", toolsets: ["specs"], desc: "Pré-remplissage déterministe de work/spec-data.draft.json avec preuves réelles." },
-    { name: "export_spec_artifacts", server: "report", toolsets: ["specs"], desc: "Export OpenAPI 3.1.0 inféré (openapi-inferred.yaml) et Structurizr DSL C4 (workspace.dsl)." },
+    { name: "export_spec_artifacts", server: "report", toolsets: ["specs"], desc: "Export OpenAPI 3.1.0, Structurizr DSL C4, FINOS CALM (calm.json), ADR MADR et Backstage TechDocs (mkdocs.yml)." },
     { name: "generate_dat", server: "report", toolsets: ["dat"], desc: "Génération du DAT arc42 qualifié (dat-knowledge.json, dat.md, dat.html avec C4 SVG/Mermaid)." },
     { name: "compare_dat", server: "report", toolsets: ["dat"], desc: "Comparaison dans le temps de deux instantanés dat-knowledge.json." },
     { name: "manage_dat_mapping", server: "report", toolsets: ["dat"], desc: "Gestion gouvernée du registre de mappings Git ↔ fournisseur de déploiement (Octopus)." },
@@ -69,7 +69,7 @@
     { uri: "myarchitec://skill/software-architecture-audit", desc: "Instructions complètes d'orchestration d'audit (SKILL.md)." },
     { uri: "myarchitec://skill/software-specification-discovery", desc: "Instructions maîtresses Software Specification Discovery." },
     { uri: "myarchitec://referential/standard", desc: "Référentiel standard par défaut (STD-001 à STD-035)." },
-    { uri: "myarchitec://referential/packs", desc: "Métadonnées des 8 packs YAML modulaires (52 exigences, tags, portes CAT)." },
+    { uri: "myarchitec://referential/packs", desc: "Métadonnées des 10 packs YAML modulaires (60 exigences dont DORA & HDS, tags, portes CAT)." },
     { uri: "myarchitec://heuristics/detection", desc: "Patterns et heuristiques de détection par stack." },
     { uri: "myarchitec://schemas/audit-results", desc: "JSON Schema canonique v1.2 (audit-results.schema.json)." },
     { uri: "myarchitec://schemas/dat-knowledge", desc: "JSON Schema du modèle Auto-DAT (dat-knowledge.schema.json)." },
@@ -77,7 +77,14 @@
     { uri: "myarchitec://schemas/myarchitec-graph", desc: "JSON Schema canonique AKM v2 (myarchitec-graph.schema.json)." },
     { uri: "myarchitec://schemas/spec-registry", desc: "JSON Schema du registre typé des spécifications (spec-registry.schema.json)." },
     { uri: "myarchitec://templates/dat-arc42", desc: "Gabarit Handlebars arc42 utilisé par generate_dat." },
-    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (12 compétences ≤ 3 000 car. + templates dynamiques)." }
+    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (13 compétences ≤ 3 000 car. + templates dynamiques)." }
+  ];
+
+  const MCP_RESOURCE_TEMPLATES = [
+    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 13 Agent Skills condensés Kex (≤ 3 000 car., SHA-256)." },
+    { uri: "myarchitec://audits/{audit_id}", desc: "Lecture directe d'un audit-results.json par identifiant ou slug." },
+    { uri: "myarchitec://dossiers/{dossier_id}/graph", desc: "Lecture directe du graphe canonique AKM v2 (myarchitec-graph.json)." },
+    { uri: "myarchitec://standards/{version}", desc: "Consultation d'un référentiel ou pack YAML par version ou nom." }
   ];
 
   const MCP_PROMPTS = [
@@ -200,6 +207,10 @@
   if (promptBody) {
     promptBody.innerHTML = MCP_PROMPTS.map((p) => `<tr><td><code>${p.name}</code></td><td>${p.desc}</td></tr>`).join("");
   }
+  const tplBody = document.getElementById("mcp-templates-body");
+  if (tplBody) {
+    tplBody.innerHTML = MCP_RESOURCE_TEMPLATES.map((t) => `<tr><td><code>${t.uri}</code></td><td>${t.desc}</td></tr>`).join("");
+  }
 
   // Command Palette (Ctrl+K)
   const paletteBackdrop = document.getElementById("palette-backdrop");
@@ -209,9 +220,9 @@
 
   const PALETTE_ITEMS = [
     { label: "Section : 4 piliers produit", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
-    { label: "Section : Démarrage rapide (CLI, MCP, Docker, DAT)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 49 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
-    { label: "Section : 10 Resources & 7 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
+    { label: "Section : Démarrage rapide (CLI, Evol 3, MCP, Docker, DAT)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
+    { label: "Section : Explorateur des 56 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : 12 Resources (+ 4 templates) & 10 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },
     { label: "Section : Documentation complète", meta: "#docs", action: () => { location.hash = "#docs"; } },

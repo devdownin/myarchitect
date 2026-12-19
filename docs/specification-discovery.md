@@ -1,11 +1,11 @@
 # Guide de référence — `Software Specification Discovery`
 
-**Version :** 1.2  
-**Date :** 2026-12-07  
+**Version :** 2.0  
+**Date :** 2026-12-19  
 **Skill maître :** [`skills/software-specification-discovery/SKILL.md`](../skills/software-specification-discovery/SKILL.md)  
-**Schéma QA associé :** [`schemas/spec-traceability.schema.json`](../schemas/spec-traceability.schema.json)
+**Schémas QA associés :** [`schemas/spec-traceability.schema.json`](../schemas/spec-traceability.schema.json) · [`schemas/spec-registry.schema.json`](../schemas/spec-registry.schema.json) · [`schemas/myarchitec-graph.schema.json`](../schemas/myarchitec-graph.schema.json)
 
-Ce guide décrit le fonctionnement complet de **Software Specification Discovery** : la découverte et la génération standardisée des spécifications projet, fonctionnelles et techniques (`01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, dossier Word `.docx`, portail HTML offline, exports OpenAPI 3.1 / Structurizr DSL et index `spec-traceability.json`) à partir du code source réel en lecture seule.
+Ce guide décrit le fonctionnement complet de **Software Specification Discovery** : la découverte et la génération standardisée des spécifications projet, fonctionnelles et techniques (`01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `spec-registry.json`, dossier Word `.docx`, portail HTML offline, exports OpenAPI 3.1 / Structurizr DSL / FINOS CALM / MADR ADR / Backstage TechDocs et index `spec-traceability.json`) à partir du code source réel en lecture seule.
 
 ---
 
@@ -42,8 +42,8 @@ Les sources sont décodées en `utf-8-sig` : un fichier écrit avec un BOM UTF-8
 | **1. Topologie & cadrage** | `discover_topology` (`myarchitec spec-discover`) | `work/topology.json`, liste `applications`, signaux inter-services, `recommended_skills`, `sampling_recommended` |
 | **2. Collecte & brouillon** | `bootstrap_spec_workspace` (`--bootstrap-draft`) ou `extract_spec_surfaces` | `work/spec-surfaces.json`, `work/spec-data.draft.json` pré-rempli avec citations `path:lignes` réelles |
 | **3. Analyse spécialisée** | Collection de 6 skills [`spec-*`](../skills/spec-functional-analyst/SKILL.md) + lecture directe du code | Qualification `fact` / `deduction` / `hypothesis`, `FEAT-*`, `UC-*`, `RG-*`, interfaces et ENF |
-| **4. Validation QA & Word/HTML** | `validate_and_render_specs(..., verify_references=True, generate_docx=True)` / `myarchitec spec-docx` | `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `specifications-<slug>-<date>.docx`, `figures/*.png`, `specs-dashboard.html`, `spec-traceability.json` |
-| **5. Exports SI & Dossier unifié** | `export_spec_artifacts` (`myarchitec spec-export`), `build_project_dossier` (`myarchitec dossier`) | `openapi-inferred.yaml`, `workspace.dsl`, `audit-dashboard.html` à onglets, `dossier-index.md` |
+| **4. Validation QA, Registre & Word/HTML** | `validate_and_render_specs(..., verify_references=True, generate_docx=True)` / `myarchitec spec-docx` | `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `spec-registry.json` (`fingerprint`, provenance `OBSERVED`/`INFERRED`/`DECLARED`/`STALE`, scénarios `Given/When/Then`, tables de décision), `specifications-<slug>-<date>.docx`, `figures/*.png`, `specs-dashboard.html`, `spec-traceability.json` |
+| **5. Exports SI, Validation croisée & Dossier unifié** | `export_spec_artifacts` (`myarchitec spec-export`), `validate_dossier_consistency` (`myarchitec validate-dossier`), `build_project_dossier` (`myarchitec dossier`) | `openapi-inferred.yaml`, `workspace.dsl`, `calm-architecture.json` (FINOS CALM), ADR MADR, `techdocs/` (Backstage TechDocs `mkdocs.yml`), `myarchitec-graph.json` (AKM v2), `audit-dashboard.html` à onglets, `dossier-index.md` |
 
 ---
 
@@ -220,18 +220,25 @@ diagramme, puis la section « Flux Kafka par service », tableau service / produ
 sans nom), `architecture-overview.md` et `audit-dashboard.html` (section et lien « Flux Kafka »), ainsi
 que le Word des spécifications lié à un audit.
 
-## 4. Restitution Word, HTML, OpenAPI 3.1 & Structurizr DSL
+## 4. Registre typé, Restitution Word/HTML & Exports SI (OpenAPI, Structurizr, FINOS CALM, TechDocs)
 
+- **Registre typé des spécifications (`spec-registry.json`) :** conforme à [`schemas/spec-registry.schema.json`](../schemas/spec-registry.schema.json), il associe à chaque `FEAT-*`, `UC-*` et `RG-*` un `fingerprint` SHA-256 déterministe (préservant les identifiants lors de refactorings mineurs), ses sources `file:symbol:start-end:commit`, son niveau de provenance (`OBSERVED`, `INFERRED`, `DECLARED`, `STALE`), ses limites, son statut de revue humaine (`human_review`), ainsi que les scénarios métier `Given/When/Then` et tables de décision sourcés.
 - **Document Word exécutif (`specifications-<project_slug>-<YYYY-MM-DD>.docx`)** : généré via [`docx_theme.py`](../src/myarchitec/report_mcp/docx_theme.py) et [`spec_charts.py`](../src/myarchitec/report_mcp/spec_charts.py) à `240 DPI` (`spec-coverage-dashboard.png`, `functional-map.png`, `actor-surface-matrix.png`, `tech-landscape.png` et rendu PNG natif de tous les diagrammes Mermaid). Si un `audit-results.json` est lié, les diagrammes `dependency-graph.png` / `kafka-flow.png` / `sequence-*.png` sont intégrés et le `<project_slug>` de l'audit est conservé.
-- **Portail HTML unifié (`audit-dashboard.html` & `specs-dashboard.html`)** : 100 % offline, onglets interactifs, recherche temps réel, Lightbox unifiée, échappement anti-XSS et blocage `SECRET_EXPOSURE_BLOCKED`.
-- **Exports d'interopérabilité SI :**
+- **Portail HTML unifié (`audit-dashboard.html` & `specs-dashboard.html`)** : 100 % offline, onglets interactifs, tiroir contextuel C4, recherche `Ctrl+K`, Lightbox unifiée, échappement anti-XSS et blocage `SECRET_EXPOSURE_BLOCKED`.
+- **Exports d'interopérabilité SI (`export_spec_artifacts` / `myarchitec spec-export`) :**
   - `openapi-inferred.yaml` (OpenAPI `3.1.0` YAML avec paramètres `{id}`, `requestBody`, `bearerAuth` et `x-myarchitec-evidence`).
-  - `workspace.dsl` (Structurizr DSL C4 `SystemContext` et `Containers`).
+  - `workspace.dsl` (Structurizr DSL C4 `SystemContext`, `Containers` et section `decisions` ADR).
+  - `calm-architecture.json` (**FINOS CALM** : nodes, relationships, interfaces, provenance + validation des patterns `CALM-PAT-001..003`).
+  - **ADR MADR** (`.md`) liés de façon bidirectionnelle aux composants, constats et exigences.
+  - `techdocs/` (**Backstage TechDocs** : `mkdocs.yml` avec plugin `techdocs-core` et `docs/index.md`, vérifié anti-secrets).
+- **Validation croisée & Impact documentaire PR :** `myarchitec validate-dossier` (`validate_dossier_consistency`) exécute les 5 contrôles inter-livrables (`OpenAPI ↔ code`, `C4 ↔ code`, `STD-*/RG-* ↔ preuve`, `Word ↔ HTML ↔ JSON`, `v(n-1) ↔ v(n)`). `myarchitec impact-pr` (`get_documentation_impact`) identifie de façon déterministe les `RG-*`, `STD-*`, ADR et sections arc42 devenus `STALE` sur une PR.
 
 ```powershell
 # Pipeline CLI complet de bout en bout
 .\.venv\Scripts\myarchitec.exe spec-discover C:\repos\order-service --out .\audit-output\specs --bootstrap-draft --render-docs --export-openapi --export-structurizr
+.\.venv\Scripts\myarchitec.exe spec-export .\audit-output\specs --formats openapi,structurizr,calm,techdocs
 .\.venv\Scripts\myarchitec.exe dossier .\audit-output
+.\.venv\Scripts\myarchitec.exe validate-dossier .\audit-output --source C:\repos\order-service
 ```
 
 ---

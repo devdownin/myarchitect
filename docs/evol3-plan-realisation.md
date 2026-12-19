@@ -1,15 +1,24 @@
 # MyArchitec — Plan de réalisation Evol 3
 
 **Date :** 19 décembre 2026  
+**Statut :** **Phases 1 à 5 livrées** (`56` outils MCP uniques, `12` Resources + `4` templates, `10` Prompts, `10` packs YAML / `60` exigences, `13` skills `kex://skills`, `9` JSON Schemas)  
 **Référence stratégique :** [myarchitect.evol3.md](../myarchitect.evol3.md)  
 **Périmètre :** Dépôt `myarchitect` (`src/myarchitec/`, `schemas/`, `skills/`, `tests/`, `.github/workflows/`)
+
+| Phase | Branche empilée | Commit | Statut |
+|---|---|---|---|
+| **Phase 1** — AKM v2 & Provenance `RG-*` | `feat/evol3-phase1-akm-v2` | `773508d` | Livrée |
+| **Phase 2** — Impact PR `STALE` & QA croisée | `feat/evol3-phase2-diff-and-qa` | `8260dd9` | Livrée |
+| **Phase 3** — Tiroir C4, Revue lot & Tendances | `feat/evol3-phase3-interactive-ux` | `681f0ad` | Livrée |
+| **Phase 4** — MCP v2, FINOS CALM, ADR & Skills | `feat/evol3-phase4-mcp-calm-skills` | `84b8705` | Livrée |
+| **Phase 5** — System Landscape, Python/TS, TechDocs & DORA/HDS | `feat/evol3-phase5-ecosystem-polyglot` | `875d0cb` | Livrée |
 
 ---
 
 ## 0. Décisions préalables (avant de coder)
 
 1. **Nommage (`myarchitect` vs `myarchitec`)** : le dépôt Git s'appelle `myarchitect`, tandis que le package Python, les binaires CLI (`myarchitec`, `myarchitec-mcp`) et les URIs MCP (`myarchitec://`) utilisent `myarchitec` (cf. [pyproject.toml](../pyproject.toml)). **Décision retenue :** ne pas renommer le package (évite une rupture de compatibilité) et documenter la distinction dans `README.md`.
-2. **Zéro duplication sur la surface MCP (49 outils existants)** :
+2. **Zéro duplication sur la surface MCP (49 → 56 outils uniques)** :
    - Étendre `get_audit_evidence` (dans [evidence.py](../src/myarchitec/report_mcp/evidence.py)) avec des filtres `req_id` / `rule_id` + limites, plutôt que créer un doublon `get_requirement_evidence`.
    - Ajouter le format `"calm"` dans `export_spec_artifacts` ([spec_exporters.py](../src/myarchitec/report_mcp/spec_exporters.py)), et réserver un outil dédié `validate_calm_patterns` uniquement si la validation de patterns CALM est activée.
 3. **Rétrocompatibilité & schémas** : toute évolution de modèle Pydantic est suivie d'un `python -m myarchitec.common.export_schemas` et validée en CI par `--check` ([export_schemas.py](../src/myarchitec/common/export_schemas.py)), sans casser `audit-results` v1.2 ni `dat-knowledge` v1.0.
