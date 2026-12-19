@@ -17,6 +17,7 @@ from myarchitec.repo_mcp.spec_surfaces import scan_roots
 
 from .evidence import verify_source_slice
 from .spec_docx_generator import generate_spec_docx
+from .spec_registry import build_spec_registry_from_draft, load_spec_registry, save_spec_registry
 
 SPEC_FILENAMES = (
     "01-project-overview.md",
@@ -496,11 +497,20 @@ def _render_from_spec_data(
         for p in permissions
     )
 
+    def _is_unvalidated_inferred(item: dict[str, Any], default_level: str = "fact") -> bool:
+        qual = str(item.get("qualification") or "").strip().upper()
+        level = str(item.get("info_level") or default_level).strip().lower()
+        inferred = qual == "INFERRED" or level in ("deduction", "hypothesis")
+        hr = item.get("human_review") if isinstance(item.get("human_review"), dict) else {}
+        hr_status = str(hr.get("status") or "pending").strip().lower()
+        return inferred and hr_status != "validated"
+
     uc_blocks: list[str] = []
     for uc in use_cases:
         feature_line = f"- **Fonctionnalité liée** : {uc['feature']}\n" if uc.get("feature") else ""
+        badge = " *(non validée)*" if _is_unvalidated_inferred(uc, "hypothesis") else ""
         uc_blocks.append(
-            f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}
+            f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}{badge}
 {feature_line}- **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
 - **Acteurs** : {uc.get('actor', '-')}
 - **Déclencheur** : {uc.get('trigger', '-')}
@@ -512,7 +522,7 @@ def _render_from_spec_data(
     uc_section = "\n\n".join(uc_blocks) if uc_blocks else "*Aucun cas d'usage extrait.*"
 
     rg_rows = "\n".join(
-        f"| {r.get('id', '-')} | {r.get('rule', '-')} | {r.get('values', '-')} | {r.get('info_level') or 'hypothesis'} | {r.get('evidence', '-')} |"
+        f"| {r.get('id', '-')} | {r.get('rule', '-')}{' *(non validée)*' if _is_unvalidated_inferred(r, 'hypothesis') else ''} | {r.get('values', '-')} | {r.get('info_level') or 'hypothesis'} | {r.get('evidence', '-')} |"
         for r in business_rules
     )
 
@@ -750,8 +760,20 @@ def validate_and_render_spec_bundle(
                 }
             )
 
+    # Registre typé des spécifications (`spec-registry.json`)
+    registry_path = out / "spec-registry.json"
+    registry_obj = None
+    if spec_data is not None:
+        prev_reg = load_spec_registry(registry_path) if registry_path.is_file() else None
+        registry_obj, _ = build_spec_registry_from_draft(spec_data, previous_registry=prev_reg)
+        save_spec_registry(registry_obj, registry_path)
+        rendered_paths["registry"] = str(registry_path)
+    elif registry_path.is_file():
+        registry_obj = load_spec_registry(registry_path)
+        rendered_paths["registry"] = str(registry_path)
+
     verified_count = 0
-    if source_path is not None and verify_references and cited_refs:
+    if source_path is not None and verify_references and (cited_refs or (registry_obj and registry_obj.items)):
         roots, cms = _build_source_roots(source_path)
         try:
             for item in cited_refs:
@@ -778,6 +800,31 @@ def validate_and_render_spec_bundle(
                             "context": item,
                         }
                     )
+
+            if registry_obj is not None:
+                for reg_item in registry_obj.items:
+                    for anchor in reg_item.sources:
+                        resolved = _resolve_ref_in_roots(anchor.file, roots)
+                        if resolved is None:
+                            errors.append(
+                                {
+                                    "code": ErrorCode.VALIDATION_FAILED.value,
+                                    "message": f"Ancre source introuvable pour {reg_item.id}: '{anchor.file}:{anchor.start_line}'.",
+                                    "context": {"spec_id": reg_item.id, "file": anchor.file, "start_line": anchor.start_line},
+                                }
+                            )
+                            continue
+                        s_root, sub_rel = resolved
+                        try:
+                            verify_source_slice(s_root, sub_rel, anchor.start_line, anchor.end_line, None)
+                        except AuditError as exc:
+                            errors.append(
+                                {
+                                    "code": ErrorCode.VALIDATION_FAILED.value,
+                                    "message": f"Ancre source invalide pour {reg_item.id}: {exc.message}",
+                                    "context": {"spec_id": reg_item.id, "file": anchor.file, "start_line": anchor.start_line},
+                                }
+                            )
         finally:
             for cm in reversed(cms):
                 try:
@@ -836,6 +883,7 @@ def validate_and_render_spec_bundle(
             "valid": len(errors) == 0,
             "linked_audit": linked_audit,
             "files": {fname: rendered_paths.get(fname) for fname in SPEC_FILENAMES},
+            "registry_path": rendered_paths.get("registry"),
             "spec_ids": {k: sorted(v) for k, v in spec_ids.items()},
             "citations_total": len(cited_refs),
             "citations_verified": verified_count,
@@ -884,6 +932,7 @@ def validate_and_render_spec_bundle(
         "traceability_path": str(traceability_path),
         "completeness_status": completeness_status,
         "draft_markers": draft_markers,
+        "registry_path": rendered_paths.get("registry"),
         "stats": {
             "feat_count": len(spec_ids["FEAT"]),
             "uc_count": len(spec_ids["UC"]),

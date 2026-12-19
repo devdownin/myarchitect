@@ -16,7 +16,23 @@ from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
+from .spec_registry import build_spec_registry_from_draft, load_spec_registry, save_spec_registry
 from .spec_renderer import validate_and_render_spec_bundle
+
+
+def _anchor_dict(item: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not item or not item.get("path"):
+        return []
+    s_line = max(1, int(item.get("start_line") or 1))
+    e_line = max(s_line, int(item.get("end_line") or s_line))
+    return [
+        {
+            "file": str(item["path"]).replace("\\", "/"),
+            "symbol": str(item.get("symbol") or "").strip() or None,
+            "start_line": s_line,
+            "end_line": e_line,
+        }
+    ]
 
 
 def _fmt_ev(item: dict[str, Any] | None) -> str:
@@ -586,6 +602,8 @@ def build_draft_spec_data(
                 "domain": dom,
                 "name": f"Gestion {dom}",
                 "summary": f"{len(trigs)} déclencheur(s) ({', '.join(t['label'] for t in trigs[:4])})",
+                "symbol": str(trigs[0]["item"].get("symbol") or dom),
+                "source_anchors": _anchor_dict(trigs[0]["item"]),
                 "evidence": _fmt_ev(trigs[0]["item"]),
             }
         )
@@ -609,6 +627,8 @@ def build_draft_spec_data(
                 "feature": feat_of.get(trig["domain"]),
                 "title": trig["title"],
                 "info_level": "deduction",
+                "symbol": str(trig["item"].get("symbol") or trig["title"]),
+                "source_anchors": _anchor_dict(trig["item"]),
                 "evidence": _uc_evidence(trig["item"]),
                 "actor": _access_actor(trig["item"]) or trig["actor"],
                 "trigger": trig["trigger"],
@@ -624,13 +644,51 @@ def build_draft_spec_data(
     # 6. Règles métier RG-* : états, contraintes de validation, seuils métier, composants de règles.
     # Les réglages techniques (timeouts, pools, paramètres de modèle) vont au document technique.
     rule_candidates, technical_settings = _split_rules(rule_hints, nfr_candidates or [])
-    business_rules: list[dict[str, str]] = []
+    business_rules: list[dict[str, Any]] = []
     state_machines: list[dict[str, Any]] = []
     for r_idx, cand in enumerate(rule_candidates[:MAX_RULES], start=1):
         rg_id = f"RG-{r_idx:03d}"
-        business_rules.append({"id": rg_id, **cand["row"]})
+        row_data = dict(cand["row"])
+        if cand.get("item"):
+            row_data.setdefault("symbol", str(cand["item"].get("symbol") or rg_id))
+            row_data.setdefault("source_anchors", _anchor_dict(cand["item"]))
+        business_rules.append({"id": rg_id, **row_data})
         if cand.get("states"):
             state_machines.append({"rule": rg_id, **cand["states"]})
+
+    # 6b. Scénarios Given/When/Then & tables de décision candidats (sourcés)
+    gwt_scenarios: list[dict[str, Any]] = []
+    for s_idx, ep in enumerate(endpoints[:10], start=1):
+        det = ep.get("details") or {}
+        method = str(det.get("method") or ep.get("kind") or "ACTION")
+        route = str(det.get("route") or ep.get("symbol") or "/")
+        gwt_scenarios.append(
+            {
+                "id": f"SCN-{s_idx:03d}",
+                "title": f"Scénario {method} {route}",
+                "given": "Un appelant authentifié conformément aux frontières de sécurité.",
+                "when": f"L'opération `{method} {route}` (`{ep.get('symbol', '-')}`) est invoquée.",
+                "then": "La réponse conforme au contrat est retournée et les effets attendus sont persistés.",
+                "qualification": "INFERRED",
+                "evidence": _fmt_ev(ep),
+            }
+        )
+
+    decision_tables: list[dict[str, Any]] = []
+    for d_idx, hint in enumerate(rule_hints[:10], start=1):
+        det = hint.get("details") or {}
+        sym = str(hint.get("symbol") or hint.get("kind") or f"Rule{d_idx}")
+        val = str(det.get("value") or det.get("values") or "-")[:80]
+        decision_tables.append(
+            {
+                "id": f"DT-{d_idx:03d}",
+                "rule_symbol": sym,
+                "condition": f"Évaluation de `{sym}`",
+                "threshold_or_values": val,
+                "outcome": "Applique la contrainte métier observée dans le code.",
+                "evidence": _fmt_ev(hint),
+            }
+        )
 
     # 7. Stack technique, Interfaces, Modèles de données, Dettes
     tech_stack: list[dict[str, str]] = []
@@ -731,6 +789,8 @@ def build_draft_spec_data(
         "state_machines": state_machines,
         "technical_settings": technical_settings[:MAX_TECHNICAL],
         "nfr_candidates": [c for c in (nfr_candidates or []) if c.get("type") != "business"][:MAX_TECHNICAL],
+        "gwt_scenarios": gwt_scenarios,
+        "decision_tables": decision_tables,
         "degraded_modes": ["Gestion d'erreurs et modes dégradés à compléter par lecture des handlers/contrôleurs."],
         "hypotheses": hypotheses,
         "architecture_summary": f"Topologie `{topology.get('topology')}` regroupant {len(apps)} application(s)/module(s) et {len(endpoints)} point(s) d'entrée.",
@@ -802,6 +862,11 @@ def bootstrap_spec_workspace(
     )
     draft_file.write_text(redact_text(json.dumps(draft, indent=2, ensure_ascii=False)).text, encoding="utf-8")
 
+    registry_file = out / "spec-registry.json"
+    prev_registry = load_spec_registry(registry_file) if registry_file.is_file() else None
+    registry, _ = build_spec_registry_from_draft(draft, previous_registry=prev_registry)
+    save_spec_registry(registry, registry_file)
+
     rendered: dict[str, Any] | None = None
     if render_initial_docs:
         rendered = validate_and_render_spec_bundle(
@@ -823,6 +888,7 @@ def bootstrap_spec_workspace(
             "topology": str(topo_file),
             "surfaces": str(surf_file),
             "draft": str(draft_file),
+            "registry": str(registry_file),
         },
         "rendered": rendered,
     }

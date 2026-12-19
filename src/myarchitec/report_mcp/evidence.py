@@ -11,8 +11,11 @@ from pydantic import ValidationError
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.models import EvidenceRecord, EvidenceType
+from myarchitec.common.pagination import paginate_items
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import prepare_output_dir
+
+from .spec_registry import find_spec_registry, load_spec_registry
 
 
 def _index_path(output_dir: Path) -> Path:
@@ -149,17 +152,93 @@ def get_evidence(
     evidence_id: str | None = None,
     evidence_type: str | None = None,
     path_contains: str | None = None,
+    req_id: str | None = None,
+    rule_id: str | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
 ) -> dict[str, Any]:
-    """Lit et filtre les preuves archivées dans `<output_dir>/evidence/evidence-index.json`."""
+    """Lit et filtre les preuves archivées (avec filtres `req_id`, `rule_id` et pagination optionnelle)."""
     out = Path(output_dir).expanduser().resolve()
     entries = _load_index(out)
+
+    req_context: dict[str, Any] | None = None
+    allowed_ev_ids: set[str] | None = None
+    if req_id:
+        audit_file = out / "audit-results.json"
+        if audit_file.is_file():
+            audit_raw = json.loads(audit_file.read_text(encoding="utf-8"))
+            entry = next(
+                (c for c in (audit_raw.get("compliance_matrix") or []) if c.get("req_id") == req_id),
+                None,
+            )
+            if entry is not None:
+                allowed_ev_ids = set(entry.get("evidence_refs") or [])
+                findings_by_id = {f.get("finding_id"): f for f in (audit_raw.get("findings") or [])}
+                proofs_list: list[dict[str, Any]] = []
+                for fid in entry.get("finding_ids") or []:
+                    f = findings_by_id.get(fid)
+                    if not f:
+                        continue
+                    for p in f.get("proofs") or []:
+                        if p.get("evidence_id"):
+                            allowed_ev_ids.add(str(p["evidence_id"]))
+                        proofs_list.append({"finding_id": fid, **p})
+                req_context = {
+                    "req_id": req_id,
+                    "status": entry.get("status"),
+                    "confidence": entry.get("confidence"),
+                    "justification": entry.get("justification"),
+                    "finding_ids": entry.get("finding_ids") or [],
+                    "proofs": proofs_list,
+                }
+            else:
+                allowed_ev_ids = set()
+
+    rule_context: dict[str, Any] | None = None
+    if rule_id:
+        reg_file = find_spec_registry(out)
+        if reg_file is not None:
+            reg = load_spec_registry(reg_file)
+            sp = next((it for it in reg.items if it.id == rule_id), None)
+            if sp is not None:
+                rule_context = {
+                    "rule_id": sp.id,
+                    "type": sp.type.value,
+                    "title": sp.title,
+                    "qualification": sp.qualification.value,
+                    "confidence": sp.confidence.value,
+                    "sources": [s.model_dump(mode="json") for s in sp.sources],
+                    "limits": list(sp.limits),
+                    "human_review": sp.human_review.model_dump(mode="json"),
+                }
+
     filtered: list[dict[str, Any]] = []
     for item in entries:
         if evidence_id and item.get("evidence_id") != evidence_id:
+            continue
+        if allowed_ev_ids is not None and item.get("evidence_id") not in allowed_ev_ids:
             continue
         if evidence_type and item.get("type") != evidence_type:
             continue
         if path_contains and path_contains not in (item.get("path") or ""):
             continue
         filtered.append(item)
-    return {"count": len(filtered), "items": filtered}
+
+    result: dict[str, Any]
+    if cursor is not None or limit is not None:
+        page = paginate_items(filtered, cursor=cursor, limit=limit or 50)
+        result = {
+            "count": len(page["items"]),
+            "total": page["total"],
+            "items": page["items"],
+            "next_cursor": page["next_cursor"],
+            "has_more": page["has_more"],
+        }
+    else:
+        result = {"count": len(filtered), "items": filtered}
+
+    if req_context is not None:
+        result["requirement"] = req_context
+    if rule_context is not None:
+        result["rule"] = rule_context
+    return result

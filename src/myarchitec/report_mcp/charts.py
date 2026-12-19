@@ -505,3 +505,43 @@ def render_debt_hotspots_chart(
     ax.grid(True, linestyle="--", alpha=0.35)
 
     return _save_fig(fig, output_path)
+
+
+def render_history_trend_png(
+    points: list[dict[str, Any]],
+    output_path: Path,
+    *,
+    title: str = "Tendance multi-audits",
+) -> Path | None:
+    """Graphique PNG 240 DPI d'évolution multi-audits (maturité 0–100 + constats P0/P1 ouverts + taux NV)."""
+    if not points:
+        return None
+
+    labels = [str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}") for i, p in enumerate(points)]
+    scores = [float(p.get("maturity_score") or 0.0) for p in points]
+    p01 = [int(p.get("open_p0_p1_findings") or 0) for p in points]
+    nv_pct = [float(p.get("not_verifiable_rate") or 0.0) * 100.0 for p in points]
+    x = np.arange(len(points))
+
+    fig, ax1 = plt.subplots(figsize=(7.6, 4.0))
+    ax1.plot(x, scores, marker="o", linewidth=2.4, color=PRIMARY, label="Maturité (/100)")
+    ax1.plot(x, nv_pct, marker="s", linewidth=1.6, linestyle="--", color=AMBER, label="Non vérifiable (%)")
+    ax1.set_ylim(0, 105)
+    ax1.set_ylabel("Score / Pourcentage", fontsize=9.5, color=PRIMARY)
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(labels, fontsize=8.5, color=SLATE)
+    ax1.grid(True, linestyle="--", alpha=0.35)
+    ax1.spines["top"].set_visible(False)
+
+    ax2 = ax1.twinx()
+    ax2.bar(x, p01, width=0.28, alpha=0.25, color=RED, label="Constats P0/P1 ouverts")
+    ax2.yaxis.set_major_locator(MaxNLocator(integer=True))
+    ax2.set_ylabel("Constats P0/P1", fontsize=9.5, color=RED)
+    ax2.spines["top"].set_visible(False)
+
+    h1, l1 = ax1.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax1.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=8, frameon=True)
+    ax1.set_title(title, fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
+
+    return _save_fig(fig, output_path)

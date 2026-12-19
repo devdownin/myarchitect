@@ -21,8 +21,11 @@ from myarchitec.common.labels import compute_maturity
 from myarchitec.common.models import AuditResults
 from myarchitec.common.redaction import contains_unredacted_secret
 
+from .cross_validator import validate_dossier_consistency
 from .evidence import get_evidence, verify_source_slice
 from .requirements import load_requirements_catalog
+
+__all__ = ["validate_results", "validate_dossier_consistency"]
 
 
 def _add_error(

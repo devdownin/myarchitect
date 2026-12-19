@@ -49,6 +49,27 @@
           ],
           "default": null,
           "title": "Source Ref"
+        },
+        "linked_components": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Components",
+          "type": "array"
+        },
+        "linked_findings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Findings",
+          "type": "array"
+        },
+        "linked_requirements": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Requirements",
+          "type": "array"
         }
       },
       "required": [

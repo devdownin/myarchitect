@@ -27,6 +27,7 @@ Approximations assumées, toutes dans le sens de la sur-déclaration d'impact :
 
 from __future__ import annotations
 
+import ast as py_ast
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -39,7 +40,13 @@ import tree_sitter_java as ts_java
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())
 
-LANGUAGE_BY_SUFFIX = {".java": "java", ".cs": "csharp"}
+LANGUAGE_BY_SUFFIX = {
+    ".java": "java",
+    ".cs": "csharp",
+    ".py": "python",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+}
 CONSTRUCTOR = "<init>"
 
 JAVA_TYPE_DECLS = frozenset(
@@ -158,18 +165,172 @@ class _Member:
 class ParsedFile:
     ctx: FileContext
     src: bytes
-    tree_root: Node
+    tree_root: Node | None
     spans: list[Span]
     members: list[_Member]
     type_nodes: list[tuple[str, Node]]
     types: list[TypeInfo] = field(default_factory=list)
+    polyglot_calls: list[tuple[str, str, str | None, int, str]] = field(default_factory=list)
+
+
+_PY_BUILTINS = frozenset(
+    {
+        "print", "len", "str", "int", "float", "bool", "dict", "list", "set", "tuple",
+        "range", "enumerate", "zip", "sorted", "min", "max", "sum", "any", "all",
+        "isinstance", "issubclass", "hasattr", "getattr", "setattr", "open", "super",
+        "ValueError", "TypeError", "KeyError", "RuntimeError", "Exception",
+    }
+)
+_TS_BUILTINS = frozenset(
+    {
+        "console", "log", "error", "warn", "Promise", "Array", "Object", "JSON", "Math",
+        "Date", "Number", "String", "Boolean", "Map", "Set", "fetch", "setTimeout",
+        "clearTimeout", "parseInt", "parseFloat", "Error", "require",
+    }
+)
+
+
+def _python_file(parsed: ParsedFile, src: bytes) -> None:
+    text = src.decode("utf-8", errors="replace")
+    try:
+        tree = py_ast.parse(text, filename=parsed.ctx.path)
+    except SyntaxError:
+        return
+    mod_key = parsed.ctx.path.removesuffix(".py").replace("/", ".").strip(".") or "module"
+    parsed.ctx.namespace = mod_key
+    mod_info = TypeInfo(key=mod_key, simple=mod_key.rsplit(".", 1)[-1], ctx=parsed.ctx, outer=None)
+    parsed.types.append(mod_info)
+
+    for node in tree.body:
+        if isinstance(node, py_ast.Import):
+            for alias in node.names:
+                parsed.ctx.imports[alias.asname or alias.name.rsplit(".", 1)[-1]] = alias.name
+        elif isinstance(node, py_ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.name == "*":
+                    parsed.ctx.wildcards.append(node.module)
+                else:
+                    parsed.ctx.imports[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def _collect_calls(body_node: py_ast.AST, enclosing_key: str) -> None:
+        for sub in py_ast.walk(body_node):
+            if not isinstance(sub, py_ast.Call):
+                continue
+            line_no = getattr(sub, "lineno", 1)
+            if isinstance(sub.func, py_ast.Name):
+                parsed.polyglot_calls.append((enclosing_key, sub.func.id, None, line_no, f"{sub.func.id}(...)"))
+            elif isinstance(sub.func, py_ast.Attribute):
+                recv_name = sub.func.value.id if isinstance(sub.func.value, py_ast.Name) else None
+                parsed.polyglot_calls.append(
+                    (enclosing_key, sub.func.attr, recv_name, line_no, f"{recv_name or 'expr'}.{sub.func.attr}(...)")
+                )
+
+    for node in tree.body:
+        if isinstance(node, (py_ast.FunctionDef, py_ast.AsyncFunctionDef)):
+            end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+            fkey = f"{mod_key}#{node.name}"
+            mod_info.methods[node.name] = None
+            parsed.spans.append(Span(node.lineno, end_ln, fkey, "method"))
+            _collect_calls(node, fkey)
+        elif isinstance(node, py_ast.ClassDef):
+            c_end = getattr(node, "end_lineno", node.lineno) or node.lineno
+            ckey = f"{mod_key}.{node.name}"
+            supers = [b.id for b in node.bases if isinstance(b, py_ast.Name)]
+            cinfo = TypeInfo(key=ckey, simple=node.name, ctx=parsed.ctx, outer=None, supers_raw=supers)
+            parsed.types.append(cinfo)
+            parsed.spans.append(Span(node.lineno, c_end, ckey, "type"))
+            for item in node.body:
+                if isinstance(item, (py_ast.FunctionDef, py_ast.AsyncFunctionDef)):
+                    m_end = getattr(item, "end_lineno", item.lineno) or item.lineno
+                    mkey = f"{ckey}#{item.name}"
+                    cinfo.methods[item.name] = None
+                    parsed.spans.append(Span(item.lineno, m_end, mkey, "method"))
+                    _collect_calls(item, mkey)
+
+
+_TS_IMPORT_RE = re.compile(r"""import\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s+from\s+['"]([^'"]+)['"]""")
+_TS_CLASS_RE = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface)\s+([A-Za-z_$][\w$]*)")
+_TS_CALL_RE = re.compile(r"(?:([A-Za-z_$][\w$]*)\.)?([A-Za-z_$][\w$]*)\s*\(")
+_TS_KEYWORDS = frozenset({"if", "for", "while", "switch", "catch", "function", "return", "new", "typeof", "super"})
+
+
+def _typescript_file(parsed: ParsedFile, src: bytes) -> None:
+    from .ast_analyzer import _TS_FUNC_RE, _strip_ts_comments_and_strings
+
+    text = _strip_ts_comments_and_strings(src.decode("utf-8", errors="replace"))
+    lines = text.splitlines()
+    mod_key = re.sub(r"\.tsx?$", "", parsed.ctx.path).replace("/", ".").strip(".") or "module"
+    parsed.ctx.namespace = mod_key
+    mod_info = TypeInfo(key=mod_key, simple=mod_key.rsplit(".", 1)[-1], ctx=parsed.ctx, outer=None)
+    parsed.types.append(mod_info)
+
+    for m in _TS_IMPORT_RE.finditer(text):
+        src_mod = m.group(3)
+        if m.group(1):
+            for part in m.group(1).split(","):
+                tok = part.strip().split(" as ")[-1].strip()
+                if tok:
+                    parsed.ctx.imports[tok] = f"{src_mod}.{tok}"
+        elif m.group(2):
+            parsed.ctx.imports[m.group(2)] = src_mod
+
+    n_lines = len(lines)
+    current_class: TypeInfo | None = None
+    class_end = -1
+    for i, ln in enumerate(lines):
+        if i > class_end:
+            current_class = None
+        cm = _TS_CLASS_RE.match(ln)
+        if cm:
+            cname = cm.group(1)
+            depth = ln.count("{") - ln.count("}")
+            j = i
+            while depth > 0 and j + 1 < n_lines:
+                j += 1
+                depth += lines[j].count("{") - lines[j].count("}")
+            ckey = f"{mod_key}.{cname}"
+            current_class = TypeInfo(key=ckey, simple=cname, ctx=parsed.ctx, outer=None)
+            parsed.types.append(current_class)
+            parsed.spans.append(Span(i + 1, j + 1, ckey, "type"))
+            class_end = j
+            continue
+
+        fm = _TS_FUNC_RE.match(ln)
+        if fm:
+            fname = fm.group(1) or fm.group(2)
+            if not fname or fname in _TS_KEYWORDS:
+                continue
+            depth = ln.count("{") - ln.count("}")
+            j = i
+            while depth > 0 and j + 1 < n_lines:
+                j += 1
+                depth += lines[j].count("{") - lines[j].count("}")
+            owner = current_class if (current_class is not None and i <= class_end) else mod_info
+            mkey = f"{owner.key}#{fname}"
+            owner.methods[fname] = None
+            parsed.spans.append(Span(i + 1, j + 1, mkey, "method"))
+            for k in range(i + 1, min(j + 1, n_lines)):
+                for call_m in _TS_CALL_RE.finditer(lines[k]):
+                    recv, callee = call_m.group(1), call_m.group(2)
+                    if callee in _TS_KEYWORDS:
+                        continue
+                    parsed.polyglot_calls.append((mkey, callee, recv, k + 1, call_m.group(0)))
 
 
 def parse_declarations(path: str, src: bytes, lang: str) -> ParsedFile:
     """Passe 1 : types, membres et portées d'un fichier, sans rien résoudre."""
+    ctx = FileContext(path=path, lang=lang)
+    if lang == "python":
+        parsed = ParsedFile(ctx=ctx, src=src, tree_root=None, spans=[], members=[], type_nodes=[])
+        _python_file(parsed, src)
+        return parsed
+    if lang == "typescript":
+        parsed = ParsedFile(ctx=ctx, src=src, tree_root=None, spans=[], members=[], type_nodes=[])
+        _typescript_file(parsed, src)
+        return parsed
+
     parser = Parser(JAVA_LANGUAGE if lang == "java" else CSHARP_LANGUAGE)
     root = parser.parse(src).root_node
-    ctx = FileContext(path=path, lang=lang)
     parsed = ParsedFile(ctx=ctx, src=src, tree_root=root, spans=[], members=[], type_nodes=[])
     if lang == "java":
         _java_file(parsed, root)
@@ -534,7 +695,55 @@ class CallGraph:
     # Passe 2
     def build_edges(self, interest_type_names: set[str] | None = None) -> None:
         interest_type_names = interest_type_names or set()
+        # Index des méthodes par nom simple pour la résolution polyglotte (Python / TypeScript)
+        methods_by_name: dict[str, list[str]] = defaultdict(list)
+        for tkey, info in self.types.items():
+            for mname in info.methods:
+                methods_by_name[mname].append(f"{tkey}#{mname}")
+
         for parsed in self.files.values():
+            if parsed.ctx.lang in ("python", "typescript"):
+                builtins = _PY_BUILTINS if parsed.ctx.lang == "python" else _TS_BUILTINS
+                for enclosing, callee, recv, line_no, raw_txt in parsed.polyglot_calls:
+                    self.calls["total"] += 1
+                    if callee in builtins or (recv and recv in builtins):
+                        self.calls["external"] += 1
+                        continue
+                    enclosing_owner = enclosing.partition("#")[0]
+                    # 1. Appel self/this ou dans le même module
+                    if recv in (None, "self", "cls", "this"):
+                        same_target = self.lookup_method(enclosing_owner, callee)
+                        if same_target and same_target != enclosing:
+                            self.add_edge(enclosing, same_target, "call", parsed.ctx.path, line_no)
+                            self.calls["resolved"] += 1
+                            continue
+                    # 2. Constructeur / type importé du dépôt
+                    if recv is None and callee in self.by_simple and len(self.by_simple[callee]) == 1:
+                        self.add_edge(enclosing, self.by_simple[callee][0], "ref", parsed.ctx.path, line_no)
+                        self.calls["resolved"] += 1
+                        continue
+                    # 3. Méthode unique dans le dépôt
+                    cands = [c for c in methods_by_name.get(callee, []) if c != enclosing]
+                    if len(cands) == 1:
+                        self.add_edge(enclosing, cands[0], "call", parsed.ctx.path, line_no)
+                        self.calls["resolved"] += 1
+                        continue
+                    self.calls["unresolved"] += 1
+                    reason = "cible ambiguë" if len(cands) > 1 else "receveur ou symbole non résolu"
+                    self.unresolved_by_reason[reason] += 1
+                    self.non_resolved_calls[callee].append(
+                        CallSite(
+                            file=parsed.ctx.path,
+                            line=line_no,
+                            enclosing=enclosing,
+                            name=callee,
+                            text=raw_txt[:120],
+                            category="unresolved",
+                            reason=reason,
+                        )
+                    )
+                continue
+
             member_nodes = {_node_id(m.node) for m in parsed.members}
             for member in parsed.members:
                 _MemberWalker(self, member, interest_type_names).run()

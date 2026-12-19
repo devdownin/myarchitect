@@ -17,6 +17,8 @@ from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
+from .calm_exporter import export_calm_architecture
+
 HTTP_KINDS = {"spring_http", "csharp_http", "csharp_minimal_api", "python_http"}
 VALID_HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 _PATH_PARAM_RE = re.compile(r"\{([A-Za-z0-9_.\-]+)\}")
@@ -268,14 +270,125 @@ def export_structurizr_dsl(
     }
 
 
+def export_madr_files(
+    adrs: Sequence[dict[str, Any]],
+    output_dir: str | Path,
+) -> dict[str, Any]:
+    """Exporte une liste d'ADR au format Markdown MADR (`ADR-NNN-<slug>.md`)."""
+    out = Path(output_dir).expanduser().resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    files: list[str] = []
+    for idx, adr in enumerate(adrs, start=1):
+        adr_id = str(adr.get("adr_id") or f"ADR-{idx:03d}").strip()
+        title = str(adr.get("title") or adr_id).strip()
+        slug = re.sub(r"[^a-z0-9-]+", "-", title.lower()).strip("-") or "decision"
+        status = str(adr.get("status") or "PROPOSED_TO_CONFIRM").strip()
+        decision = str(adr.get("decision") or "-").strip()
+        rationale = str(adr.get("rationale") or "Non renseigné.").strip()
+        comps = ", ".join(adr.get("linked_components") or []) or "-"
+        reqs = ", ".join(adr.get("linked_requirements") or []) or "-"
+        findings = ", ".join(adr.get("linked_findings") or []) or "-"
+        md = (
+            f"# {adr_id} — {title}\n\n"
+            f"- **Statut :** `{status}`\n"
+            f"- **Qualification :** `{adr.get('qualification', 'DECLARED')}`\n"
+            f"- **Composants liés :** {comps}\n"
+            f"- **Exigences liées :** {reqs}\n"
+            f"- **Constats liés :** {findings}\n\n"
+            f"## Décision\n\n{decision}\n\n"
+            f"## Justification\n\n{rationale}\n"
+        )
+        leaked = contains_unredacted_secret(md)
+        if leaked:
+            raise AuditError(
+                ErrorCode.SECRET_EXPOSURE_BLOCKED,
+                f"Secret non masqué détecté dans {adr_id}: {', '.join(leaked)}.",
+            )
+        target = out / f"{adr_id}-{slug[:48]}.md"
+        target.write_text(md, encoding="utf-8")
+        files.append(str(target))
+    return {"output_dir": str(out), "count": len(files), "files": files}
+
+
+def export_backstage_techdocs(
+    output_dir: str | Path,
+    techdocs_dir: str | Path | None = None,
+    *,
+    project_name: str = "Application",
+) -> dict[str, Any]:
+    """Génère un bundle Backstage TechDocs (`mkdocs.yml` + `docs/`) depuis un dossier MyArchitec."""
+    src_root = Path(output_dir).expanduser().resolve()
+    target_root = Path(techdocs_dir).expanduser().resolve() if techdocs_dir else src_root / "techdocs"
+    docs_dir = target_root / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+
+    nav_entries: list[dict[str, str]] = [{"Accueil": "index.md"}]
+    copied_docs: list[str] = []
+
+    candidates = [
+        ("Vue d'ensemble projet", "01-project-overview.md", [src_root / "01-project-overview.md", src_root / "specs" / "01-project-overview.md"]),
+        ("Spécifications fonctionnelles", "02-functional-specifications.md", [src_root / "02-functional-specifications.md", src_root / "specs" / "02-functional-specifications.md"]),
+        ("Spécifications techniques", "03-technical-specifications.md", [src_root / "03-technical-specifications.md", src_root / "specs" / "03-technical-specifications.md"]),
+        ("Synthèse Audit d'architecture", "architecture-overview.md", [src_root / "architecture-overview.md", src_root.parent / "architecture-overview.md"]),
+        ("DAT arc42", "dat.md", [src_root / "dat.md", src_root / "dat" / "dat.md", src_root.parent / "dat" / "dat.md"]),
+    ]
+
+    for title, dest_name, paths in candidates:
+        found = next((p for p in paths if p.is_file()), None)
+        if found is None:
+            continue
+        content = found.read_text(encoding="utf-8", errors="replace")
+        leaked = contains_unredacted_secret(content)
+        if leaked:
+            raise AuditError(
+                ErrorCode.SECRET_EXPOSURE_BLOCKED,
+                f"Secret non masqué détecté lors de l'export TechDocs ({found.name}): {', '.join(leaked)}.",
+            )
+        (docs_dir / dest_name).write_text(content, encoding="utf-8")
+        nav_entries.append({title: dest_name})
+        copied_docs.append(dest_name)
+
+    # Page d'accueil docs/index.md
+    index_lines = [
+        f"# {project_name} — Documentation d'architecture (MyArchitec)",
+        "",
+        "Documentation générée automatiquement pour **Backstage TechDocs**.",
+        "",
+        "## Documents inclus",
+        "",
+    ]
+    for entry in nav_entries[1:]:
+        for k, v in entry.items():
+            index_lines.append(f"- [{k}]({v})")
+    if len(nav_entries) == 1:
+        index_lines.append("- *Aucun livrable Markdown source trouvé dans le dossier.*")
+    index_txt = "\n".join(index_lines) + "\n"
+    (docs_dir / "index.md").write_text(index_txt, encoding="utf-8")
+
+    mkdocs_cfg = {
+        "site_name": f"{project_name} — MyArchitec",
+        "plugins": ["techdocs-core"],
+        "nav": nav_entries,
+    }
+    mkdocs_path = target_root / "mkdocs.yml"
+    mkdocs_path.write_text(yaml.safe_dump(mkdocs_cfg, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+    return {
+        "path": str(target_root),
+        "mkdocs_path": str(mkdocs_path),
+        "docs_count": len(copied_docs) + 1,
+        "docs": ["index.md", *copied_docs],
+    }
+
+
 def export_spec_artifacts(
     output_dir: str | Path,
     source_path: str | Path | None = None,
-    formats: Sequence[Literal["openapi", "structurizr"]] = ("openapi", "structurizr"),
+    formats: Sequence[Literal["openapi", "structurizr", "calm", "techdocs"]] = ("openapi", "structurizr"),
     project_name: str | None = None,
     ref: str | None = None,
 ) -> dict[str, Any]:
-    """Exporte `openapi-inferred.yaml` et/ou `workspace.dsl` depuis `work/` existant ou `source_path`."""
+    """Exporte `openapi-inferred.yaml`, `workspace.dsl` et/ou `calm.json` depuis `work/` ou `source_path`."""
     out = prepare_output_dir(Path(output_dir), create_evidence=False, create_work=True)
     work_dir = out / "work"
     topo_file = work_dir / "topology.json"
@@ -312,6 +425,19 @@ def export_spec_artifacts(
             out / "workspace.dsl",
             project_name=str(resolved_name),
             surfaces_res=surf,
+        )
+    if "calm" in formats:
+        exported["calm"] = export_calm_architecture(
+            topo,
+            surf,
+            out / "calm.json",
+            project_name=str(resolved_name),
+        )
+    if "techdocs" in formats:
+        exported["techdocs"] = export_backstage_techdocs(
+            out,
+            out / "techdocs",
+            project_name=str(resolved_name),
         )
 
     return {

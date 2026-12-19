@@ -32,6 +32,8 @@ PACK_FILES: dict[str, str] = {
     "finops-greenit": "pack-finops-greenit.yaml",
     "multitenant-sovereignty": "pack-multitenant-sovereignty.yaml",
     "release-ops": "pack-release-ops.yaml",
+    "banking-dora": "pack-banking-dora.yaml",
+    "healthcare-hds": "pack-healthcare-hds.yaml",
 }
 DEFAULT_PACKS: tuple[str, ...] = ("core", "enterprise-vap")
 VALID_GATES: frozenset[str] = frozenset({"blocking_cat", "recommended", "advisory"})

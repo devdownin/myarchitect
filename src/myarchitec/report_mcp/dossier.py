@@ -11,6 +11,8 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
+from .cross_validator import validate_dossier_consistency
+from .graph_builder import build_unified_graph
 from .report_generator import generate_report
 from .spec_docx_generator import SPEC_FILENAMES, generate_spec_docx
 
@@ -44,6 +46,9 @@ def build_project_dossier(
     project_name: str | None = None,
     convert_pdf: bool = False,
     audience: Literal["full", "executive"] = "full",
+    source_path: str | Path | None = None,
+    baseline_dir: str | Path | None = None,
+    strict_cross_validation: bool = True,
 ) -> dict[str, Any]:
     """Synchronise, valide et regénère un dossier unifié Audit + Spécifications + Portail HTML + Index."""
     out = prepare_output_dir(Path(output_dir), create_evidence=False, create_work=False)
@@ -114,6 +119,31 @@ def build_project_dossier(
 
     coherence = _check_coherence(audit_data, resolved_specs, resolved_slug)
 
+    spec_reg_candidate = (resolved_specs / "spec-registry.json") if resolved_specs else None
+    spec_trace_candidate = (resolved_specs / "spec-traceability.json") if resolved_specs else None
+    graph_res = build_unified_graph(
+        out,
+        audit_results_path=resolved_audit,
+        spec_registry_path=spec_reg_candidate if (spec_reg_candidate and spec_reg_candidate.is_file()) else None,
+        spec_traceability_path=spec_trace_candidate if (spec_trace_candidate and spec_trace_candidate.is_file()) else None,
+        write_file=True,
+    )
+
+    cross_val = validate_dossier_consistency(
+        out,
+        source_path=source_path,
+        baseline_dir=baseline_dir,
+        audit_results_path=resolved_audit,
+        specs_dir=resolved_specs,
+    )
+    if strict_cross_validation and not cross_val["valid"]:
+        msgs = "; ".join(e["message"] for e in cross_val["errors"][:5])
+        raise AuditError(
+            ErrorCode.VALIDATION_FAILED,
+            f"Validation croisée du dossier échouée ({len(cross_val['errors'])} erreur(s)): {msgs}",
+            {"cross_validation": cross_val},
+        )
+
     # Rédaction de dossier-index.md (point d'entrée unique)
     lines = [
         f"# Dossier d'ingénierie logicielle — {resolved_proj}",
@@ -158,6 +188,31 @@ def build_project_dossier(
             lines.append(f"- **Document source :** [`{rel_dir}/{fn}`]({rel_dir}/{fn})")
         lines.append(f"- **Traçabilité QA :** [`{rel_dir}/spec-traceability.json`]({rel_dir}/spec-traceability.json)")
 
+    if graph_res.get("graph_path"):
+        g_name = Path(graph_res["graph_path"]).name
+        gs = graph_res["stats"]
+        lines.extend(
+            [
+                "",
+                "## Graphe de connaissances unifié (AKM v2)",
+                "",
+                f"- **Graphe canonique JSON :** [`{g_name}`]({g_name}) (`{gs['nodes_total']}` nœuds · `{gs['edges_total']}` arêtes)",
+            ]
+        )
+
+    cv_sum = cross_val["summary"]
+    lines.extend(
+        [
+            "",
+            "## Validation croisée inter-livrables",
+            "",
+            f"- **Statut QA :** `{'VALIDE' if cross_val['valid'] else 'ÉCHEC'}` "
+            f"(`{cv_sum['passed']}` contrôles réussis · `{cv_sum['failed']}` échecs · `{cv_sum['skipped']}` ignorés)",
+        ]
+    )
+    for w in cross_val["warnings"]:
+        lines.append(f"- Avertissement : {w}")
+
     if coherence["warnings"]:
         lines.extend(["", "## Points d'attention de cohérence", ""])
         for w in coherence["warnings"]:
@@ -179,6 +234,9 @@ def build_project_dossier(
         "project_slug": resolved_slug,
         "output_dir": str(out),
         "index_path": str(index_path),
+        "graph_path": graph_res.get("graph_path"),
+        "graph_stats": graph_res.get("stats"),
+        "cross_validation": cross_val,
         "coherence": coherence,
         "audit": audit_res,
         "specs": spec_res,

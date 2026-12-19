@@ -141,6 +141,18 @@
       "title": "Files",
       "type": "object"
     },
+    "registry_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Registry Path"
+    },
     "docx_path": {
       "anyOf": [
         {

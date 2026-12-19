@@ -1,0 +1,98 @@
+schema_version: "1.2"
+name: Pack Santé & Hébergement de Données de Santé (HDS)
+version: "1.0"
+active_packs:
+  - healthcare-hds
+requirements:
+  - id: HDS-001
+    title: Chiffrement systématique des données de santé en transit et au repos
+    description: Toutes les données de santé à caractère personnel (DSCP) sont chiffrées en transit (TLS 1.2/1.3 strict) et au repos (bases, sauvegardes, stockage objet, files d'attente).
+    domain: Santé & Conformité HDS
+    severity: critical
+    applicability: Si traitement ou hébergement de données de santé
+    verification_methods:
+      - analyse statique
+      - inspection configuration TLS, BDD et stockage
+    expected_evidence:
+      - Configuration TLS obligatoire et chiffrement au repos documenté/configuré sur tous les stores
+    automatable: true
+    acceptance_criteria:
+      - Aucun flux DSCP en clair (HTTP/non-TLS) ni stockage non chiffré
+    exceptions: []
+    tags:
+      - hds
+      - healthcare
+      - security
+      - privacy
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: healthcare-hds
+
+  - id: HDS-002
+    title: Authentification forte et traçabilité nominative des accès aux dossiers patients
+    description: Tout accès en lecture ou écriture à une donnée de santé exige une authentification forte (MFA/PSC/OIDC) et enregistre une trace nominative (qui, quand, quel dossier, quelle action).
+    domain: Santé & Conformité HDS
+    severity: critical
+    applicability: Si accès à des dossiers ou données patients
+    verification_methods:
+      - inspection sécurité applicative et journalisation d'accès
+    expected_evidence:
+      - Contrôle d'accès RBAC/ABAC vérifié et journal d'accès nominatif sur les endpoints patients
+    automatable: true
+    acceptance_criteria:
+      - 100 % des endpoints manipulant des DSCP sont protégés et tracés nominativement
+    exceptions: []
+    tags:
+      - hds
+      - healthcare
+      - security
+      - privacy
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: healthcare-hds
+
+  - id: HDS-003
+    title: Localisation souveraine et conformité hébergement certifié HDS
+    description: Les composants stockant ou traitant des DSCP sont déployés exclusivement sur des environnements certifiés HDS situés dans l'EEE sans transfert non encadré hors UE.
+    domain: Santé & Conformité HDS
+    severity: high
+    applicability: Si hébergement de données de santé
+    verification_methods:
+      - inspection IaC, régions cloud et flux sortants
+    expected_evidence:
+      - Régions cloud EEE/HDS déclarées et absence de transfert DSCP vers des tiers non autorisés
+    automatable: false
+    acceptance_criteria:
+      - Localisation HDS vérifiée pour l'ensemble des environnements hébergeant des DSCP
+    exceptions: []
+    tags:
+      - hds
+      - healthcare
+      - sovereignty
+    gate: recommended
+    weight: 1.3
+    pack: healthcare-hds
+
+  - id: HDS-004
+    title: Pseudonymisation / anonymisation des données de santé hors production
+    description: Aucune donnée de santé réelle non anonymisée n'est présente dans les environnements de développement, recette, tests automatisés ou jeux de fixtures Git.
+    domain: Santé & Conformité HDS
+    severity: high
+    applicability: Toujours sur un projet santé
+    verification_methods:
+      - analyse statique des fixtures et scripts d'initialisation
+    expected_evidence:
+      - Jeux de données synthétiques ou pseudonymisés documentés pour dev/test
+    automatable: true
+    acceptance_criteria:
+      - Zéro donnée patient réelle détectée dans le dépôt ou les environnements hors production
+    exceptions: []
+    tags:
+      - hds
+      - healthcare
+      - privacy
+    gate: recommended
+    weight: 1.2
+    pack: healthcare-hds

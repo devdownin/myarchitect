@@ -27,6 +27,7 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.dossier import build_project_dossier
+from myarchitec.report_mcp.graph_view import build_component_context_index
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
 from myarchitec.report_mcp.requirements import (
@@ -38,6 +39,7 @@ from myarchitec.report_mcp.review import export_human_review_sheet
 from myarchitec.report_mcp.review_queue import apply_review_decision, build_review_queue
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.studio_gallery import (
+    build_project_history,
     render_reports_gallery_html,
     scan_reports_gallery,
 )
@@ -314,6 +316,10 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div id="kfResult" style="margin-top:14px;"></div>
     </section>
+    <section id="secPortfolioTrends" style="display:none;">
+      <h2><span>Tendances multi-audits</span> <button type="button" class="btn" onclick="loadPortfolioTrends()">Actualiser</button></h2>
+      <div id="portfolioTrends" class="row-inline" style="gap:14px;flex-wrap:wrap;"></div>
+    </section>
   </div>
 
   <div id="panelWizard" class="panel" role="tabpanel">
@@ -415,6 +421,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <input type="text" id="rvReviewer" placeholder="Nom / rôle" oninput="saveReviewer()" />
         </div>
         <div style="padding-top:24px;" class="row-inline">
+          <button type="button" class="btn" id="btnRvBatchConfirm" onclick="runBatchConfirm()" title="Confirmer tous les éléments ouverts en un lot">Confirmer le lot</button>
           <button type="button" class="btn" id="btnRvUndo" onclick="undoLastDecision()" disabled title="Annuler la dernière décision">Annuler</button>
           <button type="button" class="btn" id="btnRvExportYaml" onclick="exportReviewYaml()" title="Exporter human-review.yml">Exporter YAML</button>
           <button type="button" class="btn" id="btnRvRegen" onclick="regenerateDeliverables()">Regénérer les livrables</button>
@@ -1678,8 +1685,61 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   applyHashNavigation();
   resumeRunningJobs();
+  loadPortfolioTrends();
 });
+async function loadPortfolioTrends() {
+  const sec = document.getElementById('secPortfolioTrends');
+  const box = document.getElementById('portfolioTrends');
+  if (!sec || !box) return;
+  try {
+    const r = await fetch('/api/history');
+    if (!r.ok) return;
+    const data = await r.json();
+    const multi = (data.series || []).filter(s => s.snapshots_count >= 2);
+    if (!multi.length) { sec.style.display = 'none'; return; }
+    sec.style.display = 'block';
+    box.innerHTML = multi.map(s => '<div class="card" style="flex:1;min-width:300px;"><div class="card-head"><h3>' + escHtml(s.project) + '</h3><span class="pill ' + (s.trend_direction === 'improving' ? 'pill-ok' : (s.trend_direction === 'regressing' ? 'pill-bad' : 'pill-muted')) + '">' + escHtml(s.trend_direction) + ' (' + (s.deltas.score_vs_previous >= 0 ? '+' : '') + s.deltas.score_vs_previous + ')</span></div><div>' + (s.trend_svg || '') + '</div></div>').join('');
+  } catch (e) {}
+}
+async function runBatchConfirm() {
+  if (!RV.path || !RV.data || !RV.data.items) return;
+  const pending = RV.data.items.filter(it => !it.done && (it.kind === 'finding' || it.kind === 'spec_item' || it.origin === 'deterministic')).slice(0, 20);
+  if (!pending.length) { toast('Aucun élément éligible à la confirmation par lot.'); return; }
+  const reviewer = (document.getElementById('rvReviewer')?.value || '').trim();
+  const payload = {
+    results_rel_path: RV.path,
+    items: pending.map(it => ({ kind: it.kind, id: it.id, decision: 'confirm', reviewer, justification: 'Confirmation par lot Studio.' })),
+  };
+  try {
+    const r = await fetch('/api/review/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const res = await r.json();
+    if (!r.ok) { toast(res.message || 'Erreur revue par lot.', true); return; }
+    if (res.queue) { RV.data = res.queue; renderReview(); }
+    toast(res.applied_count + ' décision(s) appliquée(s) par lot.');
+  } catch (e) { toast('Erreur réseau revue par lot.', true); }
+}
+async function openStudioComponentDrawer(relDir) {
+  try {
+    const r = await fetch('/api/graph/context?rel_path=' + encodeURIComponent(relDir || '.'));
+    if (!r.ok) return;
+    const ctx = await r.json();
+    const drawer = document.getElementById('studioCompDrawer');
+    const body = document.getElementById('studioCompBody');
+    if (!drawer || !body) return;
+    const comps = Object.values(ctx.components || {});
+    body.innerHTML = comps.length ? comps.map(c => '<div class="card" style="margin-bottom:10px;"><h4>' + escHtml(c.name) + ' <span class="pill pill-muted">' + escHtml(c.status) + '</span></h4><div class="muted">Exigences: ' + (c.requirements || []).length + ' · Specs: ' + (c.spec_items || []).length + ' · ADR: ' + (c.adrs || []).length + ' · Sources: ' + (c.sources || []).length + '</div></div>').join('') : '<p class="muted">Aucun composant dans le graphe AKM v2.</p>';
+    drawer.style.display = 'flex';
+    drawer.setAttribute('aria-hidden', 'false');
+  } catch (e) {}
+}
 </script>
+<aside id="studioCompDrawer" role="dialog" aria-label="Contexte composant AKM v2" aria-hidden="true" style="display:none;position:fixed;top:0;right:0;width:min(460px,94vw);height:100vh;background:var(--card);border-left:2px solid var(--border);z-index:110;flex-direction:column;padding:16px;overflow-y:auto;box-shadow:-8px 0 28px rgba(0,0,0,0.2);">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <strong>Contexte Composant (AKM v2)</strong>
+    <button type="button" class="btn" onclick="const d=document.getElementById('studioCompDrawer');d.style.display='none';d.setAttribute('aria-hidden','true');">Fermer</button>
+  </div>
+  <div id="studioCompBody"></div>
+</aside>
 </body>
 </html>"""
 
@@ -2374,6 +2434,64 @@ def create_studio_app(
             render_dat_outputs(model, dat_file.parent, formats=("md", "html", "json"))
             return JSONResponse(_build_dat_review_payload(dat_file))
 
+    async def api_review_batch(request: Request) -> Response:
+        data = await request.json()
+        r_rel = str(data.get("results_rel_path") or "").strip()
+        raw_items = data.get("items") or []
+        if not r_rel or not isinstance(raw_items, list) or not raw_items:
+            return JSONResponse(
+                {"error": "invalid_input", "message": "results_rel_path et items[] requis."},
+                status_code=400,
+            )
+        try:
+            r_file = _safe_file_within_root(root, r_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        if not r_file.is_file():
+            return JSONResponse({"error": "not_found", "message": "audit-results.json introuvable."}, status_code=404)
+
+        applied_count = 0
+        errors: list[dict[str, Any]] = []
+        last_queue: dict[str, Any] | None = None
+        with review_lock:
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    last_queue = apply_review_decision(r_file, item)
+                    applied_count += 1
+                except AuditError as exc:
+                    errors.append({"id": item.get("id"), "kind": item.get("kind"), "message": exc.message})
+            if last_queue is None:
+                last_queue = build_review_queue(r_file)
+        return JSONResponse({"applied_count": applied_count, "errors": errors, "queue": last_queue})
+
+    async def api_graph_context(request: Request) -> Response:
+        raw_rel = str(request.query_params.get("rel_path") or ".").strip() or "."
+        try:
+            target = root if raw_rel == "." else _safe_file_within_root(root, raw_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        if not target.exists():
+            return JSONResponse({"error": "not_found", "message": "Dossier projet introuvable."}, status_code=404)
+        proj_dir = target.parent if target.is_file() else target
+        dat_model = None
+        for cand in (proj_dir / "dat-knowledge.json", proj_dir / "dat" / "dat-knowledge.json"):
+            if cand.is_file():
+                try:
+                    from myarchitec.dat.models import ArchitectureKnowledgeModel
+
+                    dat_model = ArchitectureKnowledgeModel.model_validate(json.loads(cand.read_text(encoding="utf-8")))
+                except Exception:
+                    dat_model = None
+                break
+        ctx = build_component_context_index(proj_dir, dat_model=dat_model)
+        return JSONResponse(ctx)
+
+    async def api_history(request: Request) -> Response:
+        slug = str(request.query_params.get("slug") or "").strip() or None
+        return JSONResponse(build_project_history(root, project_slug=slug))
+
     async def reports_index(_request: Request) -> Response:
         body = render_reports_gallery_html(root, url_prefix="/reports", studio_link=True)
         return HTMLResponse(body, headers={"X-Content-Type-Options": "nosniff"})
@@ -2418,8 +2536,11 @@ def create_studio_app(
         Route("/api/export-issues", api_export_issues, methods=["POST"]),
         Route("/api/review/queue", api_review_queue, methods=["GET"]),
         Route("/api/review/decision", api_review_decision, methods=["POST"]),
+        Route("/api/review/batch", api_review_batch, methods=["POST"]),
         Route("/api/review/undo", api_review_undo, methods=["POST"]),
         Route("/api/review/export-yaml", api_review_export_yaml, methods=["POST"]),
+        Route("/api/graph/context", api_graph_context, methods=["GET"]),
+        Route("/api/history", api_history, methods=["GET"]),
         Route("/reports", reports_index, methods=["GET"]),
         Route("/reports/", reports_index, methods=["GET"]),
         Route("/reports/{file_path:path}", reports_file, methods=["GET"]),

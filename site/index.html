@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MyArchitec — Audit d'architecture, Auto-DAT arc42 &amp; Serveurs MCP</title>
-  <meta name="description" content="MyArchitec : dispositif complet d'audit d'architecture logicielle assisté par IA, moteur Auto-DAT arc42, Software Specification Discovery, Kafka Landscape, Supervision Argos et 49 outils MCP.">
+  <meta name="description" content="MyArchitec : dispositif complet d'audit d'architecture logicielle assisté par IA, graphe unifié AKM v2, Auto-DAT arc42, Software Specification Discovery, FINOS CALM, Backstage TechDocs, System Landscape, packs DORA/HDS, Supervision Argos et 56 outils MCP.">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -17,7 +17,7 @@
       <nav class="nav-links" aria-label="Navigation principale">
         <a href="#piliers">Piliers</a>
         <a href="#demarrage">Démarrage</a>
-        <a href="#mcp">49 outils MCP</a>
+        <a href="#mcp">56 outils MCP</a>
         <a href="#integrations">Intégrations IA</a>
         <a href="#argos">ARGOS</a>
         <a href="#docs">Documentation</a>
@@ -35,33 +35,33 @@
   <main id="top">
     <section class="hero">
       <div class="container">
-        <div class="hero-badge">Apache-2.0 · Python 3.11+ · MCP 2.0 · Docker GHCR</div>
+        <div class="hero-badge">Apache-2.0 · Python 3.11+ · MCP 2.0 · AKM v2 · Docker GHCR</div>
         <h1>Audit d'architecture, Auto-DAT arc42 &amp; Spécifications pilotés par preuves.</h1>
         <p class="hero-lead">
-          <strong>MyArchitec</strong> combine des skills d'orchestration IA, <strong>3 serveurs MCP isolés</strong> (et un serveur unifié filtrable par <code>--toolsets</code>), un référentiel modulaire jusqu'à <strong>52 exigences</strong>, un moteur <strong>Auto-DAT arc42</strong> et des livrables Word, HTML offline, OpenAPI et Structurizr — sans jamais modifier le dépôt analysé.
+          <strong>MyArchitec</strong> combine <strong>13 Agent Skills</strong>, <strong>3 serveurs MCP isolés</strong> (et un serveur unifié filtrable par <code>--toolsets</code>), un <strong>graphe de connaissances AKM v2</strong>, un référentiel modulaire jusqu'à <strong>60 exigences</strong> (10 packs YAML dont DORA &amp; HDS), l'<strong>impact PR continu (<code>STALE</code>)</strong>, l'<strong>Auto-DAT arc42</strong> et des livrables Word, HTML offline, OpenAPI 3.1, Structurizr, <strong>FINOS CALM</strong> et <strong>Backstage TechDocs</strong> — pour Java, .NET, Python et TypeScript, sans jamais modifier le dépôt analysé.
         </p>
         <div class="hero-cta">
           <a class="btn btn-primary" href="#demarrage">Démarrer en 2 minutes</a>
-          <a class="btn btn-secondary" href="#mcp">Explorer les 49 outils MCP</a>
+          <a class="btn btn-secondary" href="#mcp">Explorer les 56 outils MCP</a>
           <a class="btn btn-secondary" href="https://github.com/devdownin/myarchitect/pkgs/container/myarchitect" target="_blank" rel="noopener">Image Docker GHCR</a>
         </div>
 
         <div class="stats-grid" aria-label="Indicateurs clés">
           <div class="stat-card">
-            <div class="stat-value">49</div>
+            <div class="stat-value">56</div>
             <div class="stat-label">Outils MCP uniques (filtrables via <code>--toolsets</code>)</div>
           </div>
           <div class="stat-card">
-            <div class="stat-value">10 / 7</div>
-            <div class="stat-label">10 Resources &amp; 7 Prompts MCP natifs</div>
+            <div class="stat-value">12 / 10</div>
+            <div class="stat-label">12 Resources (+ 4 templates) &amp; 10 Prompts MCP natifs</div>
           </div>
           <div class="stat-card">
-            <div class="stat-value">52</div>
-            <div class="stat-label">Exigences modulaires (8 packs YAML + porte CAT)</div>
+            <div class="stat-value">60</div>
+            <div class="stat-label">Exigences modulaires (10 packs YAML dont DORA &amp; HDS + porte CAT)</div>
           </div>
           <div class="stat-card">
-            <div class="stat-value">100 %</div>
-            <div class="stat-label">Lecture seule par défaut · Anti-secrets bloquant</div>
+            <div class="stat-value">13</div>
+            <div class="stat-label">Agent Skills natifs (<code>kex://skills</code> · 100 % lecture seule par défaut)</div>
           </div>
         </div>
       </div>
@@ -77,61 +77,61 @@
 
         <div class="cards-grid">
           <article class="card">
-            <h3>1. Audit d'architecture 13 axes &amp; Go/No-Go CAT</h3>
+            <h3>1. Audit 13 axes, Go/No-Go CAT &amp; Tendances</h3>
             <p>Pré-audit déterministe CI/CD ou audit complet assisté par IA en 9 phases avec preuves vérifiées <code>fichier:lignes</code>.</p>
             <ul>
-              <li>AST <code>tree-sitter</code> Java/C#, cycles Tarjan, hotspots dette, EOL, VAP/DAT</li>
-              <li>Rapport Word 13 sections ou <code>executive</code> CODIR/CAT, <code>audit-dashboard.html</code> offline</li>
-              <li>Revue humaine YAML, file d'instruction et export Jira / GitHub Issues</li>
+              <li>AST &amp; CallGraph <strong>Java, C#, Python &amp; TypeScript</strong>, cycles Tarjan, hotspots dette, EOL, VAP/DAT</li>
+              <li><strong>10 packs YAML (60 exigences)</strong> dont <code>banking-dora</code> et <code>healthcare-hds</code>, validation croisée bloquante (<code>validate-dossier</code>)</li>
+              <li>Revue humaine YAML &amp; par lot, courbes de tendance multi-audits et export Jira / GitHub Issues</li>
             </ul>
             <div class="pill-row">
               <span class="pill">pre-audit</span>
-              <span class="pill">run_pre_audit</span>
-              <span class="pill">8 packs YAML</span>
+              <span class="pill">validate-dossier</span>
+              <span class="pill">10 packs YAML</span>
             </div>
           </article>
 
           <article class="card">
-            <h3>2. Auto-DAT Engine (arc42) &amp; Portail C4</h3>
-            <p>Génère et maintient un Dossier d'Architecture Technique qualifié sans mélanger code observé et déclaratif.</p>
+            <h3>2. Auto-DAT arc42, Graphe AKM v2 &amp; Portail C4</h3>
+            <p>Construit un graphe canonique (<code>myarchitec-graph.json</code>) et un DAT qualifié sans mélanger code observé et déclaratif.</p>
             <ul>
-              <li>Qualification explicite : <code>OBSERVED</code>, <code>DECLARED</code>, <code>PROPOSED</code>, <code>DIVERGENT</code></li>
-              <li>Collecte lecture seule Git + Octopus Deploy, registre de mappings gouverné</li>
-              <li>Portail <code>dat.html</code> (C4 SVG zoom/pan, revue ADR/divergences) + onglet Studio Auto-DAT</li>
+              <li>Qualification explicite : <code>OBSERVED</code>, <code>DECLARED</code>, <code>PROPOSED</code>, <code>DIVERGENT</code>, <code>STALE</code></li>
+              <li>Portail <code>dat.html</code> offline : C4 SVG zoom/pan + <strong>tiroir contextuel au clic composant</strong></li>
+              <li>Cycle de vie ADR bidirectionnel <strong>MADR</strong>, collecte Git + Octopus RO et onglet Studio Auto-DAT</li>
             </ul>
             <div class="pill-row">
+              <span class="pill">myarchitec graph</span>
               <span class="pill">myarchitec dat</span>
-              <span class="pill">generate_dat</span>
-              <span class="pill">arc42</span>
+              <span class="pill">AKM v2</span>
             </div>
           </article>
 
           <article class="card">
-            <h3>3. Software Specification Discovery</h3>
-            <p>Découvre les spécifications fonctionnelles &amp; techniques sur 5 topologies (dépôt unique, monorepo, microservices).</p>
+            <h3>3. Spécifications, Provenance &amp; Interopérabilité SI</h3>
+            <p>Découvre les spécifications fonctionnelles &amp; techniques sur 5 topologies avec identifiants stables (<code>fingerprint</code>).</p>
             <ul>
-              <li>Génération <code>01</code>/<code>02</code>/<code>03-*.md</code>, Word unifié, <code>specs-dashboard.html</code> et traçabilité QA</li>
-              <li>Exports <code>openapi-inferred.yaml</code> (OpenAPI 3.1) et <code>workspace.dsl</code> (Structurizr C4)</li>
-              <li>Consolidation en 1 commande via <code>myarchitec dossier</code></li>
+              <li>Registre <code>spec-registry.json</code>, scénarios <code>Given/When/Then</code>, tables de décision et revue humaine</li>
+              <li>Exports <strong>OpenAPI 3.1</strong>, <strong>Structurizr DSL</strong>, <strong>FINOS CALM</strong> (<code>calm.json</code>) et <strong>Backstage TechDocs</strong> (<code>mkdocs.yml</code>)</li>
+              <li>Word <code>240 DPI</code>, <code>specs-dashboard.html</code> et consolidation en 1 commande via <code>myarchitec dossier</code></li>
             </ul>
             <div class="pill-row">
               <span class="pill">spec-discover</span>
-              <span class="pill">OpenAPI 3.1</span>
-              <span class="pill">Structurizr</span>
+              <span class="pill">FINOS CALM</span>
+              <span class="pill">TechDocs</span>
             </div>
           </article>
 
           <article class="card">
-            <h3>4. Kafka Landscape &amp; Supervision Argos</h3>
-            <p>Cartographie transverse des flux Kafka multi-dépôts et contrat de supervision vérifiable par empreinte JCS.</p>
+            <h3>4. Impact PR continu, System Landscape &amp; ARGOS</h3>
+            <p>Garde-fou continu sur PR sans LLM, cartographie multi-dépôts et contrat de supervision vérifiable par empreinte JCS.</p>
             <ul>
-              <li>Producteurs, topics, consommateurs, groupes partagés et constats <code>KL-*</code></li>
-              <li>Analyse d'impact de commit (<code>commit_impact</code>) et croisement cluster Kex</li>
-              <li>ENF candidates, <code>argos-supervision.yaml</code> et export <code>supervision-manifest</code></li>
+              <li><code>impact-pr</code> &amp; workflow <code>architecture-pr-impact.yml</code> : détection déterministe des éléments <code>STALE</code></li>
+              <li><code>system_landscape</code> multi-dépôts : Kafka, HTTP/REST, BDD partagées (<code>SL-SHARED-DB</code>) et Backstage (<code>SL-UNDECLARED-DEP</code>)</li>
+              <li>ENF candidates, <code>argos-supervision.yaml</code>, <code>kafka-landscape</code> et export <code>supervision-manifest</code></li>
             </ul>
             <div class="pill-row">
-              <span class="pill">kafka-landscape</span>
-              <span class="pill">commit_impact</span>
+              <span class="pill">impact-pr</span>
+              <span class="pill">system-landscape</span>
               <span class="pill">Argos</span>
             </div>
           </article>
@@ -149,6 +149,7 @@
 
         <div class="tabs" role="tablist" aria-label="Modes de démarrage">
           <button class="tab-btn" role="tab" aria-selected="true" data-tab="cli" type="button">CLI &amp; Studio</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="evol3" type="button">Evol 3 : AKM v2 &amp; Impact PR</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="mcp" type="button">Serveur MCP &amp; --toolsets</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="dat" type="button">Auto-DAT arc42</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="docker" type="button">Docker &amp; GHCR</button>
@@ -174,10 +175,31 @@ myarchitec ui --reports-dir ./audit-output --open</code></pre>
           </div>
         </div>
 
+        <div id="tab-evol3" class="tab-panel">
+          <div class="code-block">
+            <button class="copy-btn" type="button">Copier</button>
+            <pre><code># Construire ou migrer un dossier vers le graphe unifié AKM v2 (myarchitec-graph.json)
+myarchitec graph build ./audit-output
+myarchitec graph migrate ./audit-output
+
+# Calculer l'impact architectural &amp; documentaire (éléments STALE) d'une PR sans LLM
+myarchitec impact-pr ./mon-projet --baseline ./audit-output --base main --head HEAD --out ./pr-impact
+
+# Valider la cohérence croisée inter-livrables (OpenAPI, C4, preuves, Word/HTML/JSON, diff)
+myarchitec validate-dossier ./audit-output --source ./mon-projet
+
+# Exporter OpenAPI 3.1, Structurizr DSL, FINOS CALM et Backstage TechDocs
+myarchitec spec-export ./audit-output/specs --formats openapi,structurizr,calm,techdocs
+
+# Cartographie multi-dépôts généralisée (Kafka + HTTP/REST + BDD partagées + Backstage)
+myarchitec system-landscape ./depots --out ./audit-output/system-landscape</code></pre>
+          </div>
+        </div>
+
         <div id="tab-mcp" class="tab-panel">
           <div class="code-block">
             <button class="copy-btn" type="button">Copier</button>
-            <pre><code># Serveur MCP unifié en stdio (49 outils, lecture seule par défaut)
+            <pre><code># Serveur MCP unifié en stdio (56 outils, lecture seule par défaut)
 myarchitec mcp --profile read-only
 
 # Restreindre la surface MCP avec --toolsets (audit, specs, dat, kafka, argos, exec)
@@ -225,7 +247,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
 cp .env.kex-anharness.example .env
 docker compose -f docker-compose.kex-anharness.yml up
 
-# Sonde et import des 8 compétences natives (kex://skills, &lt;= 3 000 car., SHA-256)
+# Sonde et import des 13 compétences natives (kex://skills, &lt;= 3 000 car., SHA-256)
 myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_KEY" --import-skills</code></pre>
           </div>
         </div>
@@ -236,7 +258,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Catalogue MCP</div>
-          <h2>Explorateur des 49 outils MCP, 10 Resources &amp; 7 Prompts</h2>
+          <h2>Explorateur des 56 outils MCP, 12 Resources &amp; 10 Prompts</h2>
           <p class="section-sub">Chaque outil appartient à un serveur isolé par niveau de privilège (<code>read_only</code>, <code>isolated_exec</code>, <code>state_write_output_only</code>) et peut être filtré via <code>--toolsets</code>.</p>
         </div>
 
@@ -258,7 +280,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
             <option value="argos">argos</option>
             <option value="exec">exec</option>
           </select>
-          <span id="mcp-tools-count" class="explorer-count">49 / 49 outils affichés</span>
+          <span id="mcp-tools-count" class="explorer-count">56 / 56 outils affichés</span>
         </div>
 
         <div class="tools-table-wrap">
@@ -280,7 +302,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
             <table>
               <thead>
                 <tr>
-                  <th>10 Resources MCP natives</th>
+                  <th>12 Resources MCP natives</th>
                   <th>Contenu exposé</th>
                 </tr>
               </thead>
@@ -291,13 +313,25 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
             <table>
               <thead>
                 <tr>
-                  <th>7 Prompts MCP natifs</th>
+                  <th>10 Prompts MCP natifs</th>
                   <th>Workflow guidé</th>
                 </tr>
               </thead>
               <tbody id="mcp-prompts-body"></tbody>
             </table>
           </div>
+        </div>
+
+        <div class="tools-table-wrap" style="margin-top: 1.25rem">
+          <table>
+            <thead>
+              <tr>
+                <th>4 Templates de Resources MCP dynamiques</th>
+                <th>Accès paramétré</th>
+              </tr>
+            </thead>
+            <tbody id="mcp-templates-body"></tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -313,19 +347,19 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
         <div class="cards-grid">
           <article class="card">
             <h3>Gemini, Claude, ChatGPT &amp; Codex</h3>
-            <p><code>myarchitec setup --client all</code> génère la configuration MCP, les skills et les fichiers d'instructions (<code>GEMINI.md</code>, <code>CLAUDE.md</code>, <code>AGENTS.md</code>, bundle ChatGPT Streamable HTTP).</p>
+            <p><code>myarchitec setup --client all</code> génère la configuration MCP, les <strong>13 Agent Skills</strong> et les fichiers d'instructions (<code>GEMINI.md</code>, <code>CLAUDE.md</code>, <code>AGENTS.md</code>, bundle ChatGPT Streamable HTTP).</p>
           </article>
           <article class="card">
-            <h3>Kex-anHarness (gouverné)</h3>
-            <p>Règles <code>governed-only</code> sur les actions sensibles (<code>run_static_analysis</code>, <code>apply_human_review</code>, <code>manage_dat_mapping</code>, <code>review_dat_decision</code>), cache lecture 5–15 min et import 1-clic via <code>kex://skills</code>.</p>
+            <h3>Kex-anHarness, Bearer &amp; OIDC</h3>
+            <p>Règles <code>governed-only</code> sur les actions sensibles, cache lecture 5–15 min, import 1-clic des 13 compétences via <code>kex://skills</code>, pagination MCP (<code>cursor</code>/<code>limit</code>) et authentification <strong>Bearer</strong> ou <strong>OIDC</strong>.</p>
           </article>
           <article class="card">
             <h3>Intégrité &amp; Anti-secrets</h3>
             <p>Travail systématique en <code>IsolatedWorkspace</code> (<code>git worktree --detach</code> ou copie filtrée), blocage <em>path traversal</em> et masquage automatique des secrets avec QA bloquante <code>SECRET_EXPOSURE_BLOCKED</code>.</p>
           </article>
           <article class="card">
-            <h3>Restitution unifiée &amp; Studio</h3>
-            <p>Portail local <code>myarchitec ui</code> (wizard, onglet Auto-DAT, palette <code>Ctrl+K</code>, comparateur), galerie HTTP <code>/reports/</code> avec <code>report_urls</code> et notifications de progression MCP.</p>
+            <h3>Restitution offline &amp; Studio</h3>
+            <p>Portail local <code>myarchitec ui</code> (wizard, Auto-DAT, tiroir C4 AKM v2, revue par lot, tendances multi-audits, <code>Ctrl+K</code>), portails HTML 100 % offline (budget <code>≤ 1,5 Mo</code>) et galerie HTTP <code>/reports/</code>.</p>
           </article>
         </div>
       </div>
@@ -387,27 +421,31 @@ myarchitec kafka-landscape ./depots --out ./audit-output/kafka-landscape</code><
         <div class="cards-grid">
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/mcp-contracts.md" target="_blank" rel="noopener">
             <strong>Contrats des serveurs MCP</strong>
-            <span>Spécification des 49 outils, 10 Resources, 7 Prompts, --toolsets et codes d'erreur.</span>
+            <span>Spécification des 56 outils, 12 Resources (+ 4 templates), 10 Prompts, pagination, OIDC et --toolsets.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md" target="_blank" rel="noopener">
-            <strong>Auto-DAT Engine (arc42)</strong>
-            <span>Modèle AKM, qualification factuelle, Octopus RO, gabarit Handlebars et portail dat.html.</span>
+            <strong>Auto-DAT Engine (arc42) &amp; AKM v2</strong>
+            <span>Graphe unifié myarchitec-graph.json, qualification factuelle, tiroir C4 interactif, ADR MADR et Octopus RO.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md" target="_blank" rel="noopener">
             <strong>Intégration Clients IA &amp; Docker</strong>
-            <span>Gemini, Claude, ChatGPT, Codex, Kex-anHarness, SpectraLLM et sidecar Repowise.</span>
+            <span>Gemini, Claude, ChatGPT, Codex, Kex-anHarness (13 skills), SpectraLLM, impact PR CI et sidecar Repowise.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/audit.md" target="_blank" rel="noopener">
             <strong>Processus d'audit d'architecture</strong>
-            <span>Méthodologie 9 phases, preuves vérifiables, invariants v1.2 et revue contradictoire.</span>
+            <span>Méthodologie 9 phases, 10 packs YAML (60 exigences dont DORA &amp; HDS), preuves vérifiables et revue contradictoire.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/specification-discovery.md" target="_blank" rel="noopener">
             <strong>Software Specification Discovery</strong>
-            <span>Analyse 5 topologies, livrables 01/02/03, Word, OpenAPI 3.1 et Structurizr DSL.</span>
+            <span>5 topologies, spec-registry.json, Given/When/Then, Word, OpenAPI 3.1, Structurizr, FINOS CALM &amp; TechDocs.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md" target="_blank" rel="noopener">
             <strong>Manifeste de supervision Argos</strong>
             <span>Contrat argos-supervision.yaml, ENF typées, empreinte JCS et workflow CI.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/evol3-plan-realisation.md" target="_blank" rel="noopener">
+            <strong>Plan de réalisation Evol 3 (Phases 1–5)</strong>
+            <span>Feuille de route livrée : AKM v2, impact PR STALE, UX interactive, MCP v2/CALM/ADR et écosystème polyglotte.</span>
           </a>
         </div>
       </div>

@@ -137,7 +137,7 @@ def _cs_summary(node: Node, raw: bytes) -> str:
     """Le `/// <summary>` qui précède une déclaration C#, ramené à sa première phrase."""
     parts: list[str] = []
     prev = node.prev_sibling
-    while prev is not None and prev.type == "comment":
+    while prev is not None and prev.type in ("comment", "documentation_comment"):
         parts.insert(0, _node_text(prev, raw))
         prev = prev.prev_sibling
     doc = "\n".join(re.sub(r"^\s*///\s?", "", ln) for ln in "\n".join(parts).splitlines() if ln.strip().startswith("///"))

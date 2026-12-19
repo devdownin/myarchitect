@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import json
 from pathlib import Path
 from typing import Any
@@ -191,4 +192,81 @@ def compare_audit_results(
             "persisting": persisting,
             "waived_or_contested": waived_or_contested,
         },
+    }
+
+
+def compare_with_documentation_impact(
+    repo_path: str | Path,
+    baseline_dir: str | Path,
+    *,
+    base_ref: str | None = None,
+    head_ref: str = "HEAD",
+    current_audit_results_path: str | Path | None = None,
+    current_dat_knowledge_path: str | Path | None = None,
+    apply_stale: bool = False,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Combine la comparaison d'audits/DAT avec le calcul d'impact documentaire (`STALE`)."""
+    from .doc_impact import compute_documentation_impact
+
+    return compute_documentation_impact(
+        repo_path=repo_path,
+        baseline_dir=baseline_dir,
+        base_ref=base_ref,
+        head_ref=head_ref,
+        current_audit_results_path=current_audit_results_path,
+        current_dat_knowledge_path=current_dat_knowledge_path,
+        apply_stale=apply_stale,
+        output_dir=output_dir,
+    )
+
+
+def build_audit_timeline(results_paths: Sequence[str | Path]) -> dict[str, Any]:
+    """Construit une série temporelle reproductible sur N fichiers `audit-results.json` ordonnés."""
+    if not results_paths:
+        raise AuditError(ErrorCode.VALIDATION_FAILED, "Au moins un fichier audit-results.json est requis.")
+    loaded: list[tuple[Path, AuditResults]] = [
+        (Path(p).expanduser().resolve(), _load_results(p, f"snapshot[{idx}]"))
+        for idx, p in enumerate(results_paths)
+    ]
+    loaded.sort(key=lambda pair: (pair[1].metadata.audit_date.isoformat(), pair[1].audit_id))
+
+    points: list[dict[str, Any]] = []
+    for path, res in loaded:
+        open_p0_p1 = sum(
+            1
+            for f in res.findings
+            if f.severity.value in ("critical", "high") and f.human_review.status != HumanReviewStatus.WAIVED
+        )
+        points.append(
+            {
+                "path": str(path),
+                "audit_id": res.audit_id,
+                "project": res.metadata.project,
+                "project_slug": res.metadata.project_slug,
+                "audit_date": res.metadata.audit_date.isoformat(),
+                "commit": res.metadata.commit,
+                "maturity_score": res.summary.overall_maturity.score_0_100,
+                "maturity_level": res.summary.overall_maturity.level.value,
+                "open_p0_p1_findings": open_p0_p1,
+                "findings_total": len(res.findings),
+                "not_verifiable_rate": res.summary.not_verifiable_rate,
+            }
+        )
+
+    step_deltas: list[dict[str, Any]] = []
+    for idx in range(1, len(loaded)):
+        prev_path, _ = loaded[idx - 1]
+        curr_path, _ = loaded[idx]
+        step_deltas.append(compare_audit_results(prev_path, curr_path))
+
+    first, latest = points[0], points[-1]
+    return {
+        "snapshots_count": len(points),
+        "project": latest["project"],
+        "project_slug": latest["project_slug"],
+        "points": points,
+        "step_deltas": step_deltas,
+        "overall_score_delta": round(latest["maturity_score"] - first["maturity_score"], 1),
+        "overall_p0_p1_delta": latest["open_p0_p1_findings"] - first["open_p0_p1_findings"],
     }

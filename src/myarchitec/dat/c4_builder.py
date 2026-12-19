@@ -450,7 +450,7 @@ def render_c4_svg(spec: C4DiagramSpec) -> str:
             f'font-size="9.5" fill="{stroke}">{html.escape(lbl[:32])}</text>'
         )
 
-    # Boîtes des éléments
+    # Boîtes des éléments (groupes interactifs cliquables avec data-component-id)
     for el in spec.elements:
         if el.id not in coords:
             continue
@@ -458,12 +458,20 @@ def render_c4_svg(spec: C4DiagramSpec) -> str:
         fill, stroke, fg, dash = _SVG_STATUS_STYLE.get(el.status, _SVG_STATUS_STYLE["INFERRED"])
         dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
         rx = "28" if el.kind == "person" else ("18" if el.kind == "database" else "8")
+        name_txt = html.escape(el.name[:28])
+        sub_txt = html.escape(f"{el.technology or el.kind} · {el.status}"[:34])
+        aria = html.escape(f"{el.name} ({el.kind}, {el.status})", quote=True)
+        parts.append(
+            f'<g class="c4-node" data-component-id="{html.escape(el.id, quote=True)}" '
+            f'data-component-name="{html.escape(el.name, quote=True)}" '
+            f'data-component-kind="{html.escape(el.kind, quote=True)}" '
+            f'data-component-status="{html.escape(el.status, quote=True)}" '
+            f'tabindex="0" role="button" aria-label="{aria}" style="cursor:pointer;">'
+        )
         parts.append(
             f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="{rx}" '
             f'fill="{fill}" stroke="{stroke}" stroke-width="1.6"{dash_attr} />'
         )
-        name_txt = html.escape(el.name[:28])
-        sub_txt = html.escape(f"{el.technology or el.kind} · {el.status}"[:34])
         parts.append(
             f'<text x="{x + box_w // 2}" y="{y + 26}" text-anchor="middle" '
             f'font-family="Segoe UI,system-ui,sans-serif" font-size="11.5" font-weight="700" fill="{fg}">{name_txt}</text>'
@@ -472,6 +480,7 @@ def render_c4_svg(spec: C4DiagramSpec) -> str:
             f'<text x="{x + box_w // 2}" y="{y + 45}" text-anchor="middle" '
             f'font-family="Segoe UI,system-ui,sans-serif" font-size="9.5" fill="{fg}" opacity="0.88">{sub_txt}</text>'
         )
+        parts.append("</g>")
 
     # Légende intégrée en bas du SVG
     ly = height - legend_h + 12

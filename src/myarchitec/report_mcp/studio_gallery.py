@@ -434,3 +434,151 @@ def render_reports_gallery_html(
 </main>
 </body>
 </html>"""
+
+
+def _count_stale_nodes_in_dir(proj_dir: Path) -> int:
+    graph_file = proj_dir / "myarchitec-graph.json"
+    if not graph_file.is_file():
+        return 0
+    try:
+        raw = json.loads(graph_file.read_text(encoding="utf-8"))
+        return int((raw.get("stats") or {}).get("nodes_by_qualification", {}).get("STALE") or 0)
+    except Exception:
+        return 0
+
+
+def build_project_history(
+    reports_root: str | Path,
+    *,
+    project_slug: str | None = None,
+) -> dict[str, Any]:
+    """Agrège N instantanés `audit-results.json` par projet pour suivre les tendances dans le temps."""
+    root = Path(reports_root).expanduser().resolve()
+    by_slug: dict[str, list[dict[str, Any]]] = {}
+
+    for res_file in _iter_results_files(root):
+        try:
+            data = json.loads(res_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        meta = data.get("metadata") or {}
+        slug = str(meta.get("project_slug") or res_file.parent.name).strip()
+        if project_slug and slug != project_slug:
+            continue
+        summary = data.get("summary") or {}
+        mat = summary.get("overall_maturity") or {}
+        open_p0_p1 = sum(
+            1
+            for f in (data.get("findings") or [])
+            if isinstance(f, dict)
+            and f.get("severity") in ("critical", "high")
+            and ((f.get("human_review") or {}).get("status") != "waived")
+        )
+        proj_dir = res_file.parent.resolve()
+        rel_dir = "." if proj_dir == root else proj_dir.relative_to(root).as_posix()
+        by_slug.setdefault(slug, []).append(
+            {
+                "project": str(meta.get("project") or slug),
+                "slug": slug,
+                "audit_id": str(data.get("audit_id") or ""),
+                "audit_date": str(meta.get("audit_date") or ""),
+                "commit": str(meta.get("commit") or ""),
+                "rel_dir": rel_dir,
+                "results_rel_path": _rel_posix(res_file, root),
+                "maturity_score": float(mat.get("score_0_100") or 0.0),
+                "maturity_level": str(mat.get("level") or "low"),
+                "open_p0_p1_findings": open_p0_p1,
+                "findings_total": len(data.get("findings") or []),
+                "not_verifiable_rate": round(float(summary.get("not_verifiable_rate") or 0.0), 4),
+                "stale_count": _count_stale_nodes_in_dir(proj_dir),
+            }
+        )
+
+    series: list[dict[str, Any]] = []
+    for slug, points in sorted(by_slug.items()):
+        points.sort(key=lambda p: (p["audit_date"], p["audit_id"], p["rel_dir"]))
+        latest = points[-1]
+        first = points[0]
+        prev = points[-2] if len(points) >= 2 else first
+        delta_prev = round(latest["maturity_score"] - prev["maturity_score"], 1)
+        delta_first = round(latest["maturity_score"] - first["maturity_score"], 1)
+        if delta_prev > 0.5:
+            trend = "improving"
+        elif delta_prev < -0.5:
+            trend = "regressing"
+        else:
+            trend = "stable"
+        series.append(
+            {
+                "project": latest["project"],
+                "slug": slug,
+                "snapshots_count": len(points),
+                "trend_direction": trend,
+                "deltas": {
+                    "score_vs_previous": delta_prev,
+                    "score_vs_first": delta_first,
+                    "open_p0_p1_vs_previous": latest["open_p0_p1_findings"] - prev["open_p0_p1_findings"],
+                    "nv_rate_vs_previous": round(latest["not_verifiable_rate"] - prev["not_verifiable_rate"], 4),
+                },
+                "points": points,
+                "trend_svg": render_history_trend_svg(points, title=f"Tendance — {latest['project']}"),
+            }
+        )
+
+    return {
+        "reports_root": str(root),
+        "projects_count": len(series),
+        "series": series,
+    }
+
+
+def render_history_trend_svg(
+    points: Sequence[dict[str, Any]],
+    *,
+    title: str = "Évolution de la maturité",
+) -> str:
+    """Rend une courbe de tendance SVG autonome 100 % offline (maturité 0–100 + constats P0/P1)."""
+    pts = list(points)
+    if not pts:
+        return ""
+    w, h = 560, 190
+    pad_l, pad_r, pad_t, pad_b = 42, 24, 34, 42
+    plot_w = w - pad_l - pad_r
+    plot_h = h - pad_t - pad_b
+
+    def _x(i: int) -> float:
+        if len(pts) == 1:
+            return pad_l + plot_w / 2.0
+        return pad_l + (i * plot_w) / (len(pts) - 1)
+
+    def _y_score(val: float) -> float:
+        clamped = max(0.0, min(100.0, float(val)))
+        return pad_t + plot_h * (1.0 - clamped / 100.0)
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" '
+        f'aria-label="{html.escape(title, quote=True)}" '
+        'style="width:100%;height:auto;max-width:560px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;">',
+        f'<text x="{pad_l}" y="20" font-family="Segoe UI,system-ui,sans-serif" font-size="12" font-weight="700" fill="#1B365D">{html.escape(title)}</text>',
+    ]
+    for tick in (0, 50, 100):
+        yt = _y_score(tick)
+        parts.append(f'<line x1="{pad_l}" y1="{yt:.1f}" x2="{w - pad_r}" y2="{yt:.1f}" stroke="#E2E8F0" stroke-dasharray="4 3" />')
+        parts.append(f'<text x="{pad_l - 6}" y="{yt + 3:.1f}" text-anchor="end" font-family="Segoe UI,sans-serif" font-size="9" fill="#64748B">{tick}</text>')
+
+    coords = [(_x(i), _y_score(float(p.get("maturity_score") or 0.0))) for i, p in enumerate(pts)]
+    if len(coords) >= 2:
+        poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+        parts.append(f'<polyline fill="none" stroke="#1B365D" stroke-width="2.4" points="{poly}" />')
+
+    for i, (p, (x, y)) in enumerate(zip(pts, coords)):
+        score = float(p.get("maturity_score") or 0.0)
+        p01 = int(p.get("open_p0_p1_findings") or 0)
+        lbl = str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}")[-10:]
+        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5" />')
+        parts.append(f'<text x="{x:.1f}" y="{max(pad_t + 10, y - 9):.1f}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="9" font-weight="700" fill="#1B365D">{score:.0f}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{h - 22}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8.5" fill="#475569">{html.escape(lbl)}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{h - 10}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8" fill="#B91C1C">P0/P1:{p01}</text>')
+
+    parts.append("</svg>")
+    return "\n".join(parts)

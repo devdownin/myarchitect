@@ -143,7 +143,7 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
    - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur, avec l'ensemble `./skills:/app/skills:ro` monté en lecture seule).
    - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`, `/reports/dat/dat.html`, `/reports/specs/specs-dashboard.html`, `/reports/dossier-index.md`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré ; les outils de rendu renvoient directement les URLs dans `report_urls`, et dès que `specs/` est présent, `audit-dashboard.html` inclut les onglets Spécifications fonctionnelles & techniques.
    - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `apply_human_review`, `manage_dat_mapping`, `review_dat_decision`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, `read_source_slice`, `compare_dat`, `get_review_queue`, outils Repowise) utilisent le `read-cache` (5–15 min). Le filtrage `--toolsets` (`audit`, `specs`, `dat`, `kafka`, `argos`, `exec`) permet en outre de restreindre le catalogue MCP exposé.
-   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **8 compétences MyArchitec** (`software-architecture-audit`, `software-specification-discovery` et les 6 `spec-*`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de `Kex-anHarness`, cliquez sur **Découvrir les compétences** puis **Proposer à Kex** (revue humaine `PENDING`), ou lancez l'import via CLI :
+   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **13 compétences MyArchitec** (`software-architecture-audit`, `software-specification-discovery`, les 6 `spec-*` et les 5 skills Evol 3 `architecture-diff-and-impact`, `cross-deliverable-validation`, `adr-lifecycle`, `architecture-review-brief`, `multi-repository-mapping`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de `Kex-anHarness`, cliquez sur **Découvrir les compétences** puis **Proposer à Kex** (revue humaine `PENDING`), ou lancez l'import via CLI :
    - **Sonde, import & compétences condensées (`<= 3 000` car.) :**
      ```powershell
      myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
@@ -161,25 +161,29 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
 
 ## 6. Prompts & Resources MCP natifs
 
-Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides, schémas et gabarits en **10 Resources** natives (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://referential/packs`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`, `myarchitec://schemas/dat-knowledge`, `myarchitec://schemas/supervision-manifest`, `myarchitec://templates/dat-arc42`, `kex://skills` + modèle d'URI `skill://{name}/SKILL.md` avec les 8 compétences calibrées `<= 3 000` car.) ainsi que **7 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`, `dat-generate`, `dat-review-divergences`, `kafka-and-argos-review`).
+Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides, schémas et gabarits en **12 Resources** natives (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://referential/packs`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`, `myarchitec://schemas/dat-knowledge`, `myarchitec://schemas/supervision-manifest`, `myarchitec://schemas/myarchitec-graph`, `myarchitec://schemas/spec-registry`, `myarchitec://templates/dat-arc42`, `kex://skills` + **4 templates dynamiques** `skill://{name}/SKILL.md` avec les 13 compétences calibrées `<= 3 000` car., `myarchitec://audits/{audit_id}`, `myarchitec://dossiers/{dossier_id}/graph` et `myarchitec://standards/{version}`) ainsi que **10 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`, `dat-generate`, `dat-review-divergences`, `kafka-and-argos-review`, `explain-audit`, `prepare-architecture-review`, `architecture-impact-review`).
 
 ---
 
-## 7. Restitution graphique, Auto-DAT arc42, Spécifications & Portail Studio
+## 7. Restitution graphique, Auto-DAT arc42, AKM v2, Spécifications & Portail Studio
 
 - **Design System unifié (`240 DPI`) :** `visual_theme.py` et `docx_theme.py` garantissent une charte graphique et Word homogène entre l'audit d'architecture et les spécifications (`specifications-<slug>-<date>.docx`, cartes KPI, callouts, rendu inline, sections Paysage, export PDF optionnel `--convert-pdf`).
-- **Auto-DAT Engine (arc42) & Portail interactif `dat.html` :** `myarchitec dat generate` (ou `generate_dat` / `run_pre_audit(..., include_dat=True)`) produit `dat-knowledge.json`, `dat.md` et `dat.html` (diagrammes C4 SVG/Mermaid zoom/pan, qualification `OBSERVED`/`DECLARED`/`PROPOSED`/`DIVERGENT`, revue d'ADR et divergences via `review_dat_decision`). Voir [dat-engine.md](./dat-engine.md).
-- **Portail Web Studio (`myarchitec ui`) :** wizard 3 étapes, onglet **Auto-DAT**, comparateur d'audits et de DAT, connecteur IA (Gemini / Claude / ChatGPT) et palette de commande **`Ctrl+K`**.
-- **Diagrammes & profondeur d'audit :** `architecture_map(..., render_png=True)` génère `context.png`, `containers.png`, `dependency-graph.png`, `sequence-<flux>.png` et, si le code échange par Kafka, `kafka-flow.png` (producteurs → topics → consommateurs, base de chaque service) directement en Python (`matplotlib`) ; `analyze_ast` (`tree-sitter` Java/C#), `analyze_debt_hotspots`, `analyze_context_signals`, `import_sarif` et `eol_assessment` complètent l'analyse sans modifier la cible.
-- **Spécifications, OpenAPI 3.1, Structurizr DSL & Portail HTML :** `myarchitec spec-discover --bootstrap-draft --render-docs --export-openapi --export-structurizr` (ou `myarchitec spec-docx` / `myarchitec spec-export`) génère `01`/`02`/`03-*.md`, le `.docx`, `figures/*.png`, `specs-dashboard.html`, `openapi-inferred.yaml` et `workspace.dsl`. `myarchitec dossier` consolide l'ensemble avec `audit-dashboard.html` (onglets Audit + Specs) et `dossier-index.md`. Voir [specification-discovery.md](./specification-discovery.md).
+- **Auto-DAT Engine (arc42), Graphe AKM v2 & Portail interactif `dat.html` :** `myarchitec dat generate` (ou `generate_dat` / `run_pre_audit(..., include_dat=True)`) et `myarchitec graph build` produisent `myarchitec-graph.json`, `dat-knowledge.json`, `dat.md` et `dat.html` (diagrammes C4 SVG/Mermaid zoom/pan avec tiroir contextuel clic-composant, qualification `OBSERVED`/`DECLARED`/`PROPOSED`/`DIVERGENT`/`STALE`, revue d'ADR MADR et divergences via `review_dat_decision`). Voir [dat-engine.md](./dat-engine.md).
+- **Portail Web Studio (`myarchitec ui`) :** wizard 3 étapes, onglet **Auto-DAT**, revue humaine par lot (`POST /api/review/batch`), courbes de tendance multi-audits (`GET /api/history`), tiroir graphe (`GET /api/graph/context`), comparateur d'audits et de DAT, connecteur IA (Gemini / Claude / ChatGPT) et palette de commande **`Ctrl+K`**.
+- **Diagrammes, polyglotte & multi-dépôts :** `architecture_map(..., render_png=True)` génère `context.png`, `containers.png`, `dependency-graph.png`, `sequence-<flux>.png` et, si le code échange par Kafka, `kafka-flow.png` directement en Python (`matplotlib`) ; `analyze_ast` (Java, C#, Python & TypeScript), `system_landscape` (multi-dépôts Kafka + HTTP/REST + BDD partagées `SL-SHARED-DB` + Backstage), `analyze_debt_hotspots`, `analyze_context_signals`, `import_sarif` et `eol_assessment` complètent l'analyse sans modifier la cible.
+- **Spécifications, OpenAPI 3.1, Structurizr DSL, FINOS CALM & Backstage TechDocs :** `myarchitec spec-discover --bootstrap-draft --render-docs --export-openapi --export-structurizr` et `myarchitec spec-export --formats openapi,structurizr,calm,techdocs` génèrent `01`/`02`/`03-*.md`, `spec-registry.json`, le `.docx`, `figures/*.png`, `specs-dashboard.html`, `openapi-inferred.yaml`, `workspace.dsl`, `calm-architecture.json`, ADR MADR et `techdocs/mkdocs.yml`. `myarchitec dossier` consolide l'ensemble avec `audit-dashboard.html` (onglets Audit + Specs) et `dossier-index.md`. Voir [specification-discovery.md](./specification-discovery.md).
 
 ---
 
-## 8. Mode CI/CD sans LLM (`pre-audit`) et Docker
+## 8. Mode CI/CD sans LLM (`pre-audit`, `impact-pr`, `validate-dossier`) et Docker
 
 ```powershell
 # Contrôle déterministe CI/CD avec portes qualité
 myarchitec pre-audit . --out ./audit-output --fail-on-cycles --fail-on-secrets
+
+# Impact architectural & documentaire (STALE) sur PR sans LLM + validation croisée
+myarchitec impact-pr . --baseline ./audit-output --base main --head HEAD --out ./pr-impact
+myarchitec validate-dossier ./audit-output --source .
 
 # Exécution sandboxée via Docker :
 # 1) Pré-audit air-gapped sans LLM (lecture seule sur la cible, réseau coupé)
@@ -189,4 +193,4 @@ docker compose -f docker-compose.audit.yml up
 docker compose -f docker-compose.kex-anharness.yml up
 ```
 
-Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml` et `.github/workflows/architecture-pre-audit.yml`.
+Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml`, `.github/workflows/architecture-pre-audit.yml` et `.github/workflows/architecture-pr-impact.yml`.

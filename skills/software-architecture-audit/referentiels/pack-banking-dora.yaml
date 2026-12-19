@@ -1,0 +1,96 @@
+schema_version: "1.2"
+name: Pack Secteur Bancaire & Résilience DORA
+version: "1.0"
+active_packs:
+  - banking-dora
+requirements:
+  - id: DORA-001
+    title: Résilience opérationnelle TIC, timeouts, circuit-breakers et dégradation gracieuse
+    description: Les services financiers critiques implémentent des mécanismes explicites de résilience (timeouts bornés, circuit-breakers, retry avec backoff, mode dégradé) afin de limiter la propagation d'incidents TIC (règlement DORA).
+    domain: Résilience bancaire (DORA)
+    severity: critical
+    applicability: Si application du secteur bancaire / financier
+    verification_methods:
+      - analyse statique
+      - inspection Resilience4j / Polly / configurations réseau
+    expected_evidence:
+      - Configuration explicite des timeouts, circuit-breakers et politiques de repli sur les appels critiques
+    automatable: true
+    acceptance_criteria:
+      - Aucun appel critique vers un tiers TIC ou un service cœur sans timeout ni gestion d'indisponibilité
+    exceptions: []
+    tags:
+      - dora
+      - banking
+      - resilience
+      - cat
+    gate: blocking_cat
+    weight: 1.5
+    pack: banking-dora
+
+  - id: DORA-002
+    title: Piste d'audit financière immuable et corrélation de bout en bout
+    description: Toutes les opérations financières sensibles (virements, ordres, écritures comptables, changements de privilèges) génèrent des journaux d'audit horodatés, corrélés (`trace_id`) et exempts de données sensibles en clair.
+    domain: Résilience bancaire (DORA)
+    severity: high
+    applicability: Si application du secteur bancaire / financier
+    verification_methods:
+      - inspection des logs applicatifs et filtres de corrélation
+    expected_evidence:
+      - Journalisation structurée avec identifiant de corrélation et acteur sur les opérations financières
+    automatable: true
+    acceptance_criteria:
+      - Traçabilité complète des transactions sensibles sans fuite de PAN/IBAN/secrets dans les logs
+    exceptions: []
+    tags:
+      - dora
+      - banking
+      - observability
+      - security
+    gate: blocking_cat
+    weight: 1.3
+    pack: banking-dora
+
+  - id: DORA-003
+    title: Continuité d'activité, sauvegardes testées et objectifs RTO/RPO déclarés
+    description: Les objectifs RTO/RPO et les mécanismes de reprise (PRA/PCA, réplication multi-zones, bascule base de données) sont documentés et cohérents avec la topologie déployée.
+    domain: Résilience bancaire (DORA)
+    severity: high
+    applicability: Si application critique DORA
+    verification_methods:
+      - inspection manifests IaC / Kubernetes / DAT
+    expected_evidence:
+      - Objectifs RTO/RPO déclarés et configuration de redondance/sauvegarde vérifiable
+    automatable: false
+    acceptance_criteria:
+      - RTO/RPO formalisés et alignés avec l'architecture de déploiement
+    exceptions: []
+    tags:
+      - dora
+      - banking
+      - resilience
+    gate: recommended
+    weight: 1.2
+    pack: banking-dora
+
+  - id: DORA-004
+    title: Maîtrise des prestataires tiers TIC et réversibilité des dépendances externes
+    description: Les intégrations vers des fournisseurs tiers TIC (cloud, PSP, APIs marché) sont inventoriées, isolées derrière des adaptateurs dédiés et couvertes par un plan de sortie / réversibilité.
+    domain: Résilience bancaire (DORA)
+    severity: medium
+    applicability: Si dépendances vers des prestataires tiers TIC
+    verification_methods:
+      - revue cartographie intégrations et adaptateurs
+    expected_evidence:
+      - Inventaire des tiers TIC et isolation derrière des interfaces/adaptateurs dédiés
+    automatable: false
+    acceptance_criteria:
+      - Tous les prestataires tiers TIC sont recensés et découplés du cœur métier
+    exceptions: []
+    tags:
+      - dora
+      - banking
+      - governance
+    gate: recommended
+    weight: 1.0
+    pack: banking-dora

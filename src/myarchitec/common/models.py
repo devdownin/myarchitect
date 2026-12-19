@@ -500,6 +500,7 @@ class SpecTraceability(StrictModel):
     valid: bool
     linked_audit: SpecLinkedAudit | None = None
     files: dict[str, str | None] = Field(default_factory=dict)
+    registry_path: str | None = None
     docx_path: str | None = None
     html_path: str | None = None
     figures: dict[str, str] = Field(default_factory=dict)

@@ -14,6 +14,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
 | `DECLARED` | Décision ou information déclarée (ex. `catalog-info.yaml`, `argos-supervision.yaml`, ADR validée, mapping validé). |
 | `PROPOSED` | Proposition inférée ou ADR candidate soumise à validation humaine. |
 | `DIVERGENT` | Écart détecté entre deux sources (ex. déclaratif vs code ou code vs déploiement), nécessitant un arbitrage humain. |
+| `STALE` | Élément devenu potentiellement obsolète suite à une modification de code (PR/commit) détectée par `impact-pr` / `get_documentation_impact` sur le graphe unifié AKM v2. |
 
 ---
 
@@ -48,6 +49,10 @@ myarchitec dat compare .\audit-output\dat-v1\dat-knowledge.json .\audit-output\d
 # 3. Gérer le registre de mappings Git ↔ fournisseur de déploiement (ex. Octopus)
 myarchitec dat mapping list
 myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42
+
+# 4. Construire ou migrer un dossier vers le graphe de connaissances unifié AKM v2 (myarchitec-graph.json)
+myarchitec graph build .\audit-output
+myarchitec graph migrate .\audit-output
 ```
 
 ---
@@ -74,10 +79,13 @@ myarchitec mcp --toolsets dat
 
 ---
 
-## 5. Portail interactif `dat.html` & Studio (`myarchitec ui`)
+## 5. Graphe unifié AKM v2, ADR bidirectionnels MADR, Portail `dat.html` & Studio (`myarchitec ui`)
 
-- **`dat.html`** : consultation autonome offline des 12 sections arc42, diagrammes C4 SVG avec zoom/pan, filtres par qualification (`OBSERVED`, `DECLARED`, `PROPOSED`, `DIVERGENT`), vue des divergences ouvertes et des ADR à arbitrer.
-- **MyArchitec Studio (`myarchitec ui`)** :
+- **Graphe canonique AKM v2 (`myarchitec-graph.json`) :** conforme à [`schemas/myarchitec-graph.schema.json`](../schemas/myarchitec-graph.schema.json), il agrège `audit-results.json`, `dat-knowledge.json`, `spec-registry.json` et `evidence-index.json` pour relier chaque composant à ses exigences `STD-*`, règles métier `RG-*`, constats `F-*`, ADR MADR et preuves (`myarchitec graph build|migrate`).
+- **Cycle de vie ADR bidirectionnel (MADR) :** chaque `AdrEntry` relie ses `component_id`, `finding_id` et `req_id`, s'exporte en fichiers MADR (`.md`) ainsi que dans la section `decisions` de `workspace.dsl`, et s'orchestre via le skill [`skills/adr-lifecycle/SKILL.md`](../skills/adr-lifecycle/SKILL.md).
+- **`dat.html` (100 % offline, budget embarqué `<= 1,5 Mo`) :** consultation autonome des 12 sections arc42, diagrammes C4 SVG (`data-component-id`) avec zoom/pan et **tiroir contextuel au clic sur un composant (`#c4ContextDrawer`)** affichant `STD-*`, `RG-*`, `ADR-*`, preuves et statut `STALE`, filtres par qualification (`OBSERVED`, `DECLARED`, `PROPOSED`, `DIVERGENT`, `STALE`), vue des divergences ouvertes et des ADR à arbitrer.
+- **MyArchitec Studio (`myarchitec ui`) :**
   - Onglet **Auto-DAT** intégré pour lancer une génération, inspecter les divergences, gérer les mappings et comparer deux instantanés `dat-knowledge.json`.
-  - Palette de commande **`Ctrl+K`** pour naviguer instantanément entre projets, rapports d'audit, spécifications et DAT.
+  - **Revue humaine par lot (`POST /api/review/batch`)**, inspection du contexte composant AKM v2 (`GET /api/graph/context`) et **tendances multi-audits (`GET /api/history`)**.
+  - Palette de commande **`Ctrl+K`** pour naviguer instantanément entre projets, rapports d'audit, spécifications, règles `RG-*`, ADR et DAT.
   - Exposition lecture seule sous `/reports/` lorsque le serveur MCP HTTP tourne avec `--serve-reports`.

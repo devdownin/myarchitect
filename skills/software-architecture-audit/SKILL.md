@@ -6,7 +6,7 @@ description: Audite l'architecture d'un dépôt Git ou d'un dossier local (Java/
 # Skill : Software Architecture Audit (Orchestrateur MCP)
 
 Fichiers associés (même répertoire) :
-- `referentiels/*.yaml` : source canonique modulaire (`core.yaml` + `pack-enterprise-vap.yaml` par défaut = 35 exigences `STD-001` à `STD-035`, et 6 packs thématiques `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops` portant le catalogue complet à 52 exigences avec `tags`, `gate` Go/No-Go CAT et `weight`).
+- `referentiels/*.yaml` : source canonique modulaire (`core.yaml` + `pack-enterprise-vap.yaml` par défaut = 35 exigences `STD-001` à `STD-035`, et 8 packs thématiques et sectoriels `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`, `banking-dora`, `healthcare-hds` portant le catalogue complet à 60 exigences avec `tags`, `gate` Go/No-Go CAT et `weight`).
 - `referentiel-standard.md` : vue tableau synthétique `STD-001` à `STD-035`.
 - `heuristiques-detection.md` : patterns de détection par stack et axe transverse (Java/Spring Boot, Kafka, .NET, Docker/K8s/CI, VAP/DAT, RGPD, Batch/Legacy, Obsolescence, IA/MCP, Supply Chain/NIS2, Frontend/RGAA, FinOps).
 
@@ -143,7 +143,7 @@ Appeler en priorité les outils MCP ci-dessous. Si un serveur ou binaire est ind
 
 #### Phase 1 — Cadrage et manifeste
 - Entrées : chemin local ou URL Git distante (`https://`, `ssh://`, `git@...`) ou dossier local sans Git, branche/tag/commit (ou empreinte SHA-256 pour un dossier sans Git), périmètre, contexte métier, langue, classification (défaut : `Confidentiel – usage interne`), autorisation d'exécution (`allow_exec`, `allow_build`).
-- Charger le référentiel via `load_requirements` (`profiles=["default"]` pour `STD-001` à `STD-035`, `profiles=["auto"]` dans `bootstrap_audit` pour activer les packs thématiques pertinents, `profiles=["all"]` pour les 52 exigences, ou un référentiel client `.md`/`.json`/`.yaml`/`.csv`, filtrable par `tags` et `gate`).
+- Charger le référentiel via `load_requirements` (`profiles=["default"]` pour `STD-001` à `STD-035`, `profiles=["auto"]` dans `bootstrap_audit` pour activer les packs thématiques pertinents, `profiles=["all"]` pour les 60 exigences, ou un référentiel client `.md`/`.json`/`.yaml`/`.csv`, filtrable par `tags` et `gate`).
 - Tenir compte des exigences marquées `gate="blocking_cat"` : les livrables HTML (`audit-dashboard.html`) et Word (`.docx`) calculent automatiquement le verdict **Go/No-Go CAT** (`GO CAT`, `GO SOUS RÉSERVE CAT`, `NON STATUABLE CAT` si une exigence bloquante reste non vérifiable, `NO-GO CAT`).
 - Si un dossier d'architecture (`VAP*.docx`, `DAT*.docx`/`.md`) accompagne le projet, passer ses chemins via `arch_doc_paths` à `bootstrap_audit` / `analyze_vap_dat`.
 - **Critère d'arrêt** : poser des questions uniquement si la source est inaccessible/vide (`REPO_INACCESSIBLE`), si la référence Git demandée est introuvable (`COMMIT_NOT_FOUND` — ne jamais substituer silencieusement), ou si le périmètre est bloquant.
