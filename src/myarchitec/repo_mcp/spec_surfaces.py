@@ -922,6 +922,40 @@ def _extract_ts_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any
         )
 
 
+_PROPERTIES_KEY_RE = re.compile(r"^\s*([A-Za-z0-9_\-]+)(?:[.\[][^=:\s]*)?\s*[=:]")
+
+
+def _properties_root_sections(text: str, rel: str) -> list[dict[str, Any]]:
+    """Une entrée par section racine d'un `application*.properties` (`spring`, `management`…).
+
+    Équivalent des `yaml_root_section` des fichiers YAML. Seules les clés sont relevées, jamais les valeurs
+    (qui peuvent contenir des secrets). Le profil Spring est déduit du nom (`application-mysql` → `mysql`).
+    """
+    stem = Path(rel).stem
+    profile = stem.split("-", 1)[1] if "-" in stem else None
+    sections: dict[str, dict[str, Any]] = {}
+    for ln, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith(("#", "!")):
+            continue
+        m = _PROPERTIES_KEY_RE.match(line)
+        if not m:
+            continue
+        sec = sections.setdefault(m.group(1), {"start": ln, "end": ln, "keys": 0})
+        sec["end"] = ln
+        sec["keys"] += 1
+    return [
+        {
+            "kind": "properties_root_section",
+            "symbol": name,
+            "path": rel,
+            "start_line": sec["start"],
+            "end_line": sec["end"],
+            "details": {"section": name, "keys": sec["keys"], **({"profile": profile} if profile else {})},
+        }
+        for name, sec in sections.items()
+    ]
+
+
 def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
     low = path.name.lower()
     text = path.read_text(encoding="utf-8-sig", errors="replace")
@@ -945,6 +979,7 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
             buckets["messaging_and_events"].extend(extract_properties_topics(text, rel))
             buckets["messaging_and_events"].extend(extract_properties_groups(text, rel))
             buckets["messaging_and_events"].extend(extract_function_definitions(text, rel, properties=True))
+            buckets["config_properties"].extend(_properties_root_sections(text, rel))
             return
         buckets["messaging_and_events"].extend(extract_yaml_topics(text, rel))
         buckets["messaging_and_events"].extend(extract_yaml_groups(text, rel))
