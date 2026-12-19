@@ -30,7 +30,7 @@ from myarchitec.common.models import (
     ToolExecutionRecord,
 )
 from myarchitec.common.redaction import redact_structure
-from myarchitec.common.workspace import prepare_output_dir, resolve_source
+from myarchitec.common.workspace import infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.ast_analyzer import analyze_code_ast
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
@@ -118,7 +118,7 @@ def bootstrap_audit_workspace(
     resolved_src = Path(descriptor.resolved_root) if descriptor.resolved_root else None
     out = prepare_output_dir(Path(output_dir), source_root=resolved_src)
 
-    inferred_name = project_name or (resolved_src.name if resolved_src else Path(source_path).name)
+    inferred_name = project_name or infer_project_name(descriptor, fallback=Path(source_path).name)
     slug = project_slug or _slugify(inferred_name)
     now = datetime.now(timezone.utc)
     audit_id = f"AUD-{now.strftime('%Y%m%d-%H%M%S')}"

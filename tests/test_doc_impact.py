@@ -337,3 +337,35 @@ def test_cli_impact_pr_exit_codes_and_workflow_yaml(tmp_path: Path, capsys) -> N
     wf_path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "architecture-pr-impact.yml"
     wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
     assert "pr-impact" in wf["jobs"]
+
+
+def test_render_pr_impact_markdown_uses_racine_for_unnamed_component() -> None:
+    impact = {
+        "project_name": "SpectraLLM",
+        "project_slug": "spectrallm",
+        "base": "5410cb10aaaa",
+        "commit": "7cf52a24bbbb",
+        "impact_hash": "sha256:0123456789abcdef0123456789abcdef",
+        "summary": {
+            "changed_files": 4,
+            "components_modified": 1,
+            "components_impacted": 0,
+            "components_possibly_impacted": 0,
+            "stale_specs_count": 0,
+            "stale_requirements_count": 0,
+            "stale_adrs_count": 0,
+            "stale_arc42_sections_count": 0,
+            "unresolved_calls": 0,
+        },
+        "components": [
+            {"name": None, "path": ".", "verdict": "modified", "changed_files": ["README.md"], "impacted_count": 0, "unresolved_calls": 0}
+        ],
+        "stale_specs": [],
+        "stale_requirements": [],
+        "stale_adrs": [],
+        "stale_arc42_sections": [],
+        "coverage": {"resolved_ratio": 1.0, "reasons": []},
+    }
+    md = render_pr_impact_markdown(impact)
+    assert "`(racine)`" in md
+    assert "`None`" not in md

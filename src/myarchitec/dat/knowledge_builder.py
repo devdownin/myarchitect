@@ -16,7 +16,7 @@ import urllib.error
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import redact_text
-from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
@@ -639,7 +639,7 @@ def build_architecture_knowledge(
             id_qual = FactQualification.DECLARED
             id_refs = [f"{cat_info.get('source_file', 'catalog-info.yaml')}:1"]
         else:
-            resolved_cid = component_id or root.name
+            resolved_cid = component_id or infer_project_name(source_desc, fallback=root.name)
             system_name = None
             owner = None
             id_qual = FactQualification.INFERRED

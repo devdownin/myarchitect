@@ -12,8 +12,9 @@ from typing import Any, Literal
 import yaml
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.models import SourceDescriptor
 from myarchitec.common.redaction import contains_unredacted_secret
-from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.common.workspace import infer_project_name, prepare_output_dir
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
@@ -408,9 +409,26 @@ def export_spec_artifacts(
             f"Fichiers `work/topology.json` et `work/spec-surfaces.json` introuvables dans '{out}' et aucun `source_path` fourni.",
         )
 
-    resolved_name = project_name or (
-        (topo.get("applications") or [{}])[0].get("name") or out.name
-    )
+    resolved_name = project_name
+    if not resolved_name:
+        draft_file = work_dir / "spec-data.draft.json"
+        if draft_file.is_file():
+            try:
+                draft_name = str(json.loads(draft_file.read_text(encoding="utf-8")).get("project_name") or "").strip()
+                if draft_name and draft_name.lower() not in {"repo", "src"}:
+                    resolved_name = draft_name
+            except Exception:
+                pass
+    if not resolved_name:
+        apps = topo.get("applications") or []
+        raw_src = topo.get("source")
+        if (topo.get("topology") == "monorepo" or len(apps) > 1) and isinstance(raw_src, dict):
+            try:
+                resolved_name = infer_project_name(SourceDescriptor.model_validate(raw_src))
+            except Exception:
+                resolved_name = None
+        if not resolved_name:
+            resolved_name = (apps[0].get("name") if apps else None) or out.name
 
     exported: dict[str, Any] = {}
     if "openapi" in formats:
