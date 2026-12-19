@@ -53,6 +53,8 @@ def _extract_docx_text(docx_path: Path) -> str:
 
 def _commit_prefix(commit: str | None) -> str | None:
     raw = str(commit or "").strip().lower()
+    if raw.startswith("sha256:"):
+        raw = raw[7:].strip()
     if not raw or raw == "n/a" or len(raw) < 7:
         return None
     return raw[:7]
@@ -328,7 +330,7 @@ def validate_dossier_consistency(
     # ------------------------------------------------------------------
     commits_seen: dict[str, str] = {}
     if audit_obj is not None:
-        cp = _commit_prefix(audit_obj.metadata.commit)
+        cp = _commit_prefix(audit_obj.metadata.commit or audit_obj.metadata.directory_sha256)
         if cp:
             commits_seen["audit-results.json"] = cp
     if dat_raw is not None:

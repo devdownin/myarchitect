@@ -28,7 +28,10 @@ def _check_coherence(
         "warnings": [],
     }
     if audit_data and specs_dir and (specs_dir / "01-project-overview.md").is_file():
-        audit_commit = str(audit_data.get("metadata", {}).get("commit") or "").strip()
+        meta = audit_data.get("metadata") or {}
+        audit_commit = str(meta.get("commit") or meta.get("directory_sha256") or "").strip()
+        if audit_commit.lower().startswith("sha256:"):
+            audit_commit = audit_commit[7:].strip()
         overview = (specs_dir / "01-project-overview.md").read_text(encoding="utf-8", errors="replace")
         if audit_commit and len(audit_commit) >= 7:
             checks["commit_match"] = audit_commit[:8] in overview

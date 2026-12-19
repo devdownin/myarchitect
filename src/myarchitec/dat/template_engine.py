@@ -31,7 +31,8 @@ _TOKEN_RE = re.compile(
     re.DOTALL,
 )
 _LEGACY_DIRECTIVE_RE = re.compile(r"(?m)^\s*#(?:IF|EACH|ENDIF|ENDEACH|ELSE)\b")
-_RESIDUAL_PLACEHOLDER_RE = re.compile(r"\{\{[^{}\n]{1,120}\}\}")
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
+_RESIDUAL_PLACEHOLDER_RE = re.compile(r'\{\{(?!\s*"|\s*&quot;)[^{}\n]{1,120}\}\}')
 
 
 class TemplateRenderError(AuditError):
@@ -257,13 +258,14 @@ def render_dat_template(
     rendered = _render_nodes(ast, [root_frame], escape_html=escape_html)
 
     if forbid_residual_placeholders:
-        residuals = _RESIDUAL_PLACEHOLDER_RE.findall(rendered)
+        check_text = _FENCED_CODE_RE.sub("", rendered)
+        residuals = _RESIDUAL_PLACEHOLDER_RE.findall(check_text)
         if residuals:
             raise TemplateRenderError(
                 f"Placeholder(s) résiduel(s) détecté(s) après rendu : {', '.join(residuals[:5])}",
                 {"residuals": residuals[:10]},
             )
-        if _LEGACY_DIRECTIVE_RE.search(rendered):
+        if _LEGACY_DIRECTIVE_RE.search(check_text):
             raise TemplateRenderError("Directive héritée (#IF/#EACH) résiduelle après rendu.")
 
     if forbid_secrets:

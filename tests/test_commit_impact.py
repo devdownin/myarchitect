@@ -319,3 +319,25 @@ def test_le_graphe_lit_accesseurs_de_record_lombok_et_var() -> None:
     lombok = graph.non_resolved_calls["getName"][0]
     assert lombok.category == "external_chain" and "Lombok" in lombok.reason
     assert graph.calls["unresolved"] == 0
+
+
+def test_csharp_chained_conditional_access_does_not_recurse() -> None:
+    cs = (
+        b"namespace Demo {\n"
+        b"  public class Leaf { public string Trim() => \"ok\"; }\n"
+        b"  public class Mid { public Leaf? GetLeaf() => new Leaf(); }\n"
+        b"  public class Root { public Mid? GetMid() => new Mid(); }\n"
+        b"  public class Caller {\n"
+        b"    public string? Run(Root? r, Mid? m) {\n"
+        b"      var x = r?.GetMid()?.GetLeaf()?.Trim();\n"
+        b"      var y = r?.GetMid()?.GetLeaf();\n"
+        b"      var z = m?.GetLeaf()?.Trim();\n"
+        b"      return x ?? z;\n"
+        b"    }\n"
+        b"  }\n"
+        b"}\n"
+    )
+    graph = build_call_graph([("Demo/Caller.cs", cs)])
+    assert "Demo.Caller#Run" in {e.source for e in graph.reverse["Demo.Root#GetMid"]}
+    assert "Demo.Caller#Run" in {e.source for e in graph.reverse["Demo.Mid#GetLeaf"]}
+    assert "Demo.Caller#Run" in {e.source for e in graph.reverse["Demo.Leaf#Trim"]}
