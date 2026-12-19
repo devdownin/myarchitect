@@ -6,6 +6,17 @@
 
 L'architecture MCP est découpée en **trois serveurs spécialisés** afin d'isoler strictement les opérations de lecture du code, l'exécution d'outils tiers et la production des livrables dans `audit-output/`.
 
+> **Guide pédagogique — Quel `--toolsets` activer selon votre étape du parcours ([`parcours-utilisation.md`](./parcours-utilisation.md)) ?**
+>
+> | Étape du parcours | `--toolsets` recommandé | Outils MCP principaux |
+> |---|---|---|
+> | **1. Découvrir & Spécifier** | `--toolsets specs` | `discover_topology`, `bootstrap_spec_workspace`, `validate_and_render_specs`, `export_spec_artifacts` |
+> | **2. Auto-DAT arc42** | `--toolsets dat` | `generate_dat`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat` |
+> | **3. Auditer & Prioriser** | `--toolsets audit` (+ `exec` opt-in) | `run_pre_audit`, `bootstrap_audit`, `get_review_queue`, `apply_batch_review`, `export_remediation_issues` |
+> | **4. Unifier & Valider (AKM v2)** | `--toolsets specs,dat,audit` | `build_architecture_graph`, `validate_dossier_consistency`, `build_project_dossier`, `get_component_context` |
+> | **5. Gouverner les PR** | `--toolsets audit` | `get_documentation_impact`, `commit_impact`, `compare_audits`, `get_audit_history` |
+> | **6. Piloter le SI & ARGOS** | `--toolsets kafka,argos` | `system_landscape`, `kafka_landscape`, `propose_nfr_candidates`, `export_supervision_manifest` |
+
 ---
 
 ## 1. Codes d'erreur standardisés
@@ -18,6 +29,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `COMMIT_NOT_FOUND` | Branche, tag ou commit introuvable dans le dépôt Git | Ne jamais substituer une autre référence silencieusement |
 | `EXECUTION_NOT_AUTHORIZED` | Appel à `tools_mcp` sans `--allow-exec` ou outil non autorisé | Basculer en mode statique lecture seule et consigner la limite |
 | `TOOL_UNAVAILABLE` | Binaire externe absent du `PATH` ou inaccessible | Marquer le contrôle comme non exécuté ou utiliser le fallback Python |
+| `INVALID_INPUT` | Paramètre manquant, valeur hors domaine ou fichier d'entrée introuvable | Corriger les arguments avant de relancer l'outil |
 | `VALIDATION_FAILED` | Échec de validation de schéma, d'invariant ou de preuve | Corriger les données puis relancer `validate_audit_results` |
 | `PATH_OUTSIDE_SCOPE` | Tentative d'accès ou d'écriture hors du périmètre autorisé | Bloquer l'accès immédiatement |
 | `SECRET_EXPOSURE_BLOCKED` | Détection d'un secret non masqué dans un livrable | Appliquer `redaction.py` avant toute écriture |

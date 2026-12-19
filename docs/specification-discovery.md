@@ -7,6 +7,10 @@
 
 Ce guide décrit le fonctionnement complet de **Software Specification Discovery** : la découverte et la génération standardisée des spécifications projet, fonctionnelles et techniques (`01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `spec-registry.json`, dossier Word `.docx`, portail HTML offline, exports OpenAPI 3.1 / Structurizr DSL / FINOS CALM / MADR ADR / Backstage TechDocs et index `spec-traceability.json`) à partir du code source réel en lecture seule.
 
+> **Étape 1 / 6 du parcours recommandé** ([`parcours-utilisation.md`](./parcours-utilisation.md)) — *Comprendre avant d'auditer.*  
+> **En 30 secondes :** lancez `myarchitec spec-discover ./mon-projet --out ./audit-output/specs --bootstrap-draft --render-docs --export-openapi --export-structurizr`, puis `myarchitec spec-export ./audit-output/specs --formats openapi,structurizr,calm,techdocs`.  
+> **Étape suivante :** documenter l'architecture vivante dans l'**Auto-DAT arc42** ([`dat-engine.md`](./dat-engine.md)).
+
 ---
 
 ## 1. Les 5 topologies d'entrée supportées

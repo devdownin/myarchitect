@@ -261,13 +261,20 @@
   const paletteBtn = document.getElementById("palette-trigger");
 
   const PALETTE_ITEMS = [
+    { label: "Parcours recommandé : 6 étapes logiques", meta: "#parcours", action: () => { location.hash = "#parcours"; } },
+    { label: "Étape 1 : Découvrir & Spécifier (spec-discover, OpenAPI, CALM)", meta: "#etape-1", action: () => { location.hash = "#etape-1"; } },
+    { label: "Étape 2 : Cartographier & Auto-DAT arc42 (dat generate)", meta: "#etape-2", action: () => { location.hash = "#etape-2"; } },
+    { label: "Étape 3 : Auditer conformité, sécurité & dette (pre-audit)", meta: "#etape-3", action: () => { location.hash = "#etape-3"; } },
+    { label: "Étape 4 : Unifier AKM v2, Valider & Consolider (validate-dossier, dossier)", meta: "#etape-4", action: () => { location.hash = "#etape-4"; } },
+    { label: "Étape 5 : Gouverner chaque PR (impact-pr STALE sans LLM)", meta: "#etape-5", action: () => { location.hash = "#etape-5"; } },
+    { label: "Étape 6 : Piloter le SI & Superviser (system-landscape, ARGOS)", meta: "#etape-6", action: () => { location.hash = "#etape-6"; } },
     { label: "Section : 4 piliers produit", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
-    { label: "Section : Démarrage rapide (CLI, Evol 3, MCP, Docker, DAT)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
+    { label: "Section : Démarrage rapide (Setup, Parcours 1→4, PR & SI, MCP, Docker)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
     { label: "Section : Explorateur des 59 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
     { label: "Section : 12 Resources (+ 5 templates) & 11 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },
-    { label: "Section : Documentation complète", meta: "#docs", action: () => { location.hash = "#docs"; } },
+    { label: "Section : Documentation pédagogique", meta: "#docs", action: () => { location.hash = "#docs"; } },
     ...MCP_TOOLS.map((t) => ({
       label: `Outil MCP : ${t.name}`,
       meta: t.server + "-mcp",

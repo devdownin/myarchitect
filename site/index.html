@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MyArchitec — Audit d'architecture, Auto-DAT arc42 &amp; Serveurs MCP</title>
-  <meta name="description" content="MyArchitec : dispositif complet d'audit d'architecture logicielle assisté par IA, graphe unifié AKM v2, Auto-DAT arc42, Software Specification Discovery, FINOS CALM, Backstage TechDocs, System Landscape, packs DORA/HDS, Supervision Argos et 59 outils MCP.">
+  <title>MyArchitec — Spécifications, Auto-DAT arc42, Audit d'architecture &amp; Serveurs MCP</title>
+  <meta name="description" content="MyArchitec : parcours complet en 6 étapes — Software Specification Discovery, Auto-DAT arc42, Audit d'architecture 13 axes, Graphe unifié AKM v2, validation croisée, impact PR continu (STALE), System Landscape, ARGOS et 59 outils MCP.">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -15,6 +15,7 @@
         <span>MyArchitec</span>
       </a>
       <nav class="nav-links" aria-label="Navigation principale">
+        <a href="#parcours">Parcours (6 étapes)</a>
         <a href="#piliers">Piliers</a>
         <a href="#demarrage">Démarrage</a>
         <a href="#mcp">59 outils MCP</a>
@@ -36,17 +37,22 @@
     <section class="hero">
       <div class="container">
         <div class="hero-badge">Apache-2.0 · Python 3.11+ · MCP 2.0 · AKM v2 · Docker GHCR</div>
-        <h1>Audit d'architecture, Auto-DAT arc42 &amp; Spécifications pilotés par preuves.</h1>
+        <h1>Des spécifications métier jusqu'à l'audit et la supervision, pilotés par preuves.</h1>
         <p class="hero-lead">
-          <strong>MyArchitec</strong> combine <strong>13 Agent Skills</strong>, <strong>3 serveurs MCP isolés</strong> (et un serveur unifié filtrable par <code>--toolsets</code>), un <strong>graphe de connaissances AKM v2</strong>, un référentiel modulaire jusqu'à <strong>60 exigences</strong> (10 packs YAML dont DORA &amp; HDS), l'<strong>impact PR continu (<code>STALE</code>)</strong>, l'<strong>Auto-DAT arc42</strong> et des livrables Word, HTML offline, OpenAPI 3.1, Structurizr, <strong>FINOS CALM</strong> et <strong>Backstage TechDocs</strong> — pour Java, .NET, Python et TypeScript, sans jamais modifier le dépôt analysé.
+          <strong>MyArchitec</strong> structure la connaissance logicielle dans un <strong>parcours logique en 6 étapes</strong> : découvrir d'abord les <strong>spécifications</strong> et contrats SI, documenter l'<strong>Auto-DAT arc42</strong>, exécuter l'<strong>audit 13 axes</strong> (jusqu'à <strong>60 exigences</strong> / 10 packs YAML dont DORA &amp; HDS), unifier dans le graphe <strong>AKM v2</strong> avec <strong>validation croisée bloquante</strong>, contrôler les dérives <strong><code>STALE</code></strong> sur chaque PR et piloter le SI multi-dépôts — via <strong>13 Agent Skills</strong> et <strong>59 outils MCP</strong>, sans jamais modifier le dépôt analysé.
         </p>
         <div class="hero-cta">
-          <a class="btn btn-primary" href="#demarrage">Démarrer en 2 minutes</a>
+          <a class="btn btn-primary" href="#parcours">Suivre le parcours en 6 étapes</a>
+          <a class="btn btn-secondary" href="#demarrage">Démarrer en 2 minutes</a>
           <a class="btn btn-secondary" href="#mcp">Explorer les 59 outils MCP</a>
           <a class="btn btn-secondary" href="https://github.com/devdownin/myarchitect/pkgs/container/myarchitect" target="_blank" rel="noopener">Image Docker GHCR</a>
         </div>
 
         <div class="stats-grid" aria-label="Indicateurs clés">
+          <div class="stat-card">
+            <div class="stat-value">6</div>
+            <div class="stat-label">Étapes logiques de bout en bout (Specs → DAT → Audit → AKM v2 → PR → SI)</div>
+          </div>
           <div class="stat-card">
             <div class="stat-value">59</div>
             <div class="stat-label">Outils MCP uniques (filtrables via <code>--toolsets</code>)</div>
@@ -56,12 +62,138 @@
             <div class="stat-label">12 Resources (+ 5 templates) &amp; 11 Prompts MCP natifs</div>
           </div>
           <div class="stat-card">
-            <div class="stat-value">60</div>
-            <div class="stat-label">Exigences modulaires (10 packs YAML dont DORA &amp; HDS + porte CAT)</div>
+            <div class="stat-value">60 / 13</div>
+            <div class="stat-label">60 exigences (10 packs YAML dont DORA &amp; HDS) &amp; 13 Agent Skills (<code>kex://skills</code>)</div>
           </div>
-          <div class="stat-card">
-            <div class="stat-value">13</div>
-            <div class="stat-label">Agent Skills natifs (<code>kex://skills</code> · 100 % lecture seule par défaut)</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="parcours" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Ordre logique recommandé</div>
+          <h2>Enchaîner spécifications, documentation, audit et gouvernance en 6 étapes</h2>
+          <p class="section-sub">On commence toujours par <strong>comprendre ce que fait le système</strong> (spécifications &amp; contrats), avant de documenter son architecture, de l'auditer, de consolider le dossier, puis de le gouverner en continu.</p>
+        </div>
+
+        <div class="journey-grid">
+          <article id="etape-1" class="journey-step">
+            <div class="step-head">
+              <span class="step-badge">Étape 1</span>
+              <span class="step-tag">Fondation métier</span>
+            </div>
+            <h3>Découvrir &amp; Spécifier</h3>
+            <p class="journey-question"><em>« Que fait le système ? »</em></p>
+            <p>Détecte la topologie (5 modes, y compris dossier sans Git), extrait acteurs, <code>FEAT-*</code>, <code>UC-*</code>, règles métier <code>RG-*</code> et surfaces API/Kafka/données, puis exporte vers les standards SI.</p>
+            <div class="journey-cmd"><code>myarchitec spec-discover</code> · <code>spec-export</code></div>
+            <div class="pill-row">
+              <span class="pill">01/02/03-*.md</span>
+              <span class="pill">spec-registry.json</span>
+              <span class="pill">OpenAPI / CALM / TechDocs</span>
+            </div>
+          </article>
+
+          <article id="etape-2" class="journey-step">
+            <div class="step-head">
+              <span class="step-badge">Étape 2</span>
+              <span class="step-tag">Architecture vivante</span>
+            </div>
+            <h3>Cartographier &amp; Auto-DAT arc42</h3>
+            <p class="journey-question"><em>« Comment est-il architecturé ? »</em></p>
+            <p>Génère le Dossier d'Architecture Technique <strong>arc42</strong> en séparant strictement <code>OBSERVED</code>, <code>DECLARED</code>, <code>PROPOSED</code> et <code>DIVERGENT</code>, avec diagrammes C4 interactifs et ADR MADR.</p>
+            <div class="journey-cmd"><code>myarchitec dat generate</code> · <code>dat mapping</code></div>
+            <div class="pill-row">
+              <span class="pill">dat-knowledge.json</span>
+              <span class="pill">dat.md</span>
+              <span class="pill">dat.html (C4 SVG)</span>
+            </div>
+          </article>
+
+          <article id="etape-3" class="journey-step">
+            <div class="step-head">
+              <span class="step-badge">Étape 3</span>
+              <span class="step-tag">Conformité &amp; Risques</span>
+            </div>
+            <h3>Auditer conformité, sécurité &amp; dette</h3>
+            <p class="journey-question"><em>« Est-il conforme et maîtrisé ? »</em></p>
+            <p>Évalue le code face aux <strong>10 packs YAML (60 exigences)</strong> avec preuves vérifiées <code>fichier:lignes</code>, cycles Tarjan, hotspots, EOL, porte <strong>Go/No-Go CAT</strong> et revue contradictoire humaine.</p>
+            <div class="journey-cmd"><code>myarchitec pre-audit</code> · <code>export-issues</code></div>
+            <div class="pill-row">
+              <span class="pill">audit-results.json</span>
+              <span class="pill">Word 13 sections</span>
+              <span class="pill">human-review.yml</span>
+            </div>
+          </article>
+
+          <article id="etape-4" class="journey-step">
+            <div class="step-head">
+              <span class="step-badge">Étape 4</span>
+              <span class="step-tag">Consolidation &amp; QA</span>
+            </div>
+            <h3>Unifier, Valider &amp; Consolider</h3>
+            <p class="journey-question"><em>« Tout est-il cohérent et présentable ? »</em></p>
+            <p>Assemble Specs + DAT + Audit dans le graphe <strong>AKM v2</strong>, exécute les <strong>5 contrôles bloquants</strong> inter-livrables et génère le dossier unifié (<code>full</code> / <code>executive</code>) navigable dans Studio.</p>
+            <div class="journey-cmd"><code>myarchitec graph build</code> · <code>validate-dossier</code> · <code>dossier</code></div>
+            <div class="pill-row">
+              <span class="pill">myarchitec-graph.json</span>
+              <span class="pill">dossier-index.md</span>
+              <span class="pill">myarchitec ui</span>
+            </div>
+          </article>
+
+          <article id="etape-5" class="journey-step">
+            <div class="step-head">
+              <span class="step-badge">Étape 5</span>
+              <span class="step-tag">CI/CD continu</span>
+            </div>
+            <h3>Gouverner chaque Pull Request</h3>
+            <p class="journey-question"><em>« Qu'est-ce qui dérive ? »</em></p>
+            <p>Sur chaque PR et <strong>sans LLM</strong>, détecte les règles <code>RG-*</code>, exigences <code>STD-*</code> et sections arc42 devenues <code>STALE</code>, compare les instantanés et suit les courbes de tendance multi-audits.</p>
+            <div class="journey-cmd"><code>myarchitec impact-pr</code> · <code>dat compare</code></div>
+            <div class="pill-row">
+              <span class="pill">STALE sans LLM</span>
+              <span class="pill">architecture-pr-impact.yml</span>
+              <span class="pill">Tendances SVG</span>
+            </div>
+          </article>
+
+          <article id="etape-6" class="journey-step">
+            <div class="step-head">
+              <span class="step-badge">Étape 6</span>
+              <span class="step-tag">Portefeuille SI</span>
+            </div>
+            <h3>Piloter le SI &amp; Superviser (ARGOS)</h3>
+            <p class="journey-question"><em>« Comment s'intègre-t-il dans le SI ? »</em></p>
+            <p>Cartographie plusieurs dépôts (Kafka, HTTP/REST, BDD partagées <code>SL-SHARED-DB</code>, Backstage) et exporte le manifeste de supervision signé RFC 8785 pour <strong>ARGOS</strong> / Kex-anHarness.</p>
+            <div class="journey-cmd"><code>system-landscape</code> · <code>kafka-landscape</code> · <code>supervision-manifest</code></div>
+            <div class="pill-row">
+              <span class="pill">SL-SHARED-DB</span>
+              <span class="pill">KL-*</span>
+              <span class="pill">ARGOS JCS</span>
+            </div>
+          </article>
+        </div>
+
+        <div class="persona-block">
+          <h3 class="persona-title">Par où commencer selon votre besoin ?</h3>
+          <div class="persona-grid">
+            <a class="persona-card" href="#demarrage">
+              <strong>Reprise d'existant sans doc</strong>
+              <span>Enchaînez les <strong>Étapes 1 → 2 → 4</strong> : découvrez les specs, générez l'Auto-DAT puis explorez le graphe AKM v2 dans Studio.</span>
+            </a>
+            <a class="persona-card" href="#demarrage">
+              <strong>Préparation comité CAT / CODIR</strong>
+              <span>Exécutez les <strong>Étapes 1 → 2 → 3 → 4</strong> puis livrez le dossier <code>--audience executive</code> et la fiche <code>human-review.yml</code>.</span>
+            </a>
+            <a class="persona-card" href="#demarrage">
+              <strong>Garde-fou CI sur chaque PR</strong>
+              <span>Créez votre baseline (<strong>Étapes 3 → 4</strong>), puis branchez l'<strong>Étape 5</strong> (<code>impact-pr</code> sans LLM).</span>
+            </a>
+            <a class="persona-card" href="#argos">
+              <strong>Cartographie SI multi-dépôts</strong>
+              <span>Démarrez par l'<strong>Étape 6</strong> (<code>system-landscape</code> &amp; <code>kafka-landscape</code>) puis zoomez en <strong>Étapes 1 → 4</strong> sur les services clés.</span>
+            </a>
           </div>
         </div>
       </div>
@@ -71,23 +203,23 @@
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Capacités</div>
-          <h2>Quatre piliers pour gouverner l'architecture de bout en bout</h2>
-          <p class="section-sub">Conçu en priorité pour les écosystèmes Java / Spring Boot et .NET, et extensible à tout dépôt polyglotte Git ou dossier local.</p>
+          <h2>Quatre piliers alignés sur le cycle de vie applicatif</h2>
+          <p class="section-sub">Conçu en priorité pour les écosystèmes Java / Spring Boot et .NET, avec support polyglotte Python &amp; TypeScript sur tout dépôt Git ou dossier local.</p>
         </div>
 
         <div class="cards-grid">
           <article class="card">
-            <h3>1. Audit 13 axes, Go/No-Go CAT &amp; Tendances</h3>
-            <p>Pré-audit déterministe CI/CD ou audit complet assisté par IA en 9 phases avec preuves vérifiées <code>fichier:lignes</code>.</p>
+            <h3>1. Spécifications, Provenance &amp; Interopérabilité SI</h3>
+            <p>Découvre les spécifications fonctionnelles &amp; techniques sur 5 topologies avec identifiants stables (<code>fingerprint</code>).</p>
             <ul>
-              <li>AST &amp; CallGraph <strong>Java, C#, Python &amp; TypeScript</strong>, cycles Tarjan, hotspots dette, EOL, VAP/DAT</li>
-              <li><strong>10 packs YAML (60 exigences)</strong> dont <code>banking-dora</code> et <code>healthcare-hds</code>, validation croisée bloquante (<code>validate-dossier</code>)</li>
-              <li>Revue humaine YAML &amp; par lot, courbes de tendance multi-audits et export Jira / GitHub Issues</li>
+              <li>Registre <code>spec-registry.json</code>, scénarios <code>Given/When/Then</code>, tables de décision et revue humaine</li>
+              <li>Exports <strong>OpenAPI 3.1</strong>, <strong>Structurizr DSL</strong>, <strong>FINOS CALM</strong> (<code>calm.json</code>) et <strong>Backstage TechDocs</strong> (<code>mkdocs.yml</code>)</li>
+              <li>Word <code>240 DPI</code>, <code>specs-dashboard.html</code> et index de traçabilité vérifié <code>fichier:lignes</code></li>
             </ul>
             <div class="pill-row">
-              <span class="pill">pre-audit</span>
-              <span class="pill">validate-dossier</span>
-              <span class="pill">10 packs YAML</span>
+              <span class="pill">spec-discover</span>
+              <span class="pill">FINOS CALM</span>
+              <span class="pill">TechDocs</span>
             </div>
           </article>
 
@@ -100,24 +232,24 @@
               <li>Cycle de vie ADR bidirectionnel <strong>MADR</strong>, collecte Git + Octopus RO et onglet Studio Auto-DAT</li>
             </ul>
             <div class="pill-row">
-              <span class="pill">myarchitec graph</span>
               <span class="pill">myarchitec dat</span>
+              <span class="pill">myarchitec graph</span>
               <span class="pill">AKM v2</span>
             </div>
           </article>
 
           <article class="card">
-            <h3>3. Spécifications, Provenance &amp; Interopérabilité SI</h3>
-            <p>Découvre les spécifications fonctionnelles &amp; techniques sur 5 topologies avec identifiants stables (<code>fingerprint</code>).</p>
+            <h3>3. Audit 13 axes, QA Croisée &amp; Dossier Unifié</h3>
+            <p>Pré-audit déterministe CI/CD ou audit complet assisté par IA en 9 phases avec preuves vérifiées <code>fichier:lignes</code>.</p>
             <ul>
-              <li>Registre <code>spec-registry.json</code>, scénarios <code>Given/When/Then</code>, tables de décision et revue humaine</li>
-              <li>Exports <strong>OpenAPI 3.1</strong>, <strong>Structurizr DSL</strong>, <strong>FINOS CALM</strong> (<code>calm.json</code>) et <strong>Backstage TechDocs</strong> (<code>mkdocs.yml</code>)</li>
-              <li>Word <code>240 DPI</code>, <code>specs-dashboard.html</code> et consolidation en 1 commande via <code>myarchitec dossier</code></li>
+              <li>AST &amp; CallGraph <strong>Java, C#, Python &amp; TypeScript</strong>, cycles Tarjan, hotspots dette, EOL, VAP/DAT</li>
+              <li><strong>10 packs YAML (60 exigences)</strong> dont <code>banking-dora</code> et <code>healthcare-hds</code>, porte <strong>Go/No-Go CAT</strong></li>
+              <li>Validation croisée bloquante (<code>validate-dossier</code>), consolidation <code>myarchitec dossier</code> et export Jira / GitHub Issues</li>
             </ul>
             <div class="pill-row">
-              <span class="pill">spec-discover</span>
-              <span class="pill">FINOS CALM</span>
-              <span class="pill">TechDocs</span>
+              <span class="pill">pre-audit</span>
+              <span class="pill">validate-dossier</span>
+              <span class="pill">dossier</span>
             </div>
           </article>
 
@@ -143,56 +275,69 @@
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Démarrage rapide</div>
-          <h2>Prêt en quelques commandes (CLI, MCP, Docker ou Kex-anHarness)</h2>
-          <p class="section-sub">Choisissez votre mode d'exécution : local en lecture seule, serveur MCP filtré, conteneur air-gapped ou stack agent gouverné.</p>
+          <h2>Prêt en quelques commandes, dans l'ordre logique</h2>
+          <p class="section-sub">Suivez le parcours complet pas-à-pas ou choisissez votre mode d'exécution : CLI locale, serveur MCP filtré, Docker air-gapped ou Kex-anHarness.</p>
         </div>
 
         <div class="tabs" role="tablist" aria-label="Modes de démarrage">
-          <button class="tab-btn" role="tab" aria-selected="true" data-tab="cli" type="button">CLI &amp; Studio</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="evol3" type="button">Evol 3 : AKM v2 &amp; Impact PR</button>
+          <button class="tab-btn" role="tab" aria-selected="true" data-tab="setup" type="button">1. Installation &amp; Setup</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="parcours" type="button">2. Parcours complet (Étapes 1→4)</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="continu" type="button">3. PR &amp; Multi-SI (Étapes 5→6)</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="mcp" type="button">Serveur MCP &amp; --toolsets</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dat" type="button">Auto-DAT arc42</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="docker" type="button">Docker &amp; GHCR</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="kex" type="button">Kex-anHarness</button>
         </div>
 
-        <div id="tab-cli" class="tab-panel active">
+        <div id="tab-setup" class="tab-panel active">
           <div class="code-block">
             <button class="copy-btn" type="button">Copier</button>
-            <pre><code># Installation locale (Python 3.11+)
+            <pre><code># 1. Installation locale (Python 3.11+)
 python -m venv .venv
 ./.venv/bin/pip install -e ".[dev]"
 
-# Vérifier l'environnement et configurer Gemini, Claude, Codex &amp; ChatGPT en 1 commande
+# 2. Vérifier l'environnement (Python, schémas JSON, outils externes)
 myarchitec doctor
-myarchitec setup --client all --write-instructions --target-dir ./mon-projet
 
-# Pré-audit complet (Word + HTML offline + Markdown + portes qualité CI)
-myarchitec pre-audit ./mon-projet --packs auto --out ./audit-output --fail-on-cycles --fail-on-secrets --open
+# 3. Configurer Gemini, Claude, Codex &amp; ChatGPT en 1 commande (skills + MCP + instructions)
+myarchitec setup --client all --write-instructions --target-dir ./mon-projet</code></pre>
+          </div>
+        </div>
 
-# Lancer le portail Web « MyArchitec Studio » (wizard, Auto-DAT, Ctrl+K, galerie)
+        <div id="tab-parcours" class="tab-panel">
+          <div class="code-block">
+            <button class="copy-btn" type="button">Copier</button>
+            <pre><code># Étape 1 — Découvrir les spécifications &amp; exporter les contrats SI
+myarchitec spec-discover ./mon-projet --out ./audit-output/specs --bootstrap-draft --render-docs --export-openapi --export-structurizr
+myarchitec spec-export ./audit-output/specs --formats openapi,structurizr,calm,techdocs
+
+# Étape 2 — Générer le DAT arc42 qualifié (JSON + Markdown + portail C4 HTML offline)
+myarchitec dat generate ./mon-projet --out ./audit-output/dat
+
+# Étape 3 — Auditer la conformité (packs auto, Word + HTML + fiche revue humaine + issues)
+myarchitec pre-audit ./mon-projet --packs auto --out ./audit-output --fail-on-cycles --fail-on-secrets
+myarchitec spec-docx ./audit-output/specs --audit-results ./audit-output/audit-results.json
+myarchitec export-issues ./audit-output/audit-results.json --format github-md --out ./audit-output/remediation-issues.md
+
+# Étape 4 — Unifier dans AKM v2, valider la cohérence croisée, consolider &amp; ouvrir Studio
+myarchitec graph build ./audit-output
+myarchitec validate-dossier ./audit-output --source ./mon-projet
+myarchitec dossier ./audit-output --audience full
+myarchitec dossier ./audit-output --audience executive
 myarchitec ui --reports-dir ./audit-output --open</code></pre>
           </div>
         </div>
 
-        <div id="tab-evol3" class="tab-panel">
+        <div id="tab-continu" class="tab-panel">
           <div class="code-block">
             <button class="copy-btn" type="button">Copier</button>
-            <pre><code># Construire ou migrer un dossier vers le graphe unifié AKM v2 (myarchitec-graph.json)
-myarchitec graph build ./audit-output
-myarchitec graph migrate ./audit-output
-
-# Calculer l'impact architectural &amp; documentaire (éléments STALE) d'une PR sans LLM
+            <pre><code># Étape 5 — Impact architectural &amp; documentaire (éléments STALE) d'une PR sans LLM
 myarchitec impact-pr ./mon-projet --baseline ./audit-output --base main --head HEAD --out ./pr-impact
+myarchitec dat compare ./audit-v1/dat/dat-knowledge.json ./audit-v2/dat/dat-knowledge.json
 
-# Valider la cohérence croisée inter-livrables (OpenAPI, C4, preuves, Word/HTML/JSON, diff)
-myarchitec validate-dossier ./audit-output --source ./mon-projet
-
-# Exporter OpenAPI 3.1, Structurizr DSL, FINOS CALM et Backstage TechDocs
-myarchitec spec-export ./audit-output/specs --formats openapi,structurizr,calm,techdocs
-
-# Cartographie multi-dépôts généralisée (Kafka + HTTP/REST + BDD partagées + Backstage)
-myarchitec system-landscape ./depots --out ./audit-output/system-landscape</code></pre>
+# Étape 6 — Cartographie multi-dépôts SI (Kafka, HTTP/REST, BDD partagées, Backstage) &amp; ARGOS
+myarchitec system-landscape ./depots --out ./audit-output/_transverse/system-landscape
+myarchitec kafka-landscape ./depots --out ./audit-output/_transverse/kafka-landscape
+myarchitec supervision-manifest ./mon-projet --out ./manifests-out</code></pre>
           </div>
         </div>
 
@@ -202,29 +347,14 @@ myarchitec system-landscape ./depots --out ./audit-output/system-landscape</code
             <pre><code># Serveur MCP unifié en stdio (59 outils, lecture seule par défaut)
 myarchitec mcp --profile read-only
 
-# Restreindre la surface MCP avec --toolsets (audit, specs, dat, kafka, argos, exec)
-myarchitec mcp --toolsets audit,dat
+# Filtrer la surface MCP par étape via --toolsets (specs, dat, audit, kafka, argos, exec)
+myarchitec mcp --toolsets specs,dat,audit
 
 # Streamable HTTP protégé par Bearer token + galerie /reports/ + report_urls automatiques
 export MYARCHITEC_MCP_AUTH_TOKEN="remplacer-par-jeton-aleatoire"
 myarchitec mcp --profile read-only --toolsets all \
   --transport streamable-http --host 0.0.0.0 --port 8090 --path /mcp \
   --serve-reports ./audit-output</code></pre>
-          </div>
-        </div>
-
-        <div id="tab-dat" class="tab-panel">
-          <div class="code-block">
-            <button class="copy-btn" type="button">Copier</button>
-            <pre><code># Générer le DAT arc42 qualifié (dat-knowledge.json + dat.md + dat.html interactif)
-myarchitec dat generate ./mon-projet --out ./audit-output/dat --open
-
-# Comparer deux instantanés dat-knowledge.json dans le temps
-myarchitec dat compare ./audit-output/dat-v1/dat-knowledge.json ./audit-output/dat-v2/dat-knowledge.json
-
-# Gérer le registre validé de mappings Git &lt;-&gt; fournisseur de déploiement (ex. Octopus)
-myarchitec dat mapping list
-myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42</code></pre>
           </div>
         </div>
 
@@ -263,7 +393,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
         </div>
 
         <div class="explorer-controls">
-          <input id="mcp-search" class="search-input" type="search" placeholder="Filtrer par nom d'outil, description ou mot-clé (ex. dat, kafka, pre_audit, slice)..." aria-label="Rechercher un outil MCP">
+          <input id="mcp-search" class="search-input" type="search" placeholder="Filtrer par nom d'outil, description ou mot-clé (ex. spec, dat, pre_audit, graph, kafka)..." aria-label="Rechercher un outil MCP">
           <select id="mcp-server-filter" class="filter-select" aria-label="Filtrer par serveur MCP">
             <option value="all">Tous les serveurs</option>
             <option value="repo">myarchitec-repo-mcp (read_only)</option>
@@ -273,12 +403,12 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
           <select id="mcp-toolset-filter" class="filter-select" aria-label="Filtrer par toolset">
             <option value="all">Tous les toolsets</option>
             <option value="core">core</option>
-            <option value="audit">audit</option>
-            <option value="specs">specs</option>
-            <option value="dat">dat</option>
-            <option value="kafka">kafka</option>
-            <option value="argos">argos</option>
-            <option value="exec">exec</option>
+            <option value="specs">specs (Étape 1)</option>
+            <option value="dat">dat (Étape 2)</option>
+            <option value="audit">audit (Étapes 3–5)</option>
+            <option value="kafka">kafka (Étape 6)</option>
+            <option value="argos">argos (Étape 6)</option>
+            <option value="exec">exec (opt-in)</option>
           </select>
           <button id="mcp-reset" class="btn btn-secondary btn-icon" type="button" hidden>Réinitialiser</button>
           <span id="mcp-tools-count" class="explorer-count" aria-live="polite">59 / 59 outils affichés</span>
@@ -369,7 +499,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
     <section id="argos" class="section">
       <div class="container">
         <div class="section-header">
-          <div class="section-kicker">ARGOS · supervision</div>
+          <div class="section-kicker">Étape 6 · ARGOS &amp; Supervision</div>
           <h2>De la conception à la supervision, sans rien déduire du code</h2>
           <p class="section-sub">MyArchitec est le volet conception d'<a href="https://devdownin.github.io/Argos/">ARGOS</a> : il lit ce que l'équipe déclare à côté de chaque composant et le remet à Kex-anHarness sous forme d'un manifeste de supervision signé, appliqué à Kafka Explorer après validation humaine.</p>
         </div>
@@ -391,8 +521,8 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
             <p><code>myarchitec publish-manifests</code> le revérifie et le dépose, immuable, par composant et commit. Le workflow <code>supervision-manifest.yml</code> enchaîne export, signature Sigstore, publication et événement.</p>
           </article>
           <article class="card">
-            <h3>4. Voir Kafka en entier</h3>
-            <p><code>myarchitec kafka-landscape</code> lit tous les dépôts d'un dossier parent et rend, pour chaque topic, producteurs, consommateurs et groupes, avec les constats <code>KL-*</code> (groupe partagé, topic sans producteur…).</p>
+            <h3>4. Voir le SI &amp; Kafka en entier</h3>
+            <p><code>myarchitec system-landscape</code> et <code>myarchitec kafka-landscape</code> lisent tous les dépôts d'un dossier parent (ou une liste explicite avec <code>--no-discover</code>) et révèlent producteurs, consommateurs, groupes, <code>KL-*</code> et <code>SL-SHARED-DB</code>.</p>
           </article>
         </div>
 
@@ -405,8 +535,9 @@ myarchitec supervision-manifest ./mon-depot --out manifests-out
 ARGOS_MANIFESTS_TOKEN=… myarchitec publish-manifests manifests-out \
   --repository http://localhost:8095 --events-out manifests-out/events.txt
 
-# Vue transverse Kafka sur plusieurs dépôts
-myarchitec kafka-landscape ./depots --out ./audit-output/kafka-landscape</code></pre>
+# Vues transverses multi-dépôts (Kafka + REST + BDD partagées)
+myarchitec system-landscape ./depots --out ./audit-output/_transverse/system-landscape
+myarchitec kafka-landscape ./depots --out ./audit-output/_transverse/kafka-landscape</code></pre>
         </div>
       </div>
     </section>
@@ -414,39 +545,43 @@ myarchitec kafka-landscape ./depots --out ./audit-output/kafka-landscape</code><
     <section id="docs" class="section section-alt">
       <div class="container">
         <div class="section-header">
-          <div class="section-kicker">Documentation</div>
-          <h2>Guides de référence complets</h2>
-          <p class="section-sub">Accédez directement aux contrats formels, guides d'intégration et schémas JSON du dépôt GitHub.</p>
+          <div class="section-kicker">Documentation pédagogique</div>
+          <h2>Guides de référence classés dans l'ordre du parcours</h2>
+          <p class="section-sub">Commencez par le guide de parcours en 6 étapes, puis approfondissez chaque brique selon votre rôle.</p>
         </div>
 
         <div class="cards-grid">
-          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/mcp-contracts.md" target="_blank" rel="noopener">
-            <strong>Contrats des serveurs MCP</strong>
-            <span>Spécification des 59 outils, 12 Resources (+ 5 templates), 11 Prompts, pagination, OIDC et --toolsets.</span>
-          </a>
-          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md" target="_blank" rel="noopener">
-            <strong>Auto-DAT Engine (arc42) &amp; AKM v2</strong>
-            <span>Graphe unifié myarchitec-graph.json, qualification factuelle, tiroir C4 interactif, ADR MADR et Octopus RO.</span>
-          </a>
-          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md" target="_blank" rel="noopener">
-            <strong>Intégration Clients IA &amp; Docker</strong>
-            <span>Gemini, Claude, ChatGPT, Codex, Kex-anHarness (13 skills), SpectraLLM, impact PR CI et sidecar Repowise.</span>
-          </a>
-          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/audit.md" target="_blank" rel="noopener">
-            <strong>Processus d'audit d'architecture</strong>
-            <span>Méthodologie 9 phases, 10 packs YAML (60 exigences dont DORA &amp; HDS), preuves vérifiables et revue contradictoire.</span>
+          <a class="doc-link-card doc-link-featured" href="https://github.com/devdownin/myarchitect/blob/main/docs/parcours-utilisation.md" target="_blank" rel="noopener">
+            <strong>0. Parcours d'utilisation en 6 étapes (Guide de démarrage)</strong>
+            <span>Ordre logique complet (Specs → DAT → Audit → AKM v2 → PR → SI), routage par profil et glossaire pédagogique.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/specification-discovery.md" target="_blank" rel="noopener">
-            <strong>Software Specification Discovery</strong>
+            <strong>1. Software Specification Discovery (Étape 1/6)</strong>
             <span>5 topologies, spec-registry.json, Given/When/Then, Word, OpenAPI 3.1, Structurizr, FINOS CALM &amp; TechDocs.</span>
           </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md" target="_blank" rel="noopener">
+            <strong>2. Auto-DAT Engine arc42 &amp; AKM v2 (Étapes 2 &amp; 4)</strong>
+            <span>Graphe unifié myarchitec-graph.json, qualification factuelle, tiroir C4 interactif, ADR MADR et Octopus RO.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/audit.md" target="_blank" rel="noopener">
+            <strong>3. Processus d'audit d'architecture (Étape 3/6)</strong>
+            <span>Méthodologie 9 phases, 10 packs YAML (60 exigences dont DORA &amp; HDS), preuves vérifiables et revue contradictoire.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md" target="_blank" rel="noopener">
+            <strong>4. Intégration Clients IA, CI &amp; Docker</strong>
+            <span>Gemini, Claude, ChatGPT, Codex, Kex-anHarness (13 skills), SpectraLLM, impact PR CI et sidecar Repowise.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/mcp-contracts.md" target="_blank" rel="noopener">
+            <strong>5. Contrats des serveurs MCP</strong>
+            <span>Spécification des 59 outils, 12 Resources (+ 5 templates), 11 Prompts, codes d'erreur, pagination, OIDC et --toolsets.</span>
+          </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md" target="_blank" rel="noopener">
-            <strong>Manifeste de supervision Argos</strong>
-            <span>Contrat argos-supervision.yaml, ENF typées, empreinte JCS et workflow CI.</span>
+            <strong>6. Manifeste de supervision Argos (Étape 6/6)</strong>
+            <span>Contrat argos-supervision.yaml, ENF typées, empreinte JCS RFC 8785 et workflow CI.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/evol3-plan-realisation.md" target="_blank" rel="noopener">
-            <strong>Plan de réalisation Evol 3 (Phases 1–5)</strong>
-            <span>Feuille de route livrée : AKM v2, impact PR STALE, UX interactive, MCP v2/CALM/ADR et écosystème polyglotte.</span>
+            <strong>7. Plan de réalisation Evol 3 &amp; Décisions</strong>
+            <span>Feuille de route livrée (Phases 1–5) : AKM v2, impact PR STALE, UX interactive, MCP v2/CALM/ADR et écosystème polyglotte.</span>
           </a>
         </div>
       </div>
@@ -466,7 +601,7 @@ myarchitec kafka-landscape ./depots --out ./audit-output/kafka-landscape</code><
 
   <div id="palette-backdrop" class="palette-backdrop" role="dialog" aria-modal="true" aria-label="Recherche rapide">
     <div class="palette-box">
-      <input id="palette-input" class="palette-input" type="search" placeholder="Aller à une section ou un outil MCP (ex. generate_dat, run_pre_audit)...">
+      <input id="palette-input" class="palette-input" type="search" placeholder="Aller à une étape, une section ou un outil MCP (ex. Étape 1, generate_dat, pre_audit)...">
       <ul id="palette-list" class="palette-list"></ul>
     </div>
   </div>

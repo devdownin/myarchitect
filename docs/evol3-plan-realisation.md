@@ -1,7 +1,7 @@
 # MyArchitec — Plan de réalisation Evol 3
 
 **Date :** 19 décembre 2026  
-**Statut :** **Phases 1 à 5 livrées** (`56` outils MCP uniques, `12` Resources + `4` templates, `10` Prompts, `10` packs YAML / `60` exigences, `13` skills `kex://skills`, `9` JSON Schemas)  
+**Statut :** **Phases 1 à 5 + durcissement MCP v2 livrés** (`59` outils MCP uniques, `12` Resources + `5` templates, `11` Prompts, `10` packs YAML / `60` exigences, `13` skills `kex://skills`, `9` JSON Schemas) — voir le parcours utilisateur dans [`parcours-utilisation.md`](./parcours-utilisation.md)  
 **Référence stratégique :** [myarchitect.evol3.md](../myarchitect.evol3.md)  
 **Périmètre :** Dépôt `myarchitect` (`src/myarchitec/`, `schemas/`, `skills/`, `tests/`, `.github/workflows/`)
 
