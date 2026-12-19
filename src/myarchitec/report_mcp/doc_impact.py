@@ -40,6 +40,16 @@ def _norm_comp(raw: str) -> str:
     return re.sub(r"[^a-z0-9._-]+", "-", str(raw or "").strip().lower()).strip("-")
 
 
+def _component_display_name(comp: dict[str, Any]) -> str:
+    raw_name = comp.get("name")
+    if raw_name is not None and str(raw_name).strip():
+        return str(raw_name).strip()
+    raw_path = str(comp.get("path") or "").strip()
+    if raw_path and raw_path != ".":
+        return raw_path
+    return "(racine)"
+
+
 def _symbol_variants(sym: str) -> set[str]:
     cleaned = str(sym or "").strip()
     if not cleaned:
@@ -413,7 +423,7 @@ def compute_documentation_impact(
         "base": commit_res["base"],
         "changed_files": changed_files,
         "components_verdicts": sorted(
-            (str(c.get("name")), str(c.get("verdict")), int(c.get("unresolved_calls") or 0))
+            (_component_display_name(c), str(c.get("verdict")), int(c.get("unresolved_calls") or 0))
             for c in commit_res.get("components") or []
         ),
         "stale_specs": [s["id"] for s in stale_specs],
@@ -543,7 +553,7 @@ def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
         lines.extend(["", "### Composants touchés", ""])
         for c in touched_comps:
             lines.append(
-                f"- **`{c.get('name')}`** (`{c.get('verdict')}`) — "
+                f"- **`{_component_display_name(c)}`** (`{c.get('verdict')}`) — "
                 f"{len(c.get('changed_files') or [])} fichier(s), "
                 f"{c.get('impacted_count', 0)} symbole(s) impacté(s), "
                 f"{c.get('unresolved_calls', 0)} appel(s) non résolu(s)"

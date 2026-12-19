@@ -200,3 +200,45 @@ def test_backstage_techdocs_and_sectoral_packs_and_skill(tmp_path: Path) -> None
     assert len(skill_md.strip()) <= KEX_SKILL_MAX_CHARS
     fm = _parse_flat_frontmatter(skill_md)
     assert fm["name"] == "multi-repository-mapping"
+
+
+def test_cli_spec_export_calm_techdocs_and_project_name_inference(tmp_path: Path, capsys) -> None:
+    import json
+    import subprocess
+    from myarchitec.cli import main as cli_main
+    from myarchitec.common.workspace import infer_project_name, resolve_source
+    from myarchitec.dat.knowledge_builder import build_architecture_knowledge
+
+    # 1. Dépôt Git local nommé 'repo' avec remote origin SpectraLLM
+    repo = tmp_path / "repo"
+    (repo / "backend").mkdir(parents=True)
+    (repo / "frontend").mkdir(parents=True)
+    (repo / "backend" / "pom.xml").write_text("<project><artifactId>backend</artifactId></project>\n", encoding="utf-8")
+    (repo / "frontend" / "package.json").write_text('{"name":"frontend"}\n', encoding="utf-8")
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "ci@test.local"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/devdownin/SpectraLLM.git"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    desc = resolve_source(repo)
+    assert infer_project_name(desc) == "SpectraLLM"
+
+    # 2. Auto-DAT ne retourne plus 'src' (nom interne IsolatedWorkspace)
+    akm = build_architecture_knowledge(repo)
+    assert akm.component_id == "SpectraLLM"
+
+    # 3. CLI spec-export --formats calm,techdocs génère réellement calm.json et techdocs/mkdocs.yml
+    specs_dir = tmp_path / "specs"
+    rc_disc = cli_main(["spec-discover", str(repo), "--out", str(specs_dir)])
+    assert rc_disc == 0
+    _ = capsys.readouterr()
+
+    rc_exp = cli_main(["spec-export", str(specs_dir), "--formats", "calm,techdocs", "--json"])
+    assert rc_exp == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["project_name"] == "SpectraLLM"
+    assert payload["formats"] == ["calm", "techdocs"]
+    assert (specs_dir / "calm.json").is_file()
+    assert (specs_dir / "techdocs" / "mkdocs.yml").is_file()
