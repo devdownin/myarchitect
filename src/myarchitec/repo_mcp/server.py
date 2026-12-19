@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
@@ -13,6 +13,8 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.mcp_transport import (
     add_transport_args,
+    build_served_report_urls,
+    emit_mcp_progress,
     register_health_route,
     run_mcp_server,
 )
@@ -76,6 +78,7 @@ def get_server_info() -> dict[str, Any]:
         "implemented_tools": IMPLEMENTED_TOOLS,
         "planned_tools": [],
         "supported_stacks_v1": ["java", "dotnet"],
+        "supported_stacks": ["java", "dotnet", "python", "typescript"],
     }
 
 
@@ -232,9 +235,9 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
     @server.tool(
         name="analyze_ast",
         description=(
-            "Analyse AST tree-sitter (Java & C#) sans faux positifs commentaires/chaînes : "
+            "Analyse AST polyglotte (Java, C#, Python & TypeScript) sans faux positifs commentaires/chaînes : "
             "complexité cyclomatique, God Classes, méthodes longues, catch vides multi-lignes, "
-            "@Transactional invalide, entités exposées, async void / .Result."
+            "@Transactional invalide, entités exposées, async void / .Result, AST-PY-001..005 et AST-TS-001..005."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -633,16 +636,18 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
-    def system_landscape_tool(
+    async def system_landscape_tool(
         sources: list[str],
         output_dir: str | None = None,
         formats: list[str] = ["json", "md", "mmd"],
         extra_excludes: list[str] | None = None,
         discover: bool = True,
         summary_only: bool = False,
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
-            return extract_system_landscape(
+            await emit_mcp_progress(ctx, 1, 2, "Extraction de la cartographie multi-dépôts (system_landscape)...")
+            res = extract_system_landscape(
                 sources=sources,
                 output_dir=output_dir,
                 formats=formats,
@@ -650,6 +655,11 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 discover=discover,
                 summary_only=summary_only,
             )
+            urls = build_served_report_urls(server, res.get("files") or {})
+            if urls:
+                res["report_urls"] = urls
+            await emit_mcp_progress(ctx, 2, 2, "Cartographie multi-dépôts terminée.")
+            return res
         except AuditError as exc:
             return exc.to_dict()
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MyArchitec — Audit d'architecture, Auto-DAT arc42 &amp; Serveurs MCP</title>
-  <meta name="description" content="MyArchitec : dispositif complet d'audit d'architecture logicielle assisté par IA, graphe unifié AKM v2, Auto-DAT arc42, Software Specification Discovery, FINOS CALM, Backstage TechDocs, System Landscape, packs DORA/HDS, Supervision Argos et 56 outils MCP.">
+  <meta name="description" content="MyArchitec : dispositif complet d'audit d'architecture logicielle assisté par IA, graphe unifié AKM v2, Auto-DAT arc42, Software Specification Discovery, FINOS CALM, Backstage TechDocs, System Landscape, packs DORA/HDS, Supervision Argos et 59 outils MCP.">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -17,7 +17,7 @@
       <nav class="nav-links" aria-label="Navigation principale">
         <a href="#piliers">Piliers</a>
         <a href="#demarrage">Démarrage</a>
-        <a href="#mcp">56 outils MCP</a>
+        <a href="#mcp">59 outils MCP</a>
         <a href="#integrations">Intégrations IA</a>
         <a href="#argos">ARGOS</a>
         <a href="#docs">Documentation</a>
@@ -42,18 +42,18 @@
         </p>
         <div class="hero-cta">
           <a class="btn btn-primary" href="#demarrage">Démarrer en 2 minutes</a>
-          <a class="btn btn-secondary" href="#mcp">Explorer les 56 outils MCP</a>
+          <a class="btn btn-secondary" href="#mcp">Explorer les 59 outils MCP</a>
           <a class="btn btn-secondary" href="https://github.com/devdownin/myarchitect/pkgs/container/myarchitect" target="_blank" rel="noopener">Image Docker GHCR</a>
         </div>
 
         <div class="stats-grid" aria-label="Indicateurs clés">
           <div class="stat-card">
-            <div class="stat-value">56</div>
+            <div class="stat-value">59</div>
             <div class="stat-label">Outils MCP uniques (filtrables via <code>--toolsets</code>)</div>
           </div>
           <div class="stat-card">
-            <div class="stat-value">12 / 10</div>
-            <div class="stat-label">12 Resources (+ 4 templates) &amp; 10 Prompts MCP natifs</div>
+            <div class="stat-value">12 / 11</div>
+            <div class="stat-label">12 Resources (+ 5 templates) &amp; 11 Prompts MCP natifs</div>
           </div>
           <div class="stat-card">
             <div class="stat-value">60</div>
@@ -199,7 +199,7 @@ myarchitec system-landscape ./depots --out ./audit-output/system-landscape</code
         <div id="tab-mcp" class="tab-panel">
           <div class="code-block">
             <button class="copy-btn" type="button">Copier</button>
-            <pre><code># Serveur MCP unifié en stdio (56 outils, lecture seule par défaut)
+            <pre><code># Serveur MCP unifié en stdio (59 outils, lecture seule par défaut)
 myarchitec mcp --profile read-only
 
 # Restreindre la surface MCP avec --toolsets (audit, specs, dat, kafka, argos, exec)
@@ -258,7 +258,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Catalogue MCP</div>
-          <h2>Explorateur des 56 outils MCP, 12 Resources &amp; 10 Prompts</h2>
+          <h2>Explorateur des 59 outils MCP, 12 Resources &amp; 11 Prompts</h2>
           <p class="section-sub">Chaque outil appartient à un serveur isolé par niveau de privilège (<code>read_only</code>, <code>isolated_exec</code>, <code>state_write_output_only</code>) et peut être filtré via <code>--toolsets</code>.</p>
         </div>
 
@@ -281,7 +281,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
             <option value="exec">exec</option>
           </select>
           <button id="mcp-reset" class="btn btn-secondary btn-icon" type="button" hidden>Réinitialiser</button>
-          <span id="mcp-tools-count" class="explorer-count" aria-live="polite">56 / 56 outils affichés</span>
+          <span id="mcp-tools-count" class="explorer-count" aria-live="polite">59 / 59 outils affichés</span>
         </div>
 
         <div class="tools-table-wrap">
@@ -314,7 +314,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
             <table>
               <thead>
                 <tr>
-                  <th>10 Prompts MCP natifs</th>
+                  <th>11 Prompts MCP natifs</th>
                   <th>Workflow guidé</th>
                 </tr>
               </thead>
@@ -327,7 +327,7 @@ myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key "$KEX_AGENT_API_K
           <table>
             <thead>
               <tr>
-                <th>4 Templates de Resources MCP dynamiques</th>
+                <th>5 Templates de Resources MCP dynamiques</th>
                 <th>Accès paramétré</th>
               </tr>
             </thead>
@@ -422,7 +422,7 @@ myarchitec kafka-landscape ./depots --out ./audit-output/kafka-landscape</code><
         <div class="cards-grid">
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/mcp-contracts.md" target="_blank" rel="noopener">
             <strong>Contrats des serveurs MCP</strong>
-            <span>Spécification des 56 outils, 12 Resources (+ 4 templates), 10 Prompts, pagination, OIDC et --toolsets.</span>
+            <span>Spécification des 59 outils, 12 Resources (+ 5 templates), 11 Prompts, pagination, OIDC et --toolsets.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md" target="_blank" rel="noopener">
             <strong>Auto-DAT Engine (arc42) &amp; AKM v2</strong>
