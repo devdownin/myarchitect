@@ -264,9 +264,14 @@ def _render_offline_html(
   .b-inf {{ background:#FEF3C7; color:#92400E; }} .b-unk {{ background:#E2E8F0; color:#334155; }}
   .b-stale {{ background:#FFEDD5; color:#9A3412; }} .b-conf {{ background:#FEE2E2; color:#991B1B; }}
   .hidden-row {{ display:none !important; }}
-  .c4-node:hover rect, .c4-node:focus rect {{ stroke-width:2.6; filter:drop-shadow(0 2px 5px rgba(27,54,93,0.22)); }}
-  #c4ContextDrawer {{ position:fixed; top:0; right:0; width:min(460px,95vw); height:100vh; background:var(--card); border-left:2px solid var(--border); box-shadow:-8px 0 28px rgba(15,23,42,0.18); z-index:90; display:none; flex-direction:column; }}
-  #c4ContextDrawer.open {{ display:flex; }}
+  .btn-hdr:active, .btn-sm:active, .qchip:active {{ transform:scale(0.97); }}
+  .c4-node:focus rect {{ stroke-width:2.6; filter:drop-shadow(0 2px 5px rgba(27,54,93,0.22)); }}
+  @media (hover: hover) and (pointer: fine) {{ .c4-node:hover rect {{ stroke-width:2.6; filter:drop-shadow(0 2px 5px rgba(27,54,93,0.22)); }} }}
+  #c4DrawerBackdrop {{ position:fixed; inset:0; background:rgba(15,23,42,0.45); z-index:85; opacity:0; pointer-events:none; transition:opacity 180ms ease; }}
+  #c4DrawerBackdrop.open {{ opacity:1; pointer-events:auto; }}
+  #c4ContextDrawer {{ position:fixed; top:0; right:0; width:min(460px,95vw); height:100vh; background:var(--card); border-left:2px solid var(--border); box-shadow:-8px 0 28px rgba(15,23,42,0.18); z-index:90; display:flex; flex-direction:column; transform:translateX(100%); visibility:hidden; transition:transform 200ms cubic-bezier(0.32,0.72,0,1), visibility 0s linear 200ms; }}
+  #c4ContextDrawer.open {{ transform:translateX(0); visibility:visible; transition:transform 200ms cubic-bezier(0.32,0.72,0,1), visibility 0s; }}
+  @media (prefers-reduced-motion: reduce) {{ #c4ContextDrawer, #c4DrawerBackdrop, .btn-hdr, .btn-sm, .qchip {{ transition:none !important; }} }}
   .drawer-head {{ padding:14px 18px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:8px; }}
   .drawer-body {{ padding:14px 18px; overflow-y:auto; flex:1; font-size:0.86rem; }}
   .drawer-sec {{ margin-bottom:14px; }}
@@ -274,7 +279,7 @@ def _render_offline_html(
   .drawer-item {{ padding:6px 8px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; background:var(--bg); }}
   @media (max-width: 900px) {{ .shell {{ grid-template-columns:1fr; }} #datSidebar {{ position:static; max-height:none; }} }}
   @media print {{
-    #datSidebar, #datQualFilters, #c4ContextDrawer, .hdr-actions, .mermaid-src {{ display:none !important; }}
+    #datSidebar, #datQualFilters, #c4ContextDrawer, #c4DrawerBackdrop, .hdr-actions, .mermaid-src {{ display:none !important; }}
     .shell {{ display:block; max-width:none; margin:0; padding:0; }}
     main {{ border:none; padding:0; }}
     h2 {{ page-break-before:auto; break-after:avoid; }}
@@ -301,45 +306,60 @@ def _render_offline_html(
     {"".join(body_lines)}
   </main>
 </div>
-<aside id="c4ContextDrawer" role="dialog" aria-labelledby="c4DrawerTitle" aria-hidden="true">
+<div id="c4DrawerBackdrop" onclick="closeC4Drawer()"></div>
+<aside id="c4ContextDrawer" role="dialog" aria-modal="true" aria-labelledby="c4DrawerTitle" aria-hidden="true">
   <div class="drawer-head">
     <div><strong id="c4DrawerTitle">Composant C4</strong><div id="c4DrawerMeta" style="font-size:0.78rem;color:var(--muted);"></div></div>
-    <button type="button" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le panneau composant">Fermer</button>
+    <button type="button" id="btnCloseC4Drawer" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le panneau composant">Fermer</button>
   </div>
   <div class="drawer-body" id="c4DrawerBody"></div>
 </aside>
 <script>
 window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_context_json};
 let DAT_QFILTER = 'ALL';
+let _datDrawerReturnFocus = null;
 function _escHtml(s) {{ return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}
 function _normKey(s) {{ return String(s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, ''); }}
+function _qualBadgeClass(q) {{
+  const u = String(q || '').toUpperCase();
+  if (u === 'DECLARED' || u === 'COMPLIANT' || u === 'VALIDATED') return 'b-decl';
+  if (u === 'OBSERVED') return 'b-obs';
+  if (u === 'STALE') return 'b-stale';
+  if (u === 'DIVERGENT' || u === 'CONFLICTING' || u === 'NON_COMPLIANT') return 'b-conf';
+  if (u === 'INFERRED' || u === 'PROPOSED' || u === 'PARTIALLY_COMPLIANT') return 'b-inf';
+  return 'b-unk';
+}}
 function closeC4Drawer() {{
   const d = document.getElementById('c4ContextDrawer');
-  if (!d) return;
-  d.classList.remove('open');
-  d.setAttribute('aria-hidden', 'true');
+  const bd = document.getElementById('c4DrawerBackdrop');
+  if (d) {{ d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }}
+  if (bd) bd.classList.remove('open');
+  if (_datDrawerReturnFocus && typeof _datDrawerReturnFocus.focus === 'function') _datDrawerReturnFocus.focus();
+  _datDrawerReturnFocus = null;
 }}
 function openC4Drawer(compId, compName, compKind, compStatus) {{
+  _datDrawerReturnFocus = document.activeElement;
   const ctx = window.__MYARCHITEC_GRAPH_CONTEXT__ || {{}};
   const comps = ctx.components || {{}};
   const kName = _normKey(compName);
   const kId = _normKey(compId);
   let rec = comps[kName] || comps[kId] || comps[_normKey(ctx.project_slug)] || Object.values(comps)[0] || null;
   document.getElementById('c4DrawerTitle').textContent = compName || compId || 'Composant';
-  document.getElementById('c4DrawerMeta').textContent = (compKind || 'component') + ' · ' + (compStatus || (rec && rec.status) || 'OBSERVED') + (ctx.commit ? ' · ' + String(ctx.commit).slice(0, 8) : '');
+  const staleTxt = (rec && rec.stale_count > 0) ? ' · STALE : ' + rec.stale_count : '';
+  document.getElementById('c4DrawerMeta').textContent = (compKind || 'component') + ' · ' + (compStatus || (rec && rec.status) || 'OBSERVED') + staleTxt + (ctx.commit ? ' · ' + String(ctx.commit).slice(0, 8) : '');
   const parts = [];
   if (rec) {{
     if (rec.requirements && rec.requirements.length) {{
-      parts.push('<div class="drawer-sec"><h4>Exigences (' + rec.requirements.length + ')</h4>' + rec.requirements.map(r => '<div class="drawer-item"><strong>' + _escHtml(r.id) + '</strong> · <span class="qbadge b-obs">' + _escHtml(r.status) + '</span><div>' + _escHtml(r.title) + '</div></div>').join('') + '</div>');
+      parts.push('<div class="drawer-sec"><h4>Exigences (' + rec.requirements.length + ')</h4>' + rec.requirements.map(r => '<div class="drawer-item"><strong>' + _escHtml(r.id) + '</strong> · <span class="qbadge ' + _qualBadgeClass(r.qualification || r.status) + '">' + _escHtml(r.status) + '</span><div>' + _escHtml(r.title) + '</div></div>').join('') + '</div>');
     }}
     if (rec.spec_items && rec.spec_items.length) {{
-      parts.push('<div class="drawer-sec"><h4>Règles métier & Specs (' + rec.spec_items.length + ')</h4>' + rec.spec_items.map(s => '<div class="drawer-item"><strong>' + _escHtml(s.id) + '</strong> · <span class="qbadge b-inf">' + _escHtml(s.qualification) + '</span><div>' + _escHtml(s.title) + '</div></div>').join('') + '</div>');
+      parts.push('<div class="drawer-sec"><h4>Règles métier &amp; Specs (' + rec.spec_items.length + ')</h4>' + rec.spec_items.map(s => '<div class="drawer-item"><strong>' + _escHtml(s.id) + '</strong> · <span class="qbadge ' + _qualBadgeClass(s.qualification) + '">' + _escHtml(s.qualification) + '</span><div>' + _escHtml(s.title) + '</div></div>').join('') + '</div>');
     }}
     if (rec.adrs && rec.adrs.length) {{
-      parts.push('<div class="drawer-sec"><h4>Décisions ADR (' + rec.adrs.length + ')</h4>' + rec.adrs.map(a => '<div class="drawer-item"><strong>' + _escHtml(a.id) + '</strong> · ' + _escHtml(a.status) + '<div>' + _escHtml(a.title) + '</div></div>').join('') + '</div>');
+      parts.push('<div class="drawer-sec"><h4>Décisions ADR (' + rec.adrs.length + ')</h4>' + rec.adrs.map(a => '<div class="drawer-item"><strong>' + _escHtml(a.id) + '</strong> · <span class="qbadge ' + _qualBadgeClass(a.qualification || a.status) + '">' + _escHtml(a.status) + '</span><div>' + _escHtml(a.title) + '</div></div>').join('') + '</div>');
     }}
     if (rec.divergences && rec.divergences.length) {{
-      parts.push('<div class="drawer-sec"><h4>Divergences & Évolutions (' + rec.divergences.length + ')</h4>' + rec.divergences.map(dv => '<div class="drawer-item"><strong>' + _escHtml(dv.id) + '</strong> · ' + _escHtml(dv.severity) + '<div>' + _escHtml(dv.title) + '</div></div>').join('') + '</div>');
+      parts.push('<div class="drawer-sec"><h4>Divergences &amp; Évolutions (' + rec.divergences.length + ')</h4>' + rec.divergences.map(dv => '<div class="drawer-item"><strong>' + _escHtml(dv.id) + '</strong> · <span class="qbadge b-conf">' + _escHtml(dv.severity) + '</span><div>' + _escHtml(dv.title) + '</div></div>').join('') + '</div>');
     }}
     if (rec.sources && rec.sources.length) {{
       parts.push('<div class="drawer-sec"><h4>Evidence Viewer (' + rec.sources.length + ')</h4>' + rec.sources.map(src => '<div class="drawer-item"><code>' + _escHtml(src.file) + ':' + _escHtml(src.start_line) + '</code>' + (src.symbol ? ' — ' + _escHtml(src.symbol) : '') + '</div>').join('') + '</div>');
@@ -349,8 +369,11 @@ function openC4Drawer(compId, compName, compKind, compStatus) {{
   if (ctx.truncated) parts.push('<p style="font-size:0.76rem;color:var(--muted);">Index inline tronqué (budget HTML offline) — voir <code>' + _escHtml(ctx.graph_file || 'myarchitec-graph.json') + '</code>.</p>');
   document.getElementById('c4DrawerBody').innerHTML = parts.join('');
   const d = document.getElementById('c4ContextDrawer');
-  d.classList.add('open');
-  d.setAttribute('aria-hidden', 'false');
+  const bd = document.getElementById('c4DrawerBackdrop');
+  if (d) {{ d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); }}
+  if (bd) bd.classList.add('open');
+  const closeBtn = document.getElementById('btnCloseC4Drawer');
+  if (closeBtn) closeBtn.focus();
 }}
 document.addEventListener('click', ev => {{
   const node = ev.target.closest('.c4-node[data-component-id]');
@@ -360,6 +383,10 @@ document.addEventListener('click', ev => {{
 }});
 document.addEventListener('keydown', ev => {{
   if (ev.key === 'Escape') closeC4Drawer();
+  if (((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') || (ev.key === '/' && !['INPUT','TEXTAREA','SELECT'].includes((document.activeElement?.tagName || '').toUpperCase()))) {{
+    const search = document.getElementById('datSearch');
+    if (search) {{ ev.preventDefault(); search.focus(); search.select(); }}
+  }}
   if ((ev.key === 'Enter' || ev.key === ' ') && document.activeElement && document.activeElement.classList.contains('c4-node')) {{
     ev.preventDefault();
     const n = document.activeElement;

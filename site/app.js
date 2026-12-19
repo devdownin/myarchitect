@@ -122,14 +122,32 @@
     });
   }
 
-  // Quickstart tabs
-  const tabBtns = document.querySelectorAll(".tab-btn");
+  // Quickstart tabs (with ARIA keyboard navigation: ArrowLeft / ArrowRight / Home / End)
+  const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
   const tabPanels = document.querySelectorAll(".tab-panel");
-  tabBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.getAttribute("data-tab");
-      tabBtns.forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
+  function activateTab(btn, moveFocus = false) {
+    const target = btn.getAttribute("data-tab");
+    tabBtns.forEach((b) => {
+      const selected = b === btn;
+      b.setAttribute("aria-selected", String(selected));
+      b.setAttribute("tabindex", selected ? "0" : "-1");
+    });
+    tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
+    if (moveFocus) btn.focus();
+  }
+  tabBtns.forEach((btn, idx) => {
+    btn.setAttribute("tabindex", btn.getAttribute("aria-selected") === "true" ? "0" : "-1");
+    btn.addEventListener("click", () => activateTab(btn, false));
+    btn.addEventListener("keydown", (e) => {
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabBtns.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabBtns.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        activateTab(tabBtns[nextIdx], true);
+      }
     });
   });
 
@@ -154,6 +172,7 @@
   const searchInput = document.getElementById("mcp-search");
   const serverSelect = document.getElementById("mcp-server-filter");
   const toolsetSelect = document.getElementById("mcp-toolset-filter");
+  const resetBtn = document.getElementById("mcp-reset");
 
   const SERVER_LABELS = {
     repo: { label: "repo-mcp (read_only)", cls: "pill-repo" },
@@ -176,8 +195,17 @@
       return true;
     });
 
+    if (resetBtn) {
+      resetBtn.hidden = !(q || srv !== "all" || ts !== "all");
+    }
+
     if (countEl) {
       countEl.textContent = `${filtered.length} / ${MCP_TOOLS.length} outils affichés`;
+    }
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="empty-row">Aucun outil MCP ne correspond aux filtres actuels.</td></tr>`;
+      return;
     }
 
     tbody.innerHTML = filtered.map((t) => {
@@ -196,6 +224,15 @@
     if (el) el.addEventListener("input", renderTools);
     if (el) el.addEventListener("change", renderTools);
   });
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      if (searchInput) searchInput.value = "";
+      if (serverSelect) serverSelect.value = "all";
+      if (toolsetSelect) toolsetSelect.value = "all";
+      renderTools();
+      searchInput?.focus();
+    });
+  }
   renderTools();
 
   // Render Resources & Prompts
@@ -239,8 +276,24 @@
     }))
   ];
 
+  let paletteMatches = [];
+  let paletteSelected = 0;
+  let paletteReturnFocus = null;
+
+  function syncPaletteSelection() {
+    if (!paletteList) return;
+    const items = paletteList.querySelectorAll(".palette-item");
+    items.forEach((el, idx) => {
+      const sel = idx === paletteSelected;
+      el.classList.toggle("selected", sel);
+      el.setAttribute("aria-selected", String(sel));
+      if (sel) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   function openPalette() {
     if (!paletteBackdrop || !paletteInput) return;
+    paletteReturnFocus = document.activeElement;
     paletteBackdrop.classList.add("open");
     paletteInput.value = "";
     renderPalette("");
@@ -249,17 +302,37 @@
 
   function closePalette() {
     if (paletteBackdrop) paletteBackdrop.classList.remove("open");
+    if (paletteReturnFocus && typeof paletteReturnFocus.focus === "function") {
+      paletteReturnFocus.focus();
+    }
+    paletteReturnFocus = null;
   }
 
   function renderPalette(query) {
     if (!paletteList) return;
     const q = query.trim().toLowerCase();
-    const matches = PALETTE_ITEMS.filter((it) => !q || it.label.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q)).slice(0, 14);
+    paletteMatches = PALETTE_ITEMS.filter((it) => !q || it.label.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q)).slice(0, 14);
+    paletteSelected = 0;
     paletteList.innerHTML = "";
-    matches.forEach((it, idx) => {
+    if (!paletteMatches.length) {
+      const empty = document.createElement("li");
+      empty.className = "palette-item";
+      empty.textContent = "Aucun résultat.";
+      paletteList.appendChild(empty);
+      return;
+    }
+    paletteMatches.forEach((it, idx) => {
       const li = document.createElement("li");
       li.className = "palette-item" + (idx === 0 ? " selected" : "");
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(idx === 0));
       li.innerHTML = `<span>${it.label}</span><span class="palette-meta">${it.meta}</span>`;
+      li.addEventListener("mousemove", () => {
+        if (paletteSelected !== idx) {
+          paletteSelected = idx;
+          syncPaletteSelection();
+        }
+      });
       li.addEventListener("click", () => {
         it.action();
         closePalette();
@@ -277,10 +350,20 @@
   if (paletteInput) {
     paletteInput.addEventListener("input", () => renderPalette(paletteInput.value));
     paletteInput.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closePalette();
-      if (e.key === "Enter") {
-        const first = paletteList?.querySelector(".palette-item");
-        if (first) first.click();
+      if (e.key === "Escape") { closePalette(); return; }
+      if (!paletteMatches.length) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        paletteSelected = (paletteSelected + 1) % paletteMatches.length;
+        syncPaletteSelection();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        paletteSelected = (paletteSelected - 1 + paletteMatches.length) % paletteMatches.length;
+        syncPaletteSelection();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const item = paletteMatches[paletteSelected];
+        if (item) { item.action(); closePalette(); }
       }
     });
   }

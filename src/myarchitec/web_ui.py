@@ -135,7 +135,19 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .pill-bad { background: #FEE2E2; color: #991B1B; }
   .pill-muted { background: #F1F5F9; color: #475569; }
   .pill-nv { background: #E2E8F0; color: #334155; border: 1px solid #94A3B8; }
-  .btn { display: inline-block; padding: 6px 11px; border-radius: 6px; border: 1px solid #CBD5E1; background: #fff; color: var(--primary); text-decoration: none; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+  .btn { display: inline-block; padding: 6px 11px; border-radius: 6px; border: 1px solid #CBD5E1; background: #fff; color: var(--primary); text-decoration: none; font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms ease, border-color 140ms ease; }
+  .btn:active:not(:disabled) { transform: scale(0.97); }
+  .btn:focus-visible, .tab-btn:focus-visible, .chip-btn:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
+  @media (hover: hover) and (pointer: fine) { .btn:hover:not(:disabled) { border-color: var(--primary); } }
+  .studio-drawer-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 105; opacity: 0; pointer-events: none; transition: opacity 180ms ease; }
+  .studio-drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+  .studio-drawer { position: fixed; top: 0; right: 0; width: min(500px, 95vw); height: 100vh; background: var(--card); border-left: 2px solid var(--border); z-index: 110; display: flex; flex-direction: column; padding: 16px; overflow-y: auto; box-shadow: -8px 0 28px rgba(0, 0, 0, 0.22); transform: translateX(100%); visibility: hidden; transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 220ms; }
+  .studio-drawer.open { transform: translateX(0); visibility: visible; transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s; }
+  .studio-drawer details { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+  .studio-drawer summary { cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--primary); }
+  body.dark-mode .studio-drawer summary { color: #93C5FD; }
+  .studio-drawer ul { margin: 6px 0 0 0; padding-left: 16px; font-size: 0.82rem; }
+  @media (prefers-reduced-motion: reduce) { .btn, .studio-drawer, .studio-drawer-backdrop { transition: none !important; } }
   body.dark-mode .btn { background: #0F172A; border-color: #475569; color: #E2E8F0; }
   .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
   body.dark-mode .btn-primary { background: #2563EB; border-color: #2563EB; color: #fff; }
@@ -1698,13 +1710,28 @@ async function loadPortfolioTrends() {
     const multi = (data.series || []).filter(s => s.snapshots_count >= 2);
     if (!multi.length) { sec.style.display = 'none'; return; }
     sec.style.display = 'block';
-    box.innerHTML = multi.map(s => '<div class="card" style="flex:1;min-width:300px;"><div class="card-head"><h3>' + escHtml(s.project) + '</h3><span class="pill ' + (s.trend_direction === 'improving' ? 'pill-ok' : (s.trend_direction === 'regressing' ? 'pill-bad' : 'pill-muted')) + '">' + escHtml(s.trend_direction) + ' (' + (s.deltas.score_vs_previous >= 0 ? '+' : '') + s.deltas.score_vs_previous + ')</span></div><div>' + (s.trend_svg || '') + '</div></div>').join('');
-  } catch (e) {}
+    const TREND_FR = { improving: 'En hausse', regressing: 'En baisse', stable: 'Stable' };
+    box.innerHTML = multi.map(s => {
+      const cls = s.trend_direction === 'improving' ? 'pill-ok' : (s.trend_direction === 'regressing' ? 'pill-bad' : 'pill-muted');
+      const label = TREND_FR[s.trend_direction] || s.trend_direction;
+      const dScore = s.deltas.score_vs_previous;
+      const dP01 = s.deltas.open_p0_p1_vs_previous;
+      const latestStale = (s.points && s.points.length) ? (s.points[s.points.length - 1].stale_count || 0) : 0;
+      const stalePill = latestStale > 0 ? ' <span class="pill pill-warn">STALE : ' + latestStale + '</span>' : '';
+      const p01Txt = ' · P0/P1 ' + (dP01 > 0 ? '+' + dP01 : dP01);
+      return '<div class="card" style="flex:1;min-width:300px;"><div class="card-head"><h3>' + escHtml(s.project) + '</h3><div><span class="pill ' + cls + '">' + escHtml(label) + ' (' + (dScore >= 0 ? '+' : '') + dScore + escHtml(p01Txt) + ')</span>' + stalePill + '</div></div><div>' + (s.trend_svg || '') + '</div></div>';
+    }).join('');
+  } catch (e) {
+    toast('Impossible de charger les tendances multi-audits.', true);
+  }
 }
 async function runBatchConfirm() {
   if (!RV.path || !RV.data || !RV.data.items) return;
   const pending = RV.data.items.filter(it => !it.done && (it.kind === 'finding' || it.kind === 'spec_item' || it.origin === 'deterministic')).slice(0, 20);
   if (!pending.length) { toast('Aucun élément éligible à la confirmation par lot.'); return; }
+  const btn = document.getElementById('btnRvBatchConfirm');
+  const prevTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Application (' + pending.length + ')…'; }
   const reviewer = (document.getElementById('rvReviewer')?.value || '').trim();
   const payload = {
     results_rel_path: RV.path,
@@ -1714,29 +1741,85 @@ async function runBatchConfirm() {
     const r = await fetch('/api/review/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const res = await r.json();
     if (!r.ok) { toast(res.message || 'Erreur revue par lot.', true); return; }
-    if (res.queue) { RV.data = res.queue; renderReview(); }
-    toast(res.applied_count + ' décision(s) appliquée(s) par lot.');
-  } catch (e) { toast('Erreur réseau revue par lot.', true); }
+    if (res.queue) {
+      RV.data = res.queue;
+      renderReview();
+      const undoBtn = document.getElementById('btnRvUndo');
+      if (undoBtn) undoBtn.disabled = !res.queue.undo_available;
+    }
+    const errSuffix = (res.errors && res.errors.length) ? ' (' + res.errors.length + ' erreur(s))' : '';
+    toast(res.applied_count + ' décision(s) appliquée(s) par lot.' + errSuffix, Boolean(res.errors && res.errors.length));
+  } catch (e) {
+    toast('Erreur réseau revue par lot.', true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = prevTxt || 'Confirmer le lot'; }
+  }
+}
+let _studioDrawerReturnFocus = null;
+function closeStudioComponentDrawer() {
+  const drawer = document.getElementById('studioCompDrawer');
+  const backdrop = document.getElementById('studioCompBackdrop');
+  if (drawer) { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); }
+  if (backdrop) backdrop.classList.remove('open');
+  if (_studioDrawerReturnFocus && typeof _studioDrawerReturnFocus.focus === 'function') {
+    _studioDrawerReturnFocus.focus();
+  }
+  _studioDrawerReturnFocus = null;
 }
 async function openStudioComponentDrawer(relDir) {
+  const drawer = document.getElementById('studioCompDrawer');
+  const backdrop = document.getElementById('studioCompBackdrop');
+  const body = document.getElementById('studioCompBody');
+  if (!drawer || !body) return;
+  _studioDrawerReturnFocus = document.activeElement;
+  body.innerHTML = '<p class="muted">Chargement du graphe AKM v2…</p>';
+  drawer.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+  if (backdrop) backdrop.classList.add('open');
+  const closeBtn = document.getElementById('btnCloseStudioCompDrawer');
+  if (closeBtn) closeBtn.focus();
   try {
     const r = await fetch('/api/graph/context?rel_path=' + encodeURIComponent(relDir || '.'));
-    if (!r.ok) return;
+    if (!r.ok) {
+      body.innerHTML = '<p class="muted">Impossible de charger le graphe AKM v2 (HTTP ' + r.status + ').</p>';
+      toast('Erreur lors du chargement du contexte composant.', true);
+      return;
+    }
     const ctx = await r.json();
-    const drawer = document.getElementById('studioCompDrawer');
-    const body = document.getElementById('studioCompBody');
-    if (!drawer || !body) return;
     const comps = Object.values(ctx.components || {});
-    body.innerHTML = comps.length ? comps.map(c => '<div class="card" style="margin-bottom:10px;"><h4>' + escHtml(c.name) + ' <span class="pill pill-muted">' + escHtml(c.status) + '</span></h4><div class="muted">Exigences: ' + (c.requirements || []).length + ' · Specs: ' + (c.spec_items || []).length + ' · ADR: ' + (c.adrs || []).length + ' · Sources: ' + (c.sources || []).length + '</div></div>').join('') : '<p class="muted">Aucun composant dans le graphe AKM v2.</p>';
-    drawer.style.display = 'flex';
-    drawer.setAttribute('aria-hidden', 'false');
-  } catch (e) {}
+    if (!comps.length) {
+      body.innerHTML = '<p class="muted">Aucun composant dans le graphe AKM v2.</p>';
+      return;
+    }
+    body.innerHTML = comps.map(c => {
+      const reqs = c.requirements || [];
+      const specs = c.spec_items || [];
+      const adrs = c.adrs || [];
+      const srcs = c.sources || [];
+      const staleBadge = (c.stale_count || 0) > 0 ? ' <span class="pill pill-warn">STALE : ' + c.stale_count + '</span>' : '';
+      const reqDet = reqs.length ? '<details><summary>Exigences (' + reqs.length + ')</summary><ul>' + reqs.slice(0, 15).map(x => '<li><strong>' + escHtml(x.id) + '</strong> (' + escHtml(x.status) + ') — ' + escHtml(x.title) + '</li>').join('') + '</ul></details>' : '';
+      const specDet = specs.length ? '<details><summary>Règles & Specs (' + specs.length + ')</summary><ul>' + specs.slice(0, 15).map(x => '<li><strong>' + escHtml(x.id) + '</strong> [' + escHtml(x.qualification) + '] — ' + escHtml(x.title) + '</li>').join('') + '</ul></details>' : '';
+      const adrDet = adrs.length ? '<details><summary>Décisions ADR (' + adrs.length + ')</summary><ul>' + adrs.slice(0, 10).map(x => '<li><strong>' + escHtml(x.id) + '</strong> (' + escHtml(x.status) + ') — ' + escHtml(x.title) + '</li>').join('') + '</ul></details>' : '';
+      const srcDet = srcs.length ? '<details><summary>Sources (' + srcs.length + ')</summary><ul>' + srcs.slice(0, 10).map(x => '<li><code>' + escHtml(x.file) + ':' + escHtml(x.start_line) + '</code></li>').join('') + '</ul></details>' : '';
+      return '<div class="card" style="margin-bottom:10px;"><div class="card-head"><h4>' + escHtml(c.name) + '</h4><div><span class="pill pill-muted">' + escHtml(c.status) + '</span>' + staleBadge + '</div></div><div class="muted">Exigences : ' + reqs.length + ' · Specs : ' + specs.length + ' · ADR : ' + adrs.length + ' · Sources : ' + srcs.length + '</div>' + reqDet + specDet + adrDet + srcDet + '</div>';
+    }).join('');
+  } catch (e) {
+    body.innerHTML = '<p class="muted">Erreur réseau lors du chargement du graphe AKM v2.</p>';
+    toast('Erreur réseau lors du chargement du contexte composant.', true);
+  }
 }
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') {
+    const drawer = document.getElementById('studioCompDrawer');
+    if (drawer && drawer.classList.contains('open')) closeStudioComponentDrawer();
+  }
+});
 </script>
-<aside id="studioCompDrawer" role="dialog" aria-label="Contexte composant AKM v2" aria-hidden="true" style="display:none;position:fixed;top:0;right:0;width:min(460px,94vw);height:100vh;background:var(--card);border-left:2px solid var(--border);z-index:110;flex-direction:column;padding:16px;overflow-y:auto;box-shadow:-8px 0 28px rgba(0,0,0,0.2);">
+<div id="studioCompBackdrop" class="studio-drawer-backdrop" onclick="closeStudioComponentDrawer()"></div>
+<aside id="studioCompDrawer" class="studio-drawer" role="dialog" aria-modal="true" aria-label="Contexte composant AKM v2" aria-hidden="true">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
     <strong>Contexte Composant (AKM v2)</strong>
-    <button type="button" class="btn" onclick="const d=document.getElementById('studioCompDrawer');d.style.display='none';d.setAttribute('aria-hidden','true');">Fermer</button>
+    <button type="button" id="btnCloseStudioCompDrawer" class="btn" onclick="closeStudioComponentDrawer()">Fermer</button>
   </div>
   <div id="studioCompBody"></div>
 </aside>
@@ -2434,6 +2517,41 @@ def create_studio_app(
             render_dat_outputs(model, dat_file.parent, formats=("md", "html", "json"))
             return JSONResponse(_build_dat_review_payload(dat_file))
 
+    graph_context_cache: dict[str, tuple[tuple[tuple[str, int, int], ...], dict[str, Any]]] = {}
+    history_cache: dict[str, tuple[tuple[tuple[str, int, int], ...], dict[str, Any]]] = {}
+    _MAX_STUDIO_CACHE = 32
+
+    def _dir_mtime_signature(base_dir: Path, rel_candidates: tuple[str, ...]) -> tuple[tuple[str, int, int], ...]:
+        sig: list[tuple[str, int, int]] = []
+        for rel in rel_candidates:
+            cand = base_dir / rel
+            if cand.is_file():
+                try:
+                    st = cand.stat()
+                    sig.append((rel, int(st.st_mtime_ns), int(st.st_size)))
+                except OSError:
+                    continue
+        return tuple(sig)
+
+    def _history_mtime_signature(base_dir: Path) -> tuple[tuple[str, int, int], ...]:
+        sig: list[tuple[str, int, int]] = []
+        if not base_dir.is_dir():
+            return ()
+        for fname in ("audit-results.json", "myarchitec-graph.json"):
+            for p in sorted(base_dir.rglob(fname)):
+                try:
+                    rel = p.resolve().relative_to(base_dir.resolve()).as_posix()
+                except ValueError:
+                    continue
+                if "work/" in rel or rel.count("/") > 3:
+                    continue
+                try:
+                    st = p.stat()
+                    sig.append((rel, int(st.st_mtime_ns), int(st.st_size)))
+                except OSError:
+                    continue
+        return tuple(sig)
+
     async def api_review_batch(request: Request) -> Response:
         data = await request.json()
         r_rel = str(data.get("results_rel_path") or "").strip()
@@ -2441,6 +2559,11 @@ def create_studio_app(
         if not r_rel or not isinstance(raw_items, list) or not raw_items:
             return JSONResponse(
                 {"error": "invalid_input", "message": "results_rel_path et items[] requis."},
+                status_code=400,
+            )
+        if len(raw_items) > 200:
+            return JSONResponse(
+                {"error": "invalid_input", "message": "Lot trop volumineux (maximum 200 décisions par appel)."},
                 status_code=400,
             )
         try:
@@ -2454,6 +2577,7 @@ def create_studio_app(
         errors: list[dict[str, Any]] = []
         last_queue: dict[str, Any] | None = None
         with review_lock:
+            snapshot = r_file.read_text(encoding="utf-8")
             for item in raw_items:
                 if not isinstance(item, dict):
                     continue
@@ -2464,6 +2588,15 @@ def create_studio_app(
                     errors.append({"id": item.get("id"), "kind": item.get("kind"), "message": exc.message})
             if last_queue is None:
                 last_queue = build_review_queue(r_file)
+            if applied_count > 0:
+                key = str(r_file.resolve())
+                stack = review_undo_stack.setdefault(key, [])
+                stack.append(snapshot)
+                if len(stack) > 20:
+                    del stack[:-20]
+                last_queue["undo_available"] = True
+            else:
+                last_queue["undo_available"] = _undo_available(r_file)
         return JSONResponse({"applied_count": applied_count, "errors": errors, "queue": last_queue})
 
     async def api_graph_context(request: Request) -> Response:
@@ -2475,6 +2608,23 @@ def create_studio_app(
         if not target.exists():
             return JSONResponse({"error": "not_found", "message": "Dossier projet introuvable."}, status_code=404)
         proj_dir = target.parent if target.is_file() else target
+        cache_key = str(proj_dir.resolve())
+        sig = _dir_mtime_signature(
+            proj_dir,
+            (
+                "myarchitec-graph.json",
+                "audit-results.json",
+                "dat-knowledge.json",
+                "dat/dat-knowledge.json",
+                "spec-registry.json",
+                "specs/spec-registry.json",
+                "evidence/evidence-index.json",
+            ),
+        )
+        cached = graph_context_cache.get(cache_key)
+        if cached is not None and cached[0] == sig:
+            return JSONResponse(cached[1])
+
         dat_model = None
         for cand in (proj_dir / "dat-knowledge.json", proj_dir / "dat" / "dat-knowledge.json"):
             if cand.is_file():
@@ -2486,11 +2636,23 @@ def create_studio_app(
                     dat_model = None
                 break
         ctx = build_component_context_index(proj_dir, dat_model=dat_model)
+        if len(graph_context_cache) >= _MAX_STUDIO_CACHE:
+            graph_context_cache.pop(next(iter(graph_context_cache)))
+        graph_context_cache[cache_key] = (sig, ctx)
         return JSONResponse(ctx)
 
     async def api_history(request: Request) -> Response:
         slug = str(request.query_params.get("slug") or "").strip() or None
-        return JSONResponse(build_project_history(root, project_slug=slug))
+        cache_key = slug or "__all__"
+        sig = _history_mtime_signature(root)
+        cached = history_cache.get(cache_key)
+        if cached is not None and cached[0] == sig:
+            return JSONResponse(cached[1])
+        payload = build_project_history(root, project_slug=slug)
+        if len(history_cache) >= _MAX_STUDIO_CACHE:
+            history_cache.pop(next(iter(history_cache)))
+        history_cache[cache_key] = (sig, payload)
+        return JSONResponse(payload)
 
     async def reports_index(_request: Request) -> Response:
         body = render_reports_gallery_html(root, url_prefix="/reports", studio_link=True)

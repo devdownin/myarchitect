@@ -558,27 +558,37 @@ def render_history_trend_svg(
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" '
         f'aria-label="{html.escape(title, quote=True)}" '
-        'style="width:100%;height:auto;max-width:560px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;">',
-        f'<text x="{pad_l}" y="20" font-family="Segoe UI,system-ui,sans-serif" font-size="12" font-weight="700" fill="#1B365D">{html.escape(title)}</text>',
+        'style="width:100%;height:auto;max-width:560px;background:var(--card,#FFFFFF);border:1px solid var(--border,#E2E8F0);border-radius:8px;">',
+        f'<text x="{pad_l}" y="20" font-family="Segoe UI,system-ui,sans-serif" font-size="12" font-weight="700" fill="var(--text,#1B365D)">{html.escape(title)}</text>',
     ]
     for tick in (0, 50, 100):
         yt = _y_score(tick)
-        parts.append(f'<line x1="{pad_l}" y1="{yt:.1f}" x2="{w - pad_r}" y2="{yt:.1f}" stroke="#E2E8F0" stroke-dasharray="4 3" />')
-        parts.append(f'<text x="{pad_l - 6}" y="{yt + 3:.1f}" text-anchor="end" font-family="Segoe UI,sans-serif" font-size="9" fill="#64748B">{tick}</text>')
+        parts.append(f'<line x1="{pad_l}" y1="{yt:.1f}" x2="{w - pad_r}" y2="{yt:.1f}" stroke="var(--border,#E2E8F0)" stroke-dasharray="4 3" />')
+        parts.append(f'<text x="{pad_l - 6}" y="{yt + 3:.1f}" text-anchor="end" font-family="Segoe UI,sans-serif" font-size="9" fill="var(--muted,#64748B)">{tick}</text>')
 
     coords = [(_x(i), _y_score(float(p.get("maturity_score") or 0.0))) for i, p in enumerate(pts)]
     if len(coords) >= 2:
         poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
-        parts.append(f'<polyline fill="none" stroke="#1B365D" stroke-width="2.4" points="{poly}" />')
+        base_y = _y_score(0)
+        area_pts = f"{coords[0][0]:.1f},{base_y:.1f} {poly} {coords[-1][0]:.1f},{base_y:.1f}"
+        parts.append(f'<polygon fill="var(--primary,#2563EB)" fill-opacity="0.09" points="{area_pts}" />')
+        parts.append(f'<polyline fill="none" stroke="var(--primary,#2563EB)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="{poly}" />')
 
     for i, (p, (x, y)) in enumerate(zip(pts, coords)):
         score = float(p.get("maturity_score") or 0.0)
         p01 = int(p.get("open_p0_p1_findings") or 0)
+        stale = int(p.get("stale_count") or 0)
+        commit_short = str(p.get("commit") or "")[:8]
         lbl = str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}")[-10:]
-        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5" />')
-        parts.append(f'<text x="{x:.1f}" y="{max(pad_t + 10, y - 9):.1f}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="9" font-weight="700" fill="#1B365D">{score:.0f}</text>')
-        parts.append(f'<text x="{x:.1f}" y="{h - 22}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8.5" fill="#475569">{html.escape(lbl)}</text>')
-        parts.append(f'<text x="{x:.1f}" y="{h - 10}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8" fill="#B91C1C">P0/P1:{p01}</text>')
+        tip = f"{lbl} · Score {score:.1f}/100 · P0/P1: {p01}" + (f" · STALE: {stale}" if stale else "") + (f" · {commit_short}" if commit_short else "")
+        parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="var(--primary,#2563EB)" stroke="var(--card,#FFFFFF)" stroke-width="1.5">'
+            f"<title>{html.escape(tip)}</title></circle>"
+        )
+        parts.append(f'<text x="{x:.1f}" y="{max(pad_t + 10, y - 9):.1f}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="9" font-weight="700" fill="var(--text,#1B365D)">{score:.0f}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{h - 22}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8.5" fill="var(--muted,#475569)">{html.escape(lbl)}</text>')
+        sub_meta = f"P0/P1:{p01}" + (f" · ST:{stale}" if stale else "")
+        parts.append(f'<text x="{x:.1f}" y="{h - 10}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8" fill="#DC2626">{html.escape(sub_meta)}</text>')
 
     parts.append("</svg>")
     return "\n".join(parts)
