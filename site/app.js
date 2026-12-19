@@ -55,7 +55,13 @@
     { name: "manage_dat_mapping", server: "report", toolsets: ["dat"], desc: "Gestion gouvernée du registre de mappings Git ↔ fournisseur de déploiement (Octopus)." },
     { name: "get_review_queue", server: "report", toolsets: ["audit"], desc: "File d'instruction priorisée (bloquantes CAT, non vérifiables, indices F-AUTO-*)." },
     { name: "export_remediation_issues", server: "report", toolsets: ["audit"], desc: "Export du plan de remédiation P0–P3 vers Jira CSV, CSV générique ou GitHub Issues Markdown." },
-    { name: "review_dat_decision", server: "report", toolsets: ["dat"], desc: "Validation/rejet d'ADR proposée ou acquittement de divergence + régénération dat.md/dat.html." }
+    { name: "review_dat_decision", server: "report", toolsets: ["dat"], desc: "Validation/rejet d'ADR proposée ou acquittement de divergence + régénération dat.md/dat.html." },
+    { name: "list_audits", server: "report", toolsets: ["audit"], desc: "Liste paginée (cursor/limit) des audits et dossiers disponibles dans un répertoire de livrables." },
+    { name: "get_audit_summary", server: "report", toolsets: ["audit"], desc: "Synthèse compacte et versionnée d'un audit-results.json (score, verdict CAT, top risques, limites)." },
+    { name: "get_component_context", server: "report", toolsets: ["audit", "specs"], desc: "Exploration d'un composant du graphe AKM v2 (exigences STD-*, règles RG-*, ADR, sources, STALE)." },
+    { name: "get_business_rules", server: "report", toolsets: ["specs"], desc: "Interrogation paginée des règles métier RG-* depuis spec-registry.json avec provenance et limites." },
+    { name: "get_documentation_impact", server: "report", toolsets: ["audit"], desc: "Calcul déterministe des éléments documentaires devenus STALE (RG-*, STD-*, ADR, arc42) sur une PR." },
+    { name: "validate_dossier_consistency", server: "report", toolsets: ["audit", "specs"], desc: "Exécution des 5 contrôles de validation croisée inter-livrables (API, C4, preuves, Word/HTML/JSON, diff)." }
   ];
 
   const MCP_RESOURCES = [
@@ -67,8 +73,10 @@
     { uri: "myarchitec://schemas/audit-results", desc: "JSON Schema canonique v1.2 (audit-results.schema.json)." },
     { uri: "myarchitec://schemas/dat-knowledge", desc: "JSON Schema du modèle Auto-DAT (dat-knowledge.schema.json)." },
     { uri: "myarchitec://schemas/supervision-manifest", desc: "JSON Schema du manifeste Argos (supervision-manifest.schema.json)." },
+    { uri: "myarchitec://schemas/myarchitec-graph", desc: "JSON Schema canonique AKM v2 (myarchitec-graph.schema.json)." },
+    { uri: "myarchitec://schemas/spec-registry", desc: "JSON Schema du registre typé des spécifications (spec-registry.schema.json)." },
     { uri: "myarchitec://templates/dat-arc42", desc: "Gabarit Handlebars arc42 utilisé par generate_dat." },
-    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (8 compétences ≤ 3 000 car. + skill://{name}/SKILL.md)." }
+    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (12 compétences ≤ 3 000 car. + templates dynamiques)." }
   ];
 
   const MCP_PROMPTS = [
@@ -78,7 +86,10 @@
     { name: "spec-discovery", desc: "Guide pas-à-pas pour produire les spécifications 01/02/03 + Word." },
     { name: "dat-generate", desc: "Workflow guidé de génération et vérification d'un DAT arc42." },
     { name: "dat-review-divergences", desc: "Workflow guidé d'arbitrage des divergences et ADR proposées." },
-    { name: "kafka-and-argos-review", desc: "Revue transverse Kafka multi-dépôts et manifeste de supervision Argos." }
+    { name: "kafka-and-argos-review", desc: "Revue transverse Kafka multi-dépôts et manifeste de supervision Argos." },
+    { name: "explain-audit", desc: "Explication pédagogique d'un audit selon l'audience (technique ou CODIR)." },
+    { name: "prepare-architecture-review", desc: "Préparation d'une synthèse décisionnelle pour comité d'architecture (CAT)." },
+    { name: "architecture-impact-review", desc: "Analyse d'impact architectural et documentaire (STALE) d'une PR/release." }
   ];
 
   // Theme management

@@ -266,7 +266,16 @@ def build_kex_skills_catalog(
 
     skills_dir = root / "skills"
     if skills_dir.is_dir():
-        for skill_dir in sorted(skills_dir.glob("spec-*")):
+        extra_skill_names = (
+            "architecture-diff-and-impact",
+            "cross-deliverable-validation",
+            "adr-lifecycle",
+            "architecture-review-brief",
+        )
+        skill_dirs = list(sorted(skills_dir.glob("spec-*"))) + [
+            skills_dir / name for name in extra_skill_names if (skills_dir / name).is_dir()
+        ]
+        for skill_dir in skill_dirs:
             skill_md = skill_dir / "SKILL.md"
             if skill_md.is_file():
                 normalized = skill_md.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")

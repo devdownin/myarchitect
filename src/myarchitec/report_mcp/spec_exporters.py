@@ -17,6 +17,8 @@ from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
+from .calm_exporter import export_calm_architecture
+
 HTTP_KINDS = {"spring_http", "csharp_http", "csharp_minimal_api", "python_http"}
 VALID_HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 _PATH_PARAM_RE = re.compile(r"\{([A-Za-z0-9_.\-]+)\}")
@@ -268,14 +270,54 @@ def export_structurizr_dsl(
     }
 
 
+def export_madr_files(
+    adrs: Sequence[dict[str, Any]],
+    output_dir: str | Path,
+) -> dict[str, Any]:
+    """Exporte une liste d'ADR au format Markdown MADR (`ADR-NNN-<slug>.md`)."""
+    out = Path(output_dir).expanduser().resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    files: list[str] = []
+    for idx, adr in enumerate(adrs, start=1):
+        adr_id = str(adr.get("adr_id") or f"ADR-{idx:03d}").strip()
+        title = str(adr.get("title") or adr_id).strip()
+        slug = re.sub(r"[^a-z0-9-]+", "-", title.lower()).strip("-") or "decision"
+        status = str(adr.get("status") or "PROPOSED_TO_CONFIRM").strip()
+        decision = str(adr.get("decision") or "-").strip()
+        rationale = str(adr.get("rationale") or "Non renseigné.").strip()
+        comps = ", ".join(adr.get("linked_components") or []) or "-"
+        reqs = ", ".join(adr.get("linked_requirements") or []) or "-"
+        findings = ", ".join(adr.get("linked_findings") or []) or "-"
+        md = (
+            f"# {adr_id} — {title}\n\n"
+            f"- **Statut :** `{status}`\n"
+            f"- **Qualification :** `{adr.get('qualification', 'DECLARED')}`\n"
+            f"- **Composants liés :** {comps}\n"
+            f"- **Exigences liées :** {reqs}\n"
+            f"- **Constats liés :** {findings}\n\n"
+            f"## Décision\n\n{decision}\n\n"
+            f"## Justification\n\n{rationale}\n"
+        )
+        leaked = contains_unredacted_secret(md)
+        if leaked:
+            raise AuditError(
+                ErrorCode.SECRET_EXPOSURE_BLOCKED,
+                f"Secret non masqué détecté dans {adr_id}: {', '.join(leaked)}.",
+            )
+        target = out / f"{adr_id}-{slug[:48]}.md"
+        target.write_text(md, encoding="utf-8")
+        files.append(str(target))
+    return {"output_dir": str(out), "count": len(files), "files": files}
+
+
 def export_spec_artifacts(
     output_dir: str | Path,
     source_path: str | Path | None = None,
-    formats: Sequence[Literal["openapi", "structurizr"]] = ("openapi", "structurizr"),
+    formats: Sequence[Literal["openapi", "structurizr", "calm"]] = ("openapi", "structurizr"),
     project_name: str | None = None,
     ref: str | None = None,
 ) -> dict[str, Any]:
-    """Exporte `openapi-inferred.yaml` et/ou `workspace.dsl` depuis `work/` existant ou `source_path`."""
+    """Exporte `openapi-inferred.yaml`, `workspace.dsl` et/ou `calm.json` depuis `work/` ou `source_path`."""
     out = prepare_output_dir(Path(output_dir), create_evidence=False, create_work=True)
     work_dir = out / "work"
     topo_file = work_dir / "topology.json"
@@ -312,6 +354,13 @@ def export_spec_artifacts(
             out / "workspace.dsl",
             project_name=str(resolved_name),
             surfaces_res=surf,
+        )
+    if "calm" in formats:
+        exported["calm"] = export_calm_architecture(
+            topo,
+            surf,
+            out / "calm.json",
+            project_name=str(resolved_name),
         )
 
     return {

@@ -99,19 +99,28 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
     assert info["active_toolsets"] == ["dat"]
     assert set(info["implemented_tools"]) == dat_tools
 
-    # Serveur complet : 10 Resources & 7 Prompts
+    # Serveur complet : 12 Resources & 10 Prompts
     full_srv = create_unified_server(profile="full")
     res_uris = {str(r.uri) for r in asyncio.run(full_srv.list_resources())}
-    assert len(res_uris) == 10
+    assert len(res_uris) == 12
     assert {
         "myarchitec://schemas/dat-knowledge",
         "myarchitec://schemas/supervision-manifest",
+        "myarchitec://schemas/myarchitec-graph",
+        "myarchitec://schemas/spec-registry",
         "myarchitec://templates/dat-arc42",
     } <= res_uris
 
     prompt_names = {p.name for p in asyncio.run(full_srv.list_prompts())}
-    assert len(prompt_names) == 7
-    assert {"dat-generate", "dat-review-divergences", "kafka-and-argos-review"} <= prompt_names
+    assert len(prompt_names) == 10
+    assert {
+        "dat-generate",
+        "dat-review-divergences",
+        "kafka-and-argos-review",
+        "explain-audit",
+        "prepare-architecture-review",
+        "architecture-impact-review",
+    } <= prompt_names
 
 
 def test_run_pre_audit_review_queue_dat_decision_issues_and_report_urls(tmp_path: Path) -> None:

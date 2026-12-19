@@ -109,13 +109,19 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `compare_dat` | Implémenté | `baseline_path`, `current_path` | Diff structuré entre deux instantanés `dat-knowledge.json` (composants, ADR, divergences) | Lecture seule sur les instantanés |
 | `manage_dat_mapping` | Implémenté | `action` (`list`\|`upsert`\|`delete`), `component_id?`, `provider?`, `instance_url?`, `space_id?`, `project_id?`, `actor?`, `notes?` | Gère le registre validé des mappings composant Git ↔ fournisseur de déploiement | Configuré en `governed-only` dans Kex-anHarness |
 | `review_dat_decision` | Implémenté | `dat_knowledge_path`, `kind` (`adr`\|`divergence`), `item_id`, `decision` (`validate`\|`reject`\|`ack`), `reviewer?`, `justification?` | Valide/rejette une ADR proposée ou acquitte une divergence dans `dat-knowledge.json`, puis régénère `dat.md` et `dat.html` (+ `report_urls`) | Configuré en `governed-only` dans Kex-anHarness |
+| `list_audits` | Implémenté | `reports_dir?`, `cursor?`, `limit?` (`50`, max `200`) | Liste paginée (`items`, `total`, `next_cursor`, `has_more`) des audits/dossiers | Lecture seule |
+| `get_audit_summary` | Implémenté | `audit_results_path` | Synthèse compacte versionnée (maturité, verdict CAT, top 5 risques, limitations) | Lecture seule |
+| `get_component_context` | Implémenté | `output_dir`, `component_id?` | Contexte composant du graphe AKM v2 (exigences `STD-*`, règles `RG-*`, ADR, sources, `stale_count`) | Lecture seule |
+| `get_business_rules` | Implémenté | `output_dir`, `domain?`, `component?`, `review_status?`, `qualification?`, `cursor?`, `limit?` | Liste paginée des règles métier `RG-*` depuis `spec-registry.json` avec provenance et limites | Lecture seule |
+| `get_documentation_impact` | Implémenté | `repo_path`, `baseline_dir`, `base_ref?`, `head_ref?`, `current_audit_results_path?`, `apply_stale?`, `output_dir?` | Impact architectural & documentaire déterministe (`impact_hash`, `STALE`, `unresolved_calls`, résumé Markdown PR) | Lecture seule (sauf `apply_stale` dans `output_dir`) |
+| `validate_dossier_consistency` | Implémenté | `output_dir`, `source_path?`, `baseline_dir?` | Exécute les 5 contrôles de validation croisée inter-livrables (`api_vs_code`, `c4_vs_code`, `req_and_rules_vs_evidence`, `word_html_json_alignment`, `version_diff_reproducibility`) | Lecture seule |
 
 ---
 
 ## 5. Serveur unifié : `myarchitec-mcp` & Transports réseau
 
 - **Entrypoint :** `myarchitec-mcp [--profile read-only|full] [--toolsets ...]` (`python -m myarchitec.unified_mcp`) ou `myarchitec mcp [--profile read-only|full] [--toolsets ...]`.
-- **Filtrage par toolsets (`--toolsets`) :** permet de réduire la surface exposée au client MCP en combinant `all` (défaut, `49` outils uniques) ou une liste séparée par virgules parmi `audit`, `specs`, `dat`, `kafka`, `argos`, `exec` (les outils socles `core` restent toujours inclus).
+- **Filtrage par toolsets (`--toolsets`) :** permet de réduire la surface exposée au client MCP en combinant `all` (défaut, `55` outils uniques) ou une liste séparée par virgules parmi `audit`, `specs`, `dat`, `kafka`, `argos`, `exec` (les outils socles `core` restent toujours inclus).
 - **Notifications de progression MCP :** les opérations longues (`bootstrap_audit`, `run_pre_audit`, `generate_audit_report`, `generate_dat`) émettent des notifications de progression (`ctx.report_progress` / `ctx.info`) lorsque le client MCP le supporte.
 - **Transports supportés :**
   - `stdio` (défaut) : JSON-RPC MCP standard pour Claude, IDE ou clients locaux.
@@ -130,7 +136,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 
 ---
 
-## 6. Resources (`10`) et Prompts (`7`) MCP natifs (`myarchitec-mcp` & `myarchitec-report-mcp`)
+## 6. Resources (`12` + `4` templates) et Prompts (`10`) MCP natifs (`myarchitec-mcp` & `myarchitec-report-mcp`)
 
 | Type | Identifiant / URI | Rôle |
 |---|---|---|
@@ -142,8 +148,13 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | **Resource** | `myarchitec://schemas/audit-results` | JSON Schema canonique `v1.2` (`audit-results.schema.json`) |
 | **Resource** | `myarchitec://schemas/dat-knowledge` | JSON Schema du modèle Auto-DAT (`dat-knowledge.schema.json`) |
 | **Resource** | `myarchitec://schemas/supervision-manifest` | JSON Schema du manifeste de supervision Argos (`supervision-manifest.schema.json`) |
+| **Resource** | `myarchitec://schemas/myarchitec-graph` | JSON Schema canonique AKM v2 (`myarchitec-graph.schema.json`) |
+| **Resource** | `myarchitec://schemas/spec-registry` | JSON Schema du registre typé des spécifications (`spec-registry.schema.json`) |
 | **Resource** | `myarchitec://templates/dat-arc42` | Gabarit Handlebars arc42 utilisé par `generate_dat` |
-| **Resource** | `kex://skills` (+ `skill://{name}/SKILL.md`) | Catalogue natif Kex Agent Skills (8 compétences calibrées `<= 3 000` car. avec SHA-256) |
+| **Resource** | `kex://skills` (+ `skill://{name}/SKILL.md`) | Catalogue natif Kex Agent Skills (12 compétences calibrées `<= 3 000` car. avec SHA-256) |
+| **Template** | `myarchitec://audits/{audit_id}` | Lecture directe d'un `audit-results.json` par ID ou slug |
+| **Template** | `myarchitec://dossiers/{dossier_id}/graph` | Lecture directe du graphe AKM v2 (`myarchitec-graph.json`) d'un dossier |
+| **Template** | `myarchitec://standards/{version}` | Consultation d'un référentiel ou pack YAML par version/nom |
 | **Prompt** | `audit-readonly` | Guide pas-à-pas pour un audit complet en lecture seule |
 | **Prompt** | `audit-full` | Guide pas-à-pas incluant `gitleaks`, `semgrep`, `trivy` et règles d'architecture |
 | **Prompt** | `audit-compare` | Guide de comparaison entre deux audits (`compare_audits`) |
@@ -151,3 +162,6 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | **Prompt** | `dat-generate` | Guide pas-à-pas pour générer et vérifier un DAT arc42 (`generate_dat`) |
 | **Prompt** | `dat-review-divergences` | Guide d'instruction des divergences et ADR proposées (`review_dat_decision`) |
 | **Prompt** | `kafka-and-argos-review` | Guide de revue transverse Kafka (`kafka_landscape`) et supervision Argos (`export_supervision_manifest`) |
+| **Prompt** | `explain-audit` | Explication pédagogique des résultats et écarts d'un audit selon l'audience (technique / CODIR) |
+| **Prompt** | `prepare-architecture-review` | Préparation d'une synthèse décisionnelle prête pour comité d'architecture (CAT) |
+| **Prompt** | `architecture-impact-review` | Analyse d'impact architectural et documentaire (`STALE`) d'une PR ou release |

@@ -70,6 +70,11 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "import_sarif",
         "export_remediation_issues",
         "build_project_dossier",
+        "list_audits",
+        "get_audit_summary",
+        "get_component_context",
+        "get_documentation_impact",
+        "validate_dossier_consistency",
     },
     "specs": {
         "server_info",
@@ -81,6 +86,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "generate_spec_report",
         "export_spec_artifacts",
         "build_project_dossier",
+        "get_component_context",
+        "get_business_rules",
+        "validate_dossier_consistency",
     },
     "dat": {
         "server_info",

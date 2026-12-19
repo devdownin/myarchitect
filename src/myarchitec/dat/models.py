@@ -314,6 +314,9 @@ class AdrEntry(DatBaseModel):
     rationale: str | None = None
     qualification: FactQualification = FactQualification.DECLARED
     source_ref: str | None = None
+    linked_components: list[str] = Field(default_factory=list)
+    linked_findings: list[str] = Field(default_factory=list)
+    linked_requirements: list[str] = Field(default_factory=list)
 
 
 class DivergenceRecord(DatBaseModel):

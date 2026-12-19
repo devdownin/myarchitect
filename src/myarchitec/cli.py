@@ -798,11 +798,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_sexp = sub.add_parser(
         "spec-export",
-        help="Exporte OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et/ou Structurizr DSL (`workspace.dsl`).",
+        help="Exporte OpenAPI 3.1 (`openapi-inferred.yaml`), Structurizr DSL (`workspace.dsl`) et/ou FINOS CALM (`calm.json`).",
     )
     p_sexp.add_argument("target", help="Dossier specs/ existant (contenant work/) ou source (chemin/URL Git/manifeste).")
     p_sexp.add_argument("--out", default=None, help="Dossier de sortie (défaut: <target> si specs/, sinon ./audit-output/specs).")
-    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr.")
+    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr,calm.")
     p_sexp.add_argument("--project-name", default=None, help="Nom du projet dans les exports.")
     p_sexp.add_argument("--ref", default=None, help="Branche, tag ou commit cible si target est une source.")
     p_sexp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")

@@ -355,10 +355,16 @@ def build_unified_graph(
                             "decision": adr.get("decision"),
                             "rationale": adr.get("rationale"),
                             "source_ref": adr.get("source_ref"),
+                            "linked_components": list(adr.get("linked_components") or []),
+                            "linked_requirements": list(adr.get("linked_requirements") or []),
+                            "linked_findings": list(adr.get("linked_findings") or []),
                         },
                     )
                 )
                 add_edge(dat_primary_comp_id or app_id, adr_node_id, GraphEdgeKind.DECIDED_BY, qualification=q_val)
+                for lcomp in adr.get("linked_components") or []:
+                    lc_id = ensure_component(str(lcomp), qual=q_val)
+                    add_edge(lc_id, adr_node_id, GraphEdgeKind.DECIDED_BY, qualification=q_val)
 
     # 4. Spécifications (`spec-registry.json`, ou fallback lecture seule depuis `spec-data.draft.json` / `spec-traceability.json`)
     if spec_reg is None and spec_trace_file is not None:
@@ -542,6 +548,19 @@ def build_unified_graph(
                     req_nid = f"req:{rid}"
                     if req_nid in nodes:
                         add_edge(sp_nid, req_nid, GraphEdgeKind.EVALUATED_BY, qualification=item.qualification)
+
+        # Arêtes bidirectionnelles ADR -> requirements / findings
+        for adr_nid, adr_node in list(nodes.items()):
+            if adr_node.kind != GraphNodeKind.ADR:
+                continue
+            for rid in adr_node.attributes.get("linked_requirements") or []:
+                req_nid = f"req:{rid}"
+                if req_nid in nodes:
+                    add_edge(adr_nid, req_nid, GraphEdgeKind.EVALUATED_BY, qualification=adr_node.qualification)
+            for fid in adr_node.attributes.get("linked_findings") or []:
+                f_nid = f"finding:{fid}"
+                if f_nid in nodes:
+                    add_edge(adr_nid, f_nid, GraphEdgeKind.IMPACTS, qualification=adr_node.qualification)
 
     node_list = sorted(nodes.values(), key=lambda n: (n.kind.value, n.id))
     stats = GraphStats(

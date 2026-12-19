@@ -274,6 +274,40 @@ def build_draft_spec_data(
             }
         )
 
+    # 6b. Scénarios Given/When/Then & tables de décision candidats (sourcés)
+    gwt_scenarios: list[dict[str, Any]] = []
+    for s_idx, ep in enumerate(endpoints[:10], start=1):
+        det = ep.get("details") or {}
+        method = str(det.get("method") or ep.get("kind") or "ACTION")
+        route = str(det.get("route") or ep.get("symbol") or "/")
+        gwt_scenarios.append(
+            {
+                "id": f"SCN-{s_idx:03d}",
+                "title": f"Scénario {method} {route}",
+                "given": "Un appelant authentifié conformément aux frontières de sécurité.",
+                "when": f"L'opération `{method} {route}` (`{ep.get('symbol', '-')}`) est invoquée.",
+                "then": "La réponse conforme au contrat est retournée et les effets attendus sont persistés.",
+                "qualification": "INFERRED",
+                "evidence": _fmt_ev(ep),
+            }
+        )
+
+    decision_tables: list[dict[str, Any]] = []
+    for d_idx, hint in enumerate(rule_hints[:10], start=1):
+        det = hint.get("details") or {}
+        sym = str(hint.get("symbol") or hint.get("kind") or f"Rule{d_idx}")
+        val = str(det.get("value") or det.get("values") or "-")[:80]
+        decision_tables.append(
+            {
+                "id": f"DT-{d_idx:03d}",
+                "rule_symbol": sym,
+                "condition": f"Évaluation de `{sym}`",
+                "threshold_or_values": val,
+                "outcome": "Applique la contrainte métier observée dans le code.",
+                "evidence": _fmt_ev(hint),
+            }
+        )
+
     # 7. Stack technique, Interfaces, Modèles de données, Dettes
     tech_stack: list[dict[str, str]] = []
     for app in apps:
@@ -360,6 +394,8 @@ def build_draft_spec_data(
         "permissions_matrix": permissions,
         "use_cases": use_cases,
         "business_rules": business_rules,
+        "gwt_scenarios": gwt_scenarios,
+        "decision_tables": decision_tables,
         "degraded_modes": ["Gestion d'erreurs et modes dégradés à compléter par lecture des handlers/contrôleurs."],
         "hypotheses": ["[DÉDUCTION] Ce brouillon initial (`spec-bootstrap`) doit être enrichi fonctionnellement par analyse des services cœur."],
         "architecture_summary": f"Topologie `{topology.get('topology')}` regroupant {len(apps)} application(s)/module(s) et {len(endpoints)} point(s) d'entrée.",
