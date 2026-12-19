@@ -75,6 +75,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_component_context",
         "get_documentation_impact",
         "validate_dossier_consistency",
+        "build_architecture_graph",
+        "get_audit_history",
+        "apply_batch_review",
         "system_landscape",
     },
     "specs": {
@@ -89,7 +92,10 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "build_project_dossier",
         "get_component_context",
         "get_business_rules",
+        "get_documentation_impact",
         "validate_dossier_consistency",
+        "build_architecture_graph",
+        "apply_batch_review",
     },
     "dat": {
         "server_info",
@@ -98,6 +104,10 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "compare_dat",
         "manage_dat_mapping",
         "review_dat_decision",
+        "build_architecture_graph",
+        "get_component_context",
+        "get_documentation_impact",
+        "validate_dossier_consistency",
     },
     "kafka": {
         "server_info",
@@ -153,13 +163,22 @@ def _unique_tools_list(allowed: set[str] | None = None) -> list[str]:
     return ordered
 
 
+def _unknown_toolsets(toolsets: Sequence[str] | str | None) -> list[str]:
+    if not toolsets:
+        return []
+    raw_list = [t.strip().lower() for t in (toolsets.split(",") if isinstance(toolsets, str) else toolsets) if str(t).strip()]
+    return sorted({ts for ts in raw_list if ts != "all" and ts not in TOOLSET_GROUPS})
+
+
 def get_unified_server_info(
     profile: Literal["read-only", "full"],
     toolsets: Sequence[str] | str | None = None,
+    server: MCPServer | None = None,
 ) -> dict[str, Any]:
     """Retourne les métadonnées du serveur MCP unifié."""
     allow_exec = profile == "full"
     active_ts, allowed = resolve_allowed_tools(toolsets)
+    tools = _unique_tools_list(allowed)
     return {
         "name": "myarchitec-mcp",
         "version": __version__,
@@ -167,10 +186,14 @@ def get_unified_server_info(
         "allow_exec": allow_exec,
         "active_toolsets": active_ts,
         "available_toolsets": sorted(TOOLSET_GROUPS.keys()),
+        "unknown_toolsets": _unknown_toolsets(toolsets),
         "permission_mode": "unified_full" if allow_exec else "unified_read_only",
-        "implemented_tools": _unique_tools_list(allowed),
+        "tools_count": len(tools),
+        "implemented_tools": tools,
         "planned_tools": [],
         "schema_version": "1.2",
+        "graph_schema_version": "2.0",
+        "served_reports_enabled": bool(getattr(server, "_served_reports_root", None)),
     }
 
 
@@ -196,7 +219,7 @@ def create_unified_server(
         annotations=READ_ONLY_ANNOTATIONS,
     )
     def server_info() -> dict[str, Any]:
-        return get_unified_server_info(profile=profile, toolsets=toolsets)
+        return get_unified_server_info(profile=profile, toolsets=toolsets, server=server)
 
     register_repo_tools(server, include_server_info=False)
     register_exec_tools(server, allow_exec=allow_exec, include_server_info=False)
@@ -211,7 +234,7 @@ def create_unified_server(
                     del tools_dict[name]
 
     register_resources_and_prompts(server)
-    register_health_route(server, lambda: get_unified_server_info(profile=profile, toolsets=toolsets))
+    register_health_route(server, lambda: get_unified_server_info(profile=profile, toolsets=toolsets, server=server))
     return server
 
 

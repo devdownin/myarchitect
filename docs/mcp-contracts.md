@@ -115,15 +115,18 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `get_component_context` | Implémenté | `output_dir`, `component_id?` | Contexte composant du graphe AKM v2 (exigences `STD-*`, règles `RG-*`, ADR, sources, `stale_count`) | Lecture seule |
 | `get_business_rules` | Implémenté | `output_dir`, `domain?`, `component?`, `review_status?`, `qualification?`, `cursor?`, `limit?` | Liste paginée des règles métier `RG-*` depuis `spec-registry.json` avec provenance et limites | Lecture seule |
 | `get_documentation_impact` | Implémenté | `repo_path`, `baseline_dir`, `base_ref?`, `head_ref?`, `current_audit_results_path?`, `apply_stale?`, `output_dir?` | Impact architectural & documentaire déterministe (`impact_hash`, `STALE`, `unresolved_calls`, résumé Markdown PR) | Lecture seule (sauf `apply_stale` dans `output_dir`) |
-| `validate_dossier_consistency` | Implémenté | `output_dir`, `source_path?`, `baseline_dir?` | Exécute les 5 contrôles de validation croisée inter-livrables (`api_vs_code`, `c4_vs_code`, `req_and_rules_vs_evidence`, `word_html_json_alignment`, `version_diff_reproducibility`) | Lecture seule |
+| `validate_dossier_consistency` | Implémenté | `output_dir`, `source_path?`, `baseline_dir?` | Exécute les 5 contrôles de validation croisée inter-livrables (`api_vs_code`, `c4_vs_code`, `req_and_rules_vs_evidence`, `word_html_json_alignment`, `version_diff_reproducibility`) | Lecture seule + progression MCP |
+| `build_architecture_graph` | Implémenté | `output_dir`, `output_path?`, `migrate?` | Construit ou migre un dossier existant vers le graphe unifié AKM v2 (`myarchitec-graph.json`) + `report_urls` | Progression MCP |
+| `get_audit_history` | Implémenté | `reports_dir?`, `project_slug?`, `include_svg?`, `cursor?`, `limit?` | Historique et tendances multi-audits paginés par projet (`improving`/`regressing`/`stable`, deltas score/P0-P1/STALE) | Lecture seule ; `include_svg=False` par défaut pour contexte LLM léger |
+| `apply_batch_review` | Implémenté | `audit_results_path`, `items[]` (max `200`) | Applique un lot de décisions de revue humaine (constats, exigences, `spec_item`) et retourne `applied_count`, `errors[]` et la file mise à jour | Configuré en `governed-only` dans Kex-anHarness |
 
 ---
 
 ## 5. Serveur unifié : `myarchitec-mcp` & Transports réseau
 
 - **Entrypoint :** `myarchitec-mcp [--profile read-only|full] [--toolsets ...]` (`python -m myarchitec.unified_mcp`) ou `myarchitec mcp [--profile read-only|full] [--toolsets ...]`.
-- **Filtrage par toolsets (`--toolsets`) :** permet de réduire la surface exposée au client MCP en combinant `all` (défaut, `56` outils uniques) ou une liste séparée par virgules parmi `audit`, `specs`, `dat`, `kafka`, `argos`, `exec` (les outils socles `core` restent toujours inclus).
-- **Notifications de progression MCP :** les opérations longues (`bootstrap_audit`, `run_pre_audit`, `generate_audit_report`, `generate_dat`) émettent des notifications de progression (`ctx.report_progress` / `ctx.info`) lorsque le client MCP le supporte.
+- **Filtrage par toolsets (`--toolsets`) :** permet de réduire la surface exposée au client MCP en combinant `all` (défaut, `59` outils uniques) ou une liste séparée par virgules parmi `audit`, `specs`, `dat`, `kafka`, `argos`, `exec` (les outils socles `core` restent toujours inclus ; tout toolset inconnu est signalé dans `server_info.unknown_toolsets`).
+- **Notifications de progression MCP :** les opérations longues (`bootstrap_audit`, `run_pre_audit`, `generate_audit_report`, `generate_dat`, `build_project_dossier`, `build_architecture_graph`, `get_documentation_impact`, `validate_dossier_consistency`, `system_landscape`) émettent des notifications de progression (`ctx.report_progress` / `ctx.info`) lorsque le client MCP le supporte.
 - **Transports supportés :**
   - `stdio` (défaut) : JSON-RPC MCP standard pour Claude, IDE ou clients locaux.
   - `streamable-http` (`--transport streamable-http --host 0.0.0.0 --port 8090 --path /mcp`) : recommandé pour Docker Compose et **`Kex-anHarness`** (Spring AI 2 Streamable HTTP MCP Client).
@@ -131,13 +134,13 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 - **Healthcheck HTTP :** lorsqu'un transport HTTP/SSE est actif, tous les serveurs exposent `GET /health` retournant `{"status": "ok", ...}` (toujours public pour les sondes Docker).
 - **Authentification Bearer (`--auth-token` / `MYARCHITEC_MCP_AUTH_TOKEN`) :** si défini, toutes les routes hors `GET /health` (`/mcp`, `/sse`, `/reports/*`) exigent `Authorization: Bearer <token>` (sinon HTTP `401` + `WWW-Authenticate: Bearer`).
 - **Authentification OIDC (`--auth-mode oidc` / `MYARCHITEC_MCP_AUTH_MODE=oidc`, ARGOS A4.1) :** les mêmes routes exigent un JWT signé par le fournisseur d'identité, et le jeton statique est alors **refusé au démarrage** s'il est aussi défini (deux modes exclusifs, pas de repli). Réglages : `--oidc-issuer` / `MYARCHITEC_MCP_OIDC_ISSUER` (comparé tel quel au claim `iss`, obligatoire), `--oidc-audience` / `MYARCHITEC_MCP_OIDC_AUDIENCE` (dans `aud`, obligatoire), `--oidc-scope` / `MYARCHITEC_MCP_OIDC_SCOPE` (défaut `myarchitec.read`, lu dans `scope` ou `scp` ; vide pour n'en exiger aucune), `--oidc-jwks-uri` / `MYARCHITEC_MCP_OIDC_JWKS_URI` (facultatif : sinon découvert par `<émetteur>/.well-known/openid-configuration` au premier appel). Algorithmes asymétriques seulement (`RS256`, `ES256`, `PS256`). Réponses : `401` (`error="invalid_token"`) pour un jeton absent, expiré, d'un autre émetteur ou d'une autre audience ; `403` (`error="insufficient_scope"`) si la portée manque ; `503` si les clés du fournisseur sont illisibles. MyArchitect n'est que serveur de ressources : un client (Kex) obtient son jeton par `client_credentials` auprès du fournisseur.
-- **Serveur de livrables (`/reports/`, option `--serve-reports <dir>`) :** expose une galerie multi-projets HTML et sert en lecture seule les fichiers `.html`, `.docx`, `.md`, `.json`, `.png`, `.svg`, `.pdf`, `.yml`, `.csv` de `audit-output/` (`audit-dashboard.html`, `dat.html`, graphiques, diagrammes) avec protection stricte contre le *path traversal*. Lorsque `--serve-reports` est actif, les outils de rendu retournent directement les URLs prêtes à cliquer dans le champ `report_urls`.
+- **Serveur de livrables (`/reports/`, option `--serve-reports <dir>`) :** expose une galerie multi-projets HTML et sert en lecture seule les fichiers `.html`, `.docx`, `.md`, `.json`, `.png`, `.svg`, `.pdf`, `.yml`, `.yaml`, `.csv`, `.mmd`, `.dsl`, `.txt` de `audit-output/` (`audit-dashboard.html`, `dat.html`, `workspace.dsl`, `calm.json`, diagrammes Mermaid, graphiques) avec protection stricte contre le *path traversal* et en-têtes `X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN` et `Referrer-Policy: no-referrer`. Lorsque `--serve-reports` est actif, les outils de rendu retournent directement les URLs prêtes à cliquer dans le champ `report_urls` et les Resources dynamiques `myarchitec://audits/*` / `myarchitec://dossiers/*` résolvent ce répertoire automatiquement.
 - **Portail Web Studio (`myarchitec ui`) :** lanceur local guidé (wizard 3 étapes, onglet **Auto-DAT**, palette **`Ctrl+K`**, suivi temps réel des jobs, prévisualisation des packs auto, galerie multi-projets et comparateur d'audits/DAT).
 - Regroupe en un seul serveur les outils de `repo_mcp`, `tools_mcp` (`allow_exec=True` uniquement avec `--profile full` ou `--allow-exec`) et `report_mcp`.
 
 ---
 
-## 6. Resources (`12` + `4` templates) et Prompts (`10`) MCP natifs (`myarchitec-mcp` & `myarchitec-report-mcp`)
+## 6. Resources (`12` + `5` templates) et Prompts (`11`) MCP natifs (`myarchitec-mcp` & `myarchitec-report-mcp`)
 
 | Type | Identifiant / URI | Rôle |
 |---|---|---|
@@ -155,6 +158,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | **Resource** | `kex://skills` (+ `skill://{name}/SKILL.md`) | Catalogue natif Kex Agent Skills (13 compétences calibrées `<= 3 000` car. avec SHA-256) |
 | **Template** | `myarchitec://audits/{audit_id}` | Lecture directe d'un `audit-results.json` par ID ou slug |
 | **Template** | `myarchitec://dossiers/{dossier_id}/graph` | Lecture directe du graphe AKM v2 (`myarchitec-graph.json`) d'un dossier |
+| **Template** | `myarchitec://dossiers/{dossier_id}/spec-registry` | Lecture directe du registre typé (`spec-registry.json`) d'un dossier |
 | **Template** | `myarchitec://standards/{version}` | Consultation d'un référentiel ou pack YAML par version/nom |
 | **Prompt** | `audit-readonly` | Guide pas-à-pas pour un audit complet en lecture seule |
 | **Prompt** | `audit-full` | Guide pas-à-pas incluant `gitleaks`, `semgrep`, `trivy` et règles d'architecture |
@@ -166,3 +170,4 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | **Prompt** | `explain-audit` | Explication pédagogique des résultats et écarts d'un audit selon l'audience (technique / CODIR) |
 | **Prompt** | `prepare-architecture-review` | Préparation d'une synthèse décisionnelle prête pour comité d'architecture (CAT) |
 | **Prompt** | `architecture-impact-review` | Analyse d'impact architectural et documentaire (`STALE`) d'une PR ou release |
+| **Prompt** | `system-landscape-review` | Cartographie multi-dépôts (`system_landscape`) : flux Kafka, REST, BDD partagées (`SL-SHARED-DB`) et Backstage |

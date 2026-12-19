@@ -25,6 +25,8 @@ kex:
           governed-only: ${KEX_GOVERN_MYARCHITEC_EXEC:true}
         apply_human_review:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
+        apply_batch_review:
+          governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
         manage_dat_mapping:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
         review_dat_decision:
@@ -47,6 +49,14 @@ kex:
           read_source_slice: 5m
           compare_dat: 5m
           get_review_queue: 2m
+          list_audits: 2m
+          get_audit_summary: 2m
+          get_component_context: 5m
+          get_business_rules: 5m
+          get_audit_history: 2m
+          validate_dossier_consistency: 5m
+          system_landscape: 5m
+          kafka_landscape: 5m
           get_overview: 5m
           get_context: 5m
           get_symbol: 5m

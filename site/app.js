@@ -28,7 +28,7 @@
     { name: "run_static_analysis", server: "tools", toolsets: ["exec"], desc: "Exécution isolée (opt-in --allow-exec) de gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint." },
     { name: "run_architecture_rules", server: "tools", toolsets: ["exec"], desc: "Règles statiques ARCH-001..004 et exécution isolée ArchUnit / NetArchTest." },
 
-    // report_mcp (34 unique tools beyond server_info)
+    // report_mcp (37 unique tools beyond server_info)
     { name: "bootstrap_audit", server: "report", toolsets: ["audit"], desc: "Pré-collecte complète Phases 1–3, heuristiques, VAP/DAT et initialisation de audit-results.json." },
     { name: "run_pre_audit", server: "report", toolsets: ["audit"], desc: "Point d'entrée 1-appel : bootstrap_audit + fiche de revue + rapports Word/HTML/MD (+ DAT optionnel)." },
     { name: "load_requirements", server: "report", toolsets: ["audit"], desc: "Chargement du référentiel modulaire (35 exigences défaut, jusqu'à 60 via 10 packs YAML dont DORA & HDS)." },
@@ -62,7 +62,10 @@
     { name: "get_component_context", server: "report", toolsets: ["audit", "specs"], desc: "Exploration d'un composant du graphe AKM v2 (exigences STD-*, règles RG-*, ADR, sources, STALE)." },
     { name: "get_business_rules", server: "report", toolsets: ["specs"], desc: "Interrogation paginée des règles métier RG-* depuis spec-registry.json avec provenance et limites." },
     { name: "get_documentation_impact", server: "report", toolsets: ["audit"], desc: "Calcul déterministe des éléments documentaires devenus STALE (RG-*, STD-*, ADR, arc42) sur une PR." },
-    { name: "validate_dossier_consistency", server: "report", toolsets: ["audit", "specs"], desc: "Exécution des 5 contrôles de validation croisée inter-livrables (API, C4, preuves, Word/HTML/JSON, diff)." }
+    { name: "validate_dossier_consistency", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Exécution des 5 contrôles de validation croisée inter-livrables (API, C4, preuves, Word/HTML/JSON, diff)." },
+    { name: "build_architecture_graph", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Construction ou migration non destructive d'un dossier vers le graphe canonique AKM v2 (myarchitec-graph.json)." },
+    { name: "get_audit_history", server: "report", toolsets: ["audit"], desc: "Historique et tendances multi-audits paginés (maturité, deltas P0/P1, taux non vérifiable, STALE)." },
+    { name: "apply_batch_review", server: "report", toolsets: ["audit", "specs"], desc: "Application par lot (jusqu'à 200 items) de décisions de revue humaine sur constats, exigences et règles métier." }
   ];
 
   const MCP_RESOURCES = [
@@ -84,6 +87,7 @@
     { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 13 Agent Skills condensés Kex (≤ 3 000 car., SHA-256)." },
     { uri: "myarchitec://audits/{audit_id}", desc: "Lecture directe d'un audit-results.json par identifiant ou slug." },
     { uri: "myarchitec://dossiers/{dossier_id}/graph", desc: "Lecture directe du graphe canonique AKM v2 (myarchitec-graph.json)." },
+    { uri: "myarchitec://dossiers/{dossier_id}/spec-registry", desc: "Lecture directe du registre typé des spécifications (spec-registry.json)." },
     { uri: "myarchitec://standards/{version}", desc: "Consultation d'un référentiel ou pack YAML par version ou nom." }
   ];
 
@@ -97,7 +101,8 @@
     { name: "kafka-and-argos-review", desc: "Revue transverse Kafka multi-dépôts et manifeste de supervision Argos." },
     { name: "explain-audit", desc: "Explication pédagogique d'un audit selon l'audience (technique ou CODIR)." },
     { name: "prepare-architecture-review", desc: "Préparation d'une synthèse décisionnelle pour comité d'architecture (CAT)." },
-    { name: "architecture-impact-review", desc: "Analyse d'impact architectural et documentaire (STALE) d'une PR/release." }
+    { name: "architecture-impact-review", desc: "Analyse d'impact architectural et documentaire (STALE) d'une PR/release." },
+    { name: "system-landscape-review", desc: "Cartographie multi-dépôts (Kafka, REST, BDD partagées SL-SHARED-DB et Backstage)." }
   ];
 
   // Theme management
@@ -258,8 +263,8 @@
   const PALETTE_ITEMS = [
     { label: "Section : 4 piliers produit", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
     { label: "Section : Démarrage rapide (CLI, Evol 3, MCP, Docker, DAT)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 56 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
-    { label: "Section : 12 Resources (+ 4 templates) & 10 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
+    { label: "Section : Explorateur des 59 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : 12 Resources (+ 5 templates) & 11 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },
     { label: "Section : Documentation complète", meta: "#docs", action: () => { location.hash = "#docs"; } },

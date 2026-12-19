@@ -21,7 +21,7 @@ from .exclusions import ensure_within_root
 from .oidc_auth import OidcBearerASGIApp, OidcSettings
 
 ALLOWED_REPORT_EXTENSIONS = frozenset(
-    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv"}
+    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv", ".mmd", ".dsl", ".txt"}
 )
 
 
@@ -67,7 +67,10 @@ def register_health_route(server: MCPServer, info_fn: Callable[[], dict[str, Any
 
     @server.custom_route("/health", methods=["GET"], name="health")
     async def health(_request: Request) -> Response:
-        return JSONResponse({"status": "ok", **info_fn()})
+        return JSONResponse(
+            {"status": "ok", **info_fn()},
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
 
 def _collect_report_links(root: Path) -> list[str]:
@@ -102,7 +105,14 @@ def register_reports_routes(server: MCPServer, reports_dir: str | Path) -> None:
             url_prefix="/reports",
             extra_raw_links=files,
         )
-        return HTMLResponse(body, headers={"X-Content-Type-Options": "nosniff"})
+        return HTMLResponse(
+            body,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "SAMEORIGIN",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
 
     @server.custom_route("/reports", methods=["GET"], name="reports_root")
     async def reports_root(request: Request) -> Response:
@@ -136,7 +146,11 @@ def register_reports_routes(server: MCPServer, reports_dir: str | Path) -> None:
         if not target.is_file():
             return JSONResponse({"error": "not_found", "message": "Livrable introuvable."}, status_code=404)
 
-        headers = {"X-Content-Type-Options": "nosniff"}
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            "Referrer-Policy": "no-referrer",
+        }
         if target.suffix.lower() == ".docx":
             headers["Content-Disposition"] = f'attachment; filename="{target.name}"'
         return FileResponse(target, headers=headers)
@@ -225,7 +239,7 @@ def build_transport_security(allowed_hosts: str | None) -> TransportSecuritySett
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
-        allowed_origins=[f"http://{h}" for h in hosts],
+        allowed_origins=[origin for h in hosts for origin in (f"http://{h}", f"https://{h}")],
     )
 
 

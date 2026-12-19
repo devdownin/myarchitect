@@ -10,12 +10,32 @@ from mcp.server.mcpserver import MCPServer
 
 from myarchitec.common.kex_integration import build_kex_skills_catalog
 from myarchitec.common.paths import resolve_project_root
+from myarchitec.common.redaction import redact_text
 from myarchitec.report_mcp.requirements import list_requirement_packs, load_requirements_catalog
 
 
-def _reports_root() -> Path:
+def _reports_root(server: MCPServer | None = None) -> Path:
+    served = getattr(server, "_served_reports_root", None) if server is not None else None
+    if served is not None:
+        return Path(served).expanduser().resolve()
     raw = os.environ.get("MYARCHITEC_REPORTS_DIR") or "./audit-output"
     return Path(raw).expanduser().resolve()
+
+
+def _iter_safe_json_files(root: Path, filename: str, max_depth: int = 3) -> list[Path]:
+    if not root.is_dir():
+        return []
+    out: list[Path] = []
+    root_res = root.resolve()
+    for cand in sorted(root_res.rglob(filename)):
+        try:
+            parts = cand.resolve().relative_to(root_res).parts
+        except ValueError:
+            continue
+        if len(parts) - 1 > max_depth or "work" in parts:
+            continue
+        out.append(cand)
+    return out
 
 
 def _repo_root() -> Path:
@@ -174,47 +194,68 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         "myarchitec://audits/{audit_id}",
         name="audit_dossier_by_id",
         title="Dossier d'audit par identifiant ou slug",
-        description="Lit un fichier `audit-results.json` correspondant à `audit_id` (ou slug) dans `MYARCHITEC_REPORTS_DIR`.",
+        description="Lit un fichier `audit-results.json` correspondant à `audit_id` (ou slug) dans `--serve-reports` ou `MYARCHITEC_REPORTS_DIR`.",
         mime_type="application/json",
     )
     def audit_by_id_resource(audit_id: str) -> str:
-        root = _reports_root()
-        if root.is_dir():
-            for cand in sorted(root.rglob("audit-results.json")):
-                try:
-                    raw = json.loads(cand.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                if (
-                    raw.get("audit_id") == audit_id
-                    or (raw.get("metadata") or {}).get("project_slug") == audit_id
-                    or cand.parent.name == audit_id
-                ):
-                    return json.dumps(raw, indent=2, ensure_ascii=False)
+        root = _reports_root(server)
+        for cand in _iter_safe_json_files(root, "audit-results.json"):
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if (
+                raw.get("audit_id") == audit_id
+                or (raw.get("metadata") or {}).get("project_slug") == audit_id
+                or cand.parent.name == audit_id
+            ):
+                return redact_text(json.dumps(raw, indent=2, ensure_ascii=False)).text
         raise ValueError(f"Audit introuvable pour identifiant '{audit_id}' dans '{root}'.")
 
     @server.resource(
         "myarchitec://dossiers/{dossier_id}/graph",
         name="dossier_graph_by_id",
         title="Graphe de connaissances AKM v2 d'un dossier",
-        description="Lit `myarchitec-graph.json` correspondant à `dossier_id` dans `MYARCHITEC_REPORTS_DIR`.",
+        description="Lit `myarchitec-graph.json` correspondant à `dossier_id` dans `--serve-reports` ou `MYARCHITEC_REPORTS_DIR`.",
         mime_type="application/json",
     )
     def dossier_graph_resource(dossier_id: str) -> str:
-        root = _reports_root()
-        if root.is_dir():
-            for cand in sorted(root.rglob("myarchitec-graph.json")):
-                try:
-                    raw = json.loads(cand.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                if (
-                    raw.get("graph_id") == dossier_id
-                    or raw.get("project_slug") == dossier_id
-                    or cand.parent.name == dossier_id
-                ):
-                    return json.dumps(raw, indent=2, ensure_ascii=False)
+        root = _reports_root(server)
+        for cand in _iter_safe_json_files(root, "myarchitec-graph.json"):
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if (
+                raw.get("graph_id") == dossier_id
+                or raw.get("project_slug") == dossier_id
+                or cand.parent.name == dossier_id
+            ):
+                return redact_text(json.dumps(raw, indent=2, ensure_ascii=False)).text
         raise ValueError(f"Graphe AKM v2 introuvable pour '{dossier_id}' dans '{root}'.")
+
+    @server.resource(
+        "myarchitec://dossiers/{dossier_id}/spec-registry",
+        name="dossier_spec_registry_by_id",
+        title="Registre typé des spécifications (`spec-registry.json`) d'un dossier",
+        description="Lit `spec-registry.json` correspondant à `dossier_id` dans `--serve-reports` ou `MYARCHITEC_REPORTS_DIR`.",
+        mime_type="application/json",
+    )
+    def dossier_spec_registry_resource(dossier_id: str) -> str:
+        root = _reports_root(server)
+        for cand in _iter_safe_json_files(root, "spec-registry.json"):
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            parent_dir = cand.parent.parent if cand.parent.name == "specs" else cand.parent
+            if (
+                raw.get("project_slug") == dossier_id
+                or cand.parent.name == dossier_id
+                or parent_dir.name == dossier_id
+            ):
+                return redact_text(json.dumps(raw, indent=2, ensure_ascii=False)).text
+        raise ValueError(f"Registre spec-registry.json introuvable pour '{dossier_id}' dans '{root}'.")
 
     @server.resource(
         "myarchitec://standards/{version}",
@@ -381,7 +422,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             f"Analyse les flux Kafka et le contrat de supervision ARGOS sur `{source_path}` "
             f"(livrables dans `{output_dir}`).\n\n"
             "Procédure :\n"
-            f"1. Appelle `kafka_landscape(source_path={source_path!r}, output_dir={output_dir!r}, summary_only=True)` "
+            f"1. Appelle `kafka_landscape(sources=[{source_path!r}], output_dir={output_dir!r}, summary_only=True)` "
             "(ou `kafka_flow_graph` pour un dépôt unique).\n"
             f"2. Appelle `extract_nfr_specs(source_path={source_path!r})` puis `propose_nfr_candidates(source_path={source_path!r})`.\n"
             f"3. Appelle `export_supervision_manifest(source_path={source_path!r}, output_dir={output_dir!r})` "
@@ -441,4 +482,22 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             f"base_ref={base_ref or None!r}, head_ref={head_ref!r})`.\n"
             "2. Liste les composants modifiés/impactés, les règles `RG-*` et exigences `STD-*` passées `STALE`.\n"
             "3. Signale explicitement le volume d'appels non résolus (`unresolved_calls`) et les limites d'analyse."
+        )
+
+    @server.prompt(
+        name="system-landscape-review",
+        title="Cartographie multi-dépôts & détection de couplages SI (System Landscape)",
+        description="Orchestre la cartographie multi-dépôts (Kafka, HTTP/REST, BDD partagées SL-SHARED-DB et Backstage catalog-info.yaml).",
+    )
+    def prompt_system_landscape_review(
+        sources: str,
+        output_dir: str = "./audit-output/system-landscape",
+    ) -> str:
+        return (
+            f"Réalise une cartographie multi-dépôts complète sur `{sources}` avec export dans `{output_dir}`.\n\n"
+            "Procédure :\n"
+            "1. Lis la compétence `skill://multi-repository-mapping/SKILL.md`.\n"
+            f"2. Appelle `system_landscape(sources=[{sources!r}], output_dir={output_dir!r}, formats=['json', 'md', 'mmd'])`.\n"
+            "3. Synthétise les flux inter-services (Kafka + HTTP/REST), les bases de données partagées (`SL-SHARED-DB`) "
+            "et les dépendances non déclarées dans `catalog-info.yaml` (`SL-UNDECLARED-DEP`)."
         )
