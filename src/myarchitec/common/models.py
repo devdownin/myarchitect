@@ -517,3 +517,8 @@ class SpecTraceability(StrictModel):
         default_factory=dict,
         description="Marqueurs de brouillon par document, hors section « Zones d'ombre & hypothèses ».",
     )
+    coverage: dict[str, Any] | None = Field(
+        default=None,
+        description="Couverture du brouillon (`spec-bootstrap`) : déclencheurs, domaines et règles trouvés / retenus, "
+        "extraction plafonnée. `partial` quand quelque chose a été laissé de côté.",
+    )

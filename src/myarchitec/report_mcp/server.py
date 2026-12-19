@@ -642,7 +642,9 @@ def register_tools(
         description=(
             "Génère (si spec_data fourni), valide et rend les 3 spécifications standardisées "
             "(01-project-overview.md, 02-functional-specifications.md, 03-technical-specifications.md) "
-            "plus le dossier Word (.docx) avec graphiques/diagrammes PNG si QA valide."
+            "plus le dossier Word (.docx) avec graphiques/diagrammes PNG si QA valide. "
+            "Refuse doublons d'ID, FEAT/UC/RG sans preuve de code et document vide ; "
+            "require_instructed=True refuse aussi un brouillon « à compléter »."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -653,6 +655,7 @@ def register_tools(
         audit_results_path: str | None = None,
         verify_references: bool = True,
         generate_docx: bool = True,
+        require_instructed: bool = False,
     ) -> dict[str, Any]:
         try:
             return validate_and_render_spec_bundle(
@@ -662,6 +665,7 @@ def register_tools(
                 audit_results_path=audit_results_path,
                 verify_references=verify_references,
                 generate_docx=generate_docx,
+                require_instructed=require_instructed,
             )
         except AuditError as exc:
             return exc.to_dict()
