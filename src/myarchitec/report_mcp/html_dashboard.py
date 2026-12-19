@@ -300,11 +300,12 @@ _BASE_CSS = """
   header h1 {{ margin: 0; font-size: 1.45rem; }}
   header .sub {{ font-size: 0.9rem; opacity: 0.9; margin-top: 4px; }}
   .header-actions {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  .btn-print, .btn-toolbar {{ background: #fff; color: #1B365D; border: none; padding: 7px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.85rem; }}
+  .btn-print, .btn-toolbar {{ background: #fff; color: #1B365D; border: none; padding: 7px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.85rem; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), filter 140ms ease; }}
+  .btn-print:active, .btn-toolbar:active, .btn-sm:active {{ transform: scale(0.97); }}
   .btn-toolbar.btn-ghost {{ background: rgba(255, 255, 255, 0.16); color: #fff; border: 1px solid rgba(255, 255, 255, 0.35); }}
   .btn-toolbar.active {{ background: #FACC15; color: #0F172A; }}
-  .btn-sm {{ background: var(--card); color: var(--primary); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.8rem; }}
-  .btn-sm:hover {{ filter: brightness(0.96); }}
+  .btn-sm {{ background: var(--card); color: var(--primary); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.8rem; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), filter 140ms ease; }}
+  @media (hover: hover) and (pointer: fine) {{ .btn-sm:hover {{ filter: brightness(0.96); }} }}
   .btn-copy {{ margin-left: 8px; padding: 2px 8px; font-size: 0.74rem; border-radius: 4px; border: 1px solid var(--border); background: var(--card); color: var(--primary); cursor: pointer; }}
   .tab-bar {{ background: var(--card); border-bottom: 1px solid var(--border); padding: 0 32px; display: flex; gap: 8px; flex-wrap: wrap; }}
   .tab-btn {{ background: none; border: none; border-bottom: 3px solid transparent; padding: 12px 16px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.92rem; }}
@@ -385,8 +386,12 @@ _BASE_CSS = """
   #matrixTable tbody tr:focus-visible {{ outline: 2px solid var(--primary); outline-offset: -2px; }}
   .col-just {{ display: none; }}
   .req-detail[hidden] {{ display: none !important; }}
-  .drawer {{ position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18); z-index: 900; transform: translateX(105%); transition: transform 0.2s ease; display: flex; flex-direction: column; }}
+  .drawer-backdrop {{ position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 890; opacity: 0; pointer-events: none; transition: opacity 180ms ease; }}
+  .drawer-backdrop.open {{ opacity: 1; pointer-events: auto; }}
+  .drawer {{ position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18); z-index: 900; transform: translateX(105%); transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1); display: flex; flex-direction: column; }}
   .drawer.open {{ transform: none; }}
+  .cmd-item {{ padding: 8px 10px; border-bottom: 1px solid var(--border, #e2e8f0); cursor: pointer; border-radius: 6px; display: flex; align-items: center; gap: 8px; }}
+  .cmd-item.cmd-selected {{ background: var(--even, #f1f5f9); outline: 1px solid var(--primary, #1B365D); }}
   .drawer-head {{ padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }}
   .drawer-head h3 {{ margin: 0; font-size: 1rem; color: var(--primary); }}
   .drawer-body {{ padding: 14px 16px; overflow-y: auto; flex: 1; font-size: 0.88rem; }}
@@ -394,7 +399,7 @@ _BASE_CSS = """
   .drawer-body dd {{ margin: 2px 0 0 0; }}
   .drawer-body .review-controls {{ flex-direction: column; align-items: stretch; }}
   .drawer-body .review-note {{ min-height: 34px; }}
-  @media (prefers-reduced-motion: reduce) {{ .drawer {{ transition: none; }} }}
+  @media (prefers-reduced-motion: reduce) {{ .drawer, .drawer-backdrop, .btn-print, .btn-toolbar, .btn-sm {{ transition: none !important; }} }}
   .hbars {{ display: grid; gap: 6px; text-align: left; font-size: 0.8rem; }}
   .hbar {{ display: grid; grid-template-columns: minmax(100px, 48%) minmax(0, 1fr) 2.6em; gap: 8px; align-items: center; background: none; border: none; padding: 2px 4px; border-radius: 4px; cursor: pointer; color: var(--text); font: inherit; text-align: left; }}
   .hbar:hover, .hbar:focus-visible {{ background: var(--even); outline: none; }}
@@ -419,7 +424,7 @@ _BASE_CSS = """
     .filters, .btn-print, .btn-toolbar, .btn-sm, .btn-copy, .review-bar, .review-controls, .sidebar-nav, .tab-bar {{ display: none !important; }}
     .layout-shell {{ display: block; }}
     .col-just {{ display: table-cell; }}
-    .drawer {{ display: none !important; }}
+    .drawer, .drawer-backdrop, #dashCmdModal {{ display: none !important; }}
     .tab-panel {{ display: block !important; }}
     section {{ break-inside: avoid; }}
     details {{ open: true; }}
@@ -1550,21 +1555,22 @@ def build_html_dashboard(
   <div class="drawer-body" id="reqDrawerBody"></div>
 </aside>
 
-<aside class="drawer" id="c4ContextDrawer" role="dialog" aria-labelledby="c4DrawerTitle" aria-hidden="true">
+<div id="c4DrawerBackdrop" class="drawer-backdrop" onclick="closeC4Drawer()"></div>
+<aside class="drawer" id="c4ContextDrawer" role="dialog" aria-modal="true" aria-labelledby="c4DrawerTitle" aria-hidden="true">
   <div class="drawer-head">
     <div><h3 id="c4DrawerTitle">Composant C4</h3><div class="vis-hint" id="c4DrawerMeta"></div></div>
-    <button type="button" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le contexte composant">Fermer</button>
+    <button type="button" id="btnCloseC4Drawer" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le contexte composant">Fermer</button>
   </div>
   <div class="drawer-body" id="c4DrawerBody"></div>
 </aside>
 
-<div id="dashCmdModal" role="dialog" aria-label="Recherche rapide Ctrl+K" aria-hidden="true" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:120;align-items:flex-start;justify-content:center;padding-top:10vh;">
-  <div style="background:var(--card,#fff);color:var(--text,#1e293b);width:min(620px,94vw);border-radius:10px;border:1px solid var(--border,#e2e8f0);padding:14px;box-shadow:0 18px 40px rgba(0,0,0,0.28);">
+<div id="dashCmdModal" role="dialog" aria-modal="true" aria-label="Recherche rapide Ctrl+K" aria-hidden="true" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:920;align-items:flex-start;justify-content:center;padding-top:10vh;" onclick="if(event.target===this)closeDashCmd()">
+  <div style="background:var(--card,#fff);color:var(--text,#1e293b);width:min(640px,94vw);border-radius:10px;border:1px solid var(--border,#e2e8f0);padding:14px;box-shadow:0 18px 40px rgba(0,0,0,0.28);">
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
-      <input type="search" id="dashCmdInput" placeholder="Rechercher STD-*, F-*, RG-*, ADR-*, composant ou fichier..." style="flex:1;padding:8px 10px;border:1px solid var(--border,#cbd5e1);border-radius:6px;" oninput="renderDashCmdResults()" />
+      <input type="search" id="dashCmdInput" placeholder="Rechercher STD-*, F-*, RG-*, ADR-*, composant ou fichier..." style="flex:1;padding:8px 10px;border:1px solid var(--border,#cbd5e1);border-radius:6px;background:var(--bg,#fff);color:var(--text,#1e293b);" oninput="renderDashCmdResults()" />
       <button type="button" class="btn-sm" onclick="closeDashCmd()" aria-label="Fermer">Échap</button>
     </div>
-    <div id="dashCmdList" style="max-height:52vh;overflow-y:auto;font-size:0.86rem;"></div>
+    <div id="dashCmdList" role="listbox" style="max-height:52vh;overflow-y:auto;font-size:0.86rem;"></div>
   </div>
 </div>
 
@@ -1580,32 +1586,81 @@ window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_ctx_json};
 (function() {{
   function _e(s) {{ return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}
   function _nk(s) {{ return String(s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, ''); }}
+  let _drawerReturnFocus = null;
+  let _cmdReturnFocus = null;
+  let _cmdMatches = [];
+  let _cmdSelected = 0;
+
   window.closeC4Drawer = function() {{
     const d = document.getElementById('c4ContextDrawer');
+    const bd = document.getElementById('c4DrawerBackdrop');
     if (d) {{ d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }}
+    if (bd) bd.classList.remove('open');
+    if (_drawerReturnFocus && typeof _drawerReturnFocus.focus === 'function') _drawerReturnFocus.focus();
+    _drawerReturnFocus = null;
   }};
   window.openC4Drawer = function(compId, compName, compKind, compStatus) {{
+    _drawerReturnFocus = document.activeElement;
     const ctx = window.__MYARCHITEC_GRAPH_CONTEXT__ || {{}};
     const comps = ctx.components || {{}};
     const rec = comps[_nk(compName)] || comps[_nk(compId)] || comps[_nk(ctx.project_slug)] || Object.values(comps)[0] || null;
     document.getElementById('c4DrawerTitle').textContent = compName || compId || 'Composant';
-    document.getElementById('c4DrawerMeta').textContent = (compKind || 'component') + ' · ' + (compStatus || (rec && rec.status) || 'OBSERVED');
+    const staleTxt = (rec && rec.stale_count > 0) ? ' · STALE: ' + rec.stale_count : '';
+    document.getElementById('c4DrawerMeta').textContent = (compKind || 'component') + ' · ' + (compStatus || (rec && rec.status) || 'OBSERVED') + staleTxt;
     const htmlParts = [];
     if (rec) {{
       if (rec.requirements && rec.requirements.length) htmlParts.push('<h4>Exigences (' + rec.requirements.length + ')</h4><ul>' + rec.requirements.map(r => '<li><strong>' + _e(r.id) + '</strong> (' + _e(r.status) + ') — ' + _e(r.title) + '</li>').join('') + '</ul>');
-      if (rec.spec_items && rec.spec_items.length) htmlParts.push('<h4>Règles métier & Specs (' + rec.spec_items.length + ')</h4><ul>' + rec.spec_items.map(s => '<li><strong>' + _e(s.id) + '</strong> [' + _e(s.qualification) + '] — ' + _e(s.title) + '</li>').join('') + '</ul>');
+      if (rec.spec_items && rec.spec_items.length) htmlParts.push('<h4>Règles métier &amp; Specs (' + rec.spec_items.length + ')</h4><ul>' + rec.spec_items.map(s => '<li><strong>' + _e(s.id) + '</strong> [' + _e(s.qualification) + '] — ' + _e(s.title) + '</li>').join('') + '</ul>');
       if (rec.adrs && rec.adrs.length) htmlParts.push('<h4>Décisions ADR (' + rec.adrs.length + ')</h4><ul>' + rec.adrs.map(a => '<li><strong>' + _e(a.id) + '</strong> (' + _e(a.status) + ') — ' + _e(a.title) + '</li>').join('') + '</ul>');
       if (rec.sources && rec.sources.length) htmlParts.push('<h4>Evidence Viewer (' + rec.sources.length + ')</h4><ul>' + rec.sources.map(src => '<li><code>' + _e(src.file) + ':' + _e(src.start_line) + '</code></li>').join('') + '</ul>');
     }}
     if (!htmlParts.length) htmlParts.push('<p>Aucun élément lié dans le graphe AKM v2.</p>');
     document.getElementById('c4DrawerBody').innerHTML = htmlParts.join('');
     const d = document.getElementById('c4ContextDrawer');
-    d.classList.add('open');
-    d.setAttribute('aria-hidden', 'false');
+    const bd = document.getElementById('c4DrawerBackdrop');
+    if (d) {{ d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); }}
+    if (bd) bd.classList.add('open');
+    const closeBtn = document.getElementById('btnCloseC4Drawer');
+    if (closeBtn) closeBtn.focus();
   }};
+
+  function _activateCmdItem(it) {{
+    if (!it) return;
+    window.closeDashCmd();
+    if (it.kind === 'component') {{
+      window.openC4Drawer(it.id, it.label, 'component', it.status);
+    }} else if (it.kind === 'requirement') {{
+      const auditTab = document.querySelector('[aria-controls="tabAudit"]');
+      if (auditTab && typeof switchTab === 'function') switchTab('tabAudit', auditTab);
+      const ms = document.getElementById('matrixSearch');
+      if (ms) {{ ms.value = it.id; if (typeof filterMatrix === 'function') filterMatrix(); }}
+      document.getElementById('sec-matrix')?.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+    }} else if (it.kind === 'finding') {{
+      const auditTab = document.querySelector('[aria-controls="tabAudit"]');
+      if (auditTab && typeof switchTab === 'function') switchTab('tabAudit', auditTab);
+      const fs = document.getElementById('findingSearch');
+      if (fs) {{ fs.value = it.id; if (typeof filterFindings === 'function') filterFindings(); }}
+      document.getElementById('sec-findings')?.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+    }} else {{
+      window.openC4Drawer(it.component || it.id, it.component || it.label, it.kind, it.status);
+    }}
+  }}
+
+  function _syncCmdSelection() {{
+    const box = document.getElementById('dashCmdList');
+    if (!box) return;
+    box.querySelectorAll('[data-cmd-idx]').forEach((el, idx) => {{
+      const sel = idx === _cmdSelected;
+      el.classList.toggle('cmd-selected', sel);
+      el.setAttribute('aria-selected', String(sel));
+      if (sel) el.scrollIntoView({{ block: 'nearest' }});
+    }});
+  }}
+
   window.openDashCmd = function() {{
     const m = document.getElementById('dashCmdModal');
     if (!m) return;
+    _cmdReturnFocus = document.activeElement;
     m.style.display = 'flex';
     m.setAttribute('aria-hidden', 'false');
     const inp = document.getElementById('dashCmdInput');
@@ -1615,14 +1670,38 @@ window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_ctx_json};
   window.closeDashCmd = function() {{
     const m = document.getElementById('dashCmdModal');
     if (m) {{ m.style.display = 'none'; m.setAttribute('aria-hidden', 'true'); }}
+    if (_cmdReturnFocus && typeof _cmdReturnFocus.focus === 'function') _cmdReturnFocus.focus();
+    _cmdReturnFocus = null;
   }};
   window.renderDashCmdResults = function() {{
     const q = (document.getElementById('dashCmdInput')?.value || '').trim().toLowerCase();
-    const list = (window.__MYARCHITEC_GRAPH_CONTEXT__?.search_index || []).filter(it => !q || (it.id + ' ' + it.label + ' ' + it.kind + ' ' + it.component).toLowerCase().includes(q)).slice(0, 30);
+    _cmdMatches = (window.__MYARCHITEC_GRAPH_CONTEXT__?.search_index || []).filter(it => !q || (it.id + ' ' + it.label + ' ' + it.kind + ' ' + it.component).toLowerCase().includes(q)).slice(0, 30);
+    _cmdSelected = 0;
     const box = document.getElementById('dashCmdList');
     if (!box) return;
-    box.innerHTML = list.length ? list.map(it => '<div style="padding:6px 8px;border-bottom:1px solid var(--border,#e2e8f0);cursor:pointer;" onclick="closeDashCmd();if(\\'' + _e(it.kind) + '\\'===\\'component\\')openC4Drawer(\\'' + _e(it.id) + '\\',\\'' + _e(it.label) + '\\',\\'component\\',\\'' + _e(it.status) + '\\');"><span class="badge badge-muted">' + _e(it.kind) + '</span> <strong>' + _e(it.id) + '</strong> — ' + _e(it.label) + '</div>').join('') : '<p style="color:var(--muted);">Aucun résultat.</p>';
+    box.innerHTML = _cmdMatches.length
+      ? _cmdMatches.map((it, idx) => '<div class="cmd-item' + (idx === 0 ? ' cmd-selected' : '') + '" role="option" aria-selected="' + (idx === 0 ? 'true' : 'false') + '" data-cmd-idx="' + idx + '"><span class="badge badge-muted">' + _e(it.kind) + '</span> <strong>' + _e(it.id) + '</strong> — <span>' + _e(it.label) + '</span></div>').join('')
+      : '<p style="color:var(--muted);padding:8px;">Aucun résultat.</p>';
   }};
+
+  document.getElementById('dashCmdList')?.addEventListener('click', ev => {{
+    const row = ev.target.closest('[data-cmd-idx]');
+    if (!row) return;
+    const idx = parseInt(row.dataset.cmdIdx || '-1', 10);
+    if (idx >= 0 && _cmdMatches[idx]) _activateCmdItem(_cmdMatches[idx]);
+  }});
+  document.getElementById('dashCmdList')?.addEventListener('mousemove', ev => {{
+    const row = ev.target.closest('[data-cmd-idx]');
+    if (!row) return;
+    const idx = parseInt(row.dataset.cmdIdx || '-1', 10);
+    if (idx >= 0 && idx !== _cmdSelected) {{ _cmdSelected = idx; _syncCmdSelection(); }}
+  }});
+  document.getElementById('dashCmdInput')?.addEventListener('keydown', ev => {{
+    if (!_cmdMatches.length) return;
+    if (ev.key === 'ArrowDown') {{ ev.preventDefault(); _cmdSelected = (_cmdSelected + 1) % _cmdMatches.length; _syncCmdSelection(); }}
+    else if (ev.key === 'ArrowUp') {{ ev.preventDefault(); _cmdSelected = (_cmdSelected - 1 + _cmdMatches.length) % _cmdMatches.length; _syncCmdSelection(); }}
+    else if (ev.key === 'Enter') {{ ev.preventDefault(); _activateCmdItem(_cmdMatches[_cmdSelected]); }}
+  }});
   document.addEventListener('click', ev => {{
     const node = ev.target.closest('.c4-node[data-component-id]');
     if (node) openC4Drawer(node.dataset.componentId, node.dataset.componentName, node.dataset.componentKind, node.dataset.componentStatus);

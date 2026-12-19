@@ -108,15 +108,14 @@ def build_component_context_index(
         elif p.is_dir():
             graph = _load_graph_if_present(p)
             if graph is None:
-                # Reconstruire en mémoire lecture seule si des artefacts existent
+                # Reconstruire directement en mémoire lecture seule sans I/O temporaire
                 try:
-                    import tempfile
                     from .graph_builder import build_unified_graph
 
-                    with tempfile.TemporaryDirectory(prefix="myarchitec-view-") as tmp:
-                        tmp_g = Path(tmp) / "myarchitec-graph.json"
-                        build_unified_graph(p, output_path=tmp_g, write_file=True)
-                        graph = UnifiedArchitectureGraph.model_validate(json.loads(tmp_g.read_text(encoding="utf-8")))
+                    built = build_unified_graph(p, write_file=False, return_graph=True)
+                    maybe_graph = built.get("graph")
+                    if isinstance(maybe_graph, UnifiedArchitectureGraph):
+                        graph = maybe_graph
                 except Exception:
                     graph = None
 

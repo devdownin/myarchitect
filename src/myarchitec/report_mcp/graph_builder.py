@@ -77,6 +77,7 @@ def build_unified_graph(
     evidence_index_path: str | Path | None = None,
     output_path: str | Path | None = None,
     write_file: bool = True,
+    return_graph: bool = False,
 ) -> dict[str, Any]:
     """Agrège en lecture seule Audit, Auto-DAT, Spécifications et Preuves en `myarchitec-graph.json` (AKM v2)."""
     root = Path(output_dir).expanduser().resolve()
@@ -603,7 +604,7 @@ def build_unified_graph(
         target.write_text(redact_text(serialized).text + "\n", encoding="utf-8")
         written_path = str(target)
 
-    return {
+    result: dict[str, Any] = {
         "graph_id": graph.graph_id,
         "schema_version": graph.schema_version,
         "project_name": graph.project_name,
@@ -613,6 +614,9 @@ def build_unified_graph(
         "source_artifacts": [a.model_dump(mode="json") for a in source_artifacts],
         "warnings": warnings,
     }
+    if return_graph:
+        result["graph"] = graph
+    return result
 
 
 def migrate_dossier_to_graph(

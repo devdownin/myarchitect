@@ -324,6 +324,78 @@ def test_studio_api_batch_review_graph_context_and_history(tmp_path: Path) -> No
         assert h_data["projects_count"] == 1
         assert h_data["series"][0]["snapshots_count"] == 2
         assert "<svg" in h_data["series"][0]["trend_svg"]
+        assert "<title>" in h_data["series"][0]["trend_svg"]
+        assert "var(--card" in h_data["series"][0]["trend_svg"]
+
+        # 4. Undo complet du lot via POST /api/review/undo + rejet > 200 items
+        assert b_data["queue"]["undo_available"] is True
+        st_u, u_data = _http_json(
+            f"http://127.0.0.1:{port}/api/review/undo",
+            method="POST",
+            body={"results_rel_path": "orders-v2/audit-results.json"},
+        )
+        assert st_u == 200
+        assert u_data["undo_available"] is False
+
+        st_too_big, _ = _http_json(
+            f"http://127.0.0.1:{port}/api/review/batch",
+            method="POST",
+            body={
+                "results_rel_path": "orders-v2/audit-results.json",
+                "items": [{"kind": "finding", "id": f"F-{i:03d}", "decision": "confirm"} for i in range(201)],
+            },
+        )
+        assert st_too_big == 400
+
+        # 5. Cache mtime de GET /api/graph/context : frais après mise à jour sur disque
+        g_file = reports / "orders-v2" / "myarchitec-graph.json"
+        g_raw = json.loads(g_file.read_text(encoding="utf-8"))
+        g_raw["project_name"] = "Orders Updated"
+        g_file.write_text(json.dumps(g_raw, indent=2), encoding="utf-8")
+        st_g2, g_data2 = _http_json(f"http://127.0.0.1:{port}/api/graph/context?rel_path=orders-v2")
+        assert st_g2 == 200
+        assert g_data2["project_name"] == "Orders Updated"
     finally:
         server.should_exit = True
         th.join(timeout=5)
+
+
+def test_ui_ux_optimizations_portals_in_memory_graph_and_site(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    audit_path = _write_snapshot(
+        proj,
+        audit_id="AUD-UX",
+        audit_date=date(2026, 12, 19),
+        compliant_count=3,
+        findings_count=1,
+        with_dat_and_specs=True,
+    )
+
+    # 1. Reconstruction AKM v2 en mémoire sans myarchitec-graph.json sur disque
+    (proj / "myarchitec-graph.json").unlink()
+    ctx = build_component_context_index(proj)
+    assert "orders" in ctx["components"]
+    assert not (proj / "myarchitec-graph.json").exists()
+
+    # 2. dat.html : backdrop + badges dynamiques de qualification + focus management
+    dat_html = (proj / "dat" / "dat.html").read_text(encoding="utf-8")
+    assert 'id="c4DrawerBackdrop"' in dat_html
+    assert "function _qualBadgeClass" in dat_html
+    assert "prefers-reduced-motion" in dat_html
+
+    # 3. audit-dashboard.html : délégation data-cmd-idx (zéro onclick concaténé) + ArrowDown/ArrowUp + backdrop
+    res_obj = AuditResults.model_validate(json.loads(audit_path.read_text(encoding="utf-8")))
+    dash_html = build_html_dashboard(res_obj, proj, {}, {}).read_text(encoding="utf-8")
+    assert 'id="btnDashCmd"' in dash_html
+    assert 'id="c4DrawerBackdrop"' in dash_html
+    assert 'data-cmd-idx="' in dash_html
+    assert "ArrowDown" in dash_html and "ArrowUp" in dash_html
+
+    # 4. Site GitHub Pages : bouton reset + navigation clavier Ctrl+K & onglets
+    root = Path(__file__).resolve().parents[1]
+    site_html = (root / "site" / "index.html").read_text(encoding="utf-8")
+    site_js = (root / "site" / "app.js").read_text(encoding="utf-8")
+    assert 'id="mcp-reset"' in site_html
+    assert 'aria-live="polite"' in site_html
+    assert "ArrowDown" in site_js and "ArrowUp" in site_js
+    assert "ArrowLeft" in site_js and "ArrowRight" in site_js
