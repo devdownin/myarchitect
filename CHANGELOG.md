@@ -7,6 +7,17 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ## [Non publié]
 
+### Ajouté
+- **UX-1 — Point d'entrée unique & Wizard Express** :
+  - Nouvelle commande CLI `myarchitec analyze <cible> [--profile auto|full|express|docs|portfolio] [--open]` détectant automatiquement un dépôt unique ou un dossier multi-dépôts (`inspect_source_target`), avec aide `--help` regroupée par parcours.
+  - Endpoint `POST /api/source/inspect` et nouveaux modes de job Studio **`all-in-one`** (Audit + Specs + Auto-DAT + Dossier) et **`portfolio`** (`kafka-landscape` + `system-landscape`).
+  - Refonte du Wizard Studio en **mode Express (4 cartes d'intention métier)** + bouton **`Détecter`** + accordéon **`Options avancées`** replié par défaut et calcul dynamique du nombre d'exigences (`60`).
+  - Écran d'accueil (*empty state*) épuré lorsque le dossier de rapports est vide.
+- **UX-2 — Navigation unifiée & Fiche Projet** :
+  - Barre de navigation Studio allégée (pôles métier courts à gauche + utilitaires `Packs` / `Connecter IA` à droite) et section *Tendances multi-audits* synchronisée dans *Portefeuille SI*.
+  - **Hub Projet Unifié** (`Ouvrir le dossier`) centralisant en sous-onglets Synthèse/Téléchargements, Portail Audit, Spécifications, Auto-DAT C4 et Flux Kafka, avec puce **Prochaine action recommandée** sur chaque carte.
+  - **Barre de navigation croisée offline** étendue aux **4 portails HTML** (`Audit`, `Spécifications`, `Auto-DAT`, `Flux Kafka`) avec indication visuelle de la page courante.
+
 ---
 
 ## [0.6.0] — 2026-12-21

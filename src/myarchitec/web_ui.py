@@ -110,10 +110,38 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   header { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 18px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
   header h1 { margin: 0; font-size: 1.45rem; }
   header .sub { font-size: 0.88rem; opacity: 0.9; margin-top: 3px; }
-  .nav-tabs { background: var(--card); border-bottom: 1px solid var(--border); padding: 0 30px; display: flex; gap: 8px; flex-wrap: wrap; }
-  .tab-btn { background: none; border: none; border-bottom: 3px solid transparent; padding: 12px 14px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.92rem; display: inline-flex; align-items: center; gap: 6px; }
+  .nav-tabs { background: var(--card); border-bottom: 1px solid var(--border); padding: 0 26px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .nav-spacer { flex: 1; min-width: 12px; }
+  .tab-btn { background: none; border: none; border-bottom: 3px solid transparent; padding: 11px 12px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .tab-btn.tab-util { font-size: 0.82rem; padding: 7px 10px; border: 1px solid var(--border); border-radius: 999px; margin: 6px 2px; border-bottom: 1px solid var(--border); }
+  .tab-btn.tab-util.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  body.dark-mode .tab-btn.tab-util.active { background: #2563EB; color: #fff; border-color: #2563EB; }
   .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
   body.dark-mode .tab-btn.active { color: #93C5FD; border-bottom-color: #60A5FA; }
+  .empty-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; grid-column: 1 / -1; }
+  .intent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .intent-card { text-align: left; background: var(--card); border: 2px solid var(--border); border-radius: 10px; padding: 12px 14px; cursor: pointer; font: inherit; color: var(--text); display: flex; flex-direction: column; gap: 4px; transition: border-color 140ms ease, background-color 140ms ease; }
+  .intent-card strong { color: var(--primary); font-size: 0.92rem; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  body.dark-mode .intent-card strong { color: #93C5FD; }
+  .intent-card span.muted { font-size: 0.78rem; }
+  .intent-card.active { border-color: var(--primary); background: #EFF6FF; }
+  body.dark-mode .intent-card.active { border-color: #60A5FA; background: #1E3A8A; }
+  .wiz-adv { margin-top: 12px; border: 1px dashed var(--border); border-radius: 8px; padding: 10px 12px; background: var(--even); }
+  .wiz-adv > summary { cursor: pointer; font-weight: 700; font-size: 0.85rem; color: var(--primary); }
+  body.dark-mode .wiz-adv > summary { color: #93C5FD; }
+  .next-action-chip { font-size: 0.76rem; font-weight: 600; color: #1E40AF; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 4px 8px; }
+  body.dark-mode .next-action-chip { color: #BFDBFE; background: #172554; border-color: #1D4ED8; }
+  .hub-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); z-index: 1500; display: none; align-items: center; justify-content: center; padding: 18px; }
+  .hub-overlay.open { display: flex; }
+  .hub-modal { width: min(1240px, 96vw); height: min(88vh, 900px); background: var(--card); border: 1px solid var(--border); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.4); }
+  .hub-head { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .hub-head h3 { margin: 0; font-size: 1.1rem; }
+  .hub-tabs { display: flex; gap: 6px; padding: 8px 16px; background: var(--even); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .hub-tab { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; font-size: 0.84rem; font-weight: 600; color: var(--text); cursor: pointer; }
+  .hub-tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  body.dark-mode .hub-tab.active { background: #2563EB; border-color: #2563EB; }
+  .hub-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; }
+  .hub-iframe { width: 100%; flex: 1; min-height: 520px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
   .tab-badge { display: none; padding: 1px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: #E2E8F0; color: #1E293B; }
   .tab-badge.show { display: inline-block; }
   .tab-badge.warn { background: #FEF3C7; color: #92400E; }
@@ -256,13 +284,14 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
 </header>
 <nav class="nav-tabs" role="tablist">
-  <button class="tab-btn active" id="tabGallery" role="tab" aria-selected="true" aria-controls="panelGallery" onclick="showTab('panelGallery', this)">Galerie &amp; Comparaison <span class="tab-badge" id="badgeGallery"></span></button>
+  <button class="tab-btn active" id="tabGallery" role="tab" aria-selected="true" aria-controls="panelGallery" onclick="showTab('panelGallery', this)">Projets <span class="tab-badge" id="badgeGallery"></span></button>
   <button class="tab-btn" id="tabPortfolio" role="tab" aria-selected="false" aria-controls="panelPortfolio" onclick="showTab('panelPortfolio', this)">Portefeuille SI <span class="tab-badge" id="badgePortfolio"></span></button>
-  <button class="tab-btn" id="tabWizard" role="tab" aria-selected="false" aria-controls="panelWizard" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
+  <button class="tab-btn" id="tabWizard" role="tab" aria-selected="false" aria-controls="panelWizard" onclick="showTab('panelWizard', this)">Analyser</button>
   <button class="tab-btn" id="tabReview" role="tab" aria-selected="false" aria-controls="panelReview" onclick="showTab('panelReview', this)">Instruction <span class="tab-badge warn" id="badgeReview"></span></button>
-  <button class="tab-btn" id="tabDat" role="tab" aria-selected="false" aria-controls="panelDat" onclick="showTab('panelDat', this)">Auto-DAT &amp; Mappings <span class="tab-badge" id="badgeDat"></span></button>
-  <button class="tab-btn" id="tabPacks" role="tab" aria-selected="false" aria-controls="panelPacks" onclick="showTab('panelPacks', this)">Référentiel &amp; Packs <span class="tab-badge" id="badgePacks"></span></button>
-  <button class="tab-btn" id="tabIntegrations" role="tab" aria-selected="false" aria-controls="panelIntegrations" onclick="showTab('panelIntegrations', this)">Connecter IA (Gemini / Claude / ChatGPT)</button>
+  <button class="tab-btn" id="tabDat" role="tab" aria-selected="false" aria-controls="panelDat" onclick="showTab('panelDat', this)">Auto-DAT <span class="tab-badge" id="badgeDat"></span></button>
+  <span class="nav-spacer" aria-hidden="true"></span>
+  <button class="tab-btn tab-util" id="tabPacks" role="tab" aria-selected="false" aria-controls="panelPacks" onclick="showTab('panelPacks', this)">Packs <span class="tab-badge" id="badgePacks"></span></button>
+  <button class="tab-btn tab-util" id="tabIntegrations" role="tab" aria-selected="false" aria-controls="panelIntegrations" onclick="showTab('panelIntegrations', this)">Connecter IA</button>
 </nav>
 <main>
   <div id="panelGallery" class="panel active" role="tabpanel">
@@ -288,7 +317,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div id="galleryGrid" class="grid"></div>
     </section>
-    <section>
+    <section id="secCompare">
       <h2>Comparer deux audits</h2>
       <div class="row-inline">
         <div style="flex:1;min-width:220px;">
@@ -305,7 +334,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div id="cmpResult" style="margin-top:14px;"></div>
     </section>
-    <section>
+    <section id="secKafkaFlow">
       <h2>Flux Kafka</h2>
       <div class="row-inline">
         <div style="flex:1;min-width:220px;">
@@ -338,69 +367,93 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div id="panelWizard" class="panel" role="tabpanel">
     <section>
-      <h2>Assistant d'audit &amp; Auto-DAT en 3 étapes</h2>
+      <h2>Nouvelle analyse — Mode Express &amp; Avancé</h2>
       <div id="wizStepper" class="stepper" aria-label="Progression du wizard">
-        <div class="stepper-item" id="stepInd1">1. Cible &amp; Dossier</div>
-        <div class="stepper-item ready" id="stepInd2">2. Workflow &amp; Packs</div>
+        <div class="stepper-item" id="stepInd1">1. Cible</div>
+        <div class="stepper-item ready" id="stepInd2">2. Intention métier</div>
         <div class="stepper-item" id="stepInd3">3. Exécution &amp; Livrables</div>
+      </div>
+      <div id="wizIntentCards" class="intent-grid" role="group" aria-label="Choisir le type d'analyse">
+        <button type="button" class="intent-card active" data-intent="all-in-one" onclick="selectWizardIntent('all-in-one')">
+          <strong>Dossier complet <span class="pill pill-ok">Recommandé</span></strong>
+          <span class="muted">Audit CAT + Spécifications + Auto-DAT C4 + Flux Kafka + Word &amp; HTML</span>
+        </button>
+        <button type="button" class="intent-card" data-intent="express" onclick="selectWizardIntent('express')">
+          <strong>Synthèse CODIR / CAT</strong>
+          <span class="muted">Pré-audit rapide + rapport exécutif Word prêt pour comité</span>
+        </button>
+        <button type="button" class="intent-card" data-intent="docs" onclick="selectWizardIntent('docs')">
+          <strong>Documentation vivante</strong>
+          <span class="muted">Pré-audit + Auto-DAT arc42 qualifié avec diagrammes C4</span>
+        </button>
+        <button type="button" class="intent-card" data-intent="portfolio" onclick="selectWizardIntent('portfolio')">
+          <strong>Portefeuille SI</strong>
+          <span class="muted">Dossier multi-dépôts : Kafka Transverse + System Landscape</span>
+        </button>
       </div>
       <div class="wizard-steps">
         <div class="step-box">
-          <h3>Étape 1 — Cible &amp; Dossier</h3>
+          <h3>Étape 1 — Cible</h3>
           <label class="fld" for="wizPresetProj">Réutiliser un projet déjà analysé (optionnel)</label>
           <select id="wizPresetProj" onchange="applyWizardPreset(this.value)"><option value="">— Nouveau projet —</option></select>
-          <label class="fld" for="wizSource">Chemin local ou URL Git du dépôt</label>
-          <input type="text" id="wizSource" list="recentSources" oninput="updateWizardStepper()" placeholder="C:\\repos\\mon-app ou https://github.com/org/repo" />
+          <label class="fld" for="wizSource">Chemin local (dépôt ou dossier multi-dépôts) ou URL Git</label>
+          <div class="row-inline" style="gap:6px;">
+            <input type="text" id="wizSource" list="recentSources" oninput="updateWizardStepper()" placeholder="C:\\repos\\mon-app ou https://github.com/org/repo" style="flex:1;" />
+            <button type="button" class="btn" onclick="inspectWizardSource()" title="Détecter la stack ou les sous-dépôts">Détecter</button>
+          </div>
           <datalist id="recentSources"></datalist>
-          <label class="fld" for="wizRef">Branche / Tag / Commit (optionnel)</label>
-          <input type="text" id="wizRef" placeholder="main" />
-          <label class="fld" for="wizOutSubdir">Sous-dossier dans audit-output (optionnel)</label>
-          <input type="text" id="wizOutSubdir" placeholder="mon-projet" />
-          <label class="fld" for="wizVapDocs">Dossiers VAP / DAT externes (1 chemin par ligne)</label>
-          <textarea id="wizVapDocs" rows="2" placeholder="C:\\docs\\VAP-projet.docx"></textarea>
+          <div id="wizSourceBadge" style="margin-top:8px;font-size:0.82rem;"></div>
+
+          <details id="wizAdvancedDetails" class="wiz-adv">
+            <summary>Options avancées (branche, packs YAML, VAP/DAT, Octopus)</summary>
+            <label class="fld" for="wizRef">Branche / Tag / Commit (optionnel)</label>
+            <input type="text" id="wizRef" placeholder="main" />
+            <label class="fld" for="wizOutSubdir">Sous-dossier dans audit-output (optionnel)</label>
+            <input type="text" id="wizOutSubdir" placeholder="mon-projet" />
+            <label class="fld" for="wizVapDocs">Dossiers VAP / DAT externes (1 chemin par ligne)</label>
+            <textarea id="wizVapDocs" rows="2" placeholder="C:\\docs\\VAP-projet.docx"></textarea>
+            <label class="fld" for="wizMode">Workflow technique</label>
+            <select id="wizMode" onchange="toggleWizardModeOpts()">
+              <option value="all-in-one">Dossier complet : Audit + Specs + Auto-DAT + Kafka (recommandé)</option>
+              <option value="pre-audit+specs">Audit + Spécifications + Dossier unifié</option>
+              <option value="pre-audit">Pré-audit d'architecture (Phases 1–3 + DOCX/HTML)</option>
+              <option value="pre-audit+dat">Pré-audit + DAT arc42 qualifié (Auto-DAT)</option>
+              <option value="dat">Générer DAT arc42 seul (Auto-DAT Engine)</option>
+              <option value="spec-discover">Découverte Spécifications fonctionnelles &amp; techniques</option>
+              <option value="portfolio">Portefeuille SI multi-dépôts (Kafka + System Landscape)</option>
+            </select>
+            <div id="wizDatOpts" style="display:none;margin-top:8px;padding:8px;border:1px dashed var(--border);border-radius:6px;">
+              <label class="fld" for="wizOctopusSnap" style="margin-top:0;">Snapshot Octopus JSON/YAML (optionnel, offline)</label>
+              <input type="text" id="wizOctopusSnap" placeholder="C:\\snapshots\\octopus.json" />
+              <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:0.82rem;">
+                <input type="checkbox" id="wizStrictMode" /> Mode strict (--strict : interdit les faits sans preuve)
+              </label>
+            </div>
+            <label class="fld" for="wizAudience">Format Word (.docx)</label>
+            <select id="wizAudience">
+              <option value="full">Dossier technique complet (13 sections)</option>
+              <option value="executive">Synthèse exécutive CODIR / CAT (concise)</option>
+            </select>
+            <label class="fld" for="wizPackStrategy">Sélection des packs</label>
+            <select id="wizPackStrategy" onchange="togglePackBoxes()">
+              <option value="auto">Automatique selon le code détecté (--packs auto)</option>
+              <option value="default">Socle standard uniquement (35 exigences STD-001..035)</option>
+              <option value="all" id="wizPackAllOpt">Tous les packs (60 exigences)</option>
+              <option value="custom">Sélection personnalisée</option>
+            </select>
+            <div id="wizPackCustom" class="pack-chips" style="display:none;"></div>
+            <div style="margin-top:10px;" class="row-inline">
+              <button type="button" class="btn" onclick="previewRecommendedPacks()">Prévisualiser packs auto</button>
+              <label id="wizExecWrap" style="font-size:0.82rem;display:none;">
+                <input type="checkbox" id="wizAllowExec" /> Outils externes isolés (--allow-exec)
+              </label>
+            </div>
+            <div id="wizPackPreview" style="margin-top:8px;font-size:0.82rem;color:var(--muted);"></div>
+          </details>
         </div>
 
         <div class="step-box">
-          <h3>Étape 2 — Profil &amp; Packs YAML</h3>
-          <label class="fld" for="wizMode">Workflow à exécuter</label>
-          <select id="wizMode" onchange="toggleWizardModeOpts()">
-            <option value="pre-audit+specs">Audit + Spécifications + Dossier complet (recommandé)</option>
-            <option value="pre-audit">Pré-audit d'architecture (Phases 1–3 + DOCX/HTML)</option>
-            <option value="pre-audit+dat">Pré-audit + DAT arc42 qualifié (Auto-DAT)</option>
-            <option value="dat">Générer DAT arc42 seul (Auto-DAT Engine)</option>
-            <option value="spec-discover">Découverte Spécifications fonctionnelles &amp; techniques</option>
-          </select>
-          <div id="wizDatOpts" style="display:none;margin-top:8px;padding:8px;border:1px dashed var(--border);border-radius:6px;">
-            <label class="fld" for="wizOctopusSnap" style="margin-top:0;">Snapshot Octopus JSON/YAML (optionnel, offline)</label>
-            <input type="text" id="wizOctopusSnap" placeholder="C:\\snapshots\\octopus.json" />
-            <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:0.82rem;">
-              <input type="checkbox" id="wizStrictMode" /> Mode strict (--strict : interdit les faits sans preuve)
-            </label>
-          </div>
-          <label class="fld" for="wizAudience">Format Word (.docx)</label>
-          <select id="wizAudience">
-            <option value="full">Dossier technique complet (13 sections)</option>
-            <option value="executive">Synthèse exécutive CODIR / CAT (concise)</option>
-          </select>
-          <label class="fld" for="wizPackStrategy">Sélection des packs</label>
-          <select id="wizPackStrategy" onchange="togglePackBoxes()">
-            <option value="auto">Automatique selon le code détecté (--packs auto)</option>
-            <option value="default">Socle standard uniquement (35 exigences STD-001..035)</option>
-            <option value="all">Tous les packs (52 exigences)</option>
-            <option value="custom">Sélection personnalisée</option>
-          </select>
-          <div id="wizPackCustom" class="pack-chips" style="display:none;"></div>
-          <div style="margin-top:10px;" class="row-inline">
-            <button type="button" class="btn" onclick="previewRecommendedPacks()">Prévisualiser packs auto</button>
-            <label id="wizExecWrap" style="font-size:0.82rem;display:none;">
-              <input type="checkbox" id="wizAllowExec" /> Outils externes isolés (--allow-exec)
-            </label>
-          </div>
-          <div id="wizPackPreview" style="margin-top:8px;font-size:0.82rem;color:var(--muted);"></div>
-        </div>
-
-        <div class="step-box">
-          <h3>Étape 3 — Exécution & Livrables</h3>
+          <h3>Étape 2 — Exécution &amp; Livrables</h3>
           <button type="button" class="btn btn-primary" id="btnStartJob" onclick="startAuditJob()">Lancer l'analyse</button>
           <div id="jobStatusTxt" style="margin-top:10px;font-weight:600;font-size:0.9rem;">En attente de lancement.</div>
           <div class="progress-wrap"><div class="progress-bar" id="jobProgress"></div></div>
@@ -588,8 +641,28 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       <h2><span>System Landscape &amp; Bases de Données Partagées</span></h2>
       <div id="siSystemBody"></div>
     </section>
+    <section id="secSiTrends" style="display:none;">
+      <h2><span>Tendances multi-audits</span> <button type="button" class="btn" onclick="loadPortfolioTrends()">Actualiser</button></h2>
+      <div id="siPortfolioTrends" class="row-inline" style="gap:14px;flex-wrap:wrap;"></div>
+    </section>
   </div>
 </main>
+<div id="projectHubOverlay" class="hub-overlay" role="dialog" aria-modal="true" aria-label="Fiche Projet Unifiée" onclick="if(event.target===this)closeProjectHub()">
+  <div id="projectHubModal" class="hub-modal">
+    <div class="hub-head">
+      <div>
+        <h3 id="hubTitle">Projet</h3>
+        <div id="hubMeta" style="font-size:0.82rem;opacity:0.9;"></div>
+      </div>
+      <div class="row-inline">
+        <button type="button" class="btn btn-primary" id="hubBtnReview" style="display:none;">Passer en Instruction</button>
+        <button type="button" class="btn" onclick="closeProjectHub()">Fermer (Échap)</button>
+      </div>
+    </div>
+    <div id="hubTabs" class="hub-tabs" role="tablist"></div>
+    <div id="hubBody" class="hub-body"></div>
+  </div>
+</div>
 <div id="cmdPalette" class="cmd-overlay" role="dialog" aria-modal="true" aria-label="Palette de commandes" onclick="if(event.target===this)closeCmdPalette()">
   <div class="cmd-box">
     <div class="row-inline" style="justify-content:space-between;">
@@ -711,13 +784,33 @@ function setGalleryFilter(f) {
   document.querySelectorAll('#galFilterChips .chip-btn').forEach(b => b.classList.toggle('active', b.dataset.galFilter === GAL_FILTER));
   applyGalleryFilters();
 }
+function computeNextAction(p) {
+  if (p.results_rel_path && Number(p.review_open_count || 0) > 0) {
+    return p.review_open_count + ' élément(s) à instruire';
+  }
+  if (p.results_rel_path && !p.exec_docx_rel) {
+    return 'Générer la synthèse CODIR (.docx)';
+  }
+  if (p.kafka_html_rel) {
+    return 'Consulter la topologie Kafka';
+  }
+  if (p.dat_html_rel) {
+    return 'Consulter l’Auto-DAT C4';
+  }
+  return 'Dossier prêt à diffuser';
+}
+
 function applyGalleryFilters() {
   const grid = document.getElementById('galleryGrid');
+  const secCmp = document.getElementById('secCompare');
+  const secKf = document.getElementById('secKafkaFlow');
+  if (secCmp) secCmp.style.display = GALLERY_PROJECTS.length ? '' : 'none';
+  if (secKf) secKf.style.display = GALLERY_PROJECTS.length ? '' : 'none';
   if (!GALLERY_PROJECTS.length) {
     grid.innerHTML = '<div class="empty-guide">'
-      + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un audit guidé depuis un chemin local ou une URL Git avec détection automatique des packs YAML.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\')">Nouvel Audit</button></div>'
-      + '<div class="step-box"><h3>2. Connecter un assistant IA</h3><p class="muted">Configurez Gemini CLI, Claude Code, Codex ou ChatGPT sur ce serveur MCP en une commande.</p><button type="button" class="btn" onclick="showTab(\\'panelIntegrations\\')">Connecter IA</button></div>'
-      + '<div class="step-box"><h3>3. Explorer les 8 packs</h3><p class="muted">Consultez les exigences STD, Cloud, Kubernetes, IA/LLM, FinOps, Data, Mobile et DevSecOps.</p><button type="button" class="btn" onclick="showTab(\\'panelPacks\\')">Voir les packs</button></div>'
+      + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un dossier complet (Audit CAT + Spécifications + Auto-DAT + Kafka) en 1 clic depuis un chemin local ou une URL Git.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'all-in-one\\')">Analyser un dépôt</button></div>'
+      + '<div class="step-box"><h3>2. Cartographier un portefeuille SI</h3><p class="muted">Pointez un dossier contenant plusieurs dépôts pour générer Kafka Transverse et System Landscape (bases partagées).</p><button type="button" class="btn" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'portfolio\\')">Cartographier le SI</button></div>'
+      + '<div class="step-box"><h3>3. Connecter un assistant IA</h3><p class="muted">Configurez Gemini CLI, Claude Code, Codex ou ChatGPT sur ce serveur MCP en une commande.</p><button type="button" class="btn" onclick="showTab(\\'panelIntegrations\\')">Connecter IA</button></div>'
       + '</div>';
     return;
   }
@@ -744,23 +837,26 @@ function applyGalleryFilters() {
     return;
   }
   grid.innerHTML = list.map(p => {
-    const primary = [];
-    if (p.html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">' + (p.kind === 'dat' ? 'Ouvrir DAT' : 'Portail HTML') + '</a>');
-    else if (p.specs_html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
-    if (p.dat_html_rel && p.dat_html_rel !== p.html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.dat_html_rel) + '">Ouvrir DAT</a>');
+    const projKey = p.results_rel_path || p.dat_json_rel || p.rel_dir;
+    const primary = [
+      '<button type="button" class="btn btn-primary" data-open-hub="' + escHtml(projKey) + '">Ouvrir le dossier</button>'
+    ];
     if (p.results_rel_path) {
       const openN = Number(p.review_open_count || 0);
-      primary.push('<button type="button" class="btn btn-primary" data-review="' + escHtml(p.results_rel_path) + '">Instruire' + (openN > 0 ? ' (' + openN + ')' : '') + '</button>');
+      primary.push('<button type="button" class="btn" data-review="' + escHtml(p.results_rel_path) + '">Instruire' + (openN > 0 ? ' (' + openN + ')' : '') + '</button>');
     } else if (p.dat_json_rel) {
-      primary.push('<button type="button" class="btn btn-primary" data-dat-review="' + escHtml(p.dat_json_rel) + '">Instruire DAT</button>');
+      primary.push('<button type="button" class="btn" data-dat-review="' + escHtml(p.dat_json_rel) + '">Instruire DAT</button>');
     }
     const secondary = [];
+    if (p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">' + (p.kind === 'dat' ? 'Ouvrir DAT (nouvel onglet)' : 'Portail HTML (nouvel onglet)') + '</a>');
+    if (p.dat_html_rel && p.dat_html_rel !== p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.dat_html_rel) + '">Auto-DAT HTML</a>');
+    if (p.kafka_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.kafka_html_rel) + '">Flux Kafka HTML</a>');
     if (p.docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet (.docx)</a>');
     if (p.exec_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
     else if (p.results_rel_path) secondary.push('<button type="button" class="btn" data-exec-dir="' + escHtml(p.rel_dir) + '">Générer Synthèse CODIR</button>');
     if (p.specs_html_rel && p.specs_html_rel !== p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.specs_html_rel) + '">Specs HTML</a>');
     if (p.results_rel_path) secondary.push('<button type="button" class="btn" data-jira="' + escHtml(p.results_rel_path) + '">Export Jira CSV</button>');
-    secondary.push('<button type="button" class="btn" data-copy-proj="' + escHtml(p.results_rel_path || p.dat_json_rel || p.rel_dir) + '">Copier résumé Markdown</button>');
+    secondary.push('<button type="button" class="btn" data-copy-proj="' + escHtml(projKey) + '">Copier résumé Markdown</button>');
     const score = p.kind === 'audit'
       ? (p.score_display || (p.maturity_score.toFixed(1) + '/100 (' + p.maturity_level_fr + ')'))
       : (p.score_display || 'Dossier Spécifications');
@@ -772,6 +868,7 @@ function applyGalleryFilters() {
     if (p.kafka_present) artifacts.push('Kafka');
     if (p.argos_present) artifacts.push('ARGOS');
     const artHtml = artifacts.length ? '<div class="art-chips">' + artifacts.map(a => '<span class="art-chip">' + escHtml(a) + '</span>').join('') + '</div>' : '';
+    const nextAction = '<div class="next-action-chip">Prochaine action : ' + escHtml(computeNextAction(p)) + '</div>';
     const meta = p.kind === 'audit'
       ? ('ID : ' + p.audit_id + ' · Date : ' + (p.audit_date || '-') + ' · Critiques : ' + p.findings_critical + ' · Élevés : ' + p.findings_high)
       : ('Dossier : ' + p.rel_dir + (p.dat_divergences_count ? ' · Divergences : ' + p.dat_divergences_count : ''));
@@ -781,6 +878,7 @@ function applyGalleryFilters() {
     return '<article class="card"><div class="card-head"><h3>' + escHtml(p.project) + '</h3>' + topBadge + '</div>'
       + '<div style="font-weight:700;">' + escHtml(score) + openPill + '</div>'
       + artHtml
+      + nextAction
       + '<div class="muted">' + escHtml(meta) + '</div>'
       + '<div class="row-inline" style="margin-top:6px;">' + primary.join('')
       + '<details class="menu-more"><summary class="btn">Plus ▾</summary><div class="menu-more-panel">' + secondary.join('') + '</div></details>'
@@ -1149,6 +1247,124 @@ async function previewRecommendedPacks() {
     + ' (' + data.requirements_count + ' exigences, ' + data.cat_blocking_count + ' CAT) '
     + (LAST_RECOMMENDED_PACKS.length ? '<button type="button" class="btn" style="padding:2px 8px;font-size:0.74rem;margin-left:6px;" onclick="applyRecommendedPacks()">Appliquer en sélection</button>' : '');
 }
+function selectWizardIntent(intent) {
+  document.querySelectorAll('#wizIntentCards .intent-card').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.intent === intent);
+  });
+  const modeSel = document.getElementById('wizMode');
+  const audSel = document.getElementById('wizAudience');
+  if (!modeSel || !audSel) return;
+  if (intent === 'all-in-one') {
+    modeSel.value = 'all-in-one';
+    audSel.value = 'full';
+  } else if (intent === 'express') {
+    modeSel.value = 'pre-audit';
+    audSel.value = 'executive';
+  } else if (intent === 'docs') {
+    modeSel.value = 'pre-audit+dat';
+    audSel.value = 'full';
+  } else if (intent === 'portfolio') {
+    modeSel.value = 'portfolio';
+    audSel.value = 'full';
+  }
+  toggleWizardModeOpts();
+  updateWizardStepper();
+}
+async function inspectWizardSource() {
+  const src = (document.getElementById('wizSource')?.value || '').trim();
+  const badge = document.getElementById('wizSourceBadge');
+  if (!badge) return;
+  if (!src) { badge.innerHTML = '<span class="muted">Saisissez un chemin local ou une URL Git.</span>'; return; }
+  badge.innerHTML = '<span class="muted">Détection en cours…</span>';
+  try {
+    const r = await fetch('/api/source/inspect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_path: src })
+    });
+    const d = await r.json();
+    if (!d.exists) {
+      badge.innerHTML = '<span class="pill pill-bad">' + escHtml(d.label || 'Chemin introuvable') + '</span>';
+      return;
+    }
+    const cls = d.kind === 'portfolio_dir' ? 'pill-warn' : 'pill-ok';
+    badge.innerHTML = '<span class="pill ' + cls + '">' + escHtml(d.label) + '</span>';
+    if (d.kind === 'portfolio_dir') {
+      selectWizardIntent('portfolio');
+      const subEl = document.getElementById('wizOutSubdir');
+      if (subEl && !subEl.value) subEl.value = '_portfolio';
+      toast('Dossier multi-dépôts détecté : mode Portefeuille SI sélectionné.');
+    }
+  } catch (e) {
+    badge.innerHTML = '<span class="pill pill-bad">Erreur lors de la détection.</span>';
+  }
+}
+
+let HUB_PROJECT = null;
+function openProjectHub(key) {
+  const p = GALLERY_PROJECTS.find(x => (x.results_rel_path || x.dat_json_rel || x.rel_dir) === key);
+  if (!p) return;
+  HUB_PROJECT = p;
+  document.getElementById('hubTitle').textContent = p.project;
+  const scoreTxt = p.kind === 'audit' ? (p.score_display || (p.maturity_score.toFixed(1) + '/100')) : (p.score_display || p.kind);
+  document.getElementById('hubMeta').textContent = (p.cat_verdict || 'Dossier') + ' · ' + scoreTxt + (p.audit_date ? ' · ' + p.audit_date : '');
+  const btnRev = document.getElementById('hubBtnReview');
+  if (p.results_rel_path || p.dat_json_rel) {
+    btnRev.style.display = 'inline-block';
+    btnRev.onclick = () => {
+      closeProjectHub();
+      if (p.results_rel_path) openReview(p.results_rel_path);
+      else if (p.dat_json_rel) openDatReview(p.dat_json_rel);
+    };
+  } else {
+    btnRev.style.display = 'none';
+  }
+  const tabs = [{ id: 'summary', label: 'Synthèse & Téléchargements' }];
+  if (p.html_rel && p.kind === 'audit') tabs.push({ id: 'audit', label: 'Portail Audit', url: '/reports/' + encodeURI(p.html_rel) });
+  if (p.specs_html_rel) tabs.push({ id: 'specs', label: 'Spécifications', url: '/reports/' + encodeURI(p.specs_html_rel) });
+  if (p.dat_html_rel) tabs.push({ id: 'dat', label: 'Auto-DAT C4', url: '/reports/' + encodeURI(p.dat_html_rel) });
+  if (p.kafka_html_rel) tabs.push({ id: 'kafka', label: 'Flux Kafka', url: '/reports/' + encodeURI(p.kafka_html_rel) });
+  window._HUB_TABS = tabs;
+  document.getElementById('hubTabs').innerHTML = tabs.map((t, i) =>
+    '<button type="button" class="hub-tab' + (i === 0 ? ' active' : '') + '" data-hub-tab="' + escHtml(t.id) + '" onclick="renderHubTab(\\'' + escHtml(t.id) + '\\')">' + escHtml(t.label) + '</button>'
+  ).join('');
+  renderHubTab('summary');
+  document.getElementById('projectHubOverlay').classList.add('open');
+}
+function closeProjectHub() {
+  const ov = document.getElementById('projectHubOverlay');
+  if (ov) ov.classList.remove('open');
+}
+function renderHubTab(tabId) {
+  const p = HUB_PROJECT;
+  if (!p) return;
+  document.querySelectorAll('#hubTabs .hub-tab').forEach(b => b.classList.toggle('active', b.dataset.hubTab === tabId));
+  const body = document.getElementById('hubBody');
+  const tab = (window._HUB_TABS || []).find(t => t.id === tabId);
+  if (tab && tab.url) {
+    body.innerHTML = '<div class="row-inline" style="margin-bottom:8px;justify-content:flex-end;"><a class="btn" target="_blank" href="' + tab.url + '">Ouvrir en plein écran ↗</a></div>'
+      + '<iframe class="hub-iframe" title="' + escHtml(tab.label) + '" src="' + tab.url + '"></iframe>';
+    return;
+  }
+  const dl = [];
+  if (p.exec_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
+  if (p.docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Rapport Audit complet (.docx)</a>');
+  if (p.specs_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.specs_docx_rel) + '">Spécifications (.docx)</a>');
+  if (p.index_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.index_rel) + '">Index Dossier (.md)</a>');
+  if (p.md_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.md_rel) + '">Vue d’ensemble (.md)</a>');
+  if (p.kafka_md_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.kafka_md_rel) + '">Flux Kafka (.md)</a>');
+  if (p.results_rel_path) dl.push('<button type="button" class="btn" onclick="exportProjectJira(\\'' + escHtml(p.results_rel_path) + '\\')">Export Jira CSV</button>');
+  dl.push('<button type="button" class="btn" onclick="openStudioComponentDrawer(\\'' + escHtml(p.rel_dir) + '\\')">Contexte AKM v2</button>');
+  body.innerHTML = '<div class="kpi-row">'
+    + '<div class="kpi-card"><div class="k-val">' + escHtml(p.kind === 'audit' ? (p.maturity_score.toFixed(1) + '/100') : (p.dat_completeness || p.kind)) + '</div><div class="k-lbl">Score / Statut</div></div>'
+    + '<div class="kpi-card"><div class="k-val">' + escHtml((p.findings_critical || 0) + ' / ' + (p.findings_high || 0)) + '</div><div class="k-lbl">Critiques / Élevés</div></div>'
+    + '<div class="kpi-card"><div class="k-val">' + escHtml(p.actions_p0 || 0) + '</div><div class="k-lbl">Actions P0</div></div>'
+    + '<div class="kpi-card"><div class="k-val">' + escHtml(p.review_open_count || 0) + '</div><div class="k-lbl">À instruire</div></div>'
+    + '</div>'
+    + '<div class="next-action-chip" style="margin-bottom:14px;">Prochaine action recommandée : ' + escHtml(computeNextAction(p)) + '</div>'
+    + '<div class="step-box"><h3>Livrables &amp; Exports disponibles</h3><div class="row-inline" style="margin-top:8px;">' + dl.join('') + '</div></div>';
+}
+
 function selectedProfiles() {
   const s = document.getElementById('wizPackStrategy').value;
   if (s !== 'custom') return [s];
@@ -1831,11 +2047,18 @@ window.addEventListener('DOMContentLoaded', () => {
   if (STUDIO_BOOT.allow_exec) document.getElementById('wizExecWrap').style.display = 'flex';
   loadRecentSources();
   renderPacksCatalog(STUDIO_BOOT.packs || []);
+  const allPackOpt = document.getElementById('wizPackAllOpt');
+  if (allPackOpt && Array.isArray(STUDIO_BOOT.packs) && STUDIO_BOOT.packs.length) {
+    const totalReq = STUDIO_BOOT.packs.reduce((a, p) => a + Number(p.count || 0), 0);
+    allPackOpt.textContent = 'Tous les packs (' + totalReq + ' exigences)';
+  }
   renderGallery(STUDIO_BOOT.projects || []);
   renderPortfolio(STUDIO_BOOT.portfolio || null);
   loadIntegrations();
   try { document.getElementById('rvReviewer').value = localStorage.getItem('myarchitec-reviewer') || ''; } catch (e) {}
   document.getElementById('galleryGrid').addEventListener('click', ev => {
+    const hub = ev.target.closest('[data-open-hub]');
+    if (hub) { openProjectHub(hub.dataset.openHub); return; }
     const b = ev.target.closest('[data-review]');
     if (b) { openReview(b.dataset.review); return; }
     const dr = ev.target.closest('[data-dat-review]');
@@ -1855,8 +2078,9 @@ window.addEventListener('DOMContentLoaded', () => {
       openCmdPalette();
       return;
     }
-    if (ev.key === 'Escape' && document.getElementById('cmdPalette')?.classList.contains('open')) {
-      closeCmdPalette();
+    if (ev.key === 'Escape') {
+      if (document.getElementById('projectHubOverlay')?.classList.contains('open')) closeProjectHub();
+      if (document.getElementById('cmdPalette')?.classList.contains('open')) closeCmdPalette();
     }
   });
   document.getElementById('panelIntegrations').addEventListener('click', ev => {
@@ -1893,16 +2117,21 @@ window.addEventListener('DOMContentLoaded', () => {
 async function loadPortfolioTrends() {
   const sec = document.getElementById('secPortfolioTrends');
   const box = document.getElementById('portfolioTrends');
-  if (!sec || !box) return;
+  const siSec = document.getElementById('secSiTrends');
+  const siBox = document.getElementById('siPortfolioTrends');
+  if (!sec && !siSec) return;
   try {
     const r = await fetch('/api/history');
     if (!r.ok) return;
     const data = await r.json();
     const multi = (data.series || []).filter(s => s.snapshots_count >= 2);
-    if (!multi.length) { sec.style.display = 'none'; return; }
-    sec.style.display = 'block';
+    if (!multi.length) {
+      if (sec) sec.style.display = 'none';
+      if (siSec) siSec.style.display = 'none';
+      return;
+    }
     const TREND_FR = { improving: 'En hausse', regressing: 'En baisse', stable: 'Stable' };
-    box.innerHTML = multi.map(s => {
+    const htmlCards = multi.map(s => {
       const cls = s.trend_direction === 'improving' ? 'pill-ok' : (s.trend_direction === 'regressing' ? 'pill-bad' : 'pill-muted');
       const label = TREND_FR[s.trend_direction] || s.trend_direction;
       const dScore = s.deltas.score_vs_previous;
@@ -1912,6 +2141,8 @@ async function loadPortfolioTrends() {
       const p01Txt = ' · P0/P1 ' + (dP01 > 0 ? '+' + dP01 : dP01);
       return '<div class="card" style="flex:1;min-width:300px;"><div class="card-head"><h3>' + escHtml(s.project) + '</h3><div><span class="pill ' + cls + '">' + escHtml(label) + ' (' + (dScore >= 0 ? '+' : '') + dScore + escHtml(p01Txt) + ')</span>' + stalePill + '</div></div><div>' + (s.trend_svg || '') + '</div></div>';
     }).join('');
+    if (sec && box) { sec.style.display = 'block'; box.innerHTML = htmlCards; }
+    if (siSec && siBox) { siSec.style.display = 'block'; siBox.innerHTML = htmlCards; }
   } catch (e) {
     toast('Impossible de charger les tendances multi-audits.', true);
   }
@@ -2081,6 +2312,11 @@ def create_studio_app(
             (next(iter(sorted((target_dir / "specs").glob("specifications-*.docx"), reverse=True)), None) if (target_dir / "specs").is_dir() else None, "Specs Word (.docx)"),
             (target_dir / "dat.html", "Ouvrir DAT arc42"),
             (target_dir / "dat" / "dat.html", "Ouvrir DAT arc42"),
+            (target_dir / "kafka-flow.html", "Flux Kafka HTML"),
+            (target_dir / "kafka" / "kafka-landscape.html", "Kafka Transverse HTML"),
+            (target_dir / "_portfolio" / "kafka" / "kafka-landscape.html", "Kafka Transverse HTML"),
+            (target_dir / "system" / "system-landscape.md", "System Landscape (.md)"),
+            (target_dir / "_portfolio" / "system" / "system-landscape.md", "System Landscape (.md)"),
         ]
         out_links: list[dict[str, str]] = []
         for path, label in candidates:
@@ -2202,6 +2438,64 @@ def create_studio_app(
                     strict_mode=bool(params.get("strict_mode", False)),
                     stale_after_days=int(params.get("stale_after_days") or 7),
                 )
+            elif mode == "all-in-one":
+                from myarchitec.dat import generate_dat
+
+                _update_job(job_id, phase="Phase 1/4 — Pré-audit d'architecture", progress=20, log="Lancement bootstrap_audit...")
+                boot = bootstrap_audit_workspace(
+                    source_path=source_path,
+                    output_dir=target_dir,
+                    ref=ref,
+                    profiles=profiles,
+                    arch_doc_paths=arch_docs,
+                    run_tools=run_tools,
+                    allow_exec=run_tools,
+                )
+                _update_job(job_id, phase="Phase 2/4 — Spécifications fonctionnelles & techniques", progress=45, log="Extraction des spécifications...")
+                bootstrap_spec_workspace(
+                    source_path=source_path,
+                    output_dir=target_dir / "specs",
+                    ref=ref,
+                    audit_results_path=boot["files"]["audit_results"],
+                    render_initial_docs=True,
+                )
+                _update_job(job_id, phase="Phase 3/4 — Génération Auto-DAT arc42 (C4)", progress=70, log="Lancement generate_dat...")
+                default_map = root / ".myarchitec-studio" / "deployment-mappings.yml"
+                map_arg = params.get("mapping_file") or (str(default_map) if default_map.is_file() else None)
+                generate_dat(
+                    source_path=source_path,
+                    output_dir=target_dir / "dat",
+                    ref=ref,
+                    mapping_file=map_arg,
+                    octopus_snapshot_path=params.get("octopus_snapshot_path"),
+                    strict_mode=bool(params.get("strict_mode", False)),
+                    stale_after_days=int(params.get("stale_after_days") or 7),
+                )
+                _update_job(job_id, phase="Phase 4/4 — Consolidation du dossier unifié", progress=90, log="Consolidation Word + HTML + barre croisée...")
+                build_project_dossier(
+                    output_dir=target_dir,
+                    audience=audience,
+                    source_path=source_path,
+                    strict_cross_validation=False,
+                )
+            elif mode == "portfolio":
+                from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
+                from myarchitec.repo_mcp.system_landscape import extract_system_landscape
+
+                base_port = target_dir if target_dir.name == "_portfolio" else (target_dir / "_portfolio")
+                _update_job(job_id, phase="Phase 1/2 — Cartographie Kafka Transverse", progress=35, log="Découverte des dépôts & extraction Kafka...")
+                extract_kafka_landscape(
+                    [source_path],
+                    output_dir=base_port / "kafka",
+                    formats=["json", "md", "html", "docx", "dot"],
+                    discover=True,
+                )
+                _update_job(job_id, phase="Phase 2/2 — Cartographie System Landscape", progress=75, log="Extraction des bases partagées & dépendances...")
+                extract_system_landscape(
+                    sources=[source_path],
+                    output_dir=base_port / "system",
+                    discover=True,
+                )
             else:
                 raise ValueError(f"Mode de job inconnu: {mode}")
 
@@ -2253,6 +2547,13 @@ def create_studio_app(
 
     async def api_portfolio(_request: Request) -> Response:
         return JSONResponse(scan_portfolio_overview(root))
+
+    async def api_source_inspect(request: Request) -> Response:
+        from myarchitec.cli import inspect_source_target
+
+        data = await request.json()
+        src = str(data.get("source_path") or "").strip()
+        return JSONResponse(inspect_source_target(src))
 
     async def api_packs(_request: Request) -> Response:
         packs = list_requirement_packs()
@@ -2877,6 +3178,7 @@ def create_studio_app(
         Route("/api/health", api_health, methods=["GET"]),
         Route("/api/projects", api_projects, methods=["GET"]),
         Route("/api/portfolio", api_portfolio, methods=["GET"]),
+        Route("/api/source/inspect", api_source_inspect, methods=["POST"]),
         Route("/api/packs", api_packs, methods=["GET"]),
         Route("/api/packs/recommend", api_packs_recommend, methods=["POST"]),
         Route("/api/integrations", api_integrations, methods=["GET"]),

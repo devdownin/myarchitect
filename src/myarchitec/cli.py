@@ -24,7 +24,7 @@ from myarchitec.common.client_integrations import (
     merge_instructions_file,
     resolve_user_config_path,
 )
-from myarchitec.common.errors import AuditError
+from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.export_schemas import export_all
 from myarchitec.common.kex_integration import (
     build_kex_compact_skill,
@@ -512,12 +512,316 @@ def run_pre_audit(
     return summary
 
 
+_ROOT_PROJECT_MARKERS = (
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "package.json",
+    "pyproject.toml",
+    "requirements.txt",
+    "go.mod",
+    "Cargo.toml",
+)
+
+
+def _detect_dir_stacks(folder: Path) -> list[str]:
+    stacks: list[str] = []
+    if (folder / "pom.xml").is_file() or (folder / "build.gradle").is_file() or (folder / "build.gradle.kts").is_file():
+        stacks.append("Java / Spring")
+    if any(folder.glob("*.sln")) or any(folder.glob("*.csproj")):
+        stacks.append(".NET / C#")
+    if (folder / "package.json").is_file() or (folder / "tsconfig.json").is_file():
+        stacks.append("TypeScript / Node")
+    if (folder / "pyproject.toml").is_file() or (folder / "requirements.txt").is_file():
+        stacks.append("Python")
+    if (folder / "go.mod").is_file():
+        stacks.append("Go")
+    return stacks
+
+
+def _is_project_dir(folder: Path) -> bool:
+    if not folder.is_dir():
+        return False
+    if (folder / ".git").exists():
+        return True
+    if any((folder / m).is_file() for m in _ROOT_PROJECT_MARKERS):
+        return True
+    if any(folder.glob("*.sln")) or any(folder.glob("*.csproj")):
+        return True
+    return False
+
+
+def _slugify_target_name(raw: str) -> str:
+    import re
+
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw.strip()).strip(".-").lower()
+    return cleaned or "projet"
+
+
+def inspect_source_target(source_path: str) -> dict[str, Any]:
+    """Diagnostique rapidement une cible (URL Git, dépôt unique ou dossier portefeuille multi-dépôts)."""
+    raw = str(source_path or "").strip()
+    if not raw:
+        return {
+            "exists": False,
+            "kind": "missing",
+            "label": "Chemin ou URL vide.",
+            "detected_stacks": [],
+            "child_repos": [],
+            "suggested_mode": "all-in-one",
+            "suggested_subdir": "projet",
+        }
+    if raw.startswith(("http://", "https://", "ssh://", "git@")):
+        tail = raw.rstrip("/").removesuffix(".git").split("/")[-1].split(":")[-1]
+        return {
+            "exists": True,
+            "kind": "git_url",
+            "label": f"URL Git distante détectée ({tail or 'dépôt'}).",
+            "detected_stacks": [],
+            "child_repos": [],
+            "suggested_mode": "all-in-one",
+            "suggested_subdir": _slugify_target_name(tail or "repo"),
+        }
+
+    p = Path(raw).expanduser()
+    if not p.exists() or not p.is_dir():
+        return {
+            "exists": False,
+            "kind": "missing",
+            "label": f"Dossier introuvable : {raw}",
+            "detected_stacks": [],
+            "child_repos": [],
+            "suggested_mode": "all-in-one",
+            "suggested_subdir": _slugify_target_name(p.name or "projet"),
+        }
+
+    root_stacks = _detect_dir_stacks(p)
+    root_is_proj = _is_project_dir(p)
+    child_repos: list[str] = []
+    child_stacks: set[str] = set()
+    try:
+        for child in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+            if child.name.startswith(".") or child.name in ("node_modules", "target", "bin", "obj", "audit-output", "__pycache__", ".venv", "venv"):
+                continue
+            if _is_project_dir(child):
+                child_repos.append(child.name)
+                child_stacks.update(_detect_dir_stacks(child))
+                if len(child_repos) >= 50:
+                    break
+    except OSError:
+        pass
+
+    if not root_is_proj and len(child_repos) >= 2:
+        stacks_list = sorted(child_stacks)
+        return {
+            "exists": True,
+            "kind": "portfolio_dir",
+            "label": f"Portefeuille multi-dépôts détecté : {len(child_repos)} dépôts"
+            + (f" ({', '.join(stacks_list)})" if stacks_list else ""),
+            "detected_stacks": stacks_list,
+            "child_repos": child_repos,
+            "suggested_mode": "portfolio",
+            "suggested_subdir": "_portfolio",
+        }
+
+    stacks_list = root_stacks or sorted(child_stacks)
+    stack_hint = f" · {', '.join(stacks_list)}" if stacks_list else ""
+    return {
+        "exists": True,
+        "kind": "single_repo",
+        "label": f"Dépôt local détecté ({p.name}{stack_hint})",
+        "detected_stacks": stacks_list,
+        "child_repos": child_repos,
+        "suggested_mode": "all-in-one",
+        "suggested_subdir": _slugify_target_name(p.name),
+    }
+
+
+def run_analyze(
+    source_path: str,
+    *,
+    output_dir: str | Path | None = None,
+    profile: Literal["auto", "full", "express", "docs", "portfolio"] = "auto",
+    audience: Literal["full", "executive"] = "full",
+    ref: str | None = None,
+    packs: str | None = None,
+    allow_exec: bool = False,
+    strict: bool = False,
+    open_browser: bool = False,
+) -> dict[str, Any]:
+    """Point d'entrée unique simplifié (`myarchitec analyze`) adaptant le parcours à la cible."""
+    from myarchitec.dat import generate_dat
+    from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
+    from myarchitec.repo_mcp.system_landscape import extract_system_landscape
+
+    diag = inspect_source_target(source_path)
+    if not diag["exists"]:
+        raise AuditError(ErrorCode.INVALID_INPUT, diag["label"])
+
+    effective_profile: Literal["full", "express", "docs", "portfolio"]
+    if profile == "auto":
+        effective_profile = "portfolio" if diag["kind"] == "portfolio_dir" else "full"
+    else:
+        effective_profile = profile
+
+    if output_dir is not None:
+        out = Path(output_dir).expanduser().resolve()
+    elif effective_profile == "portfolio":
+        out = (Path("./audit-output") / "_portfolio").resolve()
+    else:
+        out = (Path("./audit-output") / diag["suggested_subdir"]).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    pack_list = [p.strip() for p in packs.split(",") if p.strip()] if packs else ["auto"]
+    result: dict[str, Any] = {
+        "source": source_path,
+        "detected": diag,
+        "profile": effective_profile,
+        "output_dir": str(out),
+        "primary_html": None,
+        "artifacts": {},
+    }
+
+    if effective_profile == "portfolio":
+        kafka_dir = out / "kafka"
+        sys_dir = out / "system"
+        kl = extract_kafka_landscape(
+            [source_path],
+            output_dir=kafka_dir,
+            formats=["json", "md", "html", "docx", "dot"],
+            discover=True,
+        )
+        sl = extract_system_landscape(
+            sources=[source_path],
+            output_dir=sys_dir,
+            discover=True,
+        )
+        result["kafka_landscape"] = kl.get("summary")
+        result["system_landscape"] = sl.get("summary")
+        result["artifacts"] = {
+            "kafka": kl.get("artifacts") or {},
+            "system": sl.get("artifacts") or {},
+        }
+        kl_html = (kl.get("artifacts") or {}).get("html") or str(kafka_dir / "kafka-landscape.html")
+        if kl_html and Path(kl_html).is_file():
+            result["primary_html"] = str(Path(kl_html).resolve())
+    elif effective_profile == "express":
+        pre = run_pre_audit(
+            source_path=source_path,
+            output_dir=out,
+            ref=ref,
+            allow_exec=allow_exec,
+            packs=packs or "auto",
+            render_report=True,
+            audience="executive",
+        )
+        result["audit_id"] = pre.get("audit_id")
+        result["metrics"] = pre.get("metrics")
+        result["artifacts"] = pre.get("files") or {}
+        result["primary_html"] = (pre.get("files") or {}).get("html")
+    elif effective_profile == "docs":
+        spec = bootstrap_spec_workspace(
+            source_path=source_path,
+            output_dir=out / "specs",
+            ref=ref,
+            render_initial_docs=True,
+        )
+        dat_res = generate_dat(
+            source_path=source_path,
+            output_dir=out / "dat",
+            ref=ref,
+            strict_mode=strict,
+        )
+        result["specs"] = spec.get("rendered") or spec.get("files")
+        result["dat"] = dat_res.get("generated_files")
+        result["artifacts"] = {
+            "specs_html": (spec.get("rendered") or {}).get("html_path"),
+            "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+        }
+        result["primary_html"] = (dat_res.get("generated_files") or {}).get("html") or (
+            spec.get("rendered") or {}
+        ).get("html_path")
+    else:
+        boot = bootstrap_audit_workspace(
+            source_path=source_path,
+            output_dir=out,
+            ref=ref,
+            profiles=pack_list,
+            run_tools=allow_exec,
+            allow_exec=allow_exec,
+        )
+        bootstrap_spec_workspace(
+            source_path=source_path,
+            output_dir=out / "specs",
+            ref=ref,
+            audit_results_path=boot["files"]["audit_results"],
+            render_initial_docs=True,
+        )
+        dat_res = generate_dat(
+            source_path=source_path,
+            output_dir=out / "dat",
+            ref=ref,
+            strict_mode=strict,
+        )
+        dos = build_project_dossier(
+            output_dir=out,
+            audience=audience,
+            source_path=source_path,
+            strict_cross_validation=False,
+        )
+        result["audit_id"] = boot.get("audit_id")
+        result["project_slug"] = dos.get("project_slug")
+        result["index_path"] = dos.get("index_path")
+        result["artifacts"] = {
+            "audit_html": ((dos.get("audit") or {}).get("generated_files") or {}).get("html"),
+            "audit_docx": ((dos.get("audit") or {}).get("generated_files") or {}).get("docx"),
+            "specs_html": (dos.get("specs") or {}).get("html_path"),
+            "specs_docx": (dos.get("specs") or {}).get("docx_path"),
+            "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
+            "index": dos.get("index_path"),
+        }
+        result["primary_html"] = result["artifacts"].get("audit_html") or result["artifacts"].get("dat_html")
+
+    if open_browser and result.get("primary_html"):
+        _open_in_browser(Path(result["primary_html"]))
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="myarchitec",
-        description="CLI d'installation et de diagnostic pour MyArchitec.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="MyArchitec — Spécifications, Auto-DAT arc42, Audit Go/No-Go CAT & Portefeuille SI.",
+        epilog=(
+            "Parcours recommandés :\n"
+            "  Démarrer       : myarchitec analyze <repo_ou_dossier> --open  |  myarchitec ui --open  |  myarchitec doctor\n"
+            "  Analyser       : pre-audit, spec-discover, dat, kafka-flow, dossier, validate-dossier\n"
+            "  Portefeuille   : kafka-landscape, system-landscape, graph\n"
+            "  CI/CD & IA     : impact-pr, setup, mcp, packs, export-issues, supervision-manifest"
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_an = sub.add_parser(
+        "analyze",
+        help="Point d'entrée unique : détecte la cible (dépôt ou portefeuille) et génère le dossier complet.",
+    )
+    p_an.add_argument("source", help="Chemin local (dépôt ou dossier multi-dépôts) ou URL Git.")
+    p_an.add_argument("--out", default=None, help="Dossier de sortie (défaut: ./audit-output/<projet>).")
+    p_an.add_argument(
+        "--profile",
+        choices=["auto", "full", "express", "docs", "portfolio"],
+        default="auto",
+        help="auto (défaut), full (Audit+Specs+DAT+Dossier), express (CODIR rapide), docs (Specs+DAT), portfolio (multi-dépôts).",
+    )
+    p_an.add_argument("--audience", choices=["full", "executive"], default="full", help="Format du Word d'audit.")
+    p_an.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_an.add_argument("--packs", default=None, help="Packs YAML (défaut: auto).")
+    p_an.add_argument("--allow-exec", action="store_true", help="Active les outils externes isolés.")
+    p_an.add_argument("--strict", action="store_true", help="Active le mode strict Auto-DAT.")
+    p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
+    p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_doc = sub.add_parser("doctor", help="Vérifie l'environnement, les schémas et les outils externes.")
     p_doc.add_argument("--json", action="store_true", help="Affiche le diagnostic au format JSON.")
@@ -977,6 +1281,40 @@ def main(argv: list[str] | None = None) -> int:
     p_sland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     args = parser.parse_args(argv)
+
+    if args.command == "analyze":
+        try:
+            res_an = run_analyze(
+                source_path=args.source,
+                output_dir=args.out,
+                profile=args.profile,
+                audience=args.audience,
+                ref=args.ref,
+                packs=args.packs,
+                allow_exec=args.allow_exec,
+                strict=args.strict,
+                open_browser=args.open,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_an, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Analyse terminée ({res_an['profile']}) -> {res_an['output_dir']}\n"
+                f"- Cible : {res_an['detected']['label']}"
+            )
+            if res_an.get("primary_html"):
+                print(f"- Portail principal : {res_an['primary_html']}")
+            if res_an.get("index_path"):
+                print(f"- Index dossier : {res_an['index_path']}")
+            print(f"- Ouvrir dans Studio : myarchitec ui --reports-dir \"{Path(res_an['output_dir']).parent}\" --open")
+        return 0
 
     if args.command == "system-landscape":
         from myarchitec.repo_mcp.system_landscape import extract_system_landscape

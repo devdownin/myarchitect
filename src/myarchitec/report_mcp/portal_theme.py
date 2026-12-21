@@ -20,6 +20,7 @@ SHARED_DARK_AND_PRINT_CSS = """
   .portal-cross-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
   .portal-cross-link { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; color: #E2E8F0; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28); text-decoration: none; }
   .portal-cross-link:hover { background: rgba(255,255,255,0.26); color: #fff; }
+  .portal-cross-current { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; color: #1B365D; background: #FFFFFF; border: 1px solid #FFFFFF; }
   @media print {
     body, body.dark-mode { --primary: #1B365D !important; --secondary: #2B4C7E !important; --bg: #FFFFFF !important; --card: #FFFFFF !important; --border: #CBD5E1 !important; --text: #1E293B !important; --muted: #475569 !important; --even: #F8FAFC !important; --code-bg: #F1F5F9 !important; background: #FFFFFF !important; color: #1E293B !important; }
     .portal-cross-nav, .filters, .btn-print, .btn-toolbar, .btn-hdr, .btn-sm, .btn-copy, .review-bar, .review-controls, .sidebar-nav, .tab-bar, #datSidebar, #datQualFilters, #c4ContextDrawer, #c4DrawerBackdrop, #dashCmdModal, .drawer, .drawer-backdrop, .mermaid-src, #lightbox { display: none !important; }
@@ -140,7 +141,7 @@ SHARED_C4_DRAWER_JS = """
 
 
 def render_portal_cross_nav(
-    current_portal: Literal["audit", "specs", "dat"],
+    current_portal: Literal["audit", "specs", "dat", "kafka"],
     portal_file: Path,
 ) -> str:
     """Génère une barre discrète de navigation vers les portails voisins existants sur disque."""
@@ -149,8 +150,15 @@ def render_portal_cross_nav(
         ("audit", "Portail Audit", [base_dir / "audit-dashboard.html", base_dir.parent / "audit-dashboard.html"]),
         ("specs", "Portail Spécifications", [base_dir / "specs-dashboard.html", base_dir / "specs" / "specs-dashboard.html", base_dir.parent / "specs" / "specs-dashboard.html"]),
         ("dat", "Auto-DAT arc42", [base_dir / "dat.html", base_dir / "dat" / "dat.html", base_dir.parent / "dat" / "dat.html", base_dir.parent / "dat.html"]),
+        ("kafka", "Flux Kafka", [base_dir / "kafka-flow.html", base_dir.parent / "kafka-flow.html"]),
         ("dossier", "Index Dossier", [base_dir / "dossier-index.md", base_dir.parent / "dossier-index.md"]),
     ]
+    current_labels = {
+        "audit": "Portail Audit",
+        "specs": "Portail Spécifications",
+        "dat": "Auto-DAT arc42",
+        "kafka": "Flux Kafka",
+    }
     links: list[str] = []
     for key, label, paths in candidates:
         if key == current_portal:
@@ -162,4 +170,5 @@ def render_portal_cross_nav(
         links.append(f'<a class="portal-cross-link" href="{html.escape(rel, quote=True)}">{html.escape(label)}</a>')
     if not links:
         return ""
-    return f'<nav class="portal-cross-nav" aria-label="Autres livrables du dossier">{"".join(links)}</nav>'
+    cur_pill = f'<span class="portal-cross-current" aria-current="page">{html.escape(current_labels.get(current_portal, current_portal))}</span>'
+    return f'<nav class="portal-cross-nav" aria-label="Autres livrables du dossier">{cur_pill}{"".join(links)}</nav>'
