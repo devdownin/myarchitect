@@ -1,3 +1,3 @@
 """MyArchitec: orchestrateur d'audit d'architecture logicielle et serveurs MCP."""
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
