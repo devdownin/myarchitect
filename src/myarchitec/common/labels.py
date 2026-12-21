@@ -73,6 +73,15 @@ def review_with_origin(review_fr: str, origin: str) -> str:
     return f"{review_fr} (auto)" if origin == "deterministic" else review_fr
 
 
+def display_finding_title(title: str) -> str:
+    """Retire le préfixe technique `[Indice automatique]` d'un titre de constat pour les livrables."""
+    txt = str(title or "").strip()
+    for prefix in ("[Indice automatique]", "[indice automatique]"):
+        if txt.startswith(prefix):
+            return txt[len(prefix) :].strip()
+    return txt
+
+
 MATURITY_LEVEL_FR: dict[MaturityLevel, str] = {
     MaturityLevel.LOW: "Faible",
     MaturityLevel.MEDIUM: "Moyenne",

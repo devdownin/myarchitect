@@ -191,15 +191,23 @@ def render_compliance_by_domain(results: AuditResults, output_path: Path) -> Pat
 
 
 def _domain_scores(results: AuditResults) -> dict[str, float]:
-    buckets: dict[str, list[float]] = defaultdict(list)
+    points_by_dom: dict[str, float] = defaultdict(float)
+    weight_by_dom: dict[str, float] = defaultdict(float)
+    status_scores = {
+        ComplianceStatus.COMPLIANT: 100.0,
+        ComplianceStatus.PARTIALLY_COMPLIANT: 50.0,
+        ComplianceStatus.NON_COMPLIANT: 0.0,
+    }
     for entry in results.compliance_matrix:
-        if entry.status == ComplianceStatus.COMPLIANT:
-            buckets[entry.domain].append(100.0)
-        elif entry.status == ComplianceStatus.PARTIALLY_COMPLIANT:
-            buckets[entry.domain].append(50.0)
-        elif entry.status == ComplianceStatus.NON_COMPLIANT:
-            buckets[entry.domain].append(0.0)
-    return {dom: round(sum(vals) / len(vals), 1) for dom, vals in sorted(buckets.items()) if vals}
+        if entry.status in status_scores:
+            w = float(getattr(entry, "weight", 1.0) or 1.0)
+            points_by_dom[entry.domain] += w * status_scores[entry.status]
+            weight_by_dom[entry.domain] += w
+    return {
+        dom: round(points_by_dom[dom] / weight_by_dom[dom], 1)
+        for dom in sorted(weight_by_dom)
+        if weight_by_dom[dom] > 0
+    }
 
 
 def render_domain_radar(

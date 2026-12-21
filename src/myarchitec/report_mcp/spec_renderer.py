@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+import copy
 from datetime import date
 import json
 from pathlib import Path
@@ -358,6 +359,89 @@ def coverage_warning(coverage: dict[str, Any] | None) -> str | None:
     return "Couverture partielle du brouillon (retenus/trouvés) : " + ", ".join(parts) + "."
 
 
+def _md_cell(value: Any) -> str:
+    """Assainit une cellule de tableau Markdown (échappe `|` et supprime les retours à la ligne)."""
+    raw = "-" if value is None else str(value)
+    cleaned = re.sub(r"\r?\n+", " ", raw).strip()
+    if not cleaned:
+        return "-"
+    return re.sub(r"(?<!\\)\|", r"\\|", cleaned)
+
+
+def _md_row(*cells: Any) -> str:
+    return "| " + " | ".join(_md_cell(c) for c in cells) + " |"
+
+
+def _has_duplicate_explicit_ids(items: list[dict[str, Any]]) -> bool:
+    seen: set[str] = set()
+    for raw in items:
+        item_id = str(raw.get("id") or "").strip()
+        if item_id:
+            if item_id in seen:
+                return True
+            seen.add(item_id)
+    return False
+
+
+def _enrich_spec_data_from_registry(
+    spec_data: dict[str, Any],
+    registry_obj: Any,
+    *,
+    has_previous_registry: bool = False,
+) -> dict[str, Any]:
+    """Propage les IDs réconciliés, qualifications et revues humaines depuis `spec-registry.json`."""
+    enriched = copy.deepcopy(spec_data)
+    if registry_obj is None or not getattr(registry_obj, "items", None):
+        return enriched
+
+    by_type: dict[str, list[Any]] = {"feature": [], "use_case": [], "business_rule": []}
+    for item in registry_obj.items:
+        t_val = getattr(item.type, "value", str(item.type))
+        if t_val in by_type:
+            by_type[t_val].append(item)
+
+    feat_id_map: dict[str, str] = {}
+    domains = [d for d in (enriched.get("functional_domains") or []) if isinstance(d, dict)]
+    sync_feat_ids = has_previous_registry and not _has_duplicate_explicit_ids(domains)
+    for raw, rec in zip(domains, by_type["feature"]):
+        if sync_feat_ids:
+            old_id = str(raw.get("id") or "").strip()
+            if old_id and old_id != rec.id:
+                feat_id_map[old_id] = rec.id
+            raw["id"] = rec.id
+        raw["qualification"] = getattr(rec.qualification, "value", str(rec.qualification))
+        raw["human_review"] = rec.human_review.model_dump(mode="json")
+
+    use_cases = [u for u in (enriched.get("use_cases") or []) if isinstance(u, dict)]
+    sync_uc_ids = has_previous_registry and not _has_duplicate_explicit_ids(use_cases)
+    for raw, rec in zip(use_cases, by_type["use_case"]):
+        if sync_uc_ids:
+            raw["id"] = rec.id
+        raw["qualification"] = getattr(rec.qualification, "value", str(rec.qualification))
+        raw["human_review"] = rec.human_review.model_dump(mode="json")
+        if raw.get("feature") in feat_id_map:
+            raw["feature"] = feat_id_map[raw["feature"]]
+
+    rg_id_map: dict[str, str] = {}
+    rules = [r for r in (enriched.get("business_rules") or []) if isinstance(r, dict)]
+    sync_rg_ids = has_previous_registry and not _has_duplicate_explicit_ids(rules)
+    for raw, rec in zip(rules, by_type["business_rule"]):
+        if sync_rg_ids:
+            old_id = str(raw.get("id") or "").strip()
+            if old_id and old_id != rec.id:
+                rg_id_map[old_id] = rec.id
+            raw["id"] = rec.id
+        raw["qualification"] = getattr(rec.qualification, "value", str(rec.qualification))
+        raw["human_review"] = rec.human_review.model_dump(mode="json")
+
+    if rg_id_map:
+        for sm in enriched.get("state_machines") or []:
+            if isinstance(sm, dict) and sm.get("rule") in rg_id_map:
+                sm["rule"] = rg_id_map[sm["rule"]]
+
+    return enriched
+
+
 def _render_from_spec_data(
     spec_data: dict[str, Any],
     audit_data: dict[str, Any] | None,
@@ -426,19 +510,19 @@ def _render_from_spec_data(
 
     # 01-project-overview.md
     actor_rows = "\n".join(
-        f"| {a.get('name', '-')} | {a.get('role', '-')} | {a.get('auth', '-')} | {a.get('evidence', '-')} |"
+        _md_row(a.get("name", "-"), a.get("role", "-"), a.get("auth", "-"), a.get("evidence", "-"))
         for a in actors
     )
     ext_rows = "\n".join(
-        f"| {e.get('name', '-')} | {e.get('protocol', '-')} | {e.get('purpose', '-')} | {e.get('evidence', '-')} |"
+        _md_row(e.get("name", "-"), e.get("protocol", "-"), e.get("purpose", "-"), e.get("evidence", "-"))
         for e in external_systems
     )
     app_rows = "\n".join(
-        f"| {ap.get('id', '-')} | {ap.get('name', '-')} | {ap.get('role', '-')} | {ap.get('stack', '-')} | {ap.get('path', '.')} |"
+        _md_row(ap.get("id", "-"), ap.get("name", "-"), ap.get("role", "-"), ap.get("stack", "-"), ap.get("path", "."))
         for ap in applications
     )
     gloss_rows = "\n".join(
-        f"| {g.get('term', '-')} | {g.get('definition', '-')} | {g.get('evidence', '-')} |"
+        _md_row(g.get("term", "-"), g.get("definition", "-"), g.get("evidence", "-"))
         for g in glossary
     )
 
@@ -489,11 +573,11 @@ def _render_from_spec_data(
 
     # 02-functional-specifications.md
     feat_rows = "\n".join(
-        f"| {d.get('id', '-')} | {d.get('domain', '-')} | {d.get('name', '-')} | {d.get('summary', '-')} | {d.get('evidence', '-')} |"
+        _md_row(d.get("id", "-"), d.get("domain", "-"), d.get("name", "-"), d.get("summary", "-"), d.get("evidence", "-"))
         for d in domains
     )
     perm_rows = "\n".join(
-        f"| {p.get('actor', '-')} | {p.get('surface', '-')} | {p.get('rights', '-')} | {p.get('evidence', '-')} |"
+        _md_row(p.get("actor", "-"), p.get("surface", "-"), p.get("rights", "-"), p.get("evidence", "-"))
         for p in permissions
     )
 
@@ -505,10 +589,19 @@ def _render_from_spec_data(
         hr_status = str(hr.get("status") or "pending").strip().lower()
         return inferred and hr_status != "validated"
 
+    def _status_suffix(item: dict[str, Any], default_level: str, *, feminine: bool) -> str:
+        qual = str(item.get("qualification") or "").strip().upper()
+        parts: list[str] = []
+        if qual == "STALE":
+            parts.append(" *(obsolète — STALE)*")
+        if _is_unvalidated_inferred(item, default_level):
+            parts.append(" *(non validée)*" if feminine else " *(non validé)*")
+        return "".join(parts)
+
     uc_blocks: list[str] = []
     for uc in use_cases:
         feature_line = f"- **Fonctionnalité liée** : {uc['feature']}\n" if uc.get("feature") else ""
-        badge = " *(non validée)*" if _is_unvalidated_inferred(uc, "hypothesis") else ""
+        badge = _status_suffix(uc, "hypothesis", feminine=False)
         uc_blocks.append(
             f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}{badge}
 {feature_line}- **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
@@ -522,7 +615,13 @@ def _render_from_spec_data(
     uc_section = "\n\n".join(uc_blocks) if uc_blocks else "*Aucun cas d'usage extrait.*"
 
     rg_rows = "\n".join(
-        f"| {r.get('id', '-')} | {r.get('rule', '-')}{' *(non validée)*' if _is_unvalidated_inferred(r, 'hypothesis') else ''} | {r.get('values', '-')} | {r.get('info_level') or 'hypothesis'} | {r.get('evidence', '-')} |"
+        _md_row(
+            r.get("id", "-"),
+            f"{r.get('rule', '-')}{_status_suffix(r, 'hypothesis', feminine=True)}",
+            r.get("values", "-"),
+            r.get("info_level") or "hypothesis",
+            r.get("evidence", "-"),
+        )
         for r in business_rules
     )
 
@@ -555,19 +654,19 @@ def _render_from_spec_data(
 
     # 03-technical-specifications.md
     stack_rows = "\n".join(
-        f"| {s.get('component', '-')} | {s.get('version', '-')} | {s.get('role', '-')} | {s.get('evidence', '-')} |"
+        _md_row(s.get("component", "-"), s.get("version", "-"), s.get("role", "-"), s.get("evidence", "-"))
         for s in tech_stack
     )
     iface_rows = "\n".join(
-        f"| {i.get('kind', '-')} | {i.get('name', '-')} | {i.get('contract', '-')} | {i.get('auth', '-')} | {i.get('evidence', '-')} |"
+        _md_row(i.get("kind", "-"), i.get("name", "-"), i.get("contract", "-"), i.get("auth", "-"), i.get("evidence", "-"))
         for i in interfaces
     )
     data_rows = "\n".join(
-        f"| {m.get('store', '-')} | {m.get('name', '-')} | {m.get('role', '-')} | {m.get('retention', '-')} | {m.get('evidence', '-')} |"
+        _md_row(m.get("store", "-"), m.get("name", "-"), m.get("role", "-"), m.get("retention", "-"), m.get("evidence", "-"))
         for m in data_models
     )
     risk_rows = "\n".join(
-        f"| {r.get('id', '-')} | {r.get('severity', '-')} | {r.get('title', '-')} | {r.get('impact', '-')} |"
+        _md_row(r.get("id", "-"), r.get("severity", "-"), r.get("title", "-"), r.get("impact", "-"))
         for r in tech_risks
     )
 
@@ -662,6 +761,8 @@ def validate_and_render_spec_bundle(
     audit_data = _load_audit_summary(audit_results_path)
 
     rendered_paths: dict[str, str] = {}
+    registry_path = out / "spec-registry.json"
+    registry_obj = None
     if spec_data is not None:
         safe_data = spec_data
         # Bloque immédiatement si les données d'entrée contiennent un secret en clair
@@ -682,11 +783,23 @@ def validate_and_render_spec_bundle(
                 "traceability_path": None,
                 "stats": {},
             }
-        rendered = _render_from_spec_data(safe_data, audit_data)
+        prev_reg = load_spec_registry(registry_path) if registry_path.is_file() else None
+        registry_obj, _ = build_spec_registry_from_draft(safe_data, previous_registry=prev_reg)
+        save_spec_registry(registry_obj, registry_path)
+        rendered_paths["registry"] = str(registry_path)
+        enriched_data = _enrich_spec_data_from_registry(
+            safe_data,
+            registry_obj,
+            has_previous_registry=(prev_reg is not None),
+        )
+        rendered = _render_from_spec_data(enriched_data, audit_data)
         for fname, content in rendered.items():
             target = out / fname
             target.write_text(content, encoding="utf-8")
             rendered_paths[fname] = str(target)
+    elif registry_path.is_file():
+        registry_obj = load_spec_registry(registry_path)
+        rendered_paths["registry"] = str(registry_path)
 
     errors: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -760,17 +873,7 @@ def validate_and_render_spec_bundle(
                 }
             )
 
-    # Registre typé des spécifications (`spec-registry.json`)
-    registry_path = out / "spec-registry.json"
-    registry_obj = None
-    if spec_data is not None:
-        prev_reg = load_spec_registry(registry_path) if registry_path.is_file() else None
-        registry_obj, _ = build_spec_registry_from_draft(spec_data, previous_registry=prev_reg)
-        save_spec_registry(registry_obj, registry_path)
-        rendered_paths["registry"] = str(registry_path)
-    elif registry_path.is_file():
-        registry_obj = load_spec_registry(registry_path)
-        rendered_paths["registry"] = str(registry_path)
+    # Registre typé des spécifications (`spec-registry.json`) déjà synchronisé en amont du rendu
 
     verified_count = 0
     if source_path is not None and verify_references and (cited_refs or (registry_obj and registry_obj.items)):

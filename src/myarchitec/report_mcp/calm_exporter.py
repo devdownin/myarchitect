@@ -19,6 +19,54 @@ def _calm_id(prefix: str, raw: str) -> str:
     return f"{prefix}-{cleaned or 'node'}"
 
 
+def _datastore_protocol(name: str) -> str:
+    low = str(name or "").lower()
+    if "postgres" in low or "pgsql" in low:
+        return "PostgreSQL/SQL"
+    if "mysql" in low or "mariadb" in low:
+        return "MySQL/SQL"
+    if "mssql" in low or "sql server" in low or "sqlserver" in low:
+        return "TDS/SQL"
+    if "oracle" in low:
+        return "Oracle/SQL"
+    if "sqlite" in low:
+        return "SQLite"
+    if "redis" in low or "valkey" in low:
+        return "RESP"
+    if "mongo" in low:
+        return "MongoDB"
+    if "elastic" in low or "opensearch" in low:
+        return "HTTPS/JSON"
+    if "s3" in low or "minio" in low or "blob" in low:
+        return "S3/HTTPS"
+    return "JDBC/SQL"
+
+
+def _broker_protocol(name: str) -> str:
+    low = str(name or "").lower()
+    if "kafka" in low or "redpanda" in low:
+        return "Kafka"
+    if "rabbit" in low or "amqp" in low:
+        return "AMQP"
+    if "activemq" in low or "artemis" in low or "jms" in low:
+        return "JMS"
+    if "sqs" in low or "sns" in low or "eventbridge" in low:
+        return "AWS/HTTPS"
+    if "nats" in low:
+        return "NATS"
+    return "Async"
+
+
+def _belongs_to_app(item: dict[str, Any], app_path: str, multi_app: bool) -> bool:
+    if not multi_app or app_path in ("", "."):
+        return True
+    norm_app = app_path.replace("\\", "/").strip("/")
+    norm_item = str(item.get("path") or "").replace("\\", "/").strip("/")
+    if not norm_item:
+        return False
+    return norm_item == norm_app or norm_item.startswith(f"{norm_app}/")
+
+
 def export_calm_architecture(
     topology_res: dict[str, Any],
     surfaces_res: dict[str, Any] | None,
@@ -63,25 +111,30 @@ def export_calm_architecture(
 
     # Services / Applications
     app_list = apps if apps else [{"name": project_name, "ecosystem": "application", "role": "service"}]
+    multi_app = len(app_list) > 1
     service_ids: list[str] = []
-    has_security = bool(sec_bounds)
+    service_by_name: dict[str, str] = {}
     for app in app_list:
         aname = str(app.get("name") or project_name)
+        app_path = str(app.get("path") or ".")
         sid = _calm_id("service", aname)
         service_ids.append(sid)
+        service_by_name[aname.lower()] = sid
+        app_endpoints = [ep for ep in endpoints if _belongs_to_app(ep, app_path, multi_app)]
+        app_sec_bounds = [sb for sb in sec_bounds if _belongs_to_app(sb, app_path, multi_app)]
         ifaces: list[dict[str, Any]] = []
-        if endpoints:
+        if app_endpoints:
             ifaces.append(
                 {
                     "unique-id": f"{sid}-http",
                     "protocol": "HTTPS",
-                    "description": f"{len(endpoints)} endpoint(s) HTTP/API observé(s).",
+                    "description": f"{len(app_endpoints)} endpoint(s) HTTP/API observé(s).",
                 }
             )
         controls: dict[str, Any] = {}
-        if has_security:
+        if app_sec_bounds:
             controls["authentication"] = {
-                "description": f"{len(sec_bounds)} frontière(s) sécurité observée(s) dans le code.",
+                "description": f"{len(app_sec_bounds)} frontière(s) sécurité observée(s) dans le code.",
                 "requirements": [{"requirement-url": "myarchitec://referential/standard#STD-019"}],
             }
         _add_node(
@@ -94,24 +147,25 @@ def export_calm_architecture(
                 **({"controls": controls} if controls else {}),
                 "metadata": {
                     "qualification": "OBSERVED",
-                    "path": app.get("path", "."),
+                    "path": app_path,
                     "source": "myarchitec",
                 },
             }
         )
-        _add_rel(
-            {
-                "unique-id": f"rel-{actor_id}-to-{sid}",
-                "description": f"Appelle les interfaces de {aname}",
-                "relationship-type": {
-                    "interacts": {
-                        "actor": actor_id,
-                        "nodes": [sid],
-                    }
-                },
-                "protocol": "HTTPS",
-            }
-        )
+        if app_endpoints or not multi_app:
+            _add_rel(
+                {
+                    "unique-id": f"rel-{actor_id}-to-{sid}",
+                    "description": f"Appelle les interfaces de {aname}",
+                    "relationship-type": {
+                        "interacts": {
+                            "actor": actor_id,
+                            "nodes": [sid],
+                        }
+                    },
+                    "protocol": "HTTPS",
+                }
+            )
 
         # Datastores -> database nodes
         for ds in app.get("datastores") or []:
@@ -135,7 +189,7 @@ def export_calm_architecture(
                             "destination": {"node": did},
                         }
                     },
-                    "protocol": "JDBC/SQL",
+                    "protocol": _datastore_protocol(str(ds)),
                 }
             )
 
@@ -161,9 +215,33 @@ def export_calm_architecture(
                             "destination": {"node": bid},
                         }
                     },
-                    "protocol": "Kafka/Async",
+                    "protocol": _broker_protocol(str(br)),
                 }
             )
+
+    # Dépendances inter-services déclarées via Docker Compose
+    compose_deps = topology_res.get("compose_dependencies") or {}
+    if isinstance(compose_deps, dict):
+        for src_name, targets in compose_deps.items():
+            src_id = service_by_name.get(str(src_name).lower())
+            if not src_id:
+                continue
+            for tgt_name in targets or []:
+                tgt_id = service_by_name.get(str(tgt_name).lower())
+                if tgt_id and tgt_id != src_id:
+                    _add_rel(
+                        {
+                            "unique-id": f"rel-{src_id}-to-{tgt_id}",
+                            "description": f"{src_name} dépend de {tgt_name} (Docker Compose)",
+                            "relationship-type": {
+                                "connects": {
+                                    "source": {"node": src_id},
+                                    "destination": {"node": tgt_id},
+                                }
+                            },
+                            "protocol": "HTTPS",
+                        }
+                    )
 
     calm_doc: dict[str, Any] = {
         "$schema": CALM_SCHEMA_URL,

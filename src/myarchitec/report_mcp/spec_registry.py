@@ -382,7 +382,13 @@ def build_spec_registry_from_draft(
                 sources=anchors,
                 limits=limits,
                 linked_components=list(raw.get("linked_components") or default_components[:1]),
-                linked_features=[str(f) for f in (raw.get("linked_features") or [])],
+                linked_features=[
+                    str(f)
+                    for f in (
+                        raw.get("linked_features")
+                        or ([raw["feature"]] if raw.get("feature") else [])
+                    )
+                ],
                 linked_requirements=[str(r) for r in (raw.get("linked_requirements") or [])],
                 last_verified_commit=commit,
                 human_review=_human_review_from_raw(raw),
@@ -423,7 +429,13 @@ def build_spec_registry_from_draft(
                 sources=anchors,
                 limits=limits,
                 linked_components=list(raw.get("linked_components") or default_components[:1]),
-                linked_features=[str(f) for f in (raw.get("linked_features") or [])],
+                linked_features=[
+                    str(f)
+                    for f in (
+                        raw.get("linked_features")
+                        or ([raw["feature"]] if raw.get("feature") else [])
+                    )
+                ],
                 linked_requirements=[str(r) for r in (raw.get("linked_requirements") or [])],
                 last_verified_commit=commit,
                 human_review=_human_review_from_raw(raw),

@@ -35,6 +35,7 @@ from .docx_theme import (
     populate_toc,
     set_cell_margins,
     set_cell_shading,
+    set_header_text,
     set_table_borders,
     translate_spec_token_fr,
     verify_docx_no_secrets,
@@ -96,10 +97,10 @@ def _render_use_case_card(doc: Document, heading_text: str, block_lines: list[st
             _flush()
             current_key = m_kv.group(1).strip()
             val = m_kv.group(2).strip()
-            if current_key.lower().startswith("fonctionnalit"):
+            if current_key.lower().startswith(("fonctionnalit", "niveau")):
                 val = re.sub(
-                    r"(Niveau\s*:\s*)(fact|deduction|hypothesis)\b",
-                    lambda m: f"{m.group(1)}{translate_spec_token_fr(m.group(2))}",
+                    r"\b(fact|deduction|hypothesis)\b",
+                    lambda m: translate_spec_token_fr(m.group(1)),
                     val,
                     flags=re.I,
                 )
@@ -285,7 +286,36 @@ def _render_markdown_document(
             i += 1
             continue
 
-        # Tableau Markdown (bascule Paysage si >= 5 colonnes)
+        # H4 : sous-titre gras sans marqueurs bruts
+        if stripped.startswith("#### "):
+            p_h4 = doc.add_paragraph()
+            p_h4.paragraph_format.space_before = Pt(6)
+            p_h4.paragraph_format.space_after = Pt(2)
+            p_h4.paragraph_format.keep_with_next = True
+            r_h4 = p_h4.add_run(clean_md_inline(stripped[5:]))
+            r_h4.bold = True
+            r_h4.font.size = Pt(10)
+            r_h4.font.color.rgb = RGBColor(0x2B, 0x4C, 0x7E)
+            i += 1
+            continue
+
+        # Blockquote (`> ...`, ex. bandeau Brouillon non instruit) -> Callout ambre
+        if stripped.startswith("> "):
+            bq_lines: list[str] = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                bq_lines.append(re.sub(r"^>\s?", "", lines[i].strip()))
+                i += 1
+            bq_text = "\n".join(ln for ln in bq_lines if ln.strip())
+            add_callout_box(
+                doc,
+                "Avertissement éditorial",
+                bq_text,
+                border_hex="D97706",
+                fill_hex="FFFBEB",
+            )
+            continue
+
+        # Tableau Markdown (respecte l'orientation courante de la partie pour éviter le yo-yo Portrait/Paysage)
         if stripped.startswith("|") and i + 1 < len(lines) and lines[i + 1].strip().startswith("|"):
             headers = _split_md_row(lines[i])
             sep = _split_md_row(lines[i + 1])
@@ -300,9 +330,6 @@ def _render_markdown_document(
                         cells = cells[: len(headers)]
                     rows.append(cells)
                     j += 1
-                wide = len(headers) >= 5 or default_landscape
-                if wide:
-                    ensure_orientation(doc, True)
                 use_ls = is_landscape_active(doc)
                 norm_rows = [[translate_spec_token_fr(c) for c in row] for row in rows]
                 add_styled_table(
@@ -478,7 +505,7 @@ def generate_spec_docx(
     doc = Document(str(tpl))
     for section in doc.sections:
         ensure_a4_section(section, landscape=(section.orientation == WD_ORIENT.LANDSCAPE))
-        section.header.paragraphs[0].text = f"Spécifications fonctionnelles & techniques — {resolved_project}"
+        set_header_text(section, f"Spécifications fonctionnelles & techniques — {resolved_project}")
 
     doc01 = docs_text["01-project-overview.md"]
     doc02 = docs_text["02-functional-specifications.md"]
@@ -505,22 +532,42 @@ def generate_spec_docx(
     audit_val = audit_val_extracted if audit_val_extracted and audit_val_extracted != "-" else audit_fallback
 
     # 1. Page de garde unifiée
+    comp_status = str((traceability or {}).get("completeness_status") or "").strip().lower()
+    raw_dm = (traceability or {}).get("draft_markers")
+    if isinstance(raw_dm, dict):
+        draft_markers = int(raw_dm.get("total")) if "total" in raw_dm else sum(
+            int(v) for v in raw_dm.values() if isinstance(v, (int, float))
+        )
+    else:
+        draft_markers = int(raw_dm or 0)
+    if comp_status == "draft":
+        editorial_status = f"Brouillon non instruit ({draft_markers} point(s) à instruire)"
+    elif comp_status == "instructed":
+        editorial_status = "Instruit"
+    else:
+        editorial_status = "Non précisé"
+    cover_meta = [
+        ["Projet", f"`{resolved_project}` (`{slug}`)"],
+        ["Topologie détectée", f"`{metrics['topology']}`"],
+        ["Source / Version", source_val],
+        ["Volumétrie", vol_val],
+        ["Statut éditorial", editorial_status],
+        ["Analyse & confiance", conf_val],
+        ["Audit d'architecture lié", audit_val],
+        [
+            "Traçabilité code",
+            f"{metrics['citations_verified']}/{metrics['citations_total']} citations vérifiées (path:lignes)",
+        ],
+    ]
+    cov_info = (traceability or {}).get("coverage") or {}
+    if cov_info.get("partial"):
+        cover_meta.append(["Couverture du brouillon", "Partielle (voir section Couverture dans 02)"])
+
     add_cover_page(
         doc,
         doc_title="Dossier de spécifications fonctionnelles et techniques",
         project_name=resolved_project,
-        meta_rows=[
-            ["Projet", f"`{resolved_project}` (`{slug}`)"],
-            ["Topologie détectée", f"`{metrics['topology']}`"],
-            ["Source / Version", source_val],
-            ["Volumétrie", vol_val],
-            ["Analyse & confiance", conf_val],
-            ["Audit d'architecture lié", audit_val],
-            [
-                "Traçabilité code",
-                f"{metrics['citations_verified']}/{metrics['citations_total']} citations vérifiées (path:lignes)",
-            ],
-        ],
+        meta_rows=cover_meta,
     )
 
     figure_counter = 1

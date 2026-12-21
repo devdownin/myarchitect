@@ -28,8 +28,36 @@ def default_dat_template_path() -> Path:
     return resolve_project_root(__file__, 3) / DEFAULT_TEMPLATE_REL
 
 
+def _sanitize_md_table_cells(obj: Any) -> Any:
+    """Nettoie récursivement les retours à la ligne et `|` dans les cellules de tableaux DAT."""
+    if isinstance(obj, str):
+        cleaned = re.sub(r"\r?\n+", " ", obj).strip()
+        return re.sub(r"(?<!\\)\|", r"\\|", cleaned)
+    if isinstance(obj, list):
+        return [_sanitize_md_table_cells(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _sanitize_md_table_cells(v) for k, v in obj.items()}
+    return obj
+
+
 def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]:
     data = model.model_dump(mode="json")
+    for table_key in (
+        "facts",
+        "constraints",
+        "containers",
+        "dynamics",
+        "adrs_validated",
+        "adrs_proposed",
+        "divergences",
+        "risks",
+        "sources",
+        "glossary",
+    ):
+        if table_key in data and data[table_key]:
+            data[table_key] = _sanitize_md_table_cells(data[table_key])
+    if isinstance(data.get("security"), dict) and data["security"].get("axes"):
+        data["security"]["axes"] = _sanitize_md_table_cells(data["security"]["axes"])
     gen_meta_payload = {"generation_metadata": data["generation_metadata"]}
     data["generation_metadata_yaml"] = yaml.safe_dump(
         gen_meta_payload,
@@ -84,8 +112,16 @@ def _render_offline_html(
     markdown_text: str,
     *,
     graph_context: dict[str, Any] | None = None,
+    portal_file: Path | None = None,
 ) -> str:
     """Construit un portail DAT HTML interactif autonome offline (0 CDN, 0 script externe)."""
+    from myarchitec.report_mcp.portal_theme import (
+        SHARED_C4_DRAWER_JS,
+        SHARED_DARK_AND_PRINT_CSS,
+        SHARED_PRINT_DETAILS_JS,
+        render_portal_cross_nav,
+    )
+
     status = model.completeness.status.value if model.completeness else "PARTIAL"
     pill_cls = "pill-ok" if status == "COMPLETE" else ("pill-bad" if status == "NEEDS_REVIEW" else "pill-warn")
 
@@ -140,6 +176,12 @@ def _render_offline_html(
     def _inline_md(raw: str) -> str:
         esc = html.escape(raw.strip())
         esc = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", esc)
+        esc = re.sub(r"(?<!\w)_([^_\n]+)_(?!\w)", r"<em>\1</em>", esc)
+        esc = re.sub(
+            r"\[([^\]\n]+)\]\(([^)\n]+)\)",
+            lambda m: f'<a href="{m.group(2)}" target="_blank" rel="noopener noreferrer">{m.group(1)}</a>',
+            esc,
+        )
         esc = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc)
         for badge, cls in (
             ("DECLARED", "b-decl"),
@@ -152,10 +194,19 @@ def _render_offline_html(
             esc = esc.replace(f"<code>{badge}</code>", f'<span class="qbadge {cls}">{badge}</span>')
         return esc
 
+    in_list = False
+
+    def _flush_list() -> None:
+        nonlocal in_list
+        if in_list:
+            body_lines.append("</ul>")
+            in_list = False
+
     content = re.sub(r"^---\r?\n.*?\r?\n---\r?\n", "", markdown_text, count=1, flags=re.DOTALL)
     for line in content.splitlines():
         if line.startswith("```"):
             _flush_table()
+            _flush_list()
             if not in_code:
                 in_code = True
                 code_lang = line[3:].strip()
@@ -182,11 +233,21 @@ def _render_offline_html(
             code_buf.append(line)
             continue
         if line.startswith("|") and line.endswith("|"):
+            _flush_list()
             in_table = True
             cells = [c.strip() for c in line.strip("|").split("|")]
             table_rows.append(cells)
             continue
         _flush_table()
+        if line.startswith("- "):
+            if not in_list:
+                body_lines.append("<ul>")
+                in_list = True
+            q_attr = _row_quals(line)
+            qa = f' data-quals="{q_attr}"' if q_attr else ""
+            body_lines.append(f"<li{qa}>{_inline_md(line[2:])}</li>")
+            continue
+        _flush_list()
         if line.startswith("# "):
             body_lines.append(f"<h1>{_inline_md(line[2:])}</h1>")
         elif line.startswith("## "):
@@ -201,15 +262,27 @@ def _render_offline_html(
             body_lines.append(f"<h4>{_inline_md(line[5:])}</h4>")
         elif line.startswith("> "):
             body_lines.append(f"<blockquote>{_inline_md(line[2:])}</blockquote>")
-        elif line.startswith("- "):
-            q_attr = _row_quals(line)
-            qa = f' data-quals="{q_attr}"' if q_attr else ""
-            body_lines.append(f"<li{qa}>{_inline_md(line[2:])}</li>")
         elif line.strip() == "---":
             body_lines.append("<hr />")
         elif line.strip():
             body_lines.append(f"<p>{_inline_md(line)}</p>")
     _flush_table()
+    _flush_list()
+
+    git_meta = model.generation_metadata.git
+    git_bits: list[str] = []
+    if git_meta and git_meta.branch:
+        git_bits.append(f"Branche : {git_meta.branch}")
+    if git_meta and git_meta.commit_sha:
+        git_bits.append(f"Commit : {git_meta.commit_sha[:8]}")
+    if model.generation_metadata.generated_at:
+        git_bits.append(f"Généré : {model.generation_metadata.generated_at[:10]}")
+    meta_sub_html = (
+        f'<div style="font-size:0.78rem;opacity:0.86;margin-top:3px;">{html.escape(" · ".join(git_bits))}</div>'
+        if git_bits
+        else ""
+    )
+    cross_nav_html = render_portal_cross_nav("dat", portal_file) if portal_file is not None else ""
 
     toc_html = "".join(
         f'<a class="toc-link" href="#{sid}">{html.escape(stitle)}</a>'
@@ -278,18 +351,16 @@ def _render_offline_html(
   .drawer-sec h4 {{ margin:0 0 6px 0; color:var(--primary); font-size:0.84rem; text-transform:uppercase; letter-spacing:0.03em; }}
   .drawer-item {{ padding:6px 8px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; background:var(--bg); }}
   @media (max-width: 900px) {{ .shell {{ grid-template-columns:1fr; }} #datSidebar {{ position:static; max-height:none; }} }}
-  @media print {{
-    #datSidebar, #datQualFilters, #c4ContextDrawer, #c4DrawerBackdrop, .hdr-actions, .mermaid-src {{ display:none !important; }}
-    .shell {{ display:block; max-width:none; margin:0; padding:0; }}
-    main {{ border:none; padding:0; }}
-    h2 {{ page-break-before:auto; break-after:avoid; }}
-    table, .c4-card {{ break-inside:avoid; }}
-  }}
+  {SHARED_DARK_AND_PRINT_CSS}
 </style>
 </head>
 <body>
 <header>
-  <div><strong>MyArchitect Auto-DAT Engine</strong> · {html.escape(model.component_name)} (arc42 v{html.escape(model.template_version)})</div>
+  <div>
+    {cross_nav_html}
+    <div><strong>MyArchitec Auto-DAT Engine</strong> · {html.escape(model.component_name)} (arc42 v{html.escape(model.template_version)})</div>
+    {meta_sub_html}
+  </div>
   <div class="hdr-actions">
     <span class="pill {pill_cls}">Complétude : {html.escape(status)}</span>
     <button type="button" class="btn-hdr" id="btnDatDark" onclick="toggleDatDark()">Mode sombre</button>
@@ -298,7 +369,7 @@ def _render_offline_html(
 </header>
 <div class="shell">
   <aside id="datSidebar" aria-label="Sommaire arc42">
-    <input type="text" id="datSearch" placeholder="Rechercher dans le DAT..." oninput="applyDatFilters()" />
+    <input type="text" id="datSearch" aria-label="Rechercher dans le DAT" placeholder="Rechercher dans le DAT..." oninput="applyDatFilters()" />
     <nav>{toc_html}</nav>
   </aside>
   <main>
@@ -317,64 +388,8 @@ def _render_offline_html(
 <script>
 window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_context_json};
 let DAT_QFILTER = 'ALL';
-let _datDrawerReturnFocus = null;
-function _escHtml(s) {{ return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}
-function _normKey(s) {{ return String(s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, ''); }}
-function _qualBadgeClass(q) {{
-  const u = String(q || '').toUpperCase();
-  if (u === 'DECLARED' || u === 'COMPLIANT' || u === 'VALIDATED') return 'b-decl';
-  if (u === 'OBSERVED') return 'b-obs';
-  if (u === 'STALE') return 'b-stale';
-  if (u === 'DIVERGENT' || u === 'CONFLICTING' || u === 'NON_COMPLIANT') return 'b-conf';
-  if (u === 'INFERRED' || u === 'PROPOSED' || u === 'PARTIALLY_COMPLIANT') return 'b-inf';
-  return 'b-unk';
-}}
-function closeC4Drawer() {{
-  const d = document.getElementById('c4ContextDrawer');
-  const bd = document.getElementById('c4DrawerBackdrop');
-  if (d) {{ d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }}
-  if (bd) bd.classList.remove('open');
-  if (_datDrawerReturnFocus && typeof _datDrawerReturnFocus.focus === 'function') _datDrawerReturnFocus.focus();
-  _datDrawerReturnFocus = null;
-}}
-function openC4Drawer(compId, compName, compKind, compStatus) {{
-  _datDrawerReturnFocus = document.activeElement;
-  const ctx = window.__MYARCHITEC_GRAPH_CONTEXT__ || {{}};
-  const comps = ctx.components || {{}};
-  const kName = _normKey(compName);
-  const kId = _normKey(compId);
-  let rec = comps[kName] || comps[kId] || comps[_normKey(ctx.project_slug)] || Object.values(comps)[0] || null;
-  document.getElementById('c4DrawerTitle').textContent = compName || compId || 'Composant';
-  const staleTxt = (rec && rec.stale_count > 0) ? ' · STALE : ' + rec.stale_count : '';
-  document.getElementById('c4DrawerMeta').textContent = (compKind || 'component') + ' · ' + (compStatus || (rec && rec.status) || 'OBSERVED') + staleTxt + (ctx.commit ? ' · ' + String(ctx.commit).slice(0, 8) : '');
-  const parts = [];
-  if (rec) {{
-    if (rec.requirements && rec.requirements.length) {{
-      parts.push('<div class="drawer-sec"><h4>Exigences (' + rec.requirements.length + ')</h4>' + rec.requirements.map(r => '<div class="drawer-item"><strong>' + _escHtml(r.id) + '</strong> · <span class="qbadge ' + _qualBadgeClass(r.qualification || r.status) + '">' + _escHtml(r.status) + '</span><div>' + _escHtml(r.title) + '</div></div>').join('') + '</div>');
-    }}
-    if (rec.spec_items && rec.spec_items.length) {{
-      parts.push('<div class="drawer-sec"><h4>Règles métier &amp; Specs (' + rec.spec_items.length + ')</h4>' + rec.spec_items.map(s => '<div class="drawer-item"><strong>' + _escHtml(s.id) + '</strong> · <span class="qbadge ' + _qualBadgeClass(s.qualification) + '">' + _escHtml(s.qualification) + '</span><div>' + _escHtml(s.title) + '</div></div>').join('') + '</div>');
-    }}
-    if (rec.adrs && rec.adrs.length) {{
-      parts.push('<div class="drawer-sec"><h4>Décisions ADR (' + rec.adrs.length + ')</h4>' + rec.adrs.map(a => '<div class="drawer-item"><strong>' + _escHtml(a.id) + '</strong> · <span class="qbadge ' + _qualBadgeClass(a.qualification || a.status) + '">' + _escHtml(a.status) + '</span><div>' + _escHtml(a.title) + '</div></div>').join('') + '</div>');
-    }}
-    if (rec.divergences && rec.divergences.length) {{
-      parts.push('<div class="drawer-sec"><h4>Divergences &amp; Évolutions (' + rec.divergences.length + ')</h4>' + rec.divergences.map(dv => '<div class="drawer-item"><strong>' + _escHtml(dv.id) + '</strong> · <span class="qbadge b-conf">' + _escHtml(dv.severity) + '</span><div>' + _escHtml(dv.title) + '</div></div>').join('') + '</div>');
-    }}
-    if (rec.sources && rec.sources.length) {{
-      parts.push('<div class="drawer-sec"><h4>Evidence Viewer (' + rec.sources.length + ')</h4>' + rec.sources.map(src => '<div class="drawer-item"><code>' + _escHtml(src.file) + ':' + _escHtml(src.start_line) + '</code>' + (src.symbol ? ' — ' + _escHtml(src.symbol) : '') + '</div>').join('') + '</div>');
-    }}
-  }}
-  if (!parts.length) parts.push('<p style="color:var(--muted);">Aucun élément associé dans le graphe pour ce nœud.</p>');
-  if (ctx.truncated) parts.push('<p style="font-size:0.76rem;color:var(--muted);">Index inline tronqué (budget HTML offline) — voir <code>' + _escHtml(ctx.graph_file || 'myarchitec-graph.json') + '</code>.</p>');
-  document.getElementById('c4DrawerBody').innerHTML = parts.join('');
-  const d = document.getElementById('c4ContextDrawer');
-  const bd = document.getElementById('c4DrawerBackdrop');
-  if (d) {{ d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); }}
-  if (bd) bd.classList.add('open');
-  const closeBtn = document.getElementById('btnCloseC4Drawer');
-  if (closeBtn) closeBtn.focus();
-}}
+{SHARED_PRINT_DETAILS_JS}
+{SHARED_C4_DRAWER_JS}
 document.addEventListener('click', ev => {{
   const node = ev.target.closest('.c4-node[data-component-id]');
   if (node) {{
@@ -405,8 +420,9 @@ function toggleDatDark() {{
 }}
 function applyDatFilters() {{
   const q = (document.getElementById('datSearch')?.value || '').trim().toLowerCase();
-  document.querySelectorAll('main tr[data-quals], main li[data-quals]').forEach(el => {{
-    const quals = (el.getAttribute('data-quals') || '').split(',');
+  document.querySelectorAll('main tbody tr, main li').forEach(el => {{
+    const rawQuals = el.getAttribute('data-quals') || '';
+    const quals = rawQuals ? rawQuals.split(',') : [];
     const matchQ = DAT_QFILTER === 'ALL' || quals.includes(DAT_QFILTER);
     const matchTxt = !q || (el.textContent || '').toLowerCase().includes(q);
     el.classList.toggle('hidden-row', !(matchQ && matchTxt));
@@ -494,7 +510,7 @@ def render_dat_outputs(
 
         html_path = out / "dat.html"
         g_ctx = build_component_context_index(out, dat_model=model)
-        html_text = _render_offline_html(model, rendered_md, graph_context=g_ctx)
+        html_text = _render_offline_html(model, rendered_md, graph_context=g_ctx, portal_file=html_path)
         if contains_unredacted_secret(html_text):
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dat.html.")
         html_path.write_text(html_text, encoding="utf-8")

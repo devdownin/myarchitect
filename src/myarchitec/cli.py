@@ -1019,11 +1019,21 @@ def main(argv: list[str] | None = None) -> int:
 
         md_text = render_pr_impact_markdown(res_imp)
         if args.out:
+            from myarchitec.common.redaction import contains_unredacted_secret
+
             out_p = Path(args.out).expanduser().resolve()
             out_p.mkdir(parents=True, exist_ok=True)
             json_file = out_p / "pr-impact.json"
             md_file = out_p / "pr-impact.md"
-            json_file.write_text(json.dumps(res_imp, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            serialized_json = json.dumps(res_imp, indent=2, ensure_ascii=False) + "\n"
+            leaked_json = contains_unredacted_secret(serialized_json)
+            if leaked_json:
+                print(
+                    f"Erreur [SECRET_EXPOSURE_BLOCKED]: Secret non masqué dans pr-impact.json ({', '.join(leaked_json)}).",
+                    file=sys.stderr,
+                )
+                return 1
+            json_file.write_text(serialized_json, encoding="utf-8")
             md_file.write_text(md_text, encoding="utf-8")
             res_imp["written_files"]["impact_json"] = str(json_file)
             res_imp["written_files"]["impact_md"] = str(md_file)

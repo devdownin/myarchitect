@@ -767,7 +767,13 @@ def parse_spec_metrics(
     applications = _match_table(t01, "application")
     feat_items = _match_table(t02, "domaine", "fonctionnalit")
     permissions = _match_table(t02, "surface") or _match_table(t02, "droits")
-    business_rules = _match_table(t02, "règle") or _match_table(t02, "id")
+    business_rules = _match_table(t02, "règle")
+    if not business_rules:
+        for tbl in t02:
+            rg_only = [r for r in tbl["rows"] if r and re.match(r"^RG-\d+$", _clean_md_inline(r[0]))]
+            if rg_only:
+                business_rules = rg_only
+                break
     tech_stack = _match_table(t03, "composant", "version") or _match_table(t03, "version")
     interfaces = (
         _match_table(t03, "type", "sécurité")
@@ -858,10 +864,18 @@ def render_spec_coverage_dashboard(metrics: dict[str, Any], output_path: Path) -
     # Panneau droit : anneau de vérification des preuves
     c_total = metrics["citations_total"]
     c_ver = metrics["citations_verified"]
-    ratio = (100.0 * c_ver / c_total) if c_total > 0 else 100.0
     ax_right.set_aspect("equal")
-    ring_vals = [max(c_ver, 0), max(c_total - c_ver, 0)] if c_total > 0 else [1, 0]
-    ring_colors = [GREEN if ratio >= 99.0 else AMBER, "#E2E8F0"]
+    if c_total > 0:
+        ratio = 100.0 * c_ver / c_total
+        ring_vals = [max(c_ver, 0), max(c_total - c_ver, 0)]
+        ring_colors = [GREEN if ratio >= 99.0 else AMBER, "#E2E8F0"]
+        center_txt = f"{ratio:.0f} %"
+        center_col = PRIMARY
+    else:
+        ring_vals = [1]
+        ring_colors = ["#94A3B8"]
+        center_txt = "N/A"
+        center_col = SLATE
     ax_right.pie(
         ring_vals,
         radius=0.88,
@@ -870,7 +884,7 @@ def render_spec_coverage_dashboard(metrics: dict[str, Any], output_path: Path) -
         colors=ring_colors,
         wedgeprops={"width": 0.24, "edgecolor": "white", "linewidth": 2},
     )
-    ax_right.text(0, 0.08, f"{ratio:.0f} %", ha="center", va="center", fontsize=19, fontweight="bold", color=PRIMARY)
+    ax_right.text(0, 0.08, center_txt, ha="center", va="center", fontsize=19, fontweight="bold", color=center_col)
     ax_right.text(0, -0.14, f"{c_ver}/{c_total} citations\nvérifiées", ha="center", va="center", fontsize=8.5, color=SLATE)
 
     by_doc = metrics["citations_by_doc"]

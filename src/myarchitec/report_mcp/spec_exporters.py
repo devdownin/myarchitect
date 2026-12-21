@@ -20,7 +20,14 @@ from myarchitec.repo_mcp.topology import discover_project_topology
 
 from .calm_exporter import export_calm_architecture
 
-HTTP_KINDS = {"spring_http", "csharp_http", "csharp_minimal_api", "python_http"}
+HTTP_KINDS = {
+    "spring_http",
+    "aspnet_controller",
+    "aspnet_minimal_api",
+    "csharp_http",
+    "csharp_minimal_api",
+    "python_http",
+}
 VALID_HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 _PATH_PARAM_RE = re.compile(r"\{([A-Za-z0-9_.\-]+)\}")
 

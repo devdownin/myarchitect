@@ -86,13 +86,16 @@ def build_default_template(output_path: Path | None = None) -> Path:
         fr_page = fp.add_run()
         fr_page.font.name = "Segoe UI"
         fr_page.font.size = Pt(8.5)
+        fr_page.font.color.rgb = RGBColor(0x55, 0x60, 0x70)
         _add_field(fr_page, "PAGE")
         fr2 = fp.add_run(" / ")
         fr2.font.name = "Segoe UI"
         fr2.font.size = Pt(8.5)
+        fr2.font.color.rgb = RGBColor(0x55, 0x60, 0x70)
         fr_num = fp.add_run()
         fr_num.font.name = "Segoe UI"
         fr_num.font.size = Pt(8.5)
+        fr_num.font.color.rgb = RGBColor(0x55, 0x60, 0x70)
         _add_field(fr_num, "NUMPAGES")
 
     normal = doc.styles["Normal"]
