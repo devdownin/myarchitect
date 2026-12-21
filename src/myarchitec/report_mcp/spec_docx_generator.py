@@ -484,13 +484,14 @@ def generate_spec_docx(
     metrics = visuals["metrics"]
     charts: dict[str, Path] = visuals["charts"]
 
-    # Alignement d'identité : si lié à un audit et aucun project_name forcé, partager le slug audit
+    # Alignement d'identité : si lié à un audit, toujours partager son project_slug pour éviter tout doublon DOCX
+    audit_slug = str((audit_data or {}).get("metadata", {}).get("project_slug") or "").strip()
     if project_name:
         resolved_project = str(project_name)
-        slug = _slugify(resolved_project)
-    elif audit_data and audit_data.get("metadata", {}).get("project_slug"):
+        slug = audit_slug or _slugify(resolved_project)
+    elif audit_slug:
         resolved_project = str(metrics["project_name"] or audit_data["metadata"].get("project") or "Projet")
-        slug = str(audit_data["metadata"]["project_slug"])
+        slug = audit_slug
     else:
         resolved_project = str(metrics["project_name"] or "Projet")
         slug = _slugify(resolved_project)

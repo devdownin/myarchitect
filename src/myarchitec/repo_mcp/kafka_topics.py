@@ -47,7 +47,7 @@ TOPIC_FIELD_DEFAULT_RE = re.compile(
     r"^\s*(?:private|protected|public)?\s*String\s+(\w*[Tt]opics?)\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;",
     re.MULTILINE,
 )
-GETTER_TOPIC_RE = re.compile(r"\bget(\w*Topics?)\s*\(\s*\)$")
+GETTER_TOPIC_RE = re.compile(r"\bget(\w*Topics?[A-Za-z0-9]*)\s*\(\s*\)$")
 CONSUMER_CALL_RE = re.compile(r"\b(\w+)\s*(?:\(\s*\))?\s*\.\s*(subscribe|assign)\s*\(")
 STREAMS_SOURCE_RE = re.compile(r"\b(\w+)\s*\.\s*(stream|table|globalTable)\s*\(")
 STREAMS_SINK_RE = re.compile(r"\.\s*(to|through|repartition)\s*\(")
@@ -641,6 +641,38 @@ def extract_config_class_topic_defaults(text: str, rel: str) -> list[dict[str, A
     return out
 
 
+_NON_TOPIC_PREFIX_KEYS = frozenset({
+    "topicprefix",
+    "topicpattern",
+    "topiccount",
+    "topicenabled",
+    "topicautocreate",
+    "topicpartitions",
+    "topicreplication",
+    "topicretention",
+    "topicretentionms",
+})
+_NON_TOPIC_PARENT_LEAVES = frozenset({
+    "bootstrap",
+    "servers",
+    "bootstrapservers",
+    "group",
+    "groupid",
+    "protocol",
+    "securityprotocol",
+    "timeout",
+    "enabled",
+    "concurrency",
+    "clientid",
+    "serializer",
+    "deserializer",
+    "acks",
+    "retries",
+    "compression",
+    "compressiontype",
+})
+
+
 def _is_topic_key(path: list[str]) -> bool:
     if not path:
         return False
@@ -648,7 +680,18 @@ def _is_topic_key(path: list[str]) -> bool:
     if leaf.endswith(("topic", "topics")):
         return True
     # Spring Cloud Stream : spring.cloud.stream.bindings.<canal>.destination
-    return leaf == "destination" and "bindings" in [p.lower() for p in path]
+    if leaf == "destination" and "bindings" in [p.lower() for p in path]:
+        return True
+    norm_leaf = re.sub(r"[-_]", "", leaf)
+    # Clés préfixées « topic... » (ex. dmk.listeners[0].topicLecture, topicEcriture, topicName, topic_in)
+    if norm_leaf.startswith("topic") and len(norm_leaf) > 5 and norm_leaf not in _NON_TOPIC_PREFIX_KEYS:
+        return True
+    # Maps de topics dont la clé parente se termine par « topics » (ex. Kafka.ProducerTopics.EntreeConforme)
+    if len(path) >= 2:
+        parent = re.sub(r"[-_\[\]0-9]", "", path[-2].lower())
+        if parent.endswith("topics") and norm_leaf not in _NON_TOPIC_PARENT_LEAVES:
+            return True
+    return False
 
 
 def _resolve_composite_value(raw: str, props_ctx: dict[str, str]) -> str:
@@ -957,8 +1000,11 @@ def _is_group_key(path: list[str]) -> bool:
     leaf = low[-1]
     if leaf in ("group-id", "groupid", "group_id") or low[-2:] == ["group", "id"]:
         return True
-    if leaf == "group" and "bindings" in low:  # Spring Cloud Stream : bindings.<canal>.group
-        return True
+    if leaf == "group":
+        if "bindings" in low:  # Spring Cloud Stream : bindings.<canal>.group
+            return True
+        if any(any(tok in seg for tok in ("listener", "consumer", "kafka", "dmk")) for seg in low[:-1]):
+            return True
     return "streams" in low and (leaf in ("application-id", "applicationid") or low[-2:] == ["application", "id"])
 
 

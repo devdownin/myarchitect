@@ -48,7 +48,7 @@ CS_OPTIONS_DECL_RE = re.compile(r"\bIOptions(?:Monitor|Snapshot)?\s*<\s*([\w.]+)
 CS_PLAIN_DECL_RE = re.compile(r"\b([A-Z]\w*)\s+(\w+)\s*(?=[;=,)])")
 _SECTION_CALL = r"(?:\w+\s*\.\s*)*GetSection\s*\(\s*([^()]*(?:\([^()]*\))?[^()]*?)\s*\)"
 CS_OPTIONS_BIND_RES = (
-    re.compile(r"\bConfigure\s*<\s*([\w.]+)\s*>\s*\(\s*" + _SECTION_CALL),
+    re.compile(r'\bConfigure\s*<\s*([\w.]+)\s*>\s*\(\s*(?:"[^"]*"\s*,\s*)?' + _SECTION_CALL),
     re.compile(r"\bAddOptions\s*<\s*([\w.]+)\s*>\s*\(\s*\)\s*\.\s*Bind\s*\(\s*" + _SECTION_CALL),
     re.compile(r"\bAddOptions\s*<\s*([\w.]+)\s*>\s*\(\s*\)\s*\.\s*BindConfiguration\s*\(\s*([^()]*(?:\([^()]*\))?[^()]*?)\s*\)"),
 )

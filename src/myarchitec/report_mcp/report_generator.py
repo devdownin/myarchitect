@@ -212,6 +212,183 @@ def _compute_cat_verdict(results: AuditResults) -> tuple[str, list[Any], list[An
     return cat.verdict, cat.entries, cat.non_compliant, cat.partial, cat.not_verifiable
 
 
+def _build_executive_narrative(results: AuditResults, display_project: str) -> str:
+    """Récit exécutif pédagogique en 3 paragraphes (verdict, couverture hors code, effort/priorités)."""
+    summary = results.summary
+    mat = summary.overall_maturity
+    stats = summary.compliance_stats
+    fbs = summary.findings_by_severity
+    level_fr = MATURITY_LEVEL_FR[mat.level]
+    cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
+    score_sig = is_score_significant(summary.not_verifiable_rate, stats.evaluable)
+
+    # Paragraphe 1 — Verdict & causes concrètes
+    indicative_note = (
+        " (score indicatif car plus de 25 % des exigences restent hors périmètre du code source)"
+        if (mat.is_indicative and score_sig)
+        else ""
+    )
+    capped_note = (
+        " ; le niveau est par ailleurs plafonné à Moyenne tant qu'au moins un constat Critique reste ouvert"
+        if mat.capped_by_critical_finding
+        else ""
+    )
+    if cat_entries:
+        if cat_verdict == "GO CAT":
+            cat_explain = (
+                f"En Comité d'Architecture Technique (CAT), le verdict est {cat_verdict} : "
+                f"les {len(cat_entries)} exigences bloquantes sont satisfaites."
+            )
+        else:
+            reasons: list[str] = []
+            if cat_nc:
+                reasons.append(f"{len(cat_nc)} non conforme(s)")
+            if cat_nv:
+                reasons.append(f"{len(cat_nv)} non vérifiable(s) dans le code seul")
+            if cat_partial:
+                reasons.append(f"{len(cat_partial)} partiellement conforme(s)")
+            cat_explain = (
+                f"En Comité d'Architecture Technique (CAT), le verdict est {cat_verdict} : "
+                f"sur {len(cat_entries)} exigence(s) bloquante(s), {', '.join(reasons)} empêche(nt) "
+                "d'accorder un feu vert sans action préalable."
+            )
+    else:
+        cat_explain = f"Verdict du Comité d'Architecture Technique (CAT) : {cat_verdict}."
+
+    top_issues = [
+        f"{f.finding_id} ({display_finding_title(f.title)})"
+        for f in _sorted_findings(results)
+        if f.severity in (Severity.CRITICAL, Severity.HIGH)
+    ][:3]
+    issues_txt = (
+        f" Les sujets prioritaires qui motivent cette appréciation concernent notamment : {'; '.join(top_issues)}."
+        if top_issues
+        else " Aucun constat Critique ou Élevé n'a été relevé sur le périmètre analysé."
+    )
+    p1 = f"L'audit de « {display_project} » conclut à une {_maturity_sentence(summary, level_fr).lower()}{indicative_note}{capped_note}. {cat_explain}{issues_txt}"
+
+    # Paragraphe 2 — Couverture factuelle & distinction hors code
+    applicable = max(0, stats.total - stats.not_applicable)
+    nv_pct = summary.not_verifiable_rate * 100.0
+    p2 = (
+        f"Sur les {applicable} exigence(s) applicable(s) du référentiel, {stats.evaluable} ont pu être évaluées "
+        f"directement sur preuves dans le code source ({stats.compliant} conforme(s), {stats.partially_compliant} "
+        f"partiellement conforme(s) et {stats.non_compliant} non conforme(s)). "
+        f"Les {stats.not_verifiable} exigence(s) restante(s) ({nv_pct:.1f} %) sont classées « non vérifiables » : "
+        "il ne s'agit pas de défauts du code, mais d'éléments d'exploitation ou de gouvernance situés hors dépôt "
+        "(sauvegardes, PRA, politiques d'exploitation, déploiement) à instruire lors de la revue d'équipe."
+    )
+
+    # Paragraphe 3 — Effort global & gains rapides
+    if results.remediation_plan:
+        tot_min = sum(float(a.effort_estimate.min_days) for a in results.remediation_plan)
+        tot_max = sum(float(a.effort_estimate.max_days) for a in results.remediation_plan)
+        p0_actions = [a for a in results.remediation_plan if a.priority.value == "P0"]
+        qw_count = sum(1 for a in results.remediation_plan if a.is_quick_win)
+        p0_txt = ""
+        if p0_actions:
+            p0_min = sum(float(a.effort_estimate.min_days) for a in p0_actions)
+            p0_max = sum(float(a.effort_estimate.max_days) for a in p0_actions)
+            p0_txt = f", dont {p0_min:g}–{p0_max:g} j-h pour les {len(p0_actions)} action(s) immédiate(s) P0"
+        p3 = (
+            f"La feuille de route de remédiation regroupe {len(results.remediation_plan)} action(s) pour un effort "
+            f"global estimé à {tot_min:g}–{tot_max:g} jours-homme{p0_txt}. "
+            f"{qw_count} « Quick Win(s) » (fort impact pour un effort réduit) permettent de sécuriser rapidement "
+            "les points les plus exposés avant d'engager les chantiers structurels."
+        )
+    else:
+        p3 = (
+            f"L'audit recense {len(results.findings)} constat(s) ({fbs.critical} critique(s), {fbs.high} élevé(s), "
+            f"{fbs.medium} moyen(s)) à prioriser avec l'équipe technique."
+        )
+
+    return f"{p1}\n\n{p2}\n\n{p3}"
+
+
+def _build_reading_guide_text() -> str:
+    """Guide de lecture synthétique permettant à tout lecteur d'interpréter les indicateurs."""
+    return "\n".join(
+        [
+            "• **Score de maturité (0–100)** : moyenne pondérée des exigences évaluées (Conforme = 100 %, Partiel = 50 %, Non conforme = 0 %), plafonnée à « Moyenne » tant qu'un constat Critique reste ouvert.",
+            "• **Verdict CAT (Comité d'Architecture Technique)** : porte de validation Go / No-Go calculée sur les exigences marquées [CAT] ; une seule exigence bloquante non conforme ou non vérifiable déclenche un NO-GO CAT.",
+            "• **Non vérifiable ≠ Non conforme** : signale qu'aucune preuve n'existe dans le code source (ex. sauvegardes, PRA, déploiement, SLO) ; ces points sont regroupés dans la section « À instruire ».",
+            "• **Priorités P0 à P3 & Quick Wins** : P0 = urgence critique, P1 = consolidation court terme, P2 = industrialisation moyen terme, P3 = amélioration continue. Un Quick Win offre un gain de sécurité ou de fiabilité rapide pour un faible effort.",
+        ]
+    )
+
+
+def _build_tech_stack_narrative(results: AuditResults, display_project: str) -> str:
+    """Phrase pédagogique résumant la pile technique observée avant le tableau d'inventaire."""
+    inv = results.inventory
+    langs = ", ".join(
+        f"{x.get('name')} ({x.get('files', '?')} fichiers)" if isinstance(x, dict) else str(x)
+        for x in inv.languages[:3]
+    )
+    fws = ", ".join(x.get("name", str(x)) if isinstance(x, dict) else str(x) for x in inv.frameworks[:4])
+    ds = ", ".join(x.get("name", str(x)) if isinstance(x, dict) else str(x) for x in inv.datastores[:4])
+    brk = ", ".join(x.get("name", str(x)) if isinstance(x, dict) else str(x) for x in inv.brokers[:3])
+    parts = [f"Le composant « {display_project} » s'appuie principalement sur {langs or 'une pile non détectée'}"]
+    if fws:
+        parts.append(f"avec les frameworks {fws}")
+    if ds:
+        parts.append(f", utilise {ds} pour la persistance ou le cache")
+    if brk:
+        parts.append(f" et s'intègre de manière asynchrone via {brk}")
+    return " ".join(parts).replace(" ,", ",") + ". Le tableau ci-dessous récapitule l'inventaire complet détecté dans le dépôt."
+
+
+def _build_pillar_syntheses(results: AuditResults) -> list[tuple[str, str, list[Any]]]:
+    """Construit 3 sous-bilans pédagogiques (Sécurité, Résilience, Exploitabilité) pour la Section 6."""
+    pillars = [
+        (
+            "Sécurité applicative, secrets & chaîne logicielle",
+            ("sécurité", "securite", "security", "rgpd", "gdpr", "supply chain", "nis2"),
+            {"security", "gdpr", "rgpd", "supply-chain", "nis2"},
+            "Ce pilier évalue la protection des accès, la gestion des secrets et certificats, le durcissement des conteneurs et la sécurité de la chaîne CI/CD.",
+        ),
+        (
+            "Résilience, messaging & données",
+            ("résilience", "resilience", "messaging", "données", "donnees", "perf", "reliability"),
+            {"resilience", "reliability", "messaging", "performance"},
+            "Ce pilier examine la capacité du service à absorber les pannes (timeouts, retries bornés, DLQ, arrêt gracieux) sans perte de données ni blocage.",
+        ),
+        (
+            "Exploitabilité, observabilité & exploitation SRE",
+            ("observabilité", "observabilite", "observability", "sre", "exploitation", "ops", "batch", "legacy"),
+            {"observability", "ops", "sre"},
+            "Ce pilier mesure la visibilité opérationnelle en production (logs structurés, métriques, traces distribuées, sondes de santé et supervision).",
+        ),
+    ]
+    req_tags_by_id = {c.req_id: {t.lower() for t in c.tags} for c in results.compliance_matrix}
+    out: list[tuple[str, str, list[Any]]] = []
+    for title, dom_kws, tags_set, intro in pillars:
+        reqs = [
+            c for c in results.compliance_matrix
+            if any(kw in c.domain.lower() for kw in dom_kws) or bool({t.lower() for t in c.tags} & tags_set)
+        ]
+        fnds = [
+            f for f in _sorted_findings(results)
+            if any(kw in f.domain.lower() for kw in dom_kws)
+            or any(req_tags_by_id.get(rid, set()) & tags_set for rid in f.related_requirements)
+        ]
+        n_ok = sum(1 for c in reqs if c.status == ComplianceStatus.COMPLIANT)
+        n_part = sum(1 for c in reqs if c.status == ComplianceStatus.PARTIALLY_COMPLIANT)
+        n_nc = sum(1 for c in reqs if c.status == ComplianceStatus.NON_COMPLIANT)
+        n_nv = sum(1 for c in reqs if c.status == ComplianceStatus.NOT_VERIFIABLE)
+        n_crit_hi = sum(1 for f in fnds if f.severity in (Severity.CRITICAL, Severity.HIGH))
+        summary_txt = (
+            f"{intro} Sur ce pilier ({len(reqs)} exigences), on relève {n_ok} conforme(s), "
+            f"{n_part} partiellement conforme(s), {n_nc} non conforme(s) et {n_nv} hors périmètre code. "
+            + (
+                f"{n_crit_hi} constat(s) Critique/Élevé nécessitent une action prioritaire (détail et preuves en Section 8)."
+                if n_crit_hi
+                else "Aucun constat Critique ou Élevé n'est ouvert sur ce pilier."
+            )
+        )
+        out.append((title, summary_txt, fnds))
+    return out
+
+
 def _build_executive_docx(
     results: AuditResults,
     docx_path: Path,
@@ -262,34 +439,28 @@ def _build_executive_docx(
         doc,
         [
             (*format_score(summary), "1B365D"),
-            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", kpi_crit_color),
-            (f"{stats.evaluable}/{stats.total}", f"Évaluables (Non vérif. : {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
-            (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
+            (f"{fbs.critical + fbs.high}", f"{fbs.critical} critique(s) · {fbs.high} élevé(s)", kpi_crit_color),
+            (f"{stats.evaluable}/{stats.total}", f"Exigences évaluées ({summary.not_verifiable_rate * 100:.1f} % hors code)", "2B4C7E"),
+            (f"{quick_wins_count}", "Quick Win P0/P1" if quick_wins_count <= 1 else "Quick Wins P0/P1", "16A34A"),
         ],
     )
 
     cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
     score_sig = is_score_significant(summary.not_verifiable_rate, stats.evaluable)
-    indicative_note = " (score indicatif : > 25 % non vérifiable)" if (mat.is_indicative and score_sig) else ""
-    capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
-    active_findings_count = sum(
-        1
-        for f in results.findings
-        if f.human_review.status not in (HumanReviewStatus.WAIVED, HumanReviewStatus.CONTESTED)
-    )
-    waived_count = sum(1 for f in results.findings if f.human_review.status == HumanReviewStatus.WAIVED)
-    waived_suffix = f", dont {waived_count} sous dérogation" if waived_count else ""
     is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc) or bool(cat_nv)
     _add_callout_box(
         doc,
-        f"Verdict exécutif — {cat_verdict}",
-        f"{_maturity_sentence(summary, level_fr)}{indicative_note}{capped_note}. "
-        f"Exigences bloquantes CAT : {len(cat_entries)} "
-        f"({len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
-        f"Constats actifs : {active_findings_count}/{len(results.findings)} "
-        f"(Critique: {fbs.critical}, Élevée: {fbs.high}{waived_suffix}).",
+        f"Synthèse décisionnelle — {cat_verdict}",
+        _build_executive_narrative(results, display_project),
         border_hex="991B1B" if is_red_verdict else "1B365D",
         fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
+    )
+    _add_callout_box(
+        doc,
+        "Guide de lecture — Comprendre les indicateurs",
+        _build_reading_guide_text(),
+        border_hex="2B4C7E",
+        fill_hex="F8FAFC",
     )
 
     if meta.sampling.is_sampled or meta.limitations or not score_sig:
@@ -517,29 +688,28 @@ def _build_docx(
         doc,
         [
             (*format_score(summary), "1B365D"),
-            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", kpi_crit_color),
-            (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
+            (f"{fbs.critical + fbs.high}", f"{fbs.critical} critique(s) · {fbs.high} élevé(s)", kpi_crit_color),
+            (f"{stats.evaluable}/{stats.total}", f"Exigences évaluées ({summary.not_verifiable_rate * 100:.1f} % hors code)", "2B4C7E"),
             (f"{quick_wins_count}", "Quick Win P0/P1" if quick_wins_count <= 1 else "Quick Wins P0/P1", "16A34A"),
         ],
     )
 
     cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
-
     score_sig = is_score_significant(summary.not_verifiable_rate, stats.evaluable)
-    indicative_note = " (score indicatif : > 25 % non vérifiable)" if (mat.is_indicative and score_sig) else ""
-    capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
     is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc) or bool(cat_nv)
     _add_callout_box(
         doc,
-        "Verdict exécutif",
-        f"{_maturity_sentence(summary, level_fr)}{indicative_note}{capped_note}. "
-        f"Verdict CAT (Go/No-Go) : {cat_verdict} ({len(cat_entries)} bloquante(s) CAT : "
-        f"{len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
-        f"Taux d'exigences non vérifiables : {summary.not_verifiable_rate * 100:.1f} %. "
-        f"Constats recensés : {len(results.findings)} "
-        f"(Critique: {fbs.critical}, Élevée: {fbs.high}, Moyenne: {fbs.medium}, Faible: {fbs.low}).",
+        f"Synthèse décisionnelle — {cat_verdict}",
+        _build_executive_narrative(results, display_project),
         border_hex="991B1B" if is_red_verdict else "1B365D",
         fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
+    )
+    _add_callout_box(
+        doc,
+        "Guide de lecture — Comprendre les indicateurs",
+        _build_reading_guide_text(),
+        border_hex="2B4C7E",
+        fill_hex="F8FAFC",
     )
 
     if baseline_results is not None:
@@ -580,41 +750,11 @@ def _build_docx(
         images_embedded += added
         figure_counter += added
 
-    _add_styled_table(
-        doc,
-        ["Statut de conformité", "Nombre", "Part"],
-        [
-            [
-                "CONFORME",
-                str(stats.compliant),
-                f"{(100.0 * stats.compliant / stats.total):.1f} %" if stats.total else "0.0 %",
-            ],
-            [
-                "PARTIELLEMENT CONFORME",
-                str(stats.partially_compliant),
-                f"{(100.0 * stats.partially_compliant / stats.total):.1f} %" if stats.total else "0.0 %",
-            ],
-            [
-                "NON CONFORME",
-                str(stats.non_compliant),
-                f"{(100.0 * stats.non_compliant / stats.total):.1f} %" if stats.total else "0.0 %",
-            ],
-            [
-                "NON VÉRIFIABLE",
-                str(stats.not_verifiable),
-                f"{(100.0 * stats.not_verifiable / stats.total):.1f} %" if stats.total else "0.0 %",
-            ],
-            [
-                "NON APPLICABLE",
-                str(stats.not_applicable),
-                f"{(100.0 * stats.not_applicable / stats.total):.1f} %" if stats.total else "0.0 %",
-            ],
-        ],
-        semantic_cols={0},
-    )
-
     doc.add_heading("Points forts relevés", level=2)
     if summary.strengths:
+        doc.add_paragraph(
+            "Malgré les écarts prioritaires identifiés, l'application dispose d'atouts solides sur lesquels capitaliser :"
+        )
         _add_callout_box(
             doc,
             "Atouts architecturaux observés",
@@ -625,33 +765,35 @@ def _build_docx(
     else:
         doc.add_paragraph("Aucun point fort explicite consigné.")
 
-    doc.add_heading("Top 5 risques prioritaires", level=2)
+    doc.add_heading("Principaux risques à retenir", level=2)
     if results.risks:
-        _add_styled_table(
-            doc,
-            ["ID", "Description", "Probabilité", "Impact", "Niveau", "Constats"],
-            [
-                [
-                    r.risk_id,
-                    r.description,
-                    SEVERITY_FR[r.likelihood],
-                    SEVERITY_FR[r.impact],
-                    SEVERITY_FR[r.level],
-                    ", ".join(r.related_findings) or "-",
-                ]
-                for r in _sorted_risks(results)[:5]
-            ],
-            semantic_cols={4},
+        doc.add_paragraph(
+            "Les risques ci-dessous synthétisent les conséquences métier et opérationnelles les plus exposées "
+            "(la cartographie complète Probabilité × Impact et le tableau détaillé figurent en Section 9) :"
         )
+        for r in _sorted_risks(results)[:5]:
+            rel = f" (constats : {', '.join(r.related_findings)})" if r.related_findings else ""
+            _add_rich_paragraph(
+                doc,
+                f"**[{SEVERITY_FR[r.level]}] {r.risk_id}** — {r.description}{rel}",
+                style="List Bullet",
+                font_size=9.3,
+            )
     else:
         doc.add_paragraph("Aucun risque formalisé.")
 
     # 3. Périmètre, méthodologie et limites
     doc.add_heading("2. Périmètre, méthodologie et limites", level=1)
     doc.add_paragraph(
-        f"Audit réalisé sur '{meta.repository}' (commit: {meta.commit or '-'}, "
-        f"empreinte dossier: {meta.directory_sha256 or '-'}) selon le référentiel "
-        f"'{meta.referential}' v{meta.referential_version}."
+        f"Cet audit d'architecture porte sur le dépôt « {meta.repository} » "
+        f"(commit : {meta.commit or 'non versionné Git'}, empreinte dossier : {(meta.directory_sha256 or '-')[:12]}) "
+        f"et s'appuie sur le référentiel « {meta.referential} » (version {meta.referential_version})."
+    )
+    doc.add_paragraph(
+        "La démarche repose sur une analyse statique en lecture seule vérifiée par preuves verbatim extraites du code source. "
+        "Chaque exigence reçoit un statut (Conforme, Partiellement conforme, Non conforme, Non vérifiable ou Non applicable) "
+        "et un niveau de confiance (Haute, Moyenne, Faible). Les points marqués « Non vérifiable » signalent une absence de preuve "
+        "dans le code source (ex. exploitation, sauvegardes, PRA) et non un dysfonctionnement avéré."
     )
     if meta.sampling.is_sampled:
         doc.add_paragraph(
@@ -669,6 +811,7 @@ def _build_docx(
 
     # 4. Cartographie technique
     doc.add_heading("3. Cartographie technique", level=1)
+    doc.add_paragraph(_build_tech_stack_narrative(results, display_project))
     inv = results.inventory
     tech_rows = [
         ["Langages", _fmt_inventory_items(inv.languages)],
@@ -685,11 +828,24 @@ def _build_docx(
 
     # 5. Architecture existante
     doc.add_heading("4. Architecture existante", level=1)
+    doc.add_paragraph(
+        "Cette section restitue l'architecture réellement observée dans le code source : frontières système (C4), "
+        "dépendances internes entre modules et flux événementiels Kafka."
+    )
+    _diag_intros = {
+        "c4-context": "Le diagramme de contexte situe le service face à ses utilisateurs, bases de données, brokers et systèmes externes.",
+        "c4-containers": "La vue conteneurs détaille les briques déployables et modules logiciels qui composent l'application.",
+        "dependencies": "Le graphe des dépendances met en évidence le couplage entre modules et permet de vérifier l'absence de cycles.",
+        "kafka-flow": "Ce schéma cartographie les producteurs, topics, consommateurs et groupes Kafka détectés statiquement.",
+    }
     pngs, mmds = _load_diagrams(output_dir)
     if pngs:
         for png in pngs:
             friendly = _friendly_diagram_title(png.stem)
             doc.add_heading(friendly, level=2)
+            intro_d = _diag_intros.get(png.stem.lower())
+            if intro_d:
+                doc.add_paragraph(intro_d)
             added = _embed_picture(
                 doc,
                 png,
@@ -724,6 +880,10 @@ def _build_docx(
 
     # 6. Analyse détaillée par domaine
     doc.add_heading("5. Analyse détaillée par domaine", level=1)
+    doc.add_paragraph(
+        "Pour chaque domaine évalué, le tableau synthétise les exigences en plaçant les écarts (Non conforme / Partiel) "
+        "avant les points conformes. Les exigences non vérifiables dans le code sont regroupées en fin de section dans « À instruire »."
+    )
     for chart_key, cap_txt in (
         ("domain_radar", "Profil de conformité par domaine (%)"),
         ("compliance_by_domain", "Répartition des statuts de conformité par domaine"),
@@ -741,8 +901,6 @@ def _build_docx(
             images_embedded += added
             figure_counter += added
 
-    # Par domaine : uniquement les exigences évaluées (écarts d'abord, puis conformités).
-    # Les non vérifiables sont regroupées dans un tableau « À instruire », les non applicables en une ligne.
     evaluated_order = {
         ComplianceStatus.NON_COMPLIANT: 0,
         ComplianceStatus.PARTIALLY_COMPLIANT: 1,
@@ -761,25 +919,35 @@ def _build_docx(
     if not by_domain:
         doc.add_paragraph("Aucune exigence n'a encore été évaluée : voir le tableau « À instruire » ci-dessous.")
     for domain, entries in sorted(by_domain.items()):
-        doc.add_heading(domain, level=2)
+        n_ok = sum(1 for e in entries if e.status == ComplianceStatus.COMPLIANT)
+        n_p = sum(1 for e in entries if e.status == ComplianceStatus.PARTIALLY_COMPLIANT)
+        n_nc = sum(1 for e in entries if e.status == ComplianceStatus.NON_COMPLIANT)
+        doc.add_heading(f"{domain} ({n_ok} conforme · {n_p} partiel · {n_nc} non conforme)", level=3)
+        dom_rows: list[list[str]] = []
         for entry in sorted(entries, key=lambda e: (evaluated_order[e.status], e.req_id)):
-            status_fr = COMPLIANCE_STATUS_FR[entry.status]
             auto_note = (
-                " (pré-évaluation automatique, à confirmer)"
+                " [pré-évaluation auto]"
                 if entry.origin == "deterministic" and entry.human_review.status == HumanReviewStatus.PENDING
                 else ""
             )
-            _add_rich_paragraph(
-                doc,
-                f"**{status_fr} · {entry.req_id}** — {entry.requirement} : "
-                f"{entry.justification or 'Voir matrice.'}{auto_note}",
-                font_size=9.3,
+            dom_rows.append(
+                [
+                    f"{entry.req_id} — {entry.requirement}",
+                    COMPLIANCE_STATUS_FR[entry.status],
+                    f"{entry.justification or 'Voir matrice.'}{auto_note}",
+                ]
             )
+        _add_styled_table(
+            doc,
+            ["Exigence", "Statut", "Synthèse de l'évaluation"],
+            dom_rows,
+            semantic_cols={1},
+        )
     if to_investigate:
         doc.add_heading(f"À instruire — {len(to_investigate)} exigence(s) non vérifiable(s)", level=2)
         doc.add_paragraph(
-            "Exigences pour lesquelles aucune preuve n'a encore été établie. Les exigences bloquantes CAT "
-            "sont listées en premier : tant qu'elles restent non vérifiables, la porte CAT n'est pas statuable."
+            "Ces exigences ne peuvent pas être tranchées par la seule lecture du code source (éléments d'infrastructure, "
+            "d'exploitation ou d'organisation). Les exigences marquées [CAT] sont prioritaires pour lever un NO-GO CAT."
         )
         _add_styled_table(
             doc,
@@ -797,46 +965,35 @@ def _build_docx(
         )
     if not_applicable:
         doc.add_paragraph(
-            "Non applicables : " + ", ".join(f"{e.req_id} ({e.justification})" for e in not_applicable) + "."
+            "Exigences non applicables au périmètre : "
+            + " ; ".join(f"{e.req_id} ({e.justification})" for e in not_applicable)
+            + "."
         )
 
-    # 7. Sécurité, résilience, exploitabilité
+    # 7. Sécurité, résilience, exploitabilité (vue transversale par pilier, sans doublon de tableau)
     doc.add_heading("6. Sécurité, résilience et exploitabilité", level=1)
-    _sec_tags = {"security", "resilience", "observability", "ops", "gdpr", "rgpd", "reliability"}
-    _sec_kws = ("sécurité", "securite", "security", "auth", "résilience", "resilience", "observabilité", "observabilite", "observability", "exploitabilité", "reliability", "rgpd", "gdpr")
-    req_tags_by_id = {c.req_id: {t.lower() for t in c.tags} for c in results.compliance_matrix}
-    sec_res_findings = [
-        f
-        for f in _sorted_findings(results)
-        if any(kw in f.domain.lower() for kw in _sec_kws)
-        or any(req_tags_by_id.get(rid, set()) & _sec_tags for rid in f.related_requirements)
-    ]
-    if sec_res_findings:
-        doc.add_paragraph(
-            f"Synthèse transversale des {len(sec_res_findings)} constat(s) touchant la sécurité applicative, "
-            "la conformité RGPD, la résilience d'exécution et l'observabilité opérationnelle :"
-        )
-        _add_styled_table(
-            doc,
-            ["ID", "Domaine", "Titre", "Criticité", "Priorité"],
-            [
-                [
-                    f.finding_id,
-                    f.domain,
-                    display_finding_title(f.title),
-                    SEVERITY_FR[f.severity],
-                    f.priority.value,
-                ]
-                for f in sec_res_findings
-            ],
-            semantic_cols={3, 4},
-        )
-    else:
-        doc.add_paragraph("Aucun constat spécifique enregistré dans les domaines sécurité/résilience/observabilité.")
+    doc.add_paragraph(
+        "Cette synthèse transversale regroupe les constats et exigences selon les trois piliers critiques pour la mise "
+        "en production : sécurité, résilience d'exécution et exploitabilité opérationnelle."
+    )
+    for pillar_title, pillar_summary, pillar_findings in _build_pillar_syntheses(results):
+        doc.add_heading(pillar_title, level=2)
+        doc.add_paragraph(pillar_summary)
+        for f in pillar_findings[:6]:
+            _add_rich_paragraph(
+                doc,
+                f"**{f.finding_id} ({SEVERITY_FR[f.severity]} · {f.priority.value})** — {display_finding_title(f.title)}",
+                style="List Bullet",
+                font_size=9.2,
+            )
 
     # 8. Matrice de conformité (Section PAYSAGE pour lisibilité optimale)
     _switch_orientation(doc, landscape=True)
     doc.add_heading("7. Matrice de conformité", level=1)
+    doc.add_paragraph(
+        "Registre exhaustif des exigences du référentiel évaluées lors de cet audit. Les exigences suivies de [CAT] "
+        "conditionnent le feu vert en Comité d'Architecture Technique."
+    )
     _add_styled_table(
         doc,
         ["ID", "Domaine", "Exigence", "Statut", "Criticité", "Confiance", "Constats", "Revue humaine"],
@@ -857,15 +1014,19 @@ def _build_docx(
     )
     _switch_orientation(doc, landscape=False)
 
-    # 9. Registre des constats (cartes structurées)
+    # 9. Registre des constats (cartes structurées, Heading 3 pour garder une TOC lisible)
     doc.add_heading("8. Registre des constats", level=1)
+    doc.add_paragraph(
+        "Chaque fiche détaille un constat vérifié sur le code source selon la séquence : Observation factuelle → "
+        "Impact métier ou technique → Recommandation actionnable → Critère d'acceptation → Preuve verbatim."
+    )
     if not results.findings:
         doc.add_paragraph("Aucun constat ouvert.")
     for f in _sorted_findings(results):
         clean_title = display_finding_title(f.title)
         doc.add_heading(
             _clean_md_inline(f"{f.finding_id} — {clean_title} ({SEVERITY_FR[f.severity]})"),
-            level=2,
+            level=3,
         )
         _add_styled_table(
             doc,
@@ -902,6 +1063,10 @@ def _build_docx(
 
     # 10. Analyse des risques
     doc.add_heading("9. Analyse des risques", level=1)
+    doc.add_paragraph(
+        "Cette analyse traduit les écarts techniques du registre (Section 8) en risques métier et opérationnels, "
+        "positionnés sur la matrice Probabilité × Impact ci-dessous afin d'orienter les décisions d'arbitrage."
+    )
     if "risk_heatmap" in chart_paths:
         added = _embed_picture(
             doc,
@@ -934,40 +1099,63 @@ def _build_docx(
     else:
         doc.add_paragraph("Aucun risque enregistré.")
 
-    # 11. Architecture cible et recommandations
+    # 11. Architecture cible et recommandations (trajectoire par horizon, sans copier-coller de la Section 8)
     doc.add_heading("10. Architecture cible et recommandations", level=1)
     non_obs = [f for f in _sorted_findings(results) if f.status.value != "observation"]
     if non_obs:
         doc.add_paragraph(
-            f"La trajectoire cible est structurée par vague de priorité sur les {len(non_obs)} écart(s) identifié(s), "
-            "en commençant par les actions critiques immédiates (P0), puis la consolidation structurelle (P1) "
-            "et l'industrialisation progressive (P2–P3)."
+            "Plutôt qu'une refonte globale, la trajectoire cible s'articule en horizons successifs : "
+            "lever d'abord les risques bloquants immédiats (P0), consolider la fiabilité et les tests (P1), "
+            "puis industrialiser la maintenabilité et la chaîne logicielle (P2–P3). Le détail chiffré et les critères "
+            "d'acceptation de chaque action figurent en Section 11."
         )
-        prio_labels = {
-            "P0": "Priorité P0 — Actions critiques immédiates",
-            "P1": "Priorité P1 — Consolidation structurelle",
-            "P2": "Priorité P2 — Industrialisation & qualité",
-            "P3": "Priorité P3 — Amélioration continue",
-        }
-        for prio_code, prio_title in prio_labels.items():
-            group_f = [f for f in non_obs if f.priority.value == prio_code]
-            if not group_f:
+        waves = [
+            ("P0", "Horizon immédiat (P0) — Sécurisation & levée des blocages CAT", ("P0",)),
+            ("P1", "Horizon court terme (P1) — Consolidation structurelle & résilience", ("P1",)),
+            ("P2–P3", "Horizon moyen terme (P2–P3) — Industrialisation & réduction de la dette", ("P2", "P3")),
+        ]
+        for _wkey, w_title, prios in waves:
+            w_findings = [f for f in non_obs if f.priority.value in prios]
+            w_actions = [a for a in results.remediation_plan if a.priority.value in prios]
+            if not w_findings and not w_actions:
                 continue
-            doms = ", ".join(sorted({f.domain for f in group_f}))
-            doc.add_heading(f"{prio_title} ({doms})", level=2)
-            for f in group_f:
-                _add_rich_paragraph(
-                    doc,
-                    f"**{f.finding_id}** ({f.domain}) : {f.recommendation}",
-                    style="List Bullet",
-                    font_size=9.3,
-                )
+            doms = ", ".join(sorted({f.domain for f in w_findings})) or "Transverse"
+            eff_note = ""
+            if w_actions:
+                mn = sum(float(a.effort_estimate.min_days) for a in w_actions)
+                mx = sum(float(a.effort_estimate.max_days) for a in w_actions)
+                qw = sum(1 for a in w_actions if a.is_quick_win)
+                eff_note = f" — Effort estimé : {mn:g}–{mx:g} j-h ({len(w_actions)} action(s), dont {qw} Quick Win(s))."
+            doc.add_heading(w_title, level=2)
+            doc.add_paragraph(f"Domaines concernés : {doms}{eff_note}")
+            if w_actions:
+                for a in sorted(w_actions, key=lambda x: (x.priority.value, not x.is_quick_win, x.action_id)):
+                    qw_tag = " [Quick Win]" if a.is_quick_win else ""
+                    f_ref = f" — traite {', '.join(a.related_findings)}" if a.related_findings else ""
+                    _add_rich_paragraph(
+                        doc,
+                        f"**{a.action_id}{qw_tag}** : {a.title}{f_ref}",
+                        style="List Bullet",
+                        font_size=9.3,
+                    )
+            else:
+                for f in w_findings:
+                    _add_rich_paragraph(
+                        doc,
+                        f"**{f.finding_id}** ({f.domain}) : {display_finding_title(f.title)}",
+                        style="List Bullet",
+                        font_size=9.3,
+                    )
     else:
         doc.add_paragraph("Aucun écart de conformité ouvert ne nécessite de trajectoire de remédiation dédiée.")
 
     # 12. Plan de remédiation P0-P3 (Section PAYSAGE)
     _switch_orientation(doc, landscape=True)
     doc.add_heading("11. Plan de remédiation P0–P3", level=1)
+    doc.add_paragraph(
+        "Le plan ci-dessous ordonne les actions par vague de priorité (P0 en premier, puis P1 à P3, en privilégiant "
+        "les Quick Wins). Les charges en jours-homme (j-h) constituent des ordres de grandeur indicatifs à affiner en chiffrage équipe."
+    )
     if "remediation_roadmap" in chart_paths:
         added = _embed_picture(
             doc,
@@ -1018,11 +1206,17 @@ def _build_docx(
     doc.add_heading("12. Annexes", level=1)
     doc.add_heading("Annexe A — Manifeste et échantillonnage", level=2)
     doc.add_paragraph(
+        "Traçabilité technique de l'exécution permettant de reproduire exactement cet audit à une version donnée du dépôt :"
+    )
+    doc.add_paragraph(
         f"Identifiant d'audit : {results.audit_id} · Dépôt : {meta.repository} · "
         f"Commit : {meta.commit or '-'} · Échantillonnage : {'Oui' if meta.sampling.is_sampled else 'Non'} · "
         f"Schéma JSON : v{results.schema_version}."
     )
     doc.add_heading("Annexe B — Outils exécutés", level=2)
+    doc.add_paragraph(
+        "Liste des outils d'analyse tiers éventuellement exécutés en complément de la revue statique :"
+    )
     if meta.tools_executed:
         _add_styled_table(
             doc,

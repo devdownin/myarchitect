@@ -13,6 +13,7 @@ des accès base de données par service. Ce que le graphe s'interdit :
 from __future__ import annotations
 
 from collections.abc import Sequence
+from html import escape as _html_escape
 from pathlib import Path
 import re
 from typing import Any
@@ -1176,7 +1177,7 @@ def extract_kafka_flow(
         "source": topology["source"],
         "files_scanned": files_scanned,
         **graph,
-        "artifacts": {"mmd_files": [], "png_files": [], "json_files": []},
+        "artifacts": {"mmd_files": [], "png_files": [], "json_files": [], "md_files": [], "html_files": []},
     }
 
     graph["has_kafka"] = bool(graph["edges"] or [u for u in graph["unresolved"] if u["role"] != "groupe"])
@@ -1216,6 +1217,16 @@ def extract_kafka_flow(
             png = render_kafka_flow_png(graph, diagrams / "kafka-flow.png")
             if png is not None:
                 graph["artifacts"]["png_files"].append(str(png))
+        md_p = out / "kafka-flow.md"
+        md_p.write_text(render_kafka_flow_markdown(graph), encoding="utf-8")
+        graph["artifacts"]["md_files"].append(str(md_p))
+        html_p = out / "kafka-flow.html"
+        has_png = (diagrams / "kafka-flow.png").is_file()
+        html_p.write_text(
+            render_kafka_flow_html(graph, png_rel="evidence/diagrams/kafka-flow.png" if has_png else None),
+            encoding="utf-8",
+        )
+        graph["artifacts"]["html_files"].append(str(html_p))
     return graph
 
 
@@ -1276,3 +1287,197 @@ def kafka_events_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]
         for ev in graph.get("events", [])
     ]
     return headers, rows
+
+
+def _kf_md_cell(val: Any) -> str:
+    return str(val if val is not None else "—").replace("|", "\\|").replace("\n", " ")
+
+
+def render_kafka_flow_markdown(graph: dict[str, Any]) -> str:
+    """Synthèse Markdown autonome des flux Kafka d'un dépôt (`kafka-flow.md`)."""
+    svc_headers, svc_rows, sentence = kafka_flow_table(graph)
+    topics = graph.get("topics") or []
+    groups = graph.get("consumer_groups") or []
+    unresolved = graph.get("unresolved") or []
+    producers_n = sum(len(s.get("produces") or []) for s in graph.get("services") or [])
+    consumers_n = sum(len(s.get("consumes") or []) for s in graph.get("services") or [])
+    serializers = sorted({ser for s in graph.get("services") or [] for ser in (s.get("serializers") or [])})
+
+    lines = [
+        f"# {KAFKA_FLOW_TITLE}",
+        "",
+        f"> {sentence}",
+        "",
+        "## Synthèse",
+        "",
+        "| Indicateur | Valeur |",
+        "|---|---|",
+        f"| Services analysés | {len(graph.get('services') or [])} |",
+        f"| Topics nommés | {len(topics)} |",
+        f"| Liaisons producteurs / consommateurs | {producers_n} / {consumers_n} |",
+        f"| Groupes de consommateurs | {len(groups)} |",
+        f"| Appels non résolus | {len(unresolved)} |",
+        f"| Sérialisation détectée | {', '.join(serializers) if serializers else '—'} |",
+        "",
+        "## Services & accès BDD",
+        "",
+    ]
+    if svc_rows:
+        lines.append("| " + " | ".join(svc_headers) + " |")
+        lines.append("|" + "---|" * len(svc_headers))
+        lines.extend("| " + " | ".join(_kf_md_cell(c) for c in r) + " |" for r in svc_rows)
+    else:
+        lines.append("Aucun service Kafka détecté.")
+    lines.append("")
+
+    lines.extend(["## Topics nommés", ""])
+    if topics:
+        t_headers = ["Topic", "Rôle", "Producteurs", "Consommateurs", "Configuré par", "Types de message"]
+        lines.append("| " + " | ".join(t_headers) + " |")
+        lines.append("|" + "---|" * len(t_headers))
+        for t in topics:
+            role = t.get("role") or classify_topic_role(t["name"])
+            lines.append(
+                "| "
+                + " | ".join(
+                    _kf_md_cell(c)
+                    for c in (
+                        t["name"],
+                        role,
+                        ", ".join(t.get("producers") or []) or "—",
+                        ", ".join(t.get("consumers") or []) or "—",
+                        ", ".join(t.get("configured_by") or []) or "—",
+                        ", ".join(t.get("message_types") or []) or "—",
+                    )
+                )
+                + " |"
+            )
+    else:
+        lines.append("Aucun topic nommé détecté.")
+    lines.append("")
+
+    ev_headers, ev_rows = kafka_events_table(graph)
+    if ev_rows:
+        lines.extend(["## Catalogue des événements", ""])
+        lines.append("| " + " | ".join(ev_headers) + " |")
+        lines.append("|" + "---|" * len(ev_headers))
+        lines.extend("| " + " | ".join(_kf_md_cell(c) for c in r) + " |" for r in ev_rows)
+        lines.append("")
+
+    trace = graph.get("trace")
+    if isinstance(trace, dict) and trace.get("start_topic"):
+        lines.extend([f"## Traçage aval — `{trace['start_topic']}`", ""])
+        if trace.get("paths"):
+            for idx, p in enumerate(trace["paths"], 1):
+                chain = " → ".join(h.get("name", "?") for h in p.get("hops", []))
+                lines.append(f"{idx}. {chain}")
+        else:
+            lines.append("Aucun chemin aval résolu depuis ce topic.")
+        lines.append("")
+
+    lines.extend(["## Diagramme des flux (Mermaid)", "", "```mermaid", (graph.get("mermaid") or "flowchart LR").rstrip(), "```", ""])
+
+    if unresolved:
+        lines.extend(["## Appels non résolus", "", "| Service | Rôle | Site | Appel | Raison |", "|---|---|---|---|---|"])
+        for u in unresolved[:100]:
+            lines.append(
+                "| "
+                + " | ".join(
+                    _kf_md_cell(c)
+                    for c in (u.get("service"), u.get("role"), f"{u.get('path')}:{u.get('line')}", u.get("call"), u.get("reason"))
+                )
+                + " |"
+            )
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def render_kafka_flow_html(graph: dict[str, Any], *, png_rel: str | None = None) -> str:
+    """Page HTML autonome (100 % offline) de synthèse des flux Kafka d'un dépôt (`kafka-flow.html`)."""
+    esc = _html_escape
+    svc_headers, svc_rows, sentence = kafka_flow_table(graph)
+    topics = graph.get("topics") or []
+    groups = graph.get("consumer_groups") or []
+    unresolved = graph.get("unresolved") or []
+    ev_headers, ev_rows = kafka_events_table(graph)
+    serializers = sorted({ser for s in graph.get("services") or [] for ser in (s.get("serializers") or [])})
+
+    css = (
+        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:2rem auto;max-width:1280px;color:#0f172a;padding:0 1rem}"
+        "h1{font-size:1.55rem;margin-bottom:.3rem}h2{font-size:1.15rem;margin-top:1.8rem;border-bottom:2px solid #e2e8f0;padding-bottom:.25rem}"
+        ".note{background:#eff6ff;border-left:4px solid #2563eb;padding:.6rem 1rem;margin:1rem 0}"
+        ".kpis{display:flex;flex-wrap:wrap;gap:.8rem;margin:1rem 0}"
+        ".kpi{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:8.5rem}"
+        ".kpi b{display:block;font-size:1.45rem;color:#1e3a8a}"
+        "table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:.9rem}"
+        "th,td{border:1px solid #e2e8f0;padding:.45rem .6rem;text-align:left;vertical-align:top}"
+        "th{background:#f1f5f9;font-weight:600}tr:nth-child(even){background:#f8fafc}"
+        "pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto;font-size:.83rem}"
+        "img.flow{max-width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:.5rem}"
+        ".badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;background:#e2e8f0;color:#334155}"
+        ".badge-dlt_dlq{background:#fee2e2;color:#991b1b}.badge-retry{background:#fef3c7;color:#92400e}"
+    )
+
+    def _tbl(headers: list[str], rows: list[list[str]]) -> str:
+        th = "".join(f"<th>{esc(h)}</th>" for h in headers)
+        tb = "".join("<tr>" + "".join(f"<td>{esc(str(c))}</td>" for c in r) + "</tr>" for r in rows)
+        return f"<table><thead><tr>{th}</tr></thead><tbody>{tb}</tbody></table>"
+
+    parts = [
+        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">",
+        f"<title>{esc(KAFKA_FLOW_TITLE)}</title>",
+        f"<style>{css}</style></head><body>",
+        f"<h1>{esc(KAFKA_FLOW_TITLE)}</h1>",
+        f"<div class=\"note\">{esc(sentence)}</div>",
+        "<div class=\"kpis\">",
+        f"<div class=\"kpi\"><b>{len(graph.get('services') or [])}</b>Services</div>",
+        f"<div class=\"kpi\"><b>{len(topics)}</b>Topics nommés</div>",
+        f"<div class=\"kpi\"><b>{len(groups)}</b>Groupes</div>",
+        f"<div class=\"kpi\"><b>{len(unresolved)}</b>Appels non résolus</div>",
+        f"<div class=\"kpi\"><b>{esc(', '.join(serializers) if serializers else '—')}</b>Sérialisation</div>",
+        "</div>",
+        "<h2>Services & accès BDD</h2>",
+        _tbl(svc_headers, svc_rows) if svc_rows else "<p>Aucun service Kafka détecté.</p>",
+        "<h2>Topics nommés</h2>",
+    ]
+    if topics:
+        t_rows = []
+        for t in topics:
+            role = t.get("role") or classify_topic_role(t["name"])
+            t_rows.append(
+                "<tr>"
+                f"<td><code>{esc(t['name'])}</code></td>"
+                f"<td><span class=\"badge badge-{esc(role)}\">{esc(role)}</span></td>"
+                f"<td>{esc(', '.join(t.get('producers') or []) or '—')}</td>"
+                f"<td>{esc(', '.join(t.get('consumers') or []) or '—')}</td>"
+                f"<td>{esc(', '.join(t.get('configured_by') or []) or '—')}</td>"
+                f"<td>{esc(', '.join(t.get('message_types') or []) or '—')}</td>"
+                "</tr>"
+            )
+        parts.append(
+            "<table><thead><tr><th>Topic</th><th>Rôle</th><th>Producteurs</th><th>Consommateurs</th>"
+            "<th>Configuré par</th><th>Types de message</th></tr></thead><tbody>"
+            + "".join(t_rows)
+            + "</tbody></table>"
+        )
+    else:
+        parts.append("<p>Aucun topic nommé détecté.</p>")
+
+    if ev_rows:
+        parts.extend(["<h2>Catalogue des événements</h2>", _tbl(ev_headers, ev_rows)])
+
+    parts.append("<h2>Diagramme des flux Kafka</h2>")
+    if png_rel:
+        parts.append(f"<p><img class=\"flow\" src=\"{esc(png_rel)}\" alt=\"Diagramme des flux Kafka\"></p>")
+    parts.append(f"<pre>{esc((graph.get('mermaid') or 'flowchart LR').rstrip())}</pre>")
+
+    if unresolved:
+        u_rows = [
+            [str(u.get("service", "")), str(u.get("role", "")), f"{u.get('path')}:{u.get('line')}", str(u.get("call", "")), str(u.get("reason", ""))]
+            for u in unresolved[:100]
+        ]
+        parts.extend(["<h2>Appels non résolus</h2>", _tbl(["Service", "Rôle", "Site", "Appel", "Raison"], u_rows)])
+
+    parts.append("</body></html>")
+    return "\n".join(parts)

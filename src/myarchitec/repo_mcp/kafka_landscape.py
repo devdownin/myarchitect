@@ -546,6 +546,13 @@ def build_landscape_topology_graph(landscape: dict[str, Any]) -> dict[str, Any]:
                     _add_edge(tid, gid, "CONSUMES", qualification="INFERRED", message_types=t.get("consumer_message_types") or [])
             else:
                 _add_edge(tid, aid, "CONSUMES", qualification="INFERRED", message_types=t.get("consumer_message_types") or [])
+        linked_apps = {p["application"] for p in t.get("producers", [])} | {c["application"] for c in t.get("consumers", [])}
+        for cfg in t.get("configured_by", []):
+            if cfg["application"] in linked_apps:
+                continue
+            aid = f"app:{cfg['application']}"
+            _add_node(aid, "APPLICATION", cfg["application"], repository=cfg.get("repository"), service=cfg.get("service"))
+            _add_edge(aid, tid, "CONFIGURES", qualification="DECLARED")
 
     return {"nodes": list(nodes.values()), "edges": edges_out}
 
@@ -777,6 +784,13 @@ def render_landscape_dot(landscape: dict[str, Any], hide_internal: bool = False)
         t for t in landscape.get("topics", [])
         if (t["producers"] or t["consumers"]) and not (hide_internal and t.get("is_internal"))
     ]
+    config_fallback = False
+    if not topics:
+        topics = [
+            t for t in landscape.get("topics", [])
+            if t.get("configured_by") and not (hide_internal and t.get("is_internal"))
+        ][:MAX_MERMAID_TOPICS]
+        config_fallback = bool(topics)
     lines = [
         "digraph kafka_landscape {",
         "  rankdir=LR;",
@@ -785,7 +799,8 @@ def render_landscape_dot(landscape: dict[str, Any], hide_internal: bool = False)
     ]
     apps_by_repo: dict[str, dict[str, str]] = {}
     for t in topics:
-        for m in t["producers"] + t["consumers"]:
+        members = (t.get("configured_by") or []) if config_fallback else (t["producers"] + t["consumers"])
+        for m in members:
             apps_by_repo.setdefault(m["repository"], {})[m["application"]] = m["service"]
     for idx, (repo, members) in enumerate(sorted(apps_by_repo.items())):
         lines.append(f'  subgraph cluster_{idx} {{')
@@ -796,18 +811,22 @@ def render_landscape_dot(landscape: dict[str, Any], hide_internal: bool = False)
     for t in topics:
         tid = _mid("t", t["name"])
         role = t.get("role", classify_topic_role(t["name"]))
-        style = "filled,dashed" if role != "business" else "filled"
+        style = "filled,dashed" if role != "business" or config_fallback else "filled"
         fill = "#FEE2E2" if role == "dlt_dlq" else ("#FEF3C7" if role == "retry" else "#ECFDF5")
         color = "#B91C1C" if role == "dlt_dlq" else ("#B45309" if role == "retry" else "#047857")
         types = t.get("message_types") or []
         lbl = f"{t['name']}\\n({', '.join(types[:2])})" if types else t["name"]
         lines.append(f'  {tid} [label="{lbl}", shape=hexagon, style="{style}", fillcolor="{fill}", color="{color}"];')
-        for p in t["producers"]:
-            lines.append(f'  {_mid("a", p["application"])} -> {tid} [label="produit"];')
-        for c in t["consumers"]:
-            grp = ", ".join(c.get("groups", []))
-            lbl_e = f"consomme · {grp}" if grp else "consomme"
-            lines.append(f'  {tid} -> {_mid("a", c["application"])} [label="{lbl_e}"];')
+        if config_fallback:
+            for cfg in t.get("configured_by", []):
+                lines.append(f'  {_mid("a", cfg["application"])} -> {tid} [label="configure", style=dashed];')
+        else:
+            for p in t["producers"]:
+                lines.append(f'  {_mid("a", p["application"])} -> {tid} [label="produit"];')
+            for c in t["consumers"]:
+                grp = ", ".join(c.get("groups", []))
+                lbl_e = f"consomme · {grp}" if grp else "consomme"
+                lines.append(f'  {tid} -> {_mid("a", c["application"])} [label="{lbl_e}"];')
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -1125,7 +1144,7 @@ p.setAttribute('fill','none');
 var isHi=traceEdges.has(e.source+'->'+e.target)||(selectedId&&(e.source===selectedId||e.target===selectedId));
 p.setAttribute('stroke',isHi?'#d97706':(e.qualification==='OBSERVED'?'#16a34a':'#94a3b8'));
 p.setAttribute('stroke-width',isHi?'2.6':'1.4');
-if(e.type==='DEPLOYS')p.setAttribute('stroke-dasharray','5 3');
+if(e.type==='DEPLOYS'||e.type==='CONFIGURES')p.setAttribute('stroke-dasharray','5 3');
 p.setAttribute('marker-end','url(#arr)');
 svg.appendChild(p);
 });
@@ -1321,6 +1340,10 @@ def _mid(prefix: str, value: str) -> str:
 def render_landscape_mermaid(landscape: dict[str, Any]) -> str:
     """Applications regroupées par dépôt → topics → applications ; borné à ``MAX_MERMAID_TOPICS`` topics."""
     topics = [t for t in landscape["topics"] if t["producers"] or t["consumers"]]
+    config_fallback = False
+    if not topics:
+        topics = [t for t in landscape["topics"] if t.get("configured_by")]
+        config_fallback = bool(topics)
     # Les topics inter-dépôts d'abord : ce sont eux que cette vue existe pour montrer.
     topics.sort(key=lambda t: (not t["cross_repository"], t["name"]))
     shown = topics[:MAX_MERMAID_TOPICS]
@@ -1329,7 +1352,8 @@ def render_landscape_mermaid(landscape: dict[str, Any]) -> str:
         lines.append(f"  %% {len(topics) - len(shown)} topic(s) au-delà de {MAX_MERMAID_TOPICS} non dessinés (voir la matrice)")
     apps: dict[str, dict[str, str]] = {}
     for t in shown:
-        for m in t["producers"] + t["consumers"]:
+        members = (t.get("configured_by") or []) if config_fallback else (t["producers"] + t["consumers"])
+        for m in members:
             apps.setdefault(m["repository"], {})[m["application"]] = m["service"]
     for repo, members in sorted(apps.items()):
         lines.append(f"  subgraph {_mid('r', repo)}[\"{repo}\"]")
@@ -1339,12 +1363,16 @@ def render_landscape_mermaid(landscape: dict[str, Any]) -> str:
     for t in shown:
         tid = _mid("t", t["name"])
         lines.append(f"  {tid}[[\"{t['name']}\"]]")
-        for p in t["producers"]:
-            lines.append(f"  {_mid('a', p['application'])} --> {tid}")
-        for c in t["consumers"]:
-            label = ", ".join(c.get("groups", []))
-            arrow = f" -->|{label}| " if label else " --> "
-            lines.append(f"  {tid}{arrow}{_mid('a', c['application'])}")
+        if config_fallback:
+            for cfg in t.get("configured_by", []):
+                lines.append(f"  {_mid('a', cfg['application'])} -.->|configure| {tid}")
+        else:
+            for p in t["producers"]:
+                lines.append(f"  {_mid('a', p['application'])} --> {tid}")
+            for c in t["consumers"]:
+                label = ", ".join(c.get("groups", []))
+                arrow = f" -->|{label}| " if label else " --> "
+                lines.append(f"  {tid}{arrow}{_mid('a', c['application'])}")
     return "\n".join(lines) + "\n"
 
 

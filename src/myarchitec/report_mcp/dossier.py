@@ -257,6 +257,34 @@ def build_project_dossier(
         f"- **Statut QA croisée :** `{'VALIDE' if cross_val['valid'] else 'ÉCHEC'}` "
         f"(`{cv_sum['passed']}` contrôles réussis · `{cv_sum['failed']}` échecs · `{cv_sum['skipped']}` ignorés)"
     )
+
+    # Étape 5 — Topologie & Flux Kafka (détection automatique)
+    kafka_links: list[str] = []
+    kf_json_p = out / "work" / "kafka-flow.json"
+    if kf_json_p.is_file():
+        try:
+            kf_data = json.loads(kf_json_p.read_text(encoding="utf-8"))
+            kafka_links.append(
+                f"- **Couverture Kafka :** `{len(kf_data.get('services') or [])}` service(s) · "
+                f"`{len(kf_data.get('topics') or [])}` topic(s) nommé(s) · "
+                f"`{len(kf_data.get('consumer_groups') or [])}` groupe(s) · "
+                f"`{len(kf_data.get('unresolved') or [])}` appel(s) non résolu(s)"
+            )
+        except (OSError, ValueError):
+            pass
+    for lbl, cand_k in (
+        ("Synthèse HTML Flux Kafka", out / "kafka-flow.html"),
+        ("Synthèse Markdown Flux Kafka", out / "kafka-flow.md"),
+        ("Diagramme PNG Flux Kafka", out / "evidence" / "diagrams" / "kafka-flow.png"),
+        ("Diagramme Mermaid Flux Kafka", out / "evidence" / "diagrams" / "kafka-flow.mmd"),
+        ("Graphe Graphviz DOT", out / "evidence" / "diagrams" / "kafka-flow.dot"),
+        ("Données JSON Flux Kafka", kf_json_p),
+    ):
+        if cand_k.is_file():
+            kafka_links.append(f"- **{lbl} :** [`{_rel_link(cand_k)}`]({_rel_link(cand_k)})")
+    if kafka_links:
+        lines.extend(["", "## 5. Topologie & Flux Kafka", "", *kafka_links])
+
     for w in cross_val["warnings"]:
         lines.append(f"- Avertissement : {w}")
 

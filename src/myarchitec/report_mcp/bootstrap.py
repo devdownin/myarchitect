@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 from typing import Any
+import unicodedata
 
 from myarchitec.common.labels import compute_maturity
 from myarchitec.common.models import (
@@ -56,7 +57,8 @@ def _is_auto_profile(profiles: Sequence[str] | str | None) -> bool:
 
 
 def _slugify(raw: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+    normalized = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", normalized.lower()).strip("-")
     return slug or "audited-project"
 
 
