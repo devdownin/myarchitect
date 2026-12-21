@@ -385,6 +385,8 @@ def test_ci_docker_image_version_resolution(tmp_path: Path) -> None:
                 "GITHUB_REF_TYPE": "branch",
                 "GITHUB_REF_NAME": "main",
                 "GITHUB_REF": "refs/heads/main",
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
             }
         )
         env.update(extra_env)
@@ -395,6 +397,7 @@ def test_ci_docker_image_version_resolution(tmp_path: Path) -> None:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             check=False,
         )
         outputs: dict[str, str] = {}

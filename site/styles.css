@@ -761,3 +761,33 @@ code {
     scrollbar-width: thin;
   }
 }
+
+/* Marketing value proposition: Before / After & 6 Forces */
+.compare-wrap {
+  margin-bottom: 1.75rem;
+}
+
+.compare-table th:first-child,
+.compare-table td:first-child {
+  width: 44%;
+}
+
+.compare-bad {
+  color: var(--text-muted);
+}
+
+.compare-good {
+  color: var(--text);
+}
+
+.forces-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1.1rem;
+}
+
+.quickstart-note {
+  margin: 1.15rem 0 0;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}

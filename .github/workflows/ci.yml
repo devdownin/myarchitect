@@ -96,6 +96,8 @@ jobs:
 
   test-windows:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
 
     steps:
       - uses: actions/checkout@v4
@@ -412,8 +414,8 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ steps.dockerhub-check.outputs.repository }}
-          readme-filepath: ./README.md
-          short-description: "Orchestrateur d'audit d'architecture logicielle et serveurs MCP (Java, .NET, Python, TS)"
+          readme-filepath: ./docs/DOCKERHUB.md
+          short-description: "Spécifications, Auto-DAT arc42, audit Go/No-Go CAT & serveurs MCP (Java, .NET, Python, TS)"
 
   github-release:
     needs: [docker-publish]
