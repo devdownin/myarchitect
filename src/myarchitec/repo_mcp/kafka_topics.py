@@ -197,19 +197,77 @@ def _topic_details(expr: str, consts: dict[str, str], value_fields: dict[str, st
     return details
 
 
+def _enclosing_java_method(code: str, pos: int) -> str | None:
+    """Nom de la méthode Java englobant ``pos`` (via ``method_start``), ou None."""
+    ms = method_start(code, pos)
+    if ms <= 0:
+        return None
+    header = code[max(0, ms - 260):ms].rstrip(" \t\r\n{")
+    m_all = list(re.finditer(r"\b([A-Za-z_]\w*)\s*\([^;{}()]*\)\s*(?:throws\s+[\w.,\s]+)?$", header))
+    if m_all:
+        name = m_all[-1].group(1)
+        if name not in ("if", "for", "while", "switch", "catch", "synchronized", "try"):
+            return name
+    return None
+
+
+def _annotated_java_method(code: str, pos: int) -> str | None:
+    """Nom de la méthode Java immédiatement après une annotation comme ``@SendTo``."""
+    m = re.search(r"\b([A-Za-z_]\w*)\s*\(", code[pos : min(len(code), pos + 400)])
+    while m and m.group(1) in (
+        "SendTo", "KafkaListener", "StreamListener", "Transactional",
+        "Timed", "Retryable", "RetryableTopic", "Override", "SuppressWarnings",
+    ):
+        nxt = code.find(")", pos + m.end() - 1)
+        if nxt < 0:
+            break
+        pos = nxt + 1
+        m = re.search(r"\b([A-Za-z_]\w*)\s*\(", code[pos : min(len(code), pos + 400)])
+    return m.group(1) if m else None
+
+
+_SERIALIZER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Avro", re.compile(r"\bKafkaAvro(?:Serializer|Deserializer)\b|io\.confluent\.kafka\.serializers\.KafkaAvro", re.I)),
+    ("Protobuf", re.compile(r"\bKafkaProtobuf(?:Serializer|Deserializer)\b", re.I)),
+    ("JSON", re.compile(r"\bJson(?:Serializer|Deserializer)\b|KafkaJson(?:Schema)?(?:Serializer|Deserializer)", re.I)),
+    ("String", re.compile(r"\bString(?:Serializer|Deserializer)\b", re.I)),
+    ("Schema Registry", re.compile(r"\bSchemaRegistryClient\b|Confluent\.SchemaRegistry|schema\.registry\.url", re.I)),
+)
+
+
+def extract_kafka_serialization(text: str) -> list[str]:
+    """Détecte les sérialiseurs / désérialiseurs Kafka et l'usage de Schema Registry dans un fichier."""
+    return [label for label, pat in _SERIALIZER_PATTERNS if pat.search(text)]
+
+
 def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
-    """Les envois Kafka d'un fichier Java, un par site d'appel."""
+    """Les envois Kafka d'un fichier Java, un par site d'appel (avec clé de partitionnement & méthode englobante)."""
     if not KAFKA_IMPORT_RE.search(text) and "ProducerRecord" not in text and "KafkaTemplate" not in text:
         return []
     code = blank_java_comments(text)
     consts = {m.group(1): m.group(2) for m in STRING_CONST_RE.finditer(code)}
     value_fields = {m.group(2): m.group(1) for m in VALUE_FIELD_RE.finditer(code)}
     found: list[tuple[int, str, str]] = []
+    extra_by_pos: dict[tuple[int, str], dict[str, Any]] = {}
 
     for m in PRODUCER_RECORD_RE.finditer(code):
         args = split_call_args(code, m.end() - 1)
         if args:
             found.append((m.start(), "ProducerRecord", args[0]))
+            if len(args) == 2:
+                extra_by_pos[(m.start(), "ProducerRecord")] = {"has_partition_key": False}
+            elif len(args) == 3:
+                k_expr = " ".join(args[1].split())
+                extra_by_pos[(m.start(), "ProducerRecord")] = {
+                    "has_partition_key": k_expr != "null",
+                    **({"partition_key": redact_text(k_expr).text[:80]} if k_expr != "null" else {}),
+                }
+            elif len(args) >= 4:
+                k_expr = " ".join(args[2].split())
+                extra_by_pos[(m.start(), "ProducerRecord")] = {
+                    "has_partition_key": k_expr != "null",
+                    **({"partition_key": redact_text(k_expr).text[:80]} if k_expr != "null" else {}),
+                }
 
     for m in SEND_CALL_RE.finditer(code):
         receiver = m.group(1)
@@ -221,6 +279,14 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
         if not args or len(args) < 2 or args[0].startswith(("new ", "MessageBuilder")):
             continue
         found.append((m.start(), "KafkaTemplate.send", args[0]))
+        if len(args) == 2:
+            extra_by_pos[(m.start(), "KafkaTemplate.send")] = {"has_partition_key": False}
+        else:
+            k_expr = " ".join(args[1].split())
+            extra_by_pos[(m.start(), "KafkaTemplate.send")] = {
+                "has_partition_key": k_expr != "null",
+                **({"partition_key": redact_text(k_expr).text[:80]} if k_expr != "null" else {}),
+            }
 
     for m in SET_DEFAULT_TOPIC_RE.finditer(code):
         args = split_call_args(code, m.end() - 1)
@@ -229,6 +295,9 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
 
     if KAFKA_IMPORT_RE.search(code):
         for m in SEND_TO_RE.finditer(code):
+            ann_method = _annotated_java_method(code, m.end())
+            if ann_method:
+                extra_by_pos[(m.start(), "@SendTo")] = {"enclosing_method": ann_method}
             literals = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
             if literals:
                 found.extend((m.start(), "@SendTo", f'"{lit}"') for lit in literals)
@@ -241,7 +310,7 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
             if args and LITERAL_RE.match(args[0]):
                 found.append((m.start(), f"KStream.{m.group(1)}", args[0]))
 
-    return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields)
+    return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields, extra_by_pos=extra_by_pos)
 
 
 # --- Types des messages ---------------------------------------------------------------------------
@@ -381,6 +450,7 @@ def _entries(
     rel: str,
     consts: dict[str, str],
     value_fields: dict[str, str],
+    extra_by_pos: dict[tuple[int, str], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     typed = typed_client_variables(code)
@@ -397,9 +467,21 @@ def _entries(
         value_type = _call_message_type(code, pos, typed)
         if value_type:
             details["message_type"] = value_type
-        entries.append(
-            {"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details}
-        )
+        entry: dict[str, Any] = {
+            "kind": kind,
+            "symbol": symbol,
+            "path": rel,
+            "start_line": ln,
+            "end_line": ln,
+            "details": details,
+        }
+        if extra_by_pos and (pos, call) in extra_by_pos:
+            entry.update(extra_by_pos[(pos, call)])
+        if "enclosing_method" not in entry:
+            enc = _enclosing_java_method(code, pos)
+            if enc:
+                entry["enclosing_method"] = enc
+        entries.append(entry)
     return entries
 
 

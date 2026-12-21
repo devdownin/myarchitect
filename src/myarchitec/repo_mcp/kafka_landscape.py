@@ -159,6 +159,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
     groups: dict[str, dict[str, dict[str, Any]]] = {}
     applications: dict[str, dict[str, Any]] = {}
     unresolved: list[dict[str, Any]] = []
+    method_links: list[dict[str, Any]] = []
 
     def topic(name: str) -> dict[str, Any]:
         return topics.setdefault(
@@ -171,6 +172,8 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
                 "message_types": set(),
                 "producer_message_types": set(),
                 "consumer_message_types": set(),
+                "partition_keys": set(),
+                "has_pkey_flags": [],
             },
         )
 
@@ -193,6 +196,8 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         )
         for u in repo_unresolved:
             unresolved.append({"repository": repo, "application": _app_key(repo, u.get("service", "")), **u})
+        for ml in graph.get("method_links", []):
+            method_links.append({**ml, "repository": repo, "application": _app_key(repo, ml.get("service", ""))})
         for s in graph.get("services", []):
             key = _app_key(repo, s["name"])
             if not (s.get("produces") or s.get("consumes") or s.get("configures") or s.get("consumer_groups")):
@@ -201,11 +206,13 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
                 "application": key,
                 "repository": repo,
                 "service": s["name"],
+                "node_type": s.get("node_type", "service"),
                 "component_id": _component(s.get("identity")),
                 "produces": list(s.get("produces", [])),
                 "consumes": list(s.get("consumes", [])),
                 "configures": list(s.get("configures", [])),
                 "groups": [g["group"] for g in s.get("consumer_groups", [])],
+                "serializers": list(s.get("serializers", [])),
                 "unresolved": s.get("unresolved", 0),
             }
         for e in graph.get("edges", []):
@@ -222,6 +229,9 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
             row["message_types"].update(msg_types)
             if e["kind"] == "produces":
                 row["producer_message_types"].update(msg_types)
+                row["partition_keys"].update(e.get("partition_keys", []))
+                if "has_partition_key" in e:
+                    row["has_pkey_flags"].append(bool(e["has_partition_key"]))
             elif e["kind"] == "consumes":
                 row["consumer_message_types"].update(msg_types)
                 member["groups"].update(e.get("groups", []))
@@ -275,6 +285,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         "topics": topic_rows,
         "consumer_groups": group_rows,
         "applications": [a for _, a in sorted(applications.items())],
+        "method_links": method_links,
         "findings": findings,
         "orphans": orphans,
         "unresolved": unresolved,
@@ -284,6 +295,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
             "note": STATIC_NOTE,
         },
     }
+    result["topology_graph"] = build_landscape_topology_graph(result)
     result["mermaid"] = render_landscape_mermaid(result)
     return result
 
@@ -314,7 +326,9 @@ def _topic_row(t: dict[str, Any], partial: list[str]) -> dict[str, Any]:
     else:
         status = "seulement configuré"
     role = classify_topic_role(t["name"])
-    return {
+    p_flags = t.get("has_pkey_flags") or []
+    p_keys = sorted(t.get("partition_keys") or set())
+    row: dict[str, Any] = {
         "name": t["name"],
         "role": role,
         "is_internal": role != "business",
@@ -328,6 +342,11 @@ def _topic_row(t: dict[str, Any], partial: list[str]) -> dict[str, Any]:
         "producer_message_types": sorted(t.get("producer_message_types", set())),
         "consumer_message_types": sorted(t.get("consumer_message_types", set())),
     }
+    if p_keys:
+        row["partition_keys"] = p_keys
+    if p_flags and not any(p_flags):
+        row["missing_partition_key"] = True
+    return row
 
 
 def _build_orphan_report(topics: list[dict[str, Any]], groups: list[dict[str, Any]]) -> dict[str, Any]:
@@ -455,8 +474,180 @@ def _findings(topics: list[dict[str, Any]], groups: list[dict[str, Any]], partia
                     producer_message_types=p_types,
                     consumer_message_types=c_types,
                 ))
+        if t.get("role") == "business" and t.get("missing_partition_key"):
+            out.append(_finding(
+                "KL-MISSING-PARTITION-KEY", "info", t["name"],
+                f"Les appels producteurs relevés sur « {t['name']} » ({producers}) ne renseignent aucune clé de "
+                "partitionnement explicite : vérifier si l'ordonnancement par entité métier est requis.",
+            ))
     out.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]], f["code"], f["subject"]))
     return out
+
+
+def build_landscape_topology_graph(landscape: dict[str, Any]) -> dict[str, Any]:
+    """Graphe canonique multi-dépôts avec nœuds ``CONSUMER_GROUP`` de 1er ordre."""
+    nodes: dict[str, dict[str, Any]] = {}
+    edges_out: list[dict[str, Any]] = []
+    seen_edges: set[tuple[str, str, str]] = set()
+
+    def _add_node(nid: str, ntype: str, name: str, **meta: Any) -> None:
+        if nid not in nodes:
+            nodes[nid] = {"id": nid, "type": ntype, "name": name, **{k: v for k, v in meta.items() if v is not None}}
+
+    def _add_edge(src: str, dst: str, etype: str, qualification: str = "INFERRED", **meta: Any) -> None:
+        key = (src, dst, etype)
+        if key not in seen_edges:
+            seen_edges.add(key)
+            edges_out.append({"source": src, "target": dst, "type": etype, "qualification": qualification, **meta})
+
+    for app in landscape.get("applications", []):
+        atype = "STREAMS_APP" if app.get("node_type") == "streams_app" else "APPLICATION"
+        aid = f"app:{app['application']}"
+        _add_node(
+            aid,
+            atype,
+            app["application"],
+            repository=app.get("repository"),
+            service=app.get("service"),
+            serializers=app.get("serializers") or [],
+        )
+        for g in app.get("groups", []):
+            gid = f"group:{g}"
+            gtype = "STREAMS_APP" if atype == "STREAMS_APP" else "CONSUMER_GROUP"
+            _add_node(gid, gtype, g)
+            _add_edge(aid, gid, "DEPLOYS", qualification="INFERRED")
+
+    for t in landscape.get("topics", []):
+        tid = f"topic:{t['name']}"
+        _add_node(
+            tid,
+            "TOPIC",
+            t["name"],
+            role=t.get("role", classify_topic_role(t["name"])),
+            is_internal=bool(t.get("is_internal")),
+            status=t.get("status"),
+            repositories=t.get("repositories") or [],
+            message_types=t.get("message_types") or [],
+            runtime=t.get("runtime"),
+        )
+        for p in t.get("producers", []):
+            aid = f"app:{p['application']}"
+            _add_node(aid, "APPLICATION", p["application"], repository=p.get("repository"), service=p.get("service"))
+            _add_edge(aid, tid, "PRODUCES", qualification="INFERRED", message_types=t.get("producer_message_types") or [])
+        for c in t.get("consumers", []):
+            aid = f"app:{c['application']}"
+            _add_node(aid, "APPLICATION", c["application"], repository=c.get("repository"), service=c.get("service"))
+            grps = c.get("groups") or []
+            if grps:
+                for g in grps:
+                    gid = f"group:{g}"
+                    _add_node(gid, "CONSUMER_GROUP", g)
+                    _add_edge(aid, gid, "DEPLOYS", qualification="INFERRED")
+                    _add_edge(tid, gid, "CONSUMES", qualification="INFERRED", message_types=t.get("consumer_message_types") or [])
+            else:
+                _add_edge(tid, aid, "CONSUMES", qualification="INFERRED", message_types=t.get("consumer_message_types") or [])
+
+    return {"nodes": list(nodes.values()), "edges": edges_out}
+
+
+def enrich_landscape_with_cluster(
+    landscape: dict[str, Any],
+    cluster_snapshot: dict[str, Any] | str | Path,
+    high_lag_threshold: int = 10_000,
+) -> dict[str, Any]:
+    """Fusionne les métadonnées runtime du broker (partitions, messages, lag, offsets) dans le paysage statique."""
+    if isinstance(cluster_snapshot, (str, Path)):
+        snap = json.loads(Path(cluster_snapshot).read_text(encoding="utf-8"))
+    else:
+        snap = cluster_snapshot
+
+    broker_topics = {
+        str(t["name"]): t for t in (snap.get("topics") or []) if isinstance(t, dict) and t.get("name")
+    }
+    broker_groups: dict[str, dict[str, Any]] = {}
+    observed_consumes: dict[tuple[str, str], dict[str, Any]] = {}
+    for g in snap.get("consumer_groups") or []:
+        if not isinstance(g, dict) or not g.get("group"):
+            continue
+        gname = str(g["group"])
+        broker_groups[gname] = g
+        for gt in g.get("topics") or []:
+            if isinstance(gt, dict) and gt.get("topic"):
+                observed_consumes[(str(gt["topic"]), gname)] = gt
+
+    # 1. Enrichir les topics connus
+    known_topic_names: set[str] = set()
+    for t in landscape.get("topics", []):
+        known_topic_names.add(t["name"])
+        if t["name"] in broker_topics:
+            bt = broker_topics[t["name"]]
+            t["runtime"] = {
+                "observed": True,
+                "partitions": bt.get("partitions"),
+                "replication_factor": bt.get("replication_factor"),
+                "message_count": bt.get("message_count"),
+            }
+
+    # 2. Mettre à jour topology_graph (qualification OBSERVED + métriques runtime)
+    tg = landscape.get("topology_graph") or build_landscape_topology_graph(landscape)
+    for n in tg["nodes"]:
+        if n["type"] == "TOPIC" and n["name"] in broker_topics:
+            bt = broker_topics[n["name"]]
+            n["runtime"] = {
+                "observed": True,
+                "partitions": bt.get("partitions"),
+                "replication_factor": bt.get("replication_factor"),
+                "message_count": bt.get("message_count"),
+            }
+    for e in tg["edges"]:
+        if e["type"] == "CONSUMES" and e["source"].startswith("topic:") and e["target"].startswith("group:"):
+            tname = e["source"][6:]
+            gname = e["target"][6:]
+            if (tname, gname) in observed_consumes:
+                obs = observed_consumes[(tname, gname)]
+                e["qualification"] = "OBSERVED"
+                if obs.get("lag") is not None:
+                    e["lag"] = obs["lag"]
+                if obs.get("committed_offsets") is not None:
+                    e["committed_offsets"] = obs["committed_offsets"]
+    landscape["topology_graph"] = tg
+
+    # 3. Constats hybrides code × cluster
+    findings = list(landscape.get("findings", []))
+    for app in landscape.get("applications", []):
+        app_topics = set(app.get("produces", [])) | set(app.get("consumes", [])) | set(app.get("configures", []))
+        app_groups = set(app.get("groups", []))
+        if (app_topics or app_groups) and not (app_topics & set(broker_topics)) and not (app_groups & set(broker_groups)):
+            findings.append(_finding(
+                "KL-UNLINKED-APPLICATION", "moyenne", app["application"],
+                f"Aucun topic ni groupe de l'application « {app['application']} » n'existe dans le snapshot cluster "
+                "(service décommissionné, autre environnement ou noms divergents).",
+            ))
+    for tname, bt in sorted(broker_topics.items()):
+        if tname not in known_topic_names and classify_topic_role(tname) == "business":
+            findings.append(_finding(
+                "KL-BROKER-ONLY-TOPIC", "info", tname,
+                f"Topic métier « {tname} » observé sur le cluster (partitions={bt.get('partitions')}, "
+                f"messages={bt.get('message_count')}) mais absent des dépôts analysés.",
+            ))
+    for (tname, gname), obs in sorted(observed_consumes.items()):
+        lag = obs.get("lag")
+        if isinstance(lag, (int, float)) and lag >= high_lag_threshold:
+            sev = "élevée" if lag >= high_lag_threshold * 10 else "moyenne"
+            findings.append(_finding(
+                "KL-HIGH-LAG", sev, f"{gname} @ {tname}",
+                f"Lag consommateur élevé observé sur le cluster : {int(lag)} message(s) en retard "
+                f"(seuil : {high_lag_threshold}).",
+                lag=int(lag), topic=tname, group=gname,
+            ))
+
+    findings.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]], f["code"], f["subject"]))
+    landscape["findings"] = findings
+    landscape["summary"]["findings"] = {
+        sev: sum(1 for f in findings if f["severity"] == sev) for sev in SEVERITY_ORDER
+    }
+    landscape["cluster_enriched"] = True
+    return landscape
 
 
 def trace_landscape_topic(
@@ -482,6 +673,9 @@ def trace_landscape_topic(
     produces_by_app: dict[str, list[str]] = {}
     for app in landscape.get("applications", []):
         produces_by_app[app["application"]] = sorted(app.get("produces", []))
+    method_links_map: dict[tuple[str, str], set[str]] = {}
+    for ml in landscape.get("method_links", []):
+        method_links_map.setdefault((ml.get("application", ""), ml.get("from_topic", "")), set()).add(ml.get("to_topic", ""))
 
     paths: list[dict[str, Any]] = []
     impacted_apps: set[str] = set()
@@ -493,6 +687,7 @@ def trace_landscape_topic(
         hops: list[dict[str, Any]],
         visited: set[tuple[str, str]],
         depth: int,
+        incoming_topic: str | None = None,
     ) -> None:
         if len(paths) >= max_paths:
             return
@@ -513,13 +708,20 @@ def trace_landscape_topic(
                 impacted_apps.add(app_name)
                 visited.add(key)
                 hops.append({"kind": "application", "name": app_name, "groups": list(c.get("groups", []))})
-                _dfs("app", app_name, hops, visited, depth + 1)
+                _dfs("app", app_name, hops, visited, depth + 1, incoming_topic=name)
                 hops.pop()
                 visited.remove(key)
             if not progressed:
                 paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": saw_cycle})
         else:
-            next_topics = produces_by_app.get(name, [])
+            all_next = produces_by_app.get(name, [])
+            obs_targets = method_links_map.get((name, incoming_topic or ""), set())
+            if obs_targets:
+                next_topics = [t for t in all_next if t in obs_targets]
+                link_qual = "OBSERVED"
+            else:
+                next_topics = all_next
+                link_qual = "INFERRED"
             if not next_topics or depth >= max_depth:
                 paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": False})
                 return
@@ -539,8 +741,9 @@ def trace_landscape_topic(
                     "name": nxt,
                     "role": t_info.get("role", classify_topic_role(nxt)),
                     "message_types": list(t_info.get("message_types", [])),
+                    "link_qualification": link_qual,
                 })
-                _dfs("topic", nxt, hops, visited, depth + 1)
+                _dfs("topic", nxt, hops, visited, depth + 1, incoming_topic=nxt)
                 hops.pop()
                 visited.remove(key)
             if not progressed:
@@ -553,6 +756,7 @@ def trace_landscape_topic(
         [{"kind": "topic", "name": topic_name, "role": t0.get("role", "business"), "message_types": list(t0.get("message_types", []))}],
         {("topic", topic_name)},
         0,
+        incoming_topic=topic_name,
     )
     final_destinations = list(dict.fromkeys(p["destination"] for p in paths))
     return {
@@ -618,6 +822,7 @@ def extract_kafka_landscape(
     extra_excludes: Sequence[str] = (),
     discover: bool = True,
     trace_topic: str | None = None,
+    cluster_snapshot_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Lit chaque dépôt et rend la vue transverse ; avec ``output_dir``, écrit les formats demandés.
 
@@ -648,6 +853,8 @@ def extract_kafka_landscape(
         except Exception as exc:  # noqa: BLE001 — un dépôt illisible ne doit pas cacher les autres
             errors[name] = f"{type(exc).__name__}: {exc}"
     landscape = build_kafka_landscape(flows, errors)
+    if cluster_snapshot_path:
+        enrich_landscape_with_cluster(landscape, cluster_snapshot_path)
     if trace_topic:
         landscape["trace"] = trace_landscape_topic(landscape, trace_topic)
     landscape["sources"] = [str(s) for s in sources]
@@ -863,11 +1070,18 @@ h1{font-size:1.6rem;margin-bottom:.3rem}h2{font-size:1.2rem;margin-top:2rem;bord
 .kpis{display:flex;flex-wrap:wrap;gap:.8rem}.kpi{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:9rem}
 .kpi b{display:block;font-size:1.5rem}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.7rem 1rem;margin:1rem 0}
-.toolbar select{padding:.35rem .6rem;border:1px solid #cbd5e1;border-radius:6px;max-width:26rem}
+.toolbar select,.toolbar button{padding:.35rem .6rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer}
+.toolbar select{max-width:26rem}
+.graph-wrap{display:grid;grid-template-columns:1fr 290px;gap:1rem;margin:1rem 0}
+@media(max-width:960px){.graph-wrap{grid-template-columns:1fr}}
+.svg-stage{border:1px solid #cbd5e1;border-radius:8px;background:#fcfdff;overflow:auto;min-height:280px;max-height:540px;position:relative}
+.inspector{border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:.8rem 1rem;font-size:.86rem}
+.inspector h3{margin:.1rem 0 .5rem;font-size:1rem}
 .trace-box{background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;display:none}
 .trace-path{font-family:ui-monospace,Consolas,monospace;font-size:.84rem;background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:.4rem .6rem;margin:.35rem 0}
 .badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;margin-left:.35rem}
 .badge-dlt_dlq{background:#fee2e2;color:#b91c1c}.badge-retry{background:#fef3c7;color:#b45309}.badge-streams_internal{background:#ede9fe;color:#6d28d9}
+.badge-obs{background:#dcfce7;color:#166534}.badge-inf{background:#e0f2fe;color:#0369a1}
 table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{border:1px solid #e2e8f0;padding:.35rem .5rem;text-align:left;vertical-align:top}
 th{background:#f1f5f9;position:sticky;top:0}tr:nth-child(even) td{background:#fafafa}
 .sev-élevée{color:#b91c1c;font-weight:600}.sev-moyenne{color:#b45309;font-weight:600}.sev-info{color:#475569}
@@ -875,6 +1089,81 @@ input.filter{margin:.5rem 0;padding:.4rem .6rem;width:22rem;max-width:100%;borde
 """
 
 HTML_SCRIPT = """
+(function(){
+var topo=window.__KAFKA_TOPOLOGY__||{nodes:[],edges:[]};
+var traces=window.__KAFKA_TRACES__||{};
+var zoom=1,selectedId=null,traceNodes=new Set(),traceEdges=new Set();
+function renderSvg(){
+var svg=document.getElementById('topo-svg');if(!svg)return;
+var hideInt=document.getElementById('hide-internal')&&document.getElementById('hide-internal').checked;
+var nodes=topo.nodes.filter(function(n){return !(hideInt&&n.type==='TOPIC'&&n.is_internal);}).slice(0,90);
+var ids=new Set(nodes.map(function(n){return n.id;}));
+var edges=topo.edges.filter(function(e){return ids.has(e.source)&&ids.has(e.target);});
+var cols={APPLICATION:[],STREAMS_APP:[],TOPIC:[],CONSUMER_GROUP:[]};
+nodes.forEach(function(n){(cols[n.type]||cols.APPLICATION).push(n);});
+var appCol=cols.APPLICATION.concat(cols.STREAMS_APP);
+var colList=[appCol,cols.TOPIC,cols.CONSUMER_GROUP];
+var colX=[24,360,720],rowH=56,boxW=240,boxH=40;
+var maxRows=Math.max(1,appCol.length,cols.TOPIC.length,cols.CONSUMER_GROUP.length);
+var W=1000,H=Math.max(240,maxRows*rowH+44);
+var pos={};
+colList.forEach(function(arr,ci){arr.forEach(function(n,ri){pos[n.id]={x:colX[ci],y:22+ri*rowH,n:n};});});
+var ns=svg.namespaceURI;
+svg.setAttribute('viewBox','0 0 '+W+' '+H);
+svg.style.width=(W*zoom)+'px';svg.style.height=(H*zoom)+'px';
+svg.innerHTML='';
+var defs=document.createElementNS(ns,'defs');
+defs.innerHTML='<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>';
+svg.appendChild(defs);
+edges.forEach(function(e){
+var a=pos[e.source],b=pos[e.target];if(!a||!b)return;
+var x1=a.x+(b.x>=a.x?boxW:0),y1=a.y+boxH/2,x2=b.x+(b.x>=a.x?0:boxW),y2=b.y+boxH/2;
+var mx=(x1+x2)/2;
+var p=document.createElementNS(ns,'path');
+p.setAttribute('d','M '+x1+' '+y1+' C '+mx+' '+y1+', '+mx+' '+y2+', '+x2+' '+y2);
+p.setAttribute('fill','none');
+var isHi=traceEdges.has(e.source+'->'+e.target)||(selectedId&&(e.source===selectedId||e.target===selectedId));
+p.setAttribute('stroke',isHi?'#d97706':(e.qualification==='OBSERVED'?'#16a34a':'#94a3b8'));
+p.setAttribute('stroke-width',isHi?'2.6':'1.4');
+if(e.type==='DEPLOYS')p.setAttribute('stroke-dasharray','5 3');
+p.setAttribute('marker-end','url(#arr)');
+svg.appendChild(p);
+});
+nodes.forEach(function(n){
+var pt=pos[n.id];if(!pt)return;
+var g=document.createElementNS(ns,'g');g.style.cursor='pointer';
+var fill=n.type==='TOPIC'?(n.role==='dlt_dlq'?'#fee2e2':(n.role==='retry'?'#fef3c7':'#ecfdf5')):(n.type==='CONSUMER_GROUP'?'#f5f3ff':'#eef2ff');
+var stroke=traceNodes.has(n.id)||selectedId===n.id?'#d97706':(n.type==='TOPIC'?'#047857':(n.type==='CONSUMER_GROUP'?'#7c3aed':'#4338ca'));
+var r=document.createElementNS(ns,'rect');
+r.setAttribute('x',pt.x);r.setAttribute('y',pt.y);r.setAttribute('width',boxW);r.setAttribute('height',boxH);
+r.setAttribute('rx',n.type==='CONSUMER_GROUP'?'18':'7');r.setAttribute('fill',fill);r.setAttribute('stroke',stroke);
+r.setAttribute('stroke-width',(traceNodes.has(n.id)||selectedId===n.id)?'2.6':'1.3');
+g.appendChild(r);
+var t=document.createElementNS(ns,'text');t.setAttribute('x',pt.x+10);t.setAttribute('y',pt.y+17);
+t.setAttribute('font-size','11');t.setAttribute('font-weight','600');t.setAttribute('fill','#0f172a');
+var lbl=n.name.length>30?n.name.slice(0,29)+'…':n.name;t.textContent=lbl;g.appendChild(t);
+var sub=document.createElementNS(ns,'text');sub.setAttribute('x',pt.x+10);sub.setAttribute('y',pt.y+31);
+sub.setAttribute('font-size','9.5');sub.setAttribute('fill','#475569');
+var sTxt=n.type==='TOPIC'?(n.role+(n.message_types&&n.message_types.length?' · '+n.message_types.slice(0,2).join(', '):'')):n.type;
+sub.textContent=sTxt.length>36?sTxt.slice(0,35)+'…':sTxt;g.appendChild(sub);
+g.addEventListener('click',function(){selectedId=n.id;showInspector(n);renderSvg();});
+svg.appendChild(g);
+});
+}
+function showInspector(n){
+var box=document.getElementById('node-inspector');if(!box)return;
+var lines=['<h3>'+n.name+'</h3>','<div><strong>Type :</strong> '+n.type+'</div>'];
+if(n.role)lines.push('<div><strong>Rôle :</strong> '+n.role+'</div>');
+if(n.repository)lines.push('<div><strong>Dépôt :</strong> '+n.repository+'</div>');
+if(n.message_types&&n.message_types.length)lines.push('<div><strong>Messages :</strong> '+n.message_types.join(', ')+'</div>');
+if(n.serializers&&n.serializers.length)lines.push('<div><strong>Sérialiseurs :</strong> '+n.serializers.join(', ')+'</div>');
+if(n.runtime)lines.push('<div><strong>Runtime :</strong> partitions='+(n.runtime.partitions||'?')+', messages='+(n.runtime.message_count||'?')+'</div>');
+box.innerHTML=lines.join('');
+}
+var zIn=document.getElementById('zoom-in'),zOut=document.getElementById('zoom-out'),zRes=document.getElementById('zoom-reset');
+if(zIn)zIn.addEventListener('click',function(){zoom=Math.min(2,zoom+0.2);renderSvg();});
+if(zOut)zOut.addEventListener('click',function(){zoom=Math.max(0.5,zoom-0.2);renderSvg();});
+if(zRes)zRes.addEventListener('click',function(){zoom=1;selectedId=null;renderSvg();});
 document.querySelectorAll('input.filter').forEach(function(inp){inp.addEventListener('input',function(){
 var q=inp.value.toLowerCase();var hideInt=document.getElementById('hide-internal')&&document.getElementById('hide-internal').checked;
 document.querySelectorAll('#'+inp.dataset.table+' tbody tr').forEach(function(tr){
@@ -885,24 +1174,34 @@ var hideChk=document.getElementById('hide-internal');
 if(hideChk){hideChk.addEventListener('change',function(){
 var hide=hideChk.checked;
 document.querySelectorAll('#t-topics tbody tr').forEach(function(tr){
-if(tr.dataset.internal==='true'){tr.style.display=hide?'none':'';}});});}
+if(tr.dataset.internal==='true'){tr.style.display=hide?'none':'';}});
+renderSvg();});}
 var traceSel=document.getElementById('trace-topic-select');
 var traceBox=document.getElementById('trace-result');
-if(traceSel&&traceBox&&window.__KAFKA_TRACES__){
+if(traceSel&&traceBox){
 traceSel.addEventListener('change',function(){
-var t=traceSel.value;if(!t||!window.__KAFKA_TRACES__[t]){traceBox.style.display='none';traceBox.innerHTML='';return;}
-var tr=window.__KAFKA_TRACES__[t];
+traceNodes.clear();traceEdges.clear();
+var t=traceSel.value;if(!t||!traces[t]){traceBox.style.display='none';traceBox.innerHTML='';renderSvg();return;}
+var tr=traces[t];
 var h='<strong>Trace bout-en-bout : '+t+'</strong> — '+tr.paths_count+' chemin(s), destinations finales : '+(tr.final_destinations.join(', ')||'—');
 if(tr.has_cycles){h+=' <span class="badge badge-retry">cycle détecté</span>';}
 tr.paths.slice(0,25).forEach(function(p){
-var chain=p.hops.map(function(hop){return hop.kind==='topic'?'['+hop.name+']':hop.name+(hop.groups&&hop.groups.length?' ('+hop.groups.join(', ')+')':'');}).join(' → ');
+var prevId=null;
+var chain=p.hops.map(function(hop){
+var nid=(hop.kind==='topic'?'topic:':'app:')+hop.name;traceNodes.add(nid);
+if(prevId)traceEdges.add(prevId+'->'+nid);prevId=nid;
+var qBadge=hop.link_qualification?' <span class="badge '+(hop.link_qualification==='OBSERVED'?'badge-obs':'badge-inf')+'">'+hop.link_qualification+'</span>':'';
+return (hop.kind==='topic'?'['+hop.name+']':hop.name+(hop.groups&&hop.groups.length?' ('+hop.groups.join(', ')+')':''))+qBadge;
+}).join(' → ');
 h+='<div class="trace-path">'+chain+(p.cycle_detected?' ↺':'')+'</div>';});
-traceBox.innerHTML=h;traceBox.style.display='block';});}
+traceBox.innerHTML=h;traceBox.style.display='block';renderSvg();});}
+renderSvg();
+})();
 """
 
 
 def render_landscape_html(landscape: dict[str, Any]) -> str:
-    """Une page autonome (aucune ressource externe), filtrable avec trace bout-en-bout, qui s'ouvre hors ligne."""
+    """Une page autonome (aucune ressource externe), avec graphe SVG interactif et trace bout-en-bout."""
     esc = html.escape
     tables = landscape_tables(landscape)
     s = landscape["summary"]
@@ -913,6 +1212,10 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
         if t.get("producers") or t.get("consumers")
     }
     traces_json = json.dumps(traces_index, ensure_ascii=False).replace("</", "<\\/")
+    topo_json = json.dumps(
+        landscape.get("topology_graph") or build_landscape_topology_graph(landscape),
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
     parts = [
         "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">",
         "<title>Vue transverse Kafka</title>",
@@ -928,13 +1231,15 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
     ):
         parts.append(f"<div class=\"kpi\"><b>{value}</b>{esc(label)}</div>")
     parts.append("</div>")
-    # Barre interactive : masquer topics techniques + trace multi-sauts
     opts = "".join(f"<option value=\"{esc(name)}\">{esc(name)}</option>" for name in sorted(traces_index))
     parts.append(
         "<div class=\"toolbar\">"
         "<label><input type=\"checkbox\" id=\"hide-internal\"> Masquer topics techniques (retry / DLT / Streams)</label>"
         f"<label>Tracer un topic bout-en-bout : <select id=\"trace-topic-select\"><option value=\"\">— Choisir un topic —</option>{opts}</select></label>"
+        "<span><button type=\"button\" id=\"zoom-in\">Zoom +</button> <button type=\"button\" id=\"zoom-out\">Zoom −</button> <button type=\"button\" id=\"zoom-reset\">Reset</button></span>"
         "</div><div id=\"trace-result\" class=\"trace-box\"></div>"
+        "<div class=\"graph-wrap\"><div class=\"svg-stage\"><svg id=\"topo-svg\"></svg></div>"
+        "<div id=\"node-inspector\" class=\"inspector\"><h3>Inspecteur de topologie</h3><p>Cliquez sur un nœud du graphe pour afficher ses métadonnées et surligner ses dépendances.</p></div></div>"
     )
     for key, title, empty in SECTIONS[1:]:
         headers, rows = tables[key]
@@ -969,7 +1274,7 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
             parts.append(f"<li><code>{esc(item['name'])}</code> ({esc(item['reason'])}) — {esc(item['description'])}</li>")
         parts.append("</ul>")
     parts.append("<h2>Périmètre de lecture</h2><ul>" + "".join(f"<li>{esc(i)}</li>" for i in LIMITS) + "</ul>")
-    parts.append(f"<script>window.__KAFKA_TRACES__={traces_json};{HTML_SCRIPT}</script></body></html>")
+    parts.append(f"<script>window.__KAFKA_TOPOLOGY__={topo_json};window.__KAFKA_TRACES__={traces_json};{HTML_SCRIPT}</script></body></html>")
     return "\n".join(parts)
 
 
@@ -1045,7 +1350,9 @@ def render_landscape_mermaid(landscape: dict[str, Any]) -> str:
 
 __all__ = [
     "build_kafka_landscape",
+    "build_landscape_topology_graph",
     "discover_repositories",
+    "enrich_landscape_with_cluster",
     "extract_kafka_landscape",
     "render_landscape_docx",
     "render_landscape_dot",

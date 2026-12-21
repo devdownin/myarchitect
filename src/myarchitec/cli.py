@@ -753,8 +753,8 @@ def main(argv: list[str] | None = None) -> int:
     p_kflow.add_argument("--service", action="append", default=[], help="Vue centrée sur ce service (répétable).")
     p_kflow.add_argument("--topic-prefix", default=None, help="Vue limitée aux topics de ce préfixe.")
     p_kflow.add_argument(
-        "--group", choices=("auto", "prefix", "none"), default="auto",
-        help="Regroupe les topics par famille dans le Mermaid (auto : au-delà de 15 topics).",
+        "--group", choices=("auto", "prefix", "groups", "none"), default="auto",
+        help="Rendu Mermaid : auto (familles > 15 topics), prefix, groups (nœuds CONSUMER_GROUP explicites) ou none.",
     )
     p_kflow.add_argument("--trace", default=None, help="Trace tous les chemins aval multi-sauts depuis ce topic.")
     p_kflow.add_argument("--hide-internal", action="store_true", help="Masque les topics techniques (retry, DLT/DLQ, Streams internes) dans les diagrammes.")
@@ -775,6 +775,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Formats écrits, séparés par des virgules (md, html, docx, json, dot).",
     )
     p_kland.add_argument("--trace", default=None, help="Trace les chemins bout-en-bout multi-dépôts depuis ce topic.")
+    p_kland.add_argument("--cluster-snapshot", default=None, help="Snapshot JSON cluster (topics/partitions/lag) pour fusion hybride code × broker.")
     p_kland.add_argument("--no-discover", action="store_true", help="Chaque source est un dépôt, sans découverte.")
     p_kland.add_argument("--exclude", action="append", default=[], help="Motif d'exclusion supplémentaire (répétable).")
     p_kland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -1442,7 +1443,7 @@ def main(argv: list[str] | None = None) -> int:
             land = extract_kafka_landscape(
                 args.sources, output_dir=args.out, formats=args.format.split(","),
                 extra_excludes=args.exclude, discover=not args.no_discover,
-                trace_topic=args.trace,
+                trace_topic=args.trace, cluster_snapshot_path=args.cluster_snapshot,
             )
         except (AuditError, ValueError) as exc:
             if args.json:

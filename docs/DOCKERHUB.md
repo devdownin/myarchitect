@@ -45,7 +45,7 @@ Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-ins
 | **3. Auditer & Prioriser** | Évaluation 13 axes (AST, Tarjan, hotspots, EOL), verdict **Go/No-Go CAT** | Rapport Word 13 sections (ou exécutif), `audit-dashboard.html`, `human-review.yml` |
 | **4. Unifier & Valider** | Cohérence croisée garantie entre specs, DAT et audit | Graphe `myarchitec-graph.json` (AKM v2), `dossier-index.md`, MyArchitec Studio |
 | **5. Gouverner les PR** | Détection déterministe **sans LLM** des dérives documentaires (`STALE`) | Rapport d'impact PR, tendances multi-audits |
-| **6. Piloter le SI & ARGOS** | Topologie multi-dépôts (Kafka, trace bout-en-bout, Avro/Protobuf, REST, BDD partagées) & supervision | `system-landscape`, `kafka-landscape` (HTML/DOT), manifeste ARGOS signé RFC 8785 |
+| **6. Piloter le SI & ARGOS** | Topologie multi-dépôts (Kafka SVG interactif, trace par méthode, fusion cluster, Avro/Protobuf, REST, BDD partagées) & supervision | `system-landscape`, `kafka-landscape` (HTML SVG/DOT), manifeste ARGOS signé RFC 8785 |
 
 ---
 

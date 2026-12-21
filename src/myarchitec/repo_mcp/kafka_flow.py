@@ -31,6 +31,7 @@ from .kafka_topics import (
     GROUP_NAME_RE,
     PLACEHOLDER_RE,
     TOPIC_NAME_RE,
+    extract_kafka_serialization,
     normalize_property,
 )
 from .spec_surfaces import _scan_root, new_buckets, resolve_messaging, scan_roots
@@ -259,10 +260,11 @@ def build_kafka_flow(
     drivers: dict[str, list[str]] | None = None,
     schemas: dict[str, str] | None = None,
     constants: SharedConstants | None = None,
+    serializers: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Le graphe, sans lecture de fichiers : ce que les tests exercent.
 
-    ``schemas`` : nom d'un enregistrement Avro (``.avsc``) → fichier, pour rattacher un type de message.
+    ``schemas`` : nom d'un enregistrement Avro/Protobuf/AsyncAPI → fichier, pour rattacher un type de message.
     """
     config: dict[tuple[str, str], set[str]] = {}
     for e in events:
@@ -273,10 +275,25 @@ def build_kafka_flow(
     edges: dict[tuple[str, str, str], list[str]] = {}
     edge_groups: dict[tuple[str, str], set[str]] = {}
     edge_types: dict[tuple[str, str, str], set[str]] = {}
+    edge_pkeys: dict[tuple[str, str], set[str]] = {}
+    edge_has_pkey_flags: dict[tuple[str, str], list[bool]] = {}
+    method_consumes: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    method_produces: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
     unresolved: list[dict[str, Any]] = []
     groups = _Groups(events)
     functions = _Functions(events)
     configured: list[tuple[str, str, str]] = []
+
+    def _event_method(e: dict[str, Any]) -> str | None:
+        if e.get("enclosing_method"):
+            return str(e["enclosing_method"])
+        d = e.get("details") or {}
+        if d.get("enclosing_method"):
+            return str(d["enclosing_method"])
+        sym = str(e.get("symbol") or "")
+        if e.get("kind") == "kafka_listener" and "." in sym:
+            return sym.rsplit(".", 1)[-1]
+        return None
 
     def edge(service: str, topic: str, kind: str, site: str, message_type: str | None = None) -> None:
         sites = edges.setdefault((service, topic, kind), [])
@@ -335,6 +352,19 @@ def build_kafka_flow(
             role = "produces" if kind == "kafka_producer" else "consumes"
             if d.get("topic"):
                 edge(service, d["topic"], role, _site(e), d.get("message_type"))
+                m_name = _event_method(e)
+                if m_name and e.get("path"):
+                    if role == "produces":
+                        method_produces.setdefault((service, e["path"], m_name), []).append((d["topic"], _site(e)))
+                    else:
+                        method_consumes.setdefault((service, e["path"], m_name), []).append((d["topic"], _site(e)))
+                if role == "produces":
+                    has_pk = e["has_partition_key"] if "has_partition_key" in e else d.get("has_partition_key")
+                    pk_val = e.get("partition_key") or d.get("partition_key")
+                    if has_pk is not None:
+                        edge_has_pkey_flags.setdefault((service, d["topic"]), []).append(bool(has_pk))
+                    if pk_val:
+                        edge_pkeys.setdefault((service, d["topic"]), set()).add(str(pk_val))
                 if role == "consumes" and (g := consumer_group(e)):
                     edge_groups.setdefault((service, d["topic"]), set()).add(g)
             elif d.get("topic_pattern"):
@@ -363,8 +393,11 @@ def build_kafka_flow(
                     problems.append(f"groupe donné par une constante ({d['group_constant']}), non résolu")
             else:
                 group = groups.default(service)
+            m_name = _event_method(e)
             for t in topics:
                 edge(service, t, "consumes", _site(e), d.get("message_type"))
+                if m_name and e.get("path"):
+                    method_consumes.setdefault((service, e["path"], m_name), []).append((t, _site(e)))
                 if group:
                     edge_groups.setdefault((service, t), set()).add(group)
             for p in problems:
@@ -394,16 +427,21 @@ def build_kafka_flow(
     topic_rows = []
     for t in topics:
         role = classify_topic_role(t)
-        topic_rows.append(
-            {
-                "name": t,
-                "role": role,
-                "is_internal": role != "business",
-                "producers": sorted({s for s, tt, k in edges if tt == t and k == "produces"}),
-                "consumers": sorted({s for s, tt, k in edges if tt == t and k == "consumes"}),
-                "configured_by": sorted({s for s, tt, k in edges if tt == t and k == "configures"}),
-            }
-        )
+        p_flags = [fl for (s, tt), fls in edge_has_pkey_flags.items() if tt == t for fl in fls]
+        p_keys = sorted({pk for (s, tt), pks in edge_pkeys.items() if tt == t for pk in pks})
+        t_row: dict[str, Any] = {
+            "name": t,
+            "role": role,
+            "is_internal": role != "business",
+            "producers": sorted({s for s, tt, k in edges if tt == t and k == "produces"}),
+            "consumers": sorted({s for s, tt, k in edges if tt == t and k == "consumes"}),
+            "configured_by": sorted({s for s, tt, k in edges if tt == t and k == "configures"}),
+        }
+        if p_keys:
+            t_row["partition_keys"] = p_keys
+        if p_flags and not any(p_flags):
+            t_row["missing_partition_key"] = True
+        topic_rows.append(t_row)
     for row in topic_rows:
         if not row["producers"] and not row["consumers"]:
             row["note"] = "seulement configuré : aucun envoi ni lecture lu"
@@ -426,20 +464,21 @@ def build_kafka_flow(
         is_streams = s in streams_services or any(
             t.startswith(f"{g}-") for g, _ in svc_groups for t in internal_streams_topics
         )
-        service_rows.append(
-            {
-                "name": s,
-                "node_type": "streams_app" if is_streams else "service",
-                "produces": sorted({t for ss, t, k in edges if ss == s and k == "produces"}),
-                "consumes": sorted({t for ss, t, k in edges if ss == s and k == "consumes"}),
-                "configures": sorted({t for ss, t, k in edges if ss == s and k == "configures"}),
-                "consumer_groups": [
-                    {"group": g, "sites": sites} for g, sites in svc_groups
-                ],
-                "unresolved": sum(1 for u in unresolved if u["service"] == s),
-                "database": summarize_database(databases.get(s, []), (drivers or {}).get(s)),
-            }
-        )
+        svc_entry: dict[str, Any] = {
+            "name": s,
+            "node_type": "streams_app" if is_streams else "service",
+            "produces": sorted({t for ss, t, k in edges if ss == s and k == "produces"}),
+            "consumes": sorted({t for ss, t, k in edges if ss == s and k == "consumes"}),
+            "configures": sorted({t for ss, t, k in edges if ss == s and k == "configures"}),
+            "consumer_groups": [
+                {"group": g, "sites": sites} for g, sites in svc_groups
+            ],
+            "unresolved": sum(1 for u in unresolved if u["service"] == s),
+            "database": summarize_database(databases.get(s, []), (drivers or {}).get(s)),
+        }
+        if serializers and serializers.get(s):
+            svc_entry["serializers"] = sorted(set(serializers[s]))
+        service_rows.append(svc_entry)
 
     edge_rows = []
     for (s, t, k), sites in sorted(edges.items()):
@@ -448,10 +487,39 @@ def build_kafka_flow(
         row: dict[str, Any] = {"service": s, "topic": t, "kind": k, "sites": sites}
         if k != "configures":
             row["message_types"] = sorted(edge_types.get((s, t, k), set()))
+        if k == "produces":
+            p_flags = edge_has_pkey_flags.get((s, t), [])
+            p_keys = sorted(edge_pkeys.get((s, t), set()))
+            if p_keys:
+                row["partition_keys"] = p_keys
+            if p_flags:
+                row["has_partition_key"] = any(p_flags)
         if k == "consumes":
             # Vide : le groupe n'a pas été lu, ce qui ne veut pas dire que la lecture n'en a pas.
             row["groups"] = sorted(edge_groups.get((s, t), set()))
         edge_rows.append(row)
+
+    # Liens précis au niveau méthode (élimine le faux produit cartésien sur un service multi-topics)
+    method_links: list[dict[str, Any]] = []
+    seen_mlinks: set[tuple[str, str, str, str]] = set()
+    for (svc, fpath, mname), src_items in sorted(method_consumes.items()):
+        dst_items = method_produces.get((svc, fpath, mname), [])
+        for src_t, _ in src_items:
+            for dst_t, dst_site in dst_items:
+                if src_t in topics and dst_t in topics:
+                    k_ml = (svc, src_t, dst_t, mname)
+                    if k_ml not in seen_mlinks:
+                        seen_mlinks.add(k_ml)
+                        method_links.append(
+                            {
+                                "service": svc,
+                                "from_topic": src_t,
+                                "to_topic": dst_t,
+                                "method": mname,
+                                "site": dst_site,
+                                "qualification": "OBSERVED",
+                            }
+                        )
     reasons = []
     unnamed_topics = sum(1 for u in unresolved if u["role"] != "groupe")
     unnamed_groups = len(unresolved) - unnamed_topics
@@ -485,6 +553,7 @@ def build_kafka_flow(
         # Catalogue des événements : un type sans topic lisible n'y entre pas, il resterait sans adresse.
         "events": event_rows,
         "edges": edge_rows,
+        "method_links": method_links,
         "unresolved": unresolved,
         "coverage": {
             "complete": not reasons,
@@ -495,6 +564,7 @@ def build_kafka_flow(
             ),
         },
     }
+    result["topology_graph"] = build_topology_graph(result)
     result["mermaid"] = render_mermaid(result)
     return result
 
@@ -586,6 +656,10 @@ def trace_topic(
         elif e.get("kind") == "produces":
             produces_by_service.setdefault(e["service"], []).append(e)
 
+    method_links_map: dict[tuple[str, str], set[str]] = {}
+    for ml in graph.get("method_links", []):
+        method_links_map.setdefault((ml["service"], ml["from_topic"]), set()).add(ml["to_topic"])
+
     paths: list[dict[str, Any]] = []
     impacted_services: set[str] = set()
     impacted_topics: set[str] = {topic_name}
@@ -596,6 +670,7 @@ def trace_topic(
         hops: list[dict[str, Any]],
         visited: set[tuple[str, str]],
         depth: int,
+        incoming_topic: str | None = None,
     ) -> None:
         if len(paths) >= max_paths:
             return
@@ -622,13 +697,20 @@ def trace_topic(
                 }
                 visited.add(key)
                 hops.append(hop)
-                _dfs("service", svc, hops, visited, depth + 1)
+                _dfs("service", svc, hops, visited, depth + 1, incoming_topic=name)
                 hops.pop()
                 visited.remove(key)
             if not progressed:
                 paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": saw_cycle})
         else:
-            next_edges = sorted(produces_by_service.get(name, []), key=lambda x: x["topic"])
+            all_prod = sorted(produces_by_service.get(name, []), key=lambda x: x["topic"])
+            observed_targets = method_links_map.get((name, incoming_topic or ""), set())
+            if observed_targets:
+                next_edges = [e for e in all_prod if e["topic"] in observed_targets]
+                link_qual = "OBSERVED"
+            else:
+                next_edges = all_prod
+                link_qual = "INFERRED"
             if not next_edges or depth >= max_depth:
                 paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": False})
                 return
@@ -647,10 +729,11 @@ def trace_topic(
                     "name": nxt,
                     "role": classify_topic_role(nxt),
                     "message_types": list(edge.get("message_types", [])),
+                    "link_qualification": link_qual,
                 }
                 visited.add(key)
                 hops.append(hop)
-                _dfs("topic", nxt, hops, visited, depth + 1)
+                _dfs("topic", nxt, hops, visited, depth + 1, incoming_topic=nxt)
                 hops.pop()
                 visited.remove(key)
             if not progressed:
@@ -662,7 +745,7 @@ def trace_topic(
         "role": topic_map[topic_name].get("role", classify_topic_role(topic_name)),
         "message_types": list(topic_map[topic_name].get("message_types", [])),
     }
-    _dfs("topic", topic_name, [start_hop], {("topic", topic_name)}, 0)
+    _dfs("topic", topic_name, [start_hop], {("topic", topic_name)}, 0, incoming_topic=topic_name)
 
     final_destinations = list(dict.fromkeys(p["destination"] for p in paths))
     return {
@@ -675,6 +758,107 @@ def trace_topic(
         "impacted_topics": sorted(impacted_topics),
         "has_cycles": any(p["cycle_detected"] for p in paths),
     }
+
+
+def build_topology_graph(graph: dict[str, Any]) -> dict[str, Any]:
+    """Modèle canonique de topologie avec nœuds ``CONSUMER_GROUP`` de 1er ordre (``DEPLOYS`` / ``CONSUMES`` / ``PRODUCES``)."""
+    nodes: dict[str, dict[str, Any]] = {}
+    edges_out: list[dict[str, Any]] = []
+    seen_edges: set[tuple[str, str, str]] = set()
+
+    def _add_node(nid: str, ntype: str, name: str, **meta: Any) -> None:
+        if nid not in nodes:
+            nodes[nid] = {"id": nid, "type": ntype, "name": name, **{k: v for k, v in meta.items() if v is not None}}
+
+    def _add_edge(src: str, dst: str, etype: str, qualification: str = "INFERRED", **meta: Any) -> None:
+        key = (src, dst, etype)
+        if key not in seen_edges:
+            seen_edges.add(key)
+            edges_out.append({"source": src, "target": dst, "type": etype, "qualification": qualification, **meta})
+
+    for s in graph.get("services", []):
+        stype = "STREAMS_APP" if s.get("node_type") == "streams_app" else "APPLICATION"
+        app_id = f"app:{s['name']}"
+        _add_node(app_id, stype, s["name"], serializers=s.get("serializers") or [])
+        for g in s.get("consumer_groups", []):
+            gid = f"group:{g['group']}"
+            gtype = "STREAMS_APP" if stype == "STREAMS_APP" else "CONSUMER_GROUP"
+            _add_node(gid, gtype, g["group"])
+            _add_edge(app_id, gid, "DEPLOYS", qualification="INFERRED")
+
+    for t in graph.get("topics", []):
+        tid = f"topic:{t['name']}"
+        _add_node(
+            tid,
+            "TOPIC",
+            t["name"],
+            role=t.get("role", classify_topic_role(t["name"])),
+            is_internal=bool(t.get("is_internal")),
+            message_types=t.get("message_types") or [],
+        )
+
+    for e in graph.get("edges", []):
+        app_id = f"app:{e['service']}"
+        tid = f"topic:{e['topic']}"
+        if e["kind"] == "produces":
+            _add_edge(
+                app_id,
+                tid,
+                "PRODUCES",
+                qualification="INFERRED",
+                message_types=e.get("message_types") or [],
+                **({"partition_keys": e["partition_keys"]} if e.get("partition_keys") else {}),
+            )
+        elif e["kind"] == "consumes":
+            grps = e.get("groups") or []
+            if grps:
+                for g in grps:
+                    gid = f"group:{g}"
+                    _add_node(gid, "CONSUMER_GROUP", g)
+                    _add_edge(app_id, gid, "DEPLOYS", qualification="INFERRED")
+                    _add_edge(tid, gid, "CONSUMES", qualification="INFERRED", message_types=e.get("message_types") or [])
+            else:
+                _add_edge(tid, app_id, "CONSUMES", qualification="INFERRED", message_types=e.get("message_types") or [])
+
+    return {"nodes": list(nodes.values()), "edges": edges_out}
+
+
+def render_mermaid_groups(graph: dict[str, Any], hide_internal: bool = False) -> str:
+    """Mermaid ``flowchart LR`` avec nœuds ``CONSUMER_GROUP`` explicites (``DEPLOYS`` / ``CONSUMES`` / ``PRODUCES``)."""
+    tg = graph.get("topology_graph") or build_topology_graph(graph)
+    hidden_tids = {
+        n["id"]
+        for n in tg["nodes"]
+        if hide_internal and n["type"] == "TOPIC" and n.get("is_internal")
+    }
+    lines = [
+        "flowchart LR",
+        "    classDef app fill:#EEF2FF,stroke:#4338CA,color:#111827",
+        "    classDef group fill:#F5F3FF,stroke:#7C3AED,color:#111827",
+        "    classDef topic fill:#FEF3C7,stroke:#B45309,color:#111827",
+    ]
+    for n in tg["nodes"]:
+        if n["id"] in hidden_tids:
+            continue
+        mid = _id("n_", n["id"])
+        lbl = _label(n["name"])
+        if n["type"] == "TOPIC":
+            lines.append(f'    {mid}{{{{"{lbl}"}}}}:::topic')
+        elif n["type"] == "CONSUMER_GROUP":
+            lines.append(f'    {mid}(["{lbl} [CG]"]):::group')
+        elif n["type"] == "STREAMS_APP":
+            lines.append(f'    {mid}{{"{lbl} [Streams]"}}:::group')
+        else:
+            lines.append(f'    {mid}["{lbl}"]:::app')
+    for e in tg["edges"]:
+        if e["source"] in hidden_tids or e["target"] in hidden_tids:
+            continue
+        s_mid, t_mid = _id("n_", e["source"]), _id("n_", e["target"])
+        if e["type"] == "DEPLOYS":
+            lines.append(f"    {s_mid} -.->|DEPLOYS| {t_mid}")
+        else:
+            lines.append(f"    {s_mid} -->|{e['type']}| {t_mid}")
+    return "\n".join(lines) + "\n"
 
 
 def render_dot(graph: dict[str, Any], hide_internal: bool = False) -> str:
@@ -773,6 +957,8 @@ def render_mermaid(graph: dict[str, Any], group: str = "auto", hide_internal: bo
             "topics": vis_topics,
             "edges": [e for e in graph["edges"] if e["topic"] in vis_names],
         }
+    if group == "groups":
+        return render_mermaid_groups(graph, hide_internal=hide_internal)
     if group == "prefix" or (group == "auto" and len(graph["topics"]) > GROUP_THRESHOLD):
         return _render_grouped(graph)
     lines = [
@@ -924,6 +1110,7 @@ def extract_kafka_flow(
     databases: dict[str, list[dict[str, Any]]] = {}
     drivers: dict[str, list[str]] = {}
     schemas: dict[str, str] = {}
+    serializers: dict[str, list[str]] = {}
     files_scanned = 0
     constants = SharedConstants()
 
@@ -940,6 +1127,13 @@ def extract_kafka_flow(
             schemas.update({name: rel_prefixed for name in proto_message_names(path)})
         elif "asyncapi" in low_name and suf in (".yml", ".yaml", ".json"):
             schemas.update({name: rel_prefixed for name in asyncapi_message_names(path)})
+        if suf in (".java", ".kt", ".cs", ".yml", ".yaml", ".properties", ".json"):
+            try:
+                ser_found = extract_kafka_serialization(path.read_text(encoding="utf-8", errors="ignore")[:80_000])
+                if ser_found:
+                    serializers.setdefault(service, []).extend(ser_found)
+            except OSError:
+                pass
         signals = scan_file_for_database(path, rel_prefixed)
         if signals:
             databases.setdefault(service, []).extend(signals)
@@ -971,6 +1165,7 @@ def extract_kafka_flow(
         drivers,
         schemas,
         constants,
+        serializers,
     )
     # Le nom du service reste celui du répertoire (les croisements existants s'y rattachent) ;
     # l'identité déclarée l'accompagne, ou dit qu'elle manque.
