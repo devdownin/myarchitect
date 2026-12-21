@@ -237,13 +237,13 @@ def _split_rules(
             # Sans transition ni affectation lue, c'est une classification : pas de diagramme à en tirer.
             if states and not transitions and not states["assigned"]:
                 states = None
-            ranked.append((0 if transitions else 3, {"row": row, "states": states}))
+            ranked.append((0 if transitions else 3, {"row": row, "states": states, "item": hint}))
         elif kind == "validation_constraint":
             value = str(det.get("value") or "-")
             trivial = bool(_TRIVIAL_CONSTRAINT_RE.match(value))
             ranked.append((5 if trivial else 1, {"row": {
                 "rule": f"`{sym}` {'obligatoire' if trivial else 'contraint'}", "values": value[:120],
-                "info_level": "fact", "evidence": ev}}))
+                "info_level": "fact", "evidence": ev}, "item": hint}))
         elif kind == "threshold_constant":
             value = str(det.get("value") or "-")
             # Un seuil est un nombre : un chemin ou une chaîne ne se compare à rien.
@@ -251,10 +251,10 @@ def _split_rules(
                 technical.append({"name": sym, "value": value[:80], "evidence": ev})
             else:
                 ranked.append((2, {"row": {"rule": f"Seuil `{sym}`", "values": value[:80],
-                                           "info_level": "deduction", "evidence": ev}}))
+                                           "info_level": "deduction", "evidence": ev}, "item": hint}))
         elif kind == "rule_component":
             ranked.append((4, {"row": {"rule": f"Composant de règles `{sym}` (contenu à détailler)", "values": "-",
-                                       "info_level": "hypothesis", "evidence": ev}}))
+                                       "info_level": "hypothesis", "evidence": ev}, "item": hint}))
     for cand in nfr_candidates:
         if cand.get("type") != "business":
             continue
@@ -262,6 +262,7 @@ def _split_rules(
         value = f"{thr.get('comparator', '')} {thr.get('value')} {cand.get('unit') or ''}".strip() if thr else str(cand.get("raw_value"))
         ranked.append((2, {"row": {"rule": f"Seuil de configuration `{cand['key']}` ({cand.get('why')})",
                                    "values": value[:80], "info_level": "deduction",
+                                   "symbol": str(cand.get("key") or ""),
                                    "evidence": f"`{cand['source']}`"}}))
     # À tour de rôle entre les familles : vingt énumérations ne doivent pas évincer les seuils.
     groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
@@ -621,10 +622,12 @@ def build_draft_spec_data(
 
     use_cases: list[dict[str, Any]] = []
     for u_idx, trig in enumerate(selected, start=1):
+        linked_feat = feat_of.get(trig["domain"])
         use_cases.append(
             {
                 "id": f"UC-{u_idx:03d}",
-                "feature": feat_of.get(trig["domain"]),
+                "feature": linked_feat,
+                "linked_features": [linked_feat] if linked_feat else [],
                 "title": trig["title"],
                 "info_level": "deduction",
                 "symbol": str(trig["item"].get("symbol") or trig["title"]),
@@ -703,6 +706,30 @@ def build_draft_spec_data(
                 }
             )
 
+    def _fmt_details(det: Any) -> str:
+        if not isinstance(det, dict):
+            return str(det or "-")
+        parts: list[str] = []
+        for k, lbl in (
+            ("topic", "Topic"),
+            ("topics", "Topics"),
+            ("queue", "Queue"),
+            ("group", "Groupe"),
+            ("group_id", "Groupe"),
+            ("cron", "Cron"),
+            ("schedule", "Planification"),
+            ("annotation", "Annotation"),
+            ("framework", "Framework"),
+        ):
+            val = det.get(k)
+            if val:
+                rendered_val = ", ".join(str(x) for x in val) if isinstance(val, list) else str(val)
+                parts.append(f"{lbl}: {rendered_val}")
+        if parts:
+            return " · ".join(parts)[:160]
+        compact = ", ".join(f"{k}={v}" for k, v in det.items() if v not in (None, "", [], {}))
+        return compact[:160] or "-"
+
     interfaces = [
         {
             "kind": str(ep.get("kind", "HTTP")),
@@ -716,7 +743,7 @@ def build_draft_spec_data(
         {
             "kind": str(ev_item.get("kind", "Event")),
             "name": str(ev_item.get("symbol") or "-"),
-            "contract": str(ev_item.get("details") or "-"),
+            "contract": _fmt_details(ev_item.get("details")),
             "auth": "Interne broker",
             "evidence": _fmt_ev(ev_item),
         }
@@ -725,7 +752,7 @@ def build_draft_spec_data(
         {
             "kind": str(job.get("kind", "Job")),
             "name": str(job.get("symbol") or "-"),
-            "contract": str(job.get("details") or "-"),
+            "contract": _fmt_details(job.get("details")),
             "auth": "Tâche interne planifiée",
             "evidence": _fmt_ev(job),
         }

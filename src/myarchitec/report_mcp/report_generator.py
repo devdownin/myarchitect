@@ -21,9 +21,10 @@ from myarchitec.common.labels import (
     INFO_LEVEL_FR,
     MATURITY_LEVEL_FR,
     SEVERITY_FR,
+    display_finding_title,
     review_with_origin,
 )
-from myarchitec.common.models import AuditResults, ComplianceStatus, Severity
+from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReviewStatus, Severity
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
@@ -40,6 +41,7 @@ from .docx_theme import (
     ensure_a4_section as _ensure_a4_section,
     is_landscape_active as _is_landscape_active,
     populate_toc as _populate_toc,
+    set_header_text as _set_header_text,
     switch_orientation as _switch_orientation,
     verify_docx_no_secrets,
     add_styled_table as _theme_add_styled_table,
@@ -112,6 +114,44 @@ def _maturity_sentence(summary: Any, level_fr: str) -> str:
     return f"Maturité globale : {level_fr} ({mat.score_0_100}/100)"
 
 
+_SEV_RANK: dict[Severity, int] = {
+    Severity.CRITICAL: 0,
+    Severity.HIGH: 1,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 3,
+    Severity.INFO: 4,
+}
+
+
+def _sorted_risks(results: AuditResults) -> list[Any]:
+    return sorted(
+        results.risks,
+        key=lambda r: (_SEV_RANK[r.level], _SEV_RANK[r.impact], _SEV_RANK[r.likelihood], r.risk_id),
+    )
+
+
+def _sorted_findings(results: AuditResults) -> list[Any]:
+    return sorted(
+        results.findings,
+        key=lambda f: (_SEV_RANK[f.severity], f.priority.value, f.finding_id),
+    )
+
+
+def _format_human_review_cell(hr: Any, origin: str) -> str:
+    base = review_with_origin(HUMAN_REVIEW_FR[hr.status], origin)
+    if hr.status == HumanReviewStatus.PENDING:
+        return base
+    extras: list[str] = []
+    if hr.reviewer:
+        extras.append(hr.reviewer)
+    if hr.waiver_reason:
+        exp = f" (exp. {hr.waiver_expires_at.isoformat()})" if hr.waiver_expires_at else ""
+        extras.append(f"motif : {hr.waiver_reason}{exp}")
+    elif hr.comment:
+        extras.append(hr.comment[:120])
+    return f"{base} — {' · '.join(extras)}" if extras else base
+
+
 def _compute_cat_verdict(results: AuditResults) -> tuple[str, list[Any], list[Any], list[Any], list[Any]]:
     cat = compute_cat_verdict(results.compliance_matrix)
     return cat.verdict, cat.entries, cat.non_compliant, cat.partial, cat.not_verifiable
@@ -135,7 +175,7 @@ def _build_executive_docx(
 
     for section in doc.sections:
         _ensure_a4_section(section, landscape=(section.orientation == WD_ORIENT.LANDSCAPE))
-        section.header.paragraphs[0].text = f"Synthèse exécutive — {display_project} | {meta.classification}"
+        _set_header_text(section, f"Synthèse exécutive — {display_project} | {meta.classification}")
 
     _add_cover_page(
         doc,
@@ -161,19 +201,28 @@ def _build_executive_docx(
     quick_wins_count = sum(
         1 for a in results.remediation_plan if a.is_quick_win and a.priority.value in ("P0", "P1")
     )
+    kpi_crit_color = "DC2626" if fbs.critical else ("D97706" if fbs.high else "16A34A")
     _add_kpi_cards(
         doc,
         [
             (*format_score(summary), "1B365D"),
-            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
+            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", kpi_crit_color),
             (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
             (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
         ],
     )
 
     cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
-    indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
+    score_sig = is_score_significant(summary.not_verifiable_rate, stats.evaluable)
+    indicative_note = " (score indicatif : > 25 % non vérifiable)" if (mat.is_indicative and score_sig) else ""
     capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
+    active_findings_count = sum(
+        1
+        for f in results.findings
+        if f.human_review.status not in (HumanReviewStatus.WAIVED, HumanReviewStatus.CONTESTED)
+    )
+    waived_count = sum(1 for f in results.findings if f.human_review.status == HumanReviewStatus.WAIVED)
+    waived_suffix = f", dont {waived_count} sous dérogation" if waived_count else ""
     is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc) or bool(cat_nv)
     _add_callout_box(
         doc,
@@ -181,7 +230,8 @@ def _build_executive_docx(
         f"{_maturity_sentence(summary, level_fr)}{indicative_note}{capped_note}. "
         f"Exigences bloquantes CAT : {len(cat_entries)} "
         f"({len(cat_nc)} non conforme(s), {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s)). "
-        f"Constats ouverts : {len(results.findings)} (Critique: {fbs.critical}, Élevée: {fbs.high}).",
+        f"Constats actifs : {active_findings_count}/{len(results.findings)} "
+        f"(Critique: {fbs.critical}, Élevée: {fbs.high}{waived_suffix}).",
         border_hex="991B1B" if is_red_verdict else "1B365D",
         fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
     )
@@ -237,15 +287,15 @@ def _build_executive_docx(
             doc,
             ["ID", "Risque prioritaire", "Probabilité", "Impact", "Niveau"],
             [
-                [r.risk_id, r.description, SEVERITY_FR[r.likelihood], SEVERITY_FR[r.impact], f"[{SEVERITY_FR[r.level]}]"]
-                for r in results.risks[:5]
+                [r.risk_id, r.description, SEVERITY_FR[r.likelihood], SEVERITY_FR[r.impact], SEVERITY_FR[r.level]]
+                for r in _sorted_risks(results)[:5]
             ],
             semantic_cols={4},
         )
 
     # Section 3 : Constats Critiques & Élevés (vue décisionnelle)
     doc.add_heading("3. Constats Critiques & Élevés (décision)", level=1)
-    key_findings = [f for f in results.findings if f.severity in (Severity.CRITICAL, Severity.HIGH)]
+    key_findings = [f for f in _sorted_findings(results) if f.severity in (Severity.CRITICAL, Severity.HIGH)]
     if key_findings:
         _add_styled_table(
             doc,
@@ -254,14 +304,14 @@ def _build_executive_docx(
                 [
                     f.finding_id,
                     f.domain,
-                    f.title,
-                    f"[{SEVERITY_FR[f.severity]}]",
+                    display_finding_title(f.title),
+                    SEVERITY_FR[f.severity],
                     f.priority.value,
-                    HUMAN_REVIEW_FR[f.human_review.status],
+                    _format_human_review_cell(f.human_review, f.origin),
                 ]
                 for f in key_findings
             ],
-            semantic_cols={3},
+            semantic_cols={3, 4, 5},
         )
     else:
         doc.add_paragraph("Aucun constat Critique ou Élevé ouvert.")
@@ -338,8 +388,7 @@ def _build_docx(
 
     for section in doc.sections:
         _ensure_a4_section(section, landscape=(section.orientation == WD_ORIENT.LANDSCAPE))
-        header_p = section.header.paragraphs[0]
-        header_p.text = f"Audit d'architecture — {display_project} | {meta.classification}"
+        _set_header_text(section, f"Audit d'architecture — {display_project} | {meta.classification}")
 
     # 1. Page de garde unifiée
     _add_cover_page(
@@ -367,11 +416,12 @@ def _build_docx(
     quick_wins_count = sum(
         1 for a in results.remediation_plan if a.is_quick_win and a.priority.value in ("P0", "P1")
     )
+    kpi_crit_color = "DC2626" if fbs.critical else ("D97706" if fbs.high else "16A34A")
     _add_kpi_cards(
         doc,
         [
             (*format_score(summary), "1B365D"),
-            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", "DC2626" if fbs.critical else "D97706"),
+            (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", kpi_crit_color),
             (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
             (f"{quick_wins_count}", "Quick Win P0/P1" if quick_wins_count <= 1 else "Quick Wins P0/P1", "16A34A"),
         ],
@@ -379,7 +429,8 @@ def _build_docx(
 
     cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
 
-    indicative_note = " (score indicatif : > 25 % non vérifiable)" if mat.is_indicative else ""
+    score_sig = is_score_significant(summary.not_verifiable_rate, stats.evaluable)
+    indicative_note = " (score indicatif : > 25 % non vérifiable)" if (mat.is_indicative and score_sig) else ""
     capped_note = " (plafonné par constat CRITIQUE ouvert)" if mat.capped_by_critical_finding else ""
     is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc) or bool(cat_nv)
     _add_callout_box(
@@ -424,27 +475,27 @@ def _build_docx(
         ["Statut de conformité", "Nombre", "Part"],
         [
             [
-                "[CONFORME]",
+                "CONFORME",
                 str(stats.compliant),
                 f"{(100.0 * stats.compliant / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "[PARTIELLEMENT CONFORME]",
+                "PARTIELLEMENT CONFORME",
                 str(stats.partially_compliant),
                 f"{(100.0 * stats.partially_compliant / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "[NON CONFORME]",
+                "NON CONFORME",
                 str(stats.non_compliant),
                 f"{(100.0 * stats.non_compliant / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "[NON VÉRIFIABLE]",
+                "NON VÉRIFIABLE",
                 str(stats.not_verifiable),
                 f"{(100.0 * stats.not_verifiable / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
             [
-                "[NON APPLICABLE]",
+                "NON APPLICABLE",
                 str(stats.not_applicable),
                 f"{(100.0 * stats.not_applicable / stats.total):.1f} %" if stats.total else "0.0 %",
             ],
@@ -475,10 +526,10 @@ def _build_docx(
                     r.description,
                     SEVERITY_FR[r.likelihood],
                     SEVERITY_FR[r.impact],
-                    f"[{SEVERITY_FR[r.level]}]",
+                    SEVERITY_FR[r.level],
                     ", ".join(r.related_findings) or "-",
                 ]
-                for r in results.risks[:5]
+                for r in _sorted_risks(results)[:5]
             ],
             semantic_cols={4},
         )
@@ -601,10 +652,14 @@ def _build_docx(
         doc.add_heading(domain, level=2)
         for entry in sorted(entries, key=lambda e: (evaluated_order[e.status], e.req_id)):
             status_fr = COMPLIANCE_STATUS_FR[entry.status]
-            auto_note = " (pré-évaluation automatique, à confirmer)" if entry.origin == "deterministic" else ""
+            auto_note = (
+                " (pré-évaluation automatique, à confirmer)"
+                if entry.origin == "deterministic" and entry.human_review.status == HumanReviewStatus.PENDING
+                else ""
+            )
             _add_rich_paragraph(
                 doc,
-                f"**[{status_fr}] {entry.req_id}** — {entry.requirement} : "
+                f"**{status_fr} · {entry.req_id}** — {entry.requirement} : "
                 f"{entry.justification or 'Voir matrice.'}{auto_note}",
                 font_size=9.3,
             )
@@ -655,13 +710,13 @@ def _build_docx(
                 [
                     f.finding_id,
                     f.domain,
-                    f.title,
-                    f"[{SEVERITY_FR[f.severity]}]",
+                    display_finding_title(f.title),
+                    SEVERITY_FR[f.severity],
                     f.priority.value,
                 ]
                 for f in sec_res_findings
             ],
-            semantic_cols={3},
+            semantic_cols={3, 4},
         )
     else:
         doc.add_paragraph("Aucun constat spécifique enregistré dans les domaines sécurité/résilience/observabilité.")
@@ -677,15 +732,15 @@ def _build_docx(
                 f"{c.req_id} [CAT]" if c.gate == "blocking_cat" else c.req_id,
                 c.domain,
                 c.requirement,
-                f"[{COMPLIANCE_STATUS_FR[c.status]}]",
-                f"[{SEVERITY_FR[c.severity]}]",
+                COMPLIANCE_STATUS_FR[c.status],
+                SEVERITY_FR[c.severity],
                 CONFIDENCE_FR[c.confidence],
                 ", ".join(c.finding_ids) or "-",
-                review_with_origin(HUMAN_REVIEW_FR[c.human_review.status], c.origin),
+                _format_human_review_cell(c.human_review, c.origin),
             ]
             for c in results.compliance_matrix
         ],
-        semantic_cols={3, 4},
+        semantic_cols={3, 4, 5, 7},
     )
     _switch_orientation(doc, landscape=False)
 
@@ -693,34 +748,32 @@ def _build_docx(
     doc.add_heading("8. Registre des constats", level=1)
     if not results.findings:
         doc.add_paragraph("Aucun constat ouvert.")
-    for f in results.findings:
+    for f in _sorted_findings(results):
+        clean_title = display_finding_title(f.title)
         doc.add_heading(
-            _clean_md_inline(f"{f.finding_id} — {f.title} [{SEVERITY_FR[f.severity]}]"),
+            _clean_md_inline(f"{f.finding_id} — {clean_title} ({SEVERITY_FR[f.severity]})"),
             level=2,
         )
         _add_styled_table(
             doc,
-            ["Domaine", "Statut", "Criticité", "Confiance", "Niveau", "Priorité", "Revue humaine"],
+            ["Domaine & Statut", "Criticité & Priorité", "Confiance & Niveau", "Revue humaine"],
             [
                 [
-                    f.domain,
-                    f"[{FINDING_STATUS_FR[f.status]}]",
-                    f"[{SEVERITY_FR[f.severity]}]",
-                    CONFIDENCE_FR[f.confidence],
-                    INFO_LEVEL_FR[f.info_level],
-                    f.priority.value,
-                    review_with_origin(HUMAN_REVIEW_FR[f.human_review.status], f.origin),
+                    f"{f.domain} · {FINDING_STATUS_FR[f.status]}",
+                    f"{SEVERITY_FR[f.severity]} · {f.priority.value}",
+                    f"{CONFIDENCE_FR[f.confidence]} · {INFO_LEVEL_FR[f.info_level]}",
+                    _format_human_review_cell(f.human_review, f.origin),
                 ]
             ],
-            semantic_cols={1, 2},
+            semantic_cols={1, 3},
         )
         _add_callout_box(
             doc,
             f"Analyse et action — {f.finding_id}",
-            f"Observation : {f.observation}\n"
-            f"Impact : {f.impact}\n"
-            f"Recommandation : {f.recommendation}\n"
-            f"Critère d'acceptation : {f.acceptance_criteria}",
+            f"**Observation :** {f.observation}\n"
+            f"**Impact :** {f.impact}\n"
+            f"**Recommandation :** {f.recommendation}\n"
+            f"**Critère d'acceptation :** {f.acceptance_criteria}",
             border_hex="DC2626" if f.severity in (Severity.CRITICAL, Severity.HIGH) else "2B4C7E",
             fill_hex="FEF2F2" if f.severity == Severity.CRITICAL else "F8FAFC",
         )
@@ -730,7 +783,8 @@ def _build_docx(
                 loc += f":{proof.start_line}"
                 if proof.end_line is not None and proof.end_line != proof.start_line:
                     loc += f"-{proof.end_line}"
-            doc.add_paragraph(f"Preuve ({loc}{f' · {proof.symbol}' if proof.symbol else ''}) :")
+            p_pr = doc.add_paragraph(f"Preuve ({loc}{f' · {proof.symbol}' if proof.symbol else ''}) :")
+            p_pr.paragraph_format.keep_with_next = True
             _add_code_block(doc, proof.excerpt)
 
     # 10. Analyse des risques
@@ -757,10 +811,10 @@ def _build_docx(
                     r.description,
                     SEVERITY_FR[r.likelihood],
                     SEVERITY_FR[r.impact],
-                    f"[{SEVERITY_FR[r.level]}]",
+                    SEVERITY_FR[r.level],
                     ", ".join(r.related_findings) or "-",
                 ]
-                for r in results.risks
+                for r in _sorted_risks(results)
             ],
             semantic_cols={4},
         )
@@ -821,13 +875,13 @@ def _build_docx(
                     a.priority.value,
                     "Oui" if a.is_quick_win else "Non",
                     a.title,
-                    f"{a.effort_estimate.min_days:g}–{a.effort_estimate.max_days:g} j (estimation)",
+                    f"{a.effort_estimate.min_days:g}–{a.effort_estimate.max_days:g} j-h",
                     ", ".join(a.related_findings) or "-",
                     a.acceptance_criteria,
                 ]
                 for a in ordered
             ],
-            semantic_cols={2},
+            semantic_cols={1, 2},
         )
     else:
         doc.add_paragraph("Aucune action de remédiation définie.")

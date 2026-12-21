@@ -62,6 +62,8 @@ def export_human_review_sheet(
     for entry in results.compliance_matrix:
         if (
             entry.status == ComplianceStatus.NOT_VERIFIABLE
+            or entry.origin == "deterministic"
+            or (entry.gate == "blocking_cat" and entry.status != ComplianceStatus.COMPLIANT)
             or entry.human_review.status != HumanReviewStatus.PENDING
         ):
             req_rows.append(
@@ -69,6 +71,8 @@ def export_human_review_sheet(
                     "req_id": entry.req_id,
                     "domain": entry.domain,
                     "requirement": entry.requirement,
+                    "gate": entry.gate,
+                    "origin": entry.origin,
                     "compliance_status": entry.status.value,
                     "status": entry.human_review.status.value,
                     "reviewer": entry.human_review.reviewer or "",
@@ -128,7 +132,16 @@ def export_human_review_sheet(
         payload["spec_items"] = spec_rows
     header = "# Fiche de revue contradictoire humaine — MyArchitec\n"
     body = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
-    target_path.write_text(header + body, encoding="utf-8")
+    full_yaml = header + body
+    from myarchitec.common.redaction import contains_unredacted_secret
+
+    leaked = contains_unredacted_secret(full_yaml)
+    if leaked:
+        raise AuditError(
+            ErrorCode.SECRET_EXPOSURE_BLOCKED,
+            f"Secret non masqué détecté dans human-review.yml: {', '.join(leaked)}.",
+        )
+    target_path.write_text(full_yaml, encoding="utf-8")
 
     return {
         "review_sheet_path": str(target_path),
@@ -147,7 +160,7 @@ def apply_human_review_sheet(
     spec_registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Applique les décisions d'un YAML de revue dans `audit-results.json` et regénère si demandé."""
-    results_file, _ = _load_audit_results(audit_results_path)
+    results_file, results = _load_audit_results(audit_results_path)
     sheet_file = Path(review_sheet_path).expanduser().resolve()
     if not sheet_file.exists() or not sheet_file.is_file():
         raise AuditError(
@@ -162,6 +175,14 @@ def apply_human_review_sheet(
             ErrorCode.VALIDATION_FAILED,
             f"YAML de revue invalide '{sheet_file}': {exc}",
         ) from exc
+
+    sheet_audit_id = str(data.get("audit_id") or "").strip()
+    if sheet_audit_id and sheet_audit_id != results.audit_id:
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"Fiche de revue incompatible : audit_id='{sheet_audit_id}' ne correspond pas à '{results.audit_id}'.",
+            {"sheet_audit_id": sheet_audit_id, "expected_audit_id": results.audit_id},
+        )
 
     applied_findings: list[str] = []
     applied_requirements: list[str] = []
@@ -227,15 +248,22 @@ def apply_human_review_sheet(
                 if status_str == HumanReviewStatus.PENDING.value and not item.get("comment"):
                     continue
                 exp_raw = str(item.get("waiver_expires_at") or "").strip()
-                exp_val = date_cls.fromisoformat(exp_raw) if exp_raw else None
-                new_hr = HumanReview(
-                    status=HumanReviewStatus(status_str),
-                    reviewer=str(item.get("reviewer") or "").strip() or None,
-                    reviewed_at=datetime.now(timezone.utc),
-                    comment=str(item.get("comment") or "").strip() or None,
-                    waiver_reason=str(item.get("waiver_reason") or "").strip() or None,
-                    waiver_expires_at=exp_val,
-                )
+                try:
+                    exp_val = date_cls.fromisoformat(exp_raw) if exp_raw else None
+                    new_hr = HumanReview(
+                        status=HumanReviewStatus(status_str),
+                        reviewer=str(item.get("reviewer") or "").strip() or None,
+                        reviewed_at=datetime.now(timezone.utc),
+                        comment=str(item.get("comment") or "").strip() or None,
+                        waiver_reason=str(item.get("waiver_reason") or "").strip() or None,
+                        waiver_expires_at=exp_val,
+                    )
+                except Exception as exc:
+                    raise AuditError(
+                        ErrorCode.INVALID_INPUT,
+                        f"Décision de revue invalide pour spec_item '{sid}': {exc}",
+                        {"spec_id": sid},
+                    ) from exc
                 idx = by_id[sid]
                 updated_items[idx] = updated_items[idx].model_copy(update={"human_review": new_hr})
                 applied_spec_items.append(sid)

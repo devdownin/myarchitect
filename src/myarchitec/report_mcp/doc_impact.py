@@ -79,17 +79,16 @@ def _load_or_build_baseline_graph(baseline_dir: Path) -> UnifiedArchitectureGrap
                 {"path": str(graph_file)},
             ) from exc
 
-    res = build_unified_graph(baseline_dir, write_file=False)
-    # Reconstruit l'objet complet via build_unified_graph dans un buffer temporaire sans écrire
-    # Note: build_unified_graph ne retourne que le résumé; on écrit si besoin ou on relit depuis un fichier temp.
-    # Pour rester strictement lecture seule sur baseline_dir, on sérialise via un tmpdir système.
+    res = build_unified_graph(baseline_dir, write_file=False, return_graph=True)
+    raw = res.get("graph")
+    if isinstance(raw, dict):
+        return UnifiedArchitectureGraph.model_validate(raw)
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="myarchitec-graph-ro-") as tmp:
         tmp_path = Path(tmp) / "myarchitec-graph.json"
         build_unified_graph(baseline_dir, output_path=tmp_path, write_file=True)
         raw = json.loads(tmp_path.read_text(encoding="utf-8"))
-        _ = res
         return UnifiedArchitectureGraph.model_validate(raw)
 
 
@@ -213,6 +212,9 @@ def compute_documentation_impact(
         return sorted(set(hits))
 
     # 2. Détection STALE sur specs (RG-*, UC-*, FEAT-*, NFR-*)
+    comp_nodes = [n for n in graph.nodes if n.kind == GraphNodeKind.COMPONENT]
+    is_single_comp = len(comp_nodes) <= 1
+
     stale_spec_reasons: dict[str, list[str]] = {}
     possible_spec_reasons: dict[str, list[str]] = {}
 
@@ -232,7 +234,12 @@ def compute_documentation_impact(
         comp_keys = _node_component_keys(node.id)
         comp_hits = sorted(comp_keys & direct_comps)
         if comp_hits:
-            reasons.append(f"composant impacté : {', '.join(comp_hits)}")
+            # Dans un dépôt mono-composant, un élément déjà sourcé sur un fichier/symbole précis
+            # ne doit pas passer STALE pour une modification d'un autre fichier sans rapport.
+            if is_single_comp and node.sources and not reasons:
+                possible_reasons.append(f"même composant racine impacté : {', '.join(comp_hits)}")
+            elif not is_single_comp or not node.sources:
+                reasons.append(f"composant impacté : {', '.join(comp_hits)}")
 
         if not reasons:
             poss_syms = _sources_touch_symbols(node.sources, possible_sym_variants)
@@ -523,14 +530,48 @@ def compute_documentation_impact(
     }
 
 
+def _append_capped_bullets(lines: list[str], heading: str, items: list[str], *, cap: int = 10) -> None:
+    if not items:
+        return
+    lines.extend(["", heading, ""])
+    lines.extend(items[:cap])
+    if len(items) > cap:
+        rest = len(items) - cap
+        lines.extend(
+            [
+                "",
+                f"<details><summary>Voir les {rest} autre(s) élément(s)</summary>",
+                "",
+                *items[cap:],
+                "",
+                "</details>",
+            ]
+        )
+
+
 def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
     """Formate un résumé Markdown concis prêt pour commentaire PR GitHub/GitLab."""
     s = impact["summary"]
     base_short = str(impact.get("base") or "")[:8] or "base"
     head_short = str(impact.get("commit") or "")[:8] or "HEAD"
 
+    stale_total = (
+        int(s.get("stale_specs_count") or 0)
+        + int(s.get("stale_requirements_count") or 0)
+        + int(s.get("stale_adrs_count") or 0)
+    )
+    if s.get("has_audit_regression"):
+        verdict = "🔴 **RÉGRESSION D'AUDIT DÉTECTÉE** — action requise avant fusion"
+    elif stale_total > 0:
+        verdict = f"🟠 **RÉVISION DOCUMENTAIRE REQUISE** — {stale_total} élément(s) marqué(s) `STALE`"
+    else:
+        verdict = "🟢 **OK** — aucune dérive documentaire ni régression bloquante détectée"
+
     lines = [
+        "<!-- myarchitec-pr-impact -->",
         f"## MyArchitec — Impact architectural & documentaire (`{base_short}..{head_short}`)",
+        "",
+        f"> **Verdict :** {verdict}",
         "",
         f"**Projet :** `{impact['project_name']}` · **Empreinte reproductible :** `{impact['impact_hash'][:19]}…`",
         "",
@@ -549,30 +590,68 @@ def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
         c for c in (impact.get("components") or [])
         if c.get("verdict") in ("modified", "impacted", "possibly_impacted")
     ]
-    if touched_comps:
-        lines.extend(["", "### Composants touchés", ""])
-        for c in touched_comps:
-            lines.append(
-                f"- **`{_component_display_name(c)}`** (`{c.get('verdict')}`) — "
-                f"{len(c.get('changed_files') or [])} fichier(s), "
-                f"{c.get('impacted_count', 0)} symbole(s) impacté(s), "
-                f"{c.get('unresolved_calls', 0)} appel(s) non résolu(s)"
-            )
+    _append_capped_bullets(
+        lines,
+        "### Composants touchés",
+        [
+            f"- **`{_component_display_name(c)}`** (`{c.get('verdict')}`) — "
+            f"{len(c.get('changed_files') or [])} fichier(s), "
+            f"{c.get('impacted_count', 0)} symbole(s) impacté(s), "
+            f"{c.get('unresolved_calls', 0)} appel(s) non résolu(s)"
+            for c in touched_comps
+        ],
+    )
 
-    if impact.get("stale_specs"):
-        lines.extend(["", "### Spécifications & règles métier marquées `STALE`", ""])
-        for sp in impact["stale_specs"]:
-            lines.append(f"- **`{sp['id']}`** — {sp['title']} ({'; '.join(sp['reasons'])})")
+    _append_capped_bullets(
+        lines,
+        "### Spécifications & règles métier marquées `STALE`",
+        [f"- **`{sp['id']}`** — {sp['title']} ({'; '.join(sp['reasons'])})" for sp in (impact.get("stale_specs") or [])],
+    )
 
-    if impact.get("stale_requirements"):
-        lines.extend(["", "### Exigences `STD-*` à réexaminer", ""])
-        for req in impact["stale_requirements"]:
-            lines.append(f"- **`{req['id']}`** — {req['title']} ({'; '.join(req['reasons'])})")
+    _append_capped_bullets(
+        lines,
+        "### Spécifications possiblement impactées",
+        [
+            f"- **`{sp['id']}`** — {sp['title']} ({'; '.join(sp['reasons'])})"
+            for sp in (impact.get("possibly_impacted_specs") or [])
+        ],
+    )
 
-    if impact.get("stale_arc42_sections"):
-        lines.extend(["", "### Sections arc42 / C4 impactées", ""])
-        for sec in impact["stale_arc42_sections"]:
-            lines.append(f"- **{sec['section']}** : {'; '.join(sec['reasons'])}")
+    _append_capped_bullets(
+        lines,
+        "### Exigences `STD-*` à réexaminer",
+        [
+            f"- **`{req['id']}`** — {req['title']} ({'; '.join(req['reasons'])})"
+            for req in (impact.get("stale_requirements") or [])
+        ],
+    )
+
+    _append_capped_bullets(
+        lines,
+        "### ADR à réexaminer",
+        [
+            f"- **`{adr['id']}`** — {adr['title']} ({'; '.join(adr['reasons'])})"
+            for adr in (impact.get("stale_adrs") or [])
+        ],
+    )
+
+    _append_capped_bullets(
+        lines,
+        "### Constats d'audit impactés",
+        [
+            f"- **`{f['id']}`** — {f['title']} ({'; '.join(f['reasons'])})"
+            for f in (impact.get("impacted_findings") or [])
+        ],
+    )
+
+    _append_capped_bullets(
+        lines,
+        "### Sections arc42 / C4 impactées",
+        [
+            f"- **{sec['section']}** : {'; '.join(sec['reasons'])}"
+            for sec in (impact.get("stale_arc42_sections") or [])
+        ],
+    )
 
     if impact.get("audit_diff"):
         ad = impact["audit_diff"]
@@ -590,14 +669,43 @@ def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
             ]
         )
 
+    if impact.get("dat_diff"):
+        dd = impact["dat_diff"]
+        lines.extend(
+            [
+                "",
+                "### Delta Auto-DAT",
+                "",
+                f"- **Faits ajoutés / retirés / modifiés :** {len(dd.get('facts_added') or [])} / {len(dd.get('facts_removed') or [])} / {len(dd.get('facts_changed') or [])}",
+            ]
+        )
+
     cov = impact.get("coverage") or {}
     reasons = cov.get("reasons") or []
     lines.extend(["", "### Limites d'analyse & couverture", ""])
     lines.append(
         f"- **Taux de résolution d'appels :** `{cov.get('resolved_ratio', 0)}` · "
-        f"**Appels non résolus :** `{s['unresolved_calls']}` (jamais interprétés comme une absence d'impact)."
+        f"**Appels non résolus (`unresolved_calls`) :** `{s['unresolved_calls']}` (jamais interprétés comme une absence d'impact)."
     )
     for r in reasons[:5]:
         lines.append(f"- {r}")
 
-    return "\n".join(lines) + "\n"
+    if stale_total > 0 or s.get("has_audit_regression"):
+        lines.extend(
+            [
+                "",
+                "### Actions recommandées",
+                "",
+                "- Resynchroniser les spécifications & le graphe : `myarchitec spec-discover . --out ./audit-output/specs --bootstrap-draft --render-docs`",
+                "- Revalider la cohérence croisée du dossier : `myarchitec validate-dossier ./audit-output`",
+            ]
+        )
+
+    rendered = "\n".join(lines) + "\n"
+    leaked = contains_unredacted_secret(rendered)
+    if leaked:
+        raise AuditError(
+            ErrorCode.SECRET_EXPOSURE_BLOCKED,
+            f"Secret non masqué détecté dans pr-impact.md: {', '.join(leaked)}.",
+        )
+    return rendered
