@@ -33,6 +33,7 @@ from .docx_theme import (
     ensure_orientation,
     is_landscape_active,
     populate_toc,
+    safe_save_docx,
     set_cell_margins,
     set_cell_shading,
     set_header_text,
@@ -599,6 +600,20 @@ def generate_spec_docx(
             fill_hex="EFF6FF",
         )
 
+    add_callout_box(
+        doc,
+        "À retenir & Guide de lecture",
+        "\n".join(
+            [
+                "• **Structure en 3 volets** : la Partie I (Vue d'ensemble) situe les acteurs, le périmètre et le contexte ; la Partie II (Fonctionnel) détaille les cas d'usage (UC-*), règles métier (RG-*) et modes dégradés ; la Partie III (Technique) documente l'architecture, les contrats, les données et les dettes.",
+                "• **Traçabilité stricte** : chaque affirmation cite les fichiers et numéros de lignes exacts (`chemin:début-fin`), contrôlés automatiquement par l'Annexe QA.",
+                "• **Niveaux de qualification** : `Fait` = observé directement dans le code ; `Déduction` = inféré de la structure ; `Hypothèse` = point à confirmer en atelier métier.",
+            ]
+        ),
+        border_hex="2B4C7E",
+        fill_hex="F8FAFC",
+    )
+
     if "coverage_dashboard" in charts:
         added = embed_picture(
             doc,
@@ -724,15 +739,17 @@ def generate_spec_docx(
     )
 
     populate_toc(doc)
-    doc.save(str(docx_path))
+    saved_docx_path, save_warning = safe_save_docx(doc, docx_path)
 
-    reopened = verify_docx_no_secrets(docx_path, label="de spécifications")
+    reopened = verify_docx_no_secrets(saved_docx_path, label="de spécifications")
     landscape_sections = sum(1 for s in reopened.sections if s.orientation == WD_ORIENT.LANDSCAPE)
 
     pdf_path: Path | None = None
     limitations: list[str] = []
+    if save_warning:
+        limitations.append(save_warning)
     if convert_pdf:
-        pdf_path, pdf_err = convert_docx_to_pdf(docx_path, out)
+        pdf_path, pdf_err = convert_docx_to_pdf(saved_docx_path, out)
         if pdf_err:
             limitations.append(pdf_err)
 
@@ -744,7 +761,7 @@ def generate_spec_docx(
         )
 
     return {
-        "docx_path": str(docx_path),
+        "docx_path": str(saved_docx_path),
         "pdf_path": str(pdf_path) if pdf_path else None,
         "html_path": str(html_path) if html_path else None,
         "figures_dir": str(visuals["figures_dir"]),

@@ -351,23 +351,26 @@ def build_kafka_flow(
         service = e.get("service", "")
         if kind in ("kafka_producer", "kafka_consumer"):
             role = "produces" if kind == "kafka_producer" else "consumes"
-            if d.get("topic"):
-                edge(service, d["topic"], role, _site(e), d.get("message_type"))
+            resolved_topics = [d["topic"]] if d.get("topic") else [str(t) for t in (d.get("topics") or []) if t]
+            if resolved_topics:
                 m_name = _event_method(e)
-                if m_name and e.get("path"):
+                has_pk = e["has_partition_key"] if "has_partition_key" in e else d.get("has_partition_key")
+                pk_val = e.get("partition_key") or d.get("partition_key")
+                cg = consumer_group(e) if role == "consumes" else None
+                for tname in resolved_topics:
+                    edge(service, tname, role, _site(e), d.get("message_type"))
+                    if m_name and e.get("path"):
+                        if role == "produces":
+                            method_produces.setdefault((service, e["path"], m_name), []).append((tname, _site(e)))
+                        else:
+                            method_consumes.setdefault((service, e["path"], m_name), []).append((tname, _site(e)))
                     if role == "produces":
-                        method_produces.setdefault((service, e["path"], m_name), []).append((d["topic"], _site(e)))
-                    else:
-                        method_consumes.setdefault((service, e["path"], m_name), []).append((d["topic"], _site(e)))
-                if role == "produces":
-                    has_pk = e["has_partition_key"] if "has_partition_key" in e else d.get("has_partition_key")
-                    pk_val = e.get("partition_key") or d.get("partition_key")
-                    if has_pk is not None:
-                        edge_has_pkey_flags.setdefault((service, d["topic"]), []).append(bool(has_pk))
-                    if pk_val:
-                        edge_pkeys.setdefault((service, d["topic"]), set()).add(str(pk_val))
-                if role == "consumes" and (g := consumer_group(e)):
-                    edge_groups.setdefault((service, d["topic"]), set()).add(g)
+                        if has_pk is not None:
+                            edge_has_pkey_flags.setdefault((service, tname), []).append(bool(has_pk))
+                        if pk_val:
+                            edge_pkeys.setdefault((service, tname), set()).add(str(pk_val))
+                    if cg:
+                        edge_groups.setdefault((service, tname), set()).add(cg)
             elif d.get("topic_pattern"):
                 miss(e, role, f"motif « {d['topic_pattern']} »")
             else:

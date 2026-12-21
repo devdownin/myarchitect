@@ -194,6 +194,8 @@ def _topic_details(expr: str, consts: dict[str, str], value_fields: dict[str, st
         m_get = GETTER_TOPIC_RE.search(expr)
         if m_get:
             details["property_hint"] = _kebab(m_get.group(1))
+        elif ident and ident.lower() in ("topic", "topicname", "desttopic", "targettopic"):
+            details["property_hint"] = "topic"
     return details
 
 
@@ -862,11 +864,27 @@ def extract_properties_topics(text: str, rel: str) -> list[dict[str, Any]]:
     return out
 
 
+_INDEXED_PROP_RE = re.compile(r"(?:\[\d+\]|\.\d+(?=\.))")
+
+
+def _indexed_list_prefix(props: list[str]) -> str | None:
+    """Retourne le préfixe commun si toutes les propriétés appartiennent à une même liste indexée (ex. `pjk.routage[*]`)."""
+    prefixes: set[str] = set()
+    for p in props:
+        m = _INDEXED_PROP_RE.search(p)
+        if not m:
+            return None
+        prefixes.add(p[: m.start()].rstrip(".").lower())
+    return next(iter(prefixes)) if len(prefixes) == 1 else None
+
+
 def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str], str]) -> None:
     """Relie les envois et lectures non littéraux à la valeur de configuration qui les nomme, dans le même service.
 
     N'écrit ``topic`` que si une seule valeur correspond : deux candidats, c'est une ambiguïté à
-    montrer (``candidates``), pas un choix à faire à la place du lecteur.
+    montrer (``candidates``), pas un choix à faire à la place du lecteur — sauf lorsque tous les
+    candidats proviennent d'une même liste de routage indexée (ex. ``pjk.routage.0.topic``,
+    ``pjk.routage.1.topic``), auquel cas ``topics`` recense la liste complète routée dynamiquement.
     """
     config_entries = [e for e in entries if e.get("kind") == "kafka_topic_config" and "topic" in e["details"]]
     # Une valeur de fichier de configuration l'emporte sur le défaut de la classe pour la même propriété.
@@ -876,23 +894,27 @@ def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str
         if e["details"].get("source") != "java_default"
     }
     config: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    repo_config: dict[str, list[dict[str, Any]]] = {}
     for e in config_entries:
         key = (service_of(e["path"]), normalize_property(e["details"]["property"]))
         if e["details"].get("source") == "java_default" and key in overridden:
             continue
         prop = e["details"]["property"]
         svc = service_of(e["path"])
-        config.setdefault((svc, normalize_property(prop)), []).append(e)
+        norm_prop = normalize_property(prop)
+        config.setdefault((svc, norm_prop), []).append(e)
+        repo_config.setdefault(norm_prop, []).append(e)
         leaf = normalize_property(prop.rsplit(".", 1)[-1])
         config.setdefault((svc, "leaf:" + leaf), []).append(e)
 
     for e in entries:
         d = e.get("details", {})
-        if e.get("kind") not in ("kafka_producer", "kafka_consumer") or "topic" in d or "topic_pattern" in d:
+        if e.get("kind") not in ("kafka_producer", "kafka_consumer") or "topic" in d or "topics" in d or "topic_pattern" in d:
             continue
         svc = service_of(e["path"])
         if "property" in d:
-            matches = config.get((svc, normalize_property(d["property"])), [])
+            norm_p = normalize_property(d["property"])
+            matches = config.get((svc, norm_p), []) or repo_config.get(norm_p, [])
         elif "property_hint" in d:
             matches = config.get((svc, "leaf:" + normalize_property(d["property_hint"])), [])
         else:
@@ -903,7 +925,12 @@ def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str
             d["topic"] = topics[0]
             d["resolved_via"] = f"{src['path']}:{src['start_line']} {src['details']['property']}"
         elif len(topics) > 1:
-            d["candidates"] = topics
+            idx_prefix = _indexed_list_prefix([m["details"]["property"] for m in matches])
+            if idx_prefix:
+                d["topics"] = topics
+                d["resolved_via"] = f"indexed_config_list:{idx_prefix} ({len(topics)} topics)"
+            else:
+                d["candidates"] = topics
 
 
 def is_application_config(path: Path) -> bool:

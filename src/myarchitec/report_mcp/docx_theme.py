@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 import html
 from pathlib import Path
 import re
@@ -853,6 +854,22 @@ def convert_docx_to_pdf(docx_path: Path, output_dir: Path) -> tuple[Path | None,
     if proc.returncode == 0 and pdf_path.exists():
         return pdf_path, None
     return None, f"Conversion PDF échouée: {proc.stderr.strip()}"
+
+
+def safe_save_docx(doc: Document, target_path: Path) -> tuple[Path, str | None]:
+    """Sauvegarde un DOCX ; si le fichier est verrouillé (ex. ouvert dans Word), écrit un fichier de secours horodaté."""
+    try:
+        doc.save(str(target_path))
+        return target_path, None
+    except PermissionError:
+        stamp = datetime.now().strftime("%H%M%S")
+        fallback = target_path.with_stem(f"{target_path.stem}-{stamp}")
+        doc.save(str(fallback))
+        warning = (
+            f"Fichier '{target_path.name}' verrouillé (ouvert dans Word) : "
+            f"livrable écrit dans '{fallback.name}'."
+        )
+        return fallback, warning
 
 
 def verify_docx_no_secrets(docx_path: Path, label: str = "DOCX") -> Document:
