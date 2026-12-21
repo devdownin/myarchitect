@@ -41,6 +41,7 @@ from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.studio_gallery import (
     build_project_history,
     render_reports_gallery_html,
+    scan_portfolio_overview,
     scan_reports_gallery,
 )
 
@@ -256,6 +257,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 </header>
 <nav class="nav-tabs" role="tablist">
   <button class="tab-btn active" id="tabGallery" role="tab" aria-selected="true" aria-controls="panelGallery" onclick="showTab('panelGallery', this)">Galerie &amp; Comparaison <span class="tab-badge" id="badgeGallery"></span></button>
+  <button class="tab-btn" id="tabPortfolio" role="tab" aria-selected="false" aria-controls="panelPortfolio" onclick="showTab('panelPortfolio', this)">Portefeuille SI <span class="tab-badge" id="badgePortfolio"></span></button>
   <button class="tab-btn" id="tabWizard" role="tab" aria-selected="false" aria-controls="panelWizard" onclick="showTab('panelWizard', this)">Nouvel Audit (Wizard 3 étapes)</button>
   <button class="tab-btn" id="tabReview" role="tab" aria-selected="false" aria-controls="panelReview" onclick="showTab('panelReview', this)">Instruction <span class="tab-badge warn" id="badgeReview"></span></button>
   <button class="tab-btn" id="tabDat" role="tab" aria-selected="false" aria-controls="panelDat" onclick="showTab('panelDat', this)">Auto-DAT &amp; Mappings <span class="tab-badge" id="badgeDat"></span></button>
@@ -569,6 +571,24 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </section>
   </div>
+  <div id="panelPortfolio" class="panel" role="tabpanel">
+    <section>
+      <h2><span>Vue consolidée Portefeuille SI</span> <button type="button" class="btn" onclick="refreshPortfolio()">Actualiser</button></h2>
+      <div id="siPortfolioKpi" class="kpi-row"></div>
+      <div id="siPortfolioMatrix" style="margin-top:12px;overflow-x:auto;"></div>
+    </section>
+    <section>
+      <h2>
+        <span>Cartographie Kafka Transverse</span>
+        <select id="siKafkaSelect" onchange="selectPortfolioKafka(this.value)" style="width:auto;min-width:220px;display:none;" aria-label="Sélectionner une cartographie Kafka"></select>
+      </h2>
+      <div id="siKafkaBody"></div>
+    </section>
+    <section>
+      <h2><span>System Landscape &amp; Bases de Données Partagées</span></h2>
+      <div id="siSystemBody"></div>
+    </section>
+  </div>
 </main>
 <div id="cmdPalette" class="cmd-overlay" role="dialog" aria-modal="true" aria-label="Palette de commandes" onclick="if(event.target===this)closeCmdPalette()">
   <div class="cmd-box">
@@ -589,11 +609,11 @@ function escHtml(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 const TAB_HASH = {
-  panelGallery: 'gallery', panelWizard: 'wizard', panelReview: 'review',
+  panelGallery: 'gallery', panelPortfolio: 'portfolio', panelWizard: 'wizard', panelReview: 'review',
   panelDat: 'dat', panelPacks: 'packs', panelIntegrations: 'integrations'
 };
 const HASH_TAB = {
-  gallery: 'panelGallery', wizard: 'panelWizard', review: 'panelReview',
+  gallery: 'panelGallery', portfolio: 'panelPortfolio', wizard: 'panelWizard', review: 'panelReview',
   dat: 'panelDat', packs: 'panelPacks', integrations: 'panelIntegrations'
 };
 function syncUrlHash(panelId) {
@@ -825,6 +845,175 @@ async function refreshGallery() {
   const resp = await fetch('/api/projects');
   const data = await resp.json();
   renderGallery(data.projects || []);
+  refreshPortfolio();
+}
+let PORTFOLIO_DATA = STUDIO_BOOT.portfolio || null;
+let PORTFOLIO_KAFKA_IDX = 0;
+
+function renderPortfolio(data) {
+  PORTFOLIO_DATA = data || { kpis: {}, projects: [], kafka_landscapes: [], system_landscapes: [] };
+  const k = PORTFOLIO_DATA.kpis || {};
+  const projects = PORTFOLIO_DATA.projects || [];
+  const kls = PORTFOLIO_DATA.kafka_landscapes || [];
+  const sls = PORTFOLIO_DATA.system_landscapes || [];
+  const landscapesTotal = kls.length + sls.length;
+  setTabBadge('badgePortfolio', landscapesTotal || projects.length, (landscapesTotal || projects.length) > 0);
+
+  const kpiWrap = document.getElementById('siPortfolioKpi');
+  if (kpiWrap) {
+    const avgTxt = typeof k.avg_maturity === 'number' ? (k.avg_maturity.toFixed(1) + '/100') : '—';
+    const nvTxt = typeof k.avg_not_verifiable_rate === 'number' ? (k.avg_not_verifiable_rate.toFixed(1) + ' %') : '0 %';
+    kpiWrap.innerHTML = [
+      { v: k.audits_total || 0, l: 'Projets audités' },
+      { v: avgTxt, l: 'Maturité moyenne' },
+      { v: (k.go_count || 0) + ' / ' + (k.reserve_count || 0) + ' / ' + (k.nogo_count || 0), l: 'GO / Réserve / NO-GO' },
+      { v: (k.critical_total || 0) + ' / ' + (k.high_total || 0), l: 'Critiques / Élevés' },
+      { v: k.p0_actions_total || 0, l: 'Actions P0' },
+      { v: nvTxt, l: 'Hors code moyen' },
+      { v: landscapesTotal, l: 'Cartographies SI' },
+    ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('');
+  }
+
+  const matWrap = document.getElementById('siPortfolioMatrix');
+  if (matWrap) {
+    if (!projects.length) {
+      matWrap.innerHTML = '<p class="muted">Aucun livrable projet détecté dans ce dossier de rapports. Lancez un audit ou un dossier depuis l’onglet <strong>Nouvel Audit</strong>.</p>';
+    } else {
+      const rows = projects.map(p => {
+        const scoreTxt = p.kind === 'audit' && typeof p.maturity_score === 'number'
+          ? (p.score_display || (p.maturity_score.toFixed(1) + '/100'))
+          : (p.score_display || p.maturity_level_fr || p.kind);
+        const nvTxt = p.kind === 'audit' ? (Number(p.not_verifiable_rate || 0).toFixed(1) + ' %') : '—';
+        const datTxt = p.dat_html_rel
+          ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.dat_html_rel) + '">' + escHtml(p.dat_completeness || 'DAT') + '</a>'
+          : (p.dat_completeness ? '<span class="pill pill-muted">' + escHtml(p.dat_completeness) + '</span>' : '<span class="muted">—</span>');
+        const kfTxt = p.kafka_html_rel
+          ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.kafka_html_rel) + '">Flux HTML</a>'
+          : (p.kafka_present ? '<span class="pill pill-ok">Oui</span>' : '<span class="muted">—</span>');
+        const links = [];
+        if (p.html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.html_rel) + '">Audit</a>');
+        if (p.exec_docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.exec_docx_rel) + '">CODIR</a>');
+        else if (p.docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.docx_rel) + '">Word</a>');
+        if (p.specs_html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.specs_html_rel) + '">Specs</a>');
+        return '<tr>'
+          + '<td><strong>' + escHtml(p.project) + '</strong><div class="muted">' + escHtml(p.audit_date || p.rel_dir) + '</div></td>'
+          + '<td>' + escHtml(scoreTxt) + '</td>'
+          + '<td>' + badgeForCat(p.cat_verdict) + '</td>'
+          + '<td>' + (p.kind === 'audit' ? (escHtml(p.findings_critical) + ' / ' + escHtml(p.findings_high)) : '—') + '</td>'
+          + '<td>' + (p.kind === 'audit' ? escHtml(p.actions_p0 || 0) : '—') + '</td>'
+          + '<td>' + escHtml(nvTxt) + '</td>'
+          + '<td>' + datTxt + '</td>'
+          + '<td>' + kfTxt + '</td>'
+          + '<td><div class="row-inline" style="gap:4px;">' + (links.join('') || '<span class="muted">—</span>') + '</div></td>'
+          + '</tr>';
+      }).join('');
+      matWrap.innerHTML = '<table><thead><tr><th>Projet</th><th>Maturité</th><th>Verdict CAT</th><th>Crit. / Élev.</th><th>P0</th><th>Hors code</th><th>Auto-DAT</th><th>Kafka</th><th>Livrables</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+  }
+
+  const kfSel = document.getElementById('siKafkaSelect');
+  if (kfSel) {
+    if (kls.length > 1) {
+      kfSel.style.display = 'inline-block';
+      kfSel.innerHTML = kls.map((kl, idx) => '<option value="' + idx + '">' + escHtml(kl.name) + '</option>').join('');
+      if (PORTFOLIO_KAFKA_IDX >= kls.length) PORTFOLIO_KAFKA_IDX = 0;
+      kfSel.value = String(PORTFOLIO_KAFKA_IDX);
+    } else {
+      kfSel.style.display = 'none';
+      PORTFOLIO_KAFKA_IDX = 0;
+    }
+  }
+  renderPortfolioKafka(kls[PORTFOLIO_KAFKA_IDX] || null);
+  renderPortfolioSystem(sls);
+}
+
+function selectPortfolioKafka(idx) {
+  PORTFOLIO_KAFKA_IDX = Number(idx) || 0;
+  const kls = (PORTFOLIO_DATA && PORTFOLIO_DATA.kafka_landscapes) || [];
+  renderPortfolioKafka(kls[PORTFOLIO_KAFKA_IDX] || null);
+}
+
+function renderPortfolioKafka(kl) {
+  const wrap = document.getElementById('siKafkaBody');
+  if (!wrap) return;
+  if (!kl) {
+    const cmd = 'myarchitec kafka-landscape <dossier_repos> --out ./audit-output/_portfolio/kafka';
+    wrap.innerHTML = '<div class="muted">Aucune cartographie Kafka transverse (<code>kafka-landscape.json</code>) détectée dans ce répertoire.</div>'
+      + '<pre class="ev" style="margin-top:8px;">' + escHtml(cmd) + '</pre>';
+    return;
+  }
+  const s = kl.summary || {};
+  const kpiHtml = '<div class="kpi-row">' + [
+    { v: s.topics ?? 0, l: 'Topics' },
+    { v: s.consumer_groups ?? 0, l: 'Groupes conso.' },
+    { v: s.applications ?? 0, l: 'Applications' },
+    { v: s.unresolved ?? 0, l: 'Non résolus' },
+    { v: s.orphans ?? 0, l: 'Orphelins' },
+    { v: kl.findings_count ?? 0, l: 'Constats' },
+  ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+
+  const links = [];
+  if (kl.rel_html) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + escHtml(kl.rel_html) + '">Ouvrir Topologie HTML</a>');
+  if (kl.rel_docx) links.push('<a class="btn" href="/reports/' + escHtml(kl.rel_docx) + '">Synthèse Word (.docx)</a>');
+  if (kl.rel_md) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(kl.rel_md) + '">Markdown (.md)</a>');
+  if (kl.rel_mmd) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(kl.rel_mmd) + '">Mermaid (.mmd)</a>');
+  if (kl.rel_dot) links.push('<a class="btn" href="/reports/' + escHtml(kl.rel_dot) + '">Graphviz (.dot)</a>');
+
+  const iframeHtml = kl.rel_html
+    ? '<div style="margin-top:12px;"><iframe id="siKafkaIframe" title="Topologie Kafka Transverse" src="/reports/' + escHtml(kl.rel_html) + '" style="width:100%;height:560px;border:1px solid var(--border);border-radius:8px;background:#fff;"></iframe></div>'
+    : '';
+
+  const findings = kl.top_findings || [];
+  const findingsHtml = findings.length
+    ? '<details style="margin-top:12px;"><summary style="cursor:pointer;font-weight:700;">Principaux constats Kafka (' + findings.length + ')</summary><ul style="margin-top:8px;">'
+      + findings.map(f => '<li><strong>' + escHtml(f.id || 'KAFKA') + '</strong> <span class="pill pill-muted">' + escHtml(f.severity) + '</span> — ' + escHtml(f.title || f.message) + '</li>').join('')
+      + '</ul></details>'
+    : '';
+
+  wrap.innerHTML = kpiHtml + '<div class="row-inline" style="margin-top:10px;">' + links.join('') + '</div>' + iframeHtml + findingsHtml;
+}
+
+function renderPortfolioSystem(sls) {
+  const wrap = document.getElementById('siSystemBody');
+  if (!wrap) return;
+  if (!sls || !sls.length) {
+    const cmd = 'myarchitec system-landscape <dossier_repos> --out ./audit-output/_portfolio/system';
+    wrap.innerHTML = '<div class="muted">Aucune cartographie système multi-dépôts (<code>system-landscape.json</code>) détectée.</div>'
+      + '<pre class="ev" style="margin-top:8px;">' + escHtml(cmd) + '</pre>';
+    return;
+  }
+  wrap.innerHTML = sls.map(sl => {
+    const s = sl.summary || {};
+    const kpiHtml = '<div class="kpi-row">' + [
+      { v: s.repositories_count ?? 0, l: 'Dépôts' },
+      { v: s.applications_count ?? 0, l: 'Applications' },
+      { v: s.edges_count ?? 0, l: 'Dépendances' },
+      { v: s.shared_datastores_count ?? (sl.shared_datastores || []).length, l: 'BDD partagées' },
+      { v: s.findings_count ?? (sl.findings || []).length, l: 'Constats' },
+    ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+    const links = [];
+    if (sl.rel_md) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(sl.rel_md) + '">Rapport Markdown (.md)</a>');
+    if (sl.rel_mmd) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(sl.rel_mmd) + '">Diagramme Mermaid (.mmd)</a>');
+    if (sl.rel_json) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(sl.rel_json) + '">JSON brut</a>');
+    const shared = sl.shared_datastores || [];
+    const sharedHtml = shared.length
+      ? '<table style="margin-top:10px;"><thead><tr><th>Base / Datastore partagé</th><th>Applications concernées</th></tr></thead><tbody>'
+        + shared.map(d => '<tr><td><strong>' + escHtml(d.datastore || d.name || '') + '</strong></td><td>' + escHtml((d.applications || []).join(', ')) + '</td></tr>').join('')
+        + '</tbody></table>'
+      : '<p class="muted" style="margin-top:8px;">Aucune base de données partagée détectée.</p>';
+    return '<div class="card" style="margin-bottom:12px;"><div class="card-head"><h3>' + escHtml(sl.name) + '</h3><div class="row-inline">' + links.join('') + '</div></div>' + kpiHtml + sharedHtml + '</div>';
+  }).join('');
+}
+
+async function refreshPortfolio() {
+  try {
+    const resp = await fetch('/api/portfolio');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderPortfolio(data);
+  } catch (e) {
+    toast('Impossible d’actualiser le Portefeuille SI.', true);
+  }
 }
 async function runCompare() {
   const b = document.getElementById('cmpBase').value;
@@ -1579,6 +1768,7 @@ function renderCmdPalette() {
   const q = (document.getElementById('cmdPaletteInput')?.value || '').trim().toLowerCase();
   const entries = [
     { label: 'Onglet : Galerie & Comparaison', hint: 'Tab', run: () => showTab('panelGallery') },
+    { label: 'Onglet : Portefeuille SI (Matrice & Kafka Transverse)', hint: 'Tab', run: () => showTab('panelPortfolio') },
     { label: 'Onglet : Nouvel Audit / Auto-DAT (Wizard)', hint: 'Tab', run: () => showTab('panelWizard') },
     { label: 'Onglet : Instruction (Audit & DAT)', hint: 'Tab', run: () => showTab('panelReview') },
     { label: 'Onglet : Auto-DAT & Mappings', hint: 'Tab', run: () => showTab('panelDat') },
@@ -1642,6 +1832,7 @@ window.addEventListener('DOMContentLoaded', () => {
   loadRecentSources();
   renderPacksCatalog(STUDIO_BOOT.packs || []);
   renderGallery(STUDIO_BOOT.projects || []);
+  renderPortfolio(STUDIO_BOOT.portfolio || null);
   loadIntegrations();
   try { document.getElementById('rvReviewer').value = localStorage.getItem('myarchitec-reviewer') || ''; } catch (e) {}
   document.getElementById('galleryGrid').addEventListener('click', ev => {
@@ -2039,6 +2230,7 @@ def create_studio_app(
                 "allow_exec": allow_exec,
                 "packs": list_requirement_packs(),
                 "projects": scan_reports_gallery(root),
+                "portfolio": scan_portfolio_overview(root),
             },
             ensure_ascii=False,
         ).replace("</", "<\\/")
@@ -2058,6 +2250,9 @@ def create_studio_app(
 
     async def api_projects(_request: Request) -> Response:
         return JSONResponse({"reports_dir": str(root), "projects": scan_reports_gallery(root)})
+
+    async def api_portfolio(_request: Request) -> Response:
+        return JSONResponse(scan_portfolio_overview(root))
 
     async def api_packs(_request: Request) -> Response:
         packs = list_requirement_packs()
@@ -2681,6 +2876,7 @@ def create_studio_app(
         Route("/", studio_index, methods=["GET"]),
         Route("/api/health", api_health, methods=["GET"]),
         Route("/api/projects", api_projects, methods=["GET"]),
+        Route("/api/portfolio", api_portfolio, methods=["GET"]),
         Route("/api/packs", api_packs, methods=["GET"]),
         Route("/api/packs/recommend", api_packs_recommend, methods=["POST"]),
         Route("/api/integrations", api_integrations, methods=["GET"]),

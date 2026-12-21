@@ -21,7 +21,7 @@ from .exclusions import ensure_within_root
 from .oidc_auth import OidcBearerASGIApp, OidcSettings
 
 ALLOWED_REPORT_EXTENSIONS = frozenset(
-    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv", ".mmd", ".dsl", ".txt"}
+    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv", ".mmd", ".dsl", ".dot", ".txt"}
 )
 
 

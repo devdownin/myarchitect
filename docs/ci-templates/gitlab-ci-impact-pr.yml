@@ -1,0 +1,64 @@
+# Template GitLab CI — Gouvernance continue sur Merge Request (`myarchitec impact-pr`)
+# Copiez ce bloc dans votre `.gitlab-ci.yml` ou incluez-le via `include: local:`.
+# Prérequis : une baseline `myarchitec-graph.json` (générée par `myarchitec dossier` ou `pre-audit`)
+# accessible dans le répertoire `$MYARCHITEC_BASELINE_DIR` (ex. artefacs de la branche `main` ou dossier versionné).
+
+stages:
+  - governance
+
+myarchitec:impact-pr:
+  stage: governance
+  image:
+    name: ghcr.io/devdownin/myarchitect:latest
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+    MYARCHITEC_BASELINE_DIR: "docs/architecture/baseline"
+    MYARCHITEC_OUT_DIR: "audit-output/pr-impact"
+    MYARCHITEC_FAIL_ON_REGRESSION: "false"
+    MYARCHITEC_FAIL_ON_STALE: "false"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - |
+      EXTRA_FLAGS=""
+      if [ "$MYARCHITEC_FAIL_ON_REGRESSION" = "true" ]; then
+        EXTRA_FLAGS="$EXTRA_FLAGS --fail-on-regression"
+      fi
+      if [ "$MYARCHITEC_FAIL_ON_STALE" = "true" ]; then
+        EXTRA_FLAGS="$EXTRA_FLAGS --fail-on-stale"
+      fi
+      set +e
+      myarchitec impact-pr . \
+        --baseline "$MYARCHITEC_BASELINE_DIR" \
+        --base "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" \
+        --head HEAD \
+        --out "$MYARCHITEC_OUT_DIR" \
+        --apply-stale \
+        $EXTRA_FLAGS
+      IMPACT_RC=$?
+      set -e
+    - |
+      if [ -n "${GITLAB_MR_COMMENT_TOKEN:-}" ] && [ -f "$MYARCHITEC_OUT_DIR/pr-impact.md" ]; then
+        python3 - "$MYARCHITEC_OUT_DIR/pr-impact.md" <<'PY'
+      import json, os, sys, urllib.request
+      body = open(sys.argv[1], encoding="utf-8").read()
+      url = f"{os.environ['CI_API_V4_URL']}/projects/{os.environ['CI_PROJECT_ID']}/merge_requests/{os.environ['CI_MERGE_REQUEST_IID']}/notes"
+      req = urllib.request.Request(
+          url,
+          data=json.dumps({"body": body[:60000]}).encode("utf-8"),
+          headers={"PRIVATE-TOKEN": os.environ["GITLAB_MR_COMMENT_TOKEN"], "Content-Type": "application/json"},
+          method="POST",
+      )
+      with urllib.request.urlopen(req, timeout=20) as resp:
+          print("GitLab MR note posted:", resp.status)
+      PY
+      fi
+    - exit "$IMPACT_RC"
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - audit-output/pr-impact/pr-impact.md
+      - audit-output/pr-impact/pr-impact.json

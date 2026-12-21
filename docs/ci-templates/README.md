@@ -1,0 +1,53 @@
+# Templates CI/CD — Gouvernance continue sur Pull Request (`impact-pr`)
+
+Ces templates prêts à l'emploi exécutent `myarchitec impact-pr` **sans aucun LLM** (100 % déterministe, air-gapped) sur chaque Pull Request / Merge Request afin de détecter automatiquement :
+
+- les sections de **DAT arc42** et de **spécifications (`FEAT-*`, `UC-*`, `RG-*`)** devenues obsolètes (`STALE`) suite aux fichiers modifiés par la PR ;
+- les écarts éventuels d'audit ou de complétude lorsque `--current-audit` ou `--current-dat` est fourni.
+
+## Fichiers disponibles
+
+- **GitLab CI (Merge Request) :** [`gitlab-ci-impact-pr.yml`](gitlab-ci-impact-pr.yml)
+- **GitHub Actions (Pull Request + commentaire sticky) :** [`github-actions-impact-pr.yml`](github-actions-impact-pr.yml)
+
+---
+
+## 1. Prérequis : générer la baseline (`myarchitec-graph.json`)
+
+Depuis votre branche principale (`main`), générez le dossier de référence contenant le graphe unifié AKM v2 (`myarchitec-graph.json`) :
+
+```bash
+myarchitec pre-audit . --out ./docs/architecture/baseline
+myarchitec dossier ./docs/architecture/baseline
+```
+
+> Vous pouvez aussi stocker cette baseline dans un artefact CI de la branche `main` ou un dépôt de gouvernance dédié, puis pointer `MYARCHITEC_BASELINE_DIR` vers ce répertoire.
+
+---
+
+## 2. Mise en place
+
+### GitLab CI
+1. Copiez [`gitlab-ci-impact-pr.yml`](gitlab-ci-impact-pr.yml) dans votre dépôt (ou incluez-le via `include: local:`).
+2. Ajustez `MYARCHITEC_BASELINE_DIR` si votre baseline n'est pas dans `docs/architecture/baseline`.
+3. *(Optionnel)* Déclarez une variable CI masquée `GITLAB_MR_COMMENT_TOKEN` (jeton projet avec portée `api`) pour publier automatiquement `pr-impact.md` en commentaire de Merge Request.
+
+### GitHub Actions
+1. Copiez [`github-actions-impact-pr.yml`](github-actions-impact-pr.yml) dans `.github/workflows/myarchitec-impact-pr.yml`.
+2. Vérifiez que le workflow dispose de `permissions: pull-requests: write` (déjà déclaré dans le template) : un unique commentaire PR identifié par `<!-- myarchitec-impact-pr -->` est créé puis mis à jour à chaque push.
+
+---
+
+## 3. Modes d'application & codes retour
+
+| Flag / Variable | Effet | Code retour |
+|---|---|---|
+| Mode informatif (défaut) | Publie `pr-impact.md` & `pr-impact.json` + commentaire PR sans bloquer le merge | `0` |
+| `--fail-on-stale` (`MYARCHITEC_FAIL_ON_STALE=true`) | Bloque la PR dès qu'au moins un artefact DAT/Spec passe à `STALE` | `2` |
+| `--fail-on-regression` (`MYARCHITEC_FAIL_ON_REGRESSION=true`) | Bloque la PR en cas de régression sur `--current-audit` (nouveau constat bloquant ou baisse de score) | `2` |
+
+---
+
+## 4. Combiner avec le gate CAT en pré-release
+
+En complément du contrôle léger `impact-pr` sur chaque PR, il est recommandé de lancer un pré-audit complet (`myarchitec pre-audit`) sur la branche de release ou en nuitée afin de rafraîchir la baseline, vérifier le verdict **Go/No-Go CAT** et alimenter l'onglet **Portefeuille SI** de **MyArchitec Studio** (`myarchitec ui`).

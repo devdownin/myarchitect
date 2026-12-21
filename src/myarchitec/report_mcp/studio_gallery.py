@@ -134,12 +134,22 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 dat_divs = len(dat_data.get("divergences") or [])
             except Exception:
                 pass
+        kafka_html_rel = _rel_posix(proj_dir / "kafka-flow.html", root)
+        kafka_md_rel = _rel_posix(proj_dir / "kafka-flow.md", root) or _newest_matching(proj_dir, "kafka-*.md", root)
         kafka_present = bool(
             (proj_dir / "kafka-flow.json").is_file()
+            or (proj_dir / "work" / "kafka-flow.json").is_file()
             or (proj_dir / "evidence" / "kafka-flow.json").is_file()
-            or list(proj_dir.glob("kafka-*.md"))
+            or kafka_html_rel
+            or kafka_md_rel
         )
         argos_present = bool(list(proj_dir.glob("supervision-manifest*.json")))
+        rem_plan = data.get("remediation_plan") or []
+        actions_p0 = sum(
+            1
+            for a in rem_plan
+            if isinstance(a, dict) and str(a.get("priority") or "").upper() == "P0"
+        )
 
         projects.append(
             {
@@ -160,7 +170,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "findings_critical": int(fbs.get("critical") or 0),
                 "findings_high": int(fbs.get("high") or 0),
                 "findings_total": len(data.get("findings") or []),
-                "actions_total": len(data.get("remediation_plan") or []),
+                "actions_total": len(rem_plan),
+                "actions_p0": actions_p0,
                 "cat_verdict": cat_verdict,
                 "cat_blocking_count": cat_total,
                 "cat_nc_count": cat_nc,
@@ -177,6 +188,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "dat_completeness": dat_comp,
                 "dat_divergences_count": dat_divs,
                 "kafka_present": kafka_present,
+                "kafka_html_rel": kafka_html_rel,
+                "kafka_md_rel": kafka_md_rel,
                 "argos_present": argos_present,
             }
         )
@@ -212,6 +225,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "findings_high": 0,
                 "findings_total": 0,
                 "actions_total": 0,
+                "actions_p0": 0,
                 "cat_verdict": None,
                 "cat_blocking_count": 0,
                 "cat_nc_count": 0,
@@ -228,6 +242,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "dat_completeness": None,
                 "dat_divergences_count": 0,
                 "kafka_present": False,
+                "kafka_html_rel": None,
+                "kafka_md_rel": None,
                 "argos_present": False,
             }
         )
@@ -270,6 +286,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "findings_high": 0,
                 "findings_total": 0,
                 "actions_total": 0,
+                "actions_p0": 0,
                 "cat_verdict": None,
                 "cat_blocking_count": 0,
                 "cat_nc_count": 0,
@@ -287,6 +304,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "dat_completeness": comp_st,
                 "dat_divergences_count": len(d_data.get("divergences") or []),
                 "kafka_present": False,
+                "kafka_html_rel": None,
+                "kafka_md_rel": None,
                 "argos_present": False,
             }
         )
@@ -592,3 +611,119 @@ def render_history_trend_svg(
 
     parts.append("</svg>")
     return "\n".join(parts)
+
+
+def _iter_named_files(root: Path, filename: str, *, max_depth: int = 3) -> list[Path]:
+    if not root.is_dir():
+        return []
+    found: list[Path] = []
+    root_resolved = root.resolve()
+    for path in root.rglob(filename):
+        try:
+            rel_parts = path.resolve().relative_to(root_resolved).parts
+        except ValueError:
+            continue
+        if len(rel_parts) - 1 > max_depth or "work" in rel_parts:
+            continue
+        found.append(path)
+    return sorted(found, key=lambda p: p.as_posix().lower())
+
+
+def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> dict[str, Any]:
+    """Agrège une vue consolidée Portefeuille SI : matrice projets + kafka-landscape + system-landscape."""
+    root = Path(reports_root).resolve()
+    projects = scan_reports_gallery(root) if root.is_dir() else []
+
+    audits = [p for p in projects if p.get("kind") == "audit"]
+    specs_only = [p for p in projects if p.get("kind") == "specs"]
+    dat_only = [p for p in projects if p.get("kind") == "dat"]
+
+    scores = [float(p["maturity_score"]) for p in audits if isinstance(p.get("maturity_score"), (int, float))]
+    nv_rates = [float(p.get("not_verifiable_rate") or 0.0) for p in audits]
+
+    kpis: dict[str, Any] = {
+        "projects_total": len(projects),
+        "audits_total": len(audits),
+        "specs_only_total": len(specs_only),
+        "dat_only_total": len(dat_only),
+        "avg_maturity": round(sum(scores) / len(scores), 1) if scores else None,
+        "go_count": sum(1 for p in audits if p.get("cat_verdict") == "GO CAT"),
+        "reserve_count": sum(1 for p in audits if p.get("cat_verdict") == "GO SOUS RÉSERVE CAT"),
+        "nogo_count": sum(
+            1 for p in audits if p.get("cat_verdict") in ("NO-GO CAT", "NON STATUABLE CAT")
+        ),
+        "critical_total": sum(int(p.get("findings_critical") or 0) for p in audits),
+        "high_total": sum(int(p.get("findings_high") or 0) for p in audits),
+        "p0_actions_total": sum(int(p.get("actions_p0") or 0) for p in audits),
+        "review_open_total": sum(int(p.get("review_open_count") or 0) for p in projects),
+        "avg_not_verifiable_rate": round(sum(nv_rates) / len(nv_rates), 1) if nv_rates else 0.0,
+    }
+
+    kafka_landscapes: list[dict[str, Any]] = []
+    for kl_file in _iter_named_files(root, "kafka-landscape.json", max_depth=max_depth):
+        try:
+            kl_data = json.loads(kl_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(kl_data, dict):
+            continue
+        folder = kl_file.parent.resolve()
+        rel_folder = "." if folder == root else folder.relative_to(root).as_posix()
+        raw_findings = kl_data.get("findings") or []
+        top_findings: list[dict[str, Any]] = []
+        for f in raw_findings[:12]:
+            if not isinstance(f, dict):
+                continue
+            top_findings.append(
+                {
+                    "id": str(f.get("id") or f.get("code") or ""),
+                    "severity": str(f.get("severity") or "info"),
+                    "title": str(f.get("title") or f.get("topic") or f.get("message") or ""),
+                    "message": str(f.get("message") or f.get("description") or f.get("detail") or ""),
+                }
+            )
+        kafka_landscapes.append(
+            {
+                "name": rel_folder,
+                "summary": kl_data.get("summary") or {},
+                "rel_json": _rel_posix(kl_file, root),
+                "rel_html": _rel_posix(folder / "kafka-landscape.html", root),
+                "rel_docx": _rel_posix(folder / "kafka-landscape.docx", root),
+                "rel_md": _rel_posix(folder / "kafka-landscape.md", root),
+                "rel_mmd": _rel_posix(folder / "kafka-landscape.mmd", root),
+                "rel_dot": _rel_posix(folder / "kafka-landscape.dot", root),
+                "findings_count": len(raw_findings),
+                "top_findings": top_findings,
+            }
+        )
+
+    system_landscapes: list[dict[str, Any]] = []
+    for sl_file in _iter_named_files(root, "system-landscape.json", max_depth=max_depth):
+        try:
+            sl_data = json.loads(sl_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(sl_data, dict):
+            continue
+        folder = sl_file.parent.resolve()
+        rel_folder = "." if folder == root else folder.relative_to(root).as_posix()
+        system_landscapes.append(
+            {
+                "name": rel_folder,
+                "summary": sl_data.get("summary") or {},
+                "shared_datastores": sl_data.get("shared_datastores") or [],
+                "edges_preview": (sl_data.get("edges") or [])[:30],
+                "findings": (sl_data.get("findings") or [])[:20],
+                "rel_json": _rel_posix(sl_file, root),
+                "rel_md": _rel_posix(folder / "system-landscape.md", root),
+                "rel_mmd": _rel_posix(folder / "system-landscape.mmd", root),
+            }
+        )
+
+    return {
+        "reports_dir": str(root),
+        "kpis": kpis,
+        "projects": projects,
+        "kafka_landscapes": kafka_landscapes,
+        "system_landscapes": system_landscapes,
+    }

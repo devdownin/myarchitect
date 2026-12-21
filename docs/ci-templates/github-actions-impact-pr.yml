@@ -1,0 +1,105 @@
+# Template GitHub Actions — Gouvernance continue sur Pull Request (`myarchitec impact-pr`)
+# Copiez ce fichier dans `.github/workflows/myarchitec-impact-pr.yml`.
+# Prérequis : dossier baseline contenant `myarchitec-graph.json` (par défaut `docs/architecture/baseline`).
+
+name: MyArchitec PR Governance (impact-pr)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  impact-pr:
+    name: Analyse d'impact documentaire & STALE
+    runs-on: ubuntu-latest
+    env:
+      MYARCHITEC_BASELINE_DIR: docs/architecture/baseline
+      MYARCHITEC_OUT_DIR: audit-output/pr-impact
+      MYARCHITEC_FAIL_ON_REGRESSION: "false"
+      MYARCHITEC_FAIL_ON_STALE: "false"
+
+    steps:
+      - name: Checkout repository (historique complet)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Exécuter myarchitec impact-pr (conteneur GHCR sans LLM)
+        id: impact
+        continue-on-error: true
+        run: |
+          mkdir -p "${MYARCHITEC_OUT_DIR}"
+          EXTRA_FLAGS=""
+          if [ "${MYARCHITEC_FAIL_ON_REGRESSION}" = "true" ]; then
+            EXTRA_FLAGS="${EXTRA_FLAGS} --fail-on-regression"
+          fi
+          if [ "${MYARCHITEC_FAIL_ON_STALE}" = "true" ]; then
+            EXTRA_FLAGS="${EXTRA_FLAGS} --fail-on-stale"
+          fi
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            ghcr.io/devdownin/myarchitect:latest \
+            myarchitec impact-pr /work \
+              --baseline "${MYARCHITEC_BASELINE_DIR}" \
+              --base "origin/${{ github.base_ref }}" \
+              --head HEAD \
+              --out "${MYARCHITEC_OUT_DIR}" \
+              --apply-stale \
+              ${EXTRA_FLAGS}
+
+      - name: Publier les artefacts pr-impact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: myarchitec-pr-impact
+          path: |
+            audit-output/pr-impact/pr-impact.md
+            audit-output/pr-impact/pr-impact.json
+          if-no-files-found: warn
+
+      - name: Poster ou mettre à jour le commentaire PR
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = process.env.MYARCHITEC_OUT_DIR + '/pr-impact.md';
+            if (!fs.existsSync(path)) {
+              core.info('Aucun fichier pr-impact.md généré.');
+              return;
+            }
+            const marker = '<!-- myarchitec-impact-pr -->';
+            const body = marker + '\n' + fs.readFileSync(path, 'utf8').slice(0, 60000);
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find(c => (c.body || '').includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+      - name: Propager le statut de gouvernance (code 2 si gate actif)
+        if: steps.impact.outcome == 'failure'
+        run: exit 2

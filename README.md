@@ -148,6 +148,8 @@ flowchart LR
 - **Manifeste de supervision ARGOS :** [`docs/supervision-manifest.md`](docs/supervision-manifest.md)
 - **Contrats MCP (59 outils, 12 Resources, 11 Prompts) :** [`docs/mcp-contracts.md`](docs/mcp-contracts.md)
 - **Intégration clients IA, CI/CD & Docker :** [`docs/integration-clients.md`](docs/integration-clients.md)
+- **Templates CI/CD (gouvernance PR `impact-pr` GitLab & GitHub) :** [`docs/ci-templates/README.md`](docs/ci-templates/README.md)
+- **Journal des versions :** [`CHANGELOG.md`](CHANGELOG.md)
 - **Arbitrages techniques & feuille de route :** [`docs/decisions-alignement.md`](docs/decisions-alignement.md) · [`docs/evol3-plan-realisation.md`](docs/evol3-plan-realisation.md)
 
 > **Convention de nommage :** le dépôt Git s'appelle `myarchitect`, tandis que le package Python, les binaires CLI (`myarchitec`, `myarchitec-mcp`) et les URIs MCP (`myarchitec://`) utilisent le nom `myarchitec`.
