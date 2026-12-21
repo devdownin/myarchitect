@@ -137,13 +137,16 @@ flowchart TD
   # Cartographie multi-dépôts généralisée (Kafka + HTTP/REST + BDD partagées + Backstage)
   myarchitec system-landscape ./depots --out ./audit-output/_transverse/system-landscape
 
-  # Vue transverse Kafka multi-dépôts (topics, groupes partagés, constats KL-*)
-  myarchitec kafka-landscape ./depots --out ./audit-output/_transverse/kafka-landscape
+  # Vue transverse Kafka multi-dépôts (topics, groupes, trace bout-en-bout, orphelins, DOT & HTML interactif)
+  myarchitec kafka-landscape ./depots --out ./audit-output/_transverse/kafka-landscape --format md,html,docx,json,dot --trace orders.created
+
+  # Flux Kafka d'un dépôt avec traçage aval multi-sauts, masquage topics techniques et export Graphviz DOT
+  myarchitec kafka-flow ./mon-projet --out ./audit-output --trace orders.created --hide-internal --dot
 
   # Exporter puis publier les manifestes de supervision ARGOS (empreinte JCS RFC 8785)
   myarchitec supervision-manifest ./mon-projet --out ./manifests-out
   ```
-  *(Astuce dossiers sans `.git` : passez explicitement les chemins des dossiers suivis de `--no-discover`.)*
+  *(Astuce dossiers sans `.git` : `kafka-landscape` et `system-landscape` découvrent automatiquement les projets imbriqués par manifeste build / `.sln` ; utilisez `--no-discover` pour forcer une liste explicite.)*
 - **Outils MCP équivalents (`--toolsets kafka,argos`) :** `system_landscape`, `kafka_landscape`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`.
 - **Guide détaillé :** [`supervision-manifest.md`](./supervision-manifest.md).
 

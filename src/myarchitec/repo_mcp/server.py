@@ -408,6 +408,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         focus_services: list[str] | None = None,
         topic_prefix: str | None = None,
         group: Literal["auto", "prefix", "none"] = "auto",
+        trace_topic: str | None = None,
+        hide_internal: bool = False,
     ) -> dict[str, Any]:
         try:
             return extract_kafka_flow(
@@ -419,6 +421,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 focus_services=focus_services or (),
                 topic_prefix=topic_prefix,
                 group=group,
+                trace=trace_topic,
+                hide_internal=hide_internal,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -442,6 +446,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         extra_excludes: list[str] | None = None,
         discover: bool = True,
         summary_only: bool = False,
+        trace_topic: str | None = None,
     ) -> dict[str, Any]:
         try:
             res = extract_kafka_landscape(
@@ -450,6 +455,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 formats=formats or ("json", "md", "html", "docx"),
                 extra_excludes=extra_excludes or (),
                 discover=discover,
+                trace_topic=trace_topic,
             )
             if summary_only:
                 topics = res.get("topics") or []
