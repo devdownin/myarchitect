@@ -100,6 +100,8 @@ def _friendly_diagram_title(stem: str) -> str:
         return "Graphe des dépendances internes"
     if low == "kafka-flow":
         return KAFKA_FLOW_TITLE
+    if low == "kafka-flow-detail":
+        return "Flux Kafka détaillé (tous les topics)"
     if low.startswith("sequence-"):
         return f"Diagramme de séquence — {stem[len('sequence-'):]}"
     return f"Diagramme — {stem}"
@@ -1216,7 +1218,15 @@ def _build_markdown_overview(
     if mmds:
         lines.append("## Diagrammes d'architecture")
         lines.append("")
+        mmd_stems = {m.stem.lower() for m in mmds}
         for mmd in mmds:
+            if mmd.stem.lower() == "kafka-flow-detail" and "kafka-flow" in mmd_stems:
+                lines.append(
+                    f"> *Vue détaillée complète ({_friendly_diagram_title(mmd.stem)}) :* "
+                    f"[`evidence/diagrams/{mmd.name}`](evidence/diagrams/{mmd.name})"
+                )
+                lines.append("")
+                continue
             lines.append(f"### {_friendly_diagram_title(mmd.stem)}")
             lines.append("")
             lines.append("```mermaid")

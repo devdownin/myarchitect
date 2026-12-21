@@ -55,7 +55,31 @@ _SPEC_FILES = (
 def _img_data_uri(path: Path) -> str | None:
     if not path.exists() or not path.is_file():
         return None
-    raw = base64.b64encode(path.read_bytes()).decode("ascii")
+    raw_bytes = path.read_bytes()
+    if len(raw_bytes) > 250_000 and path.suffix.lower() == ".png":
+        try:
+            import io
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                w, h = img.size
+                if max(w, h) > 2200:
+                    scale = 2200.0 / float(max(w, h))
+                    img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                img.save(buf, format="PNG", optimize=True)
+                candidate = buf.getvalue()
+                if len(candidate) > 400_000:
+                    q_img = img.convert("RGBA").quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+                    q_buf = io.BytesIO()
+                    q_img.save(q_buf, format="PNG", optimize=True)
+                    if len(q_buf.getvalue()) < len(candidate):
+                        candidate = q_buf.getvalue()
+                if len(candidate) < len(raw_bytes):
+                    raw_bytes = candidate
+        except Exception:  # noqa: BLE001
+            pass
+    raw = base64.b64encode(raw_bytes).decode("ascii")
     return f"data:image/png;base64,{raw}"
 
 
@@ -66,6 +90,7 @@ _DIAGRAM_LABELS = {
     "containers": "Vue conteneurs & modules (C4)",
     "dependency-graph": "Graphe des dépendances internes",
     "kafka-flow": "Flux Kafka — producteurs, topics, consommateurs et bases de données",
+    "kafka-flow-detail": "Flux Kafka détaillé (tous les topics)",
 }
 
 

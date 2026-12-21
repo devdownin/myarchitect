@@ -398,8 +398,8 @@ def test_full_dat_generation_reconciliation_reproducibility_compare_cli_and_mcp(
     assert parsed_meta["deployment"]["mapping_status"] == "VALIDATED"
     assert parsed_meta["git"]["commit_sha"] == git_sha
 
-    # Zéro placeholder résiduel, zéro secret, 12 sections arc42 + Annexe A présentes, HTML offline
-    assert "{{" not in md_text
+    # Zéro placeholder résiduel (hors hexagones Mermaid `{{"..."}}`), zéro secret, 12 sections arc42 + Annexe A présentes, HTML offline
+    assert not re.search(r'\{\{(?!\s*")', md_text)
     assert "never-stored-value" not in md_text
     assert "## 12. Glossaire" in md_text
     assert "## Annexe A — Qualité et traçabilité de la génération" in md_text

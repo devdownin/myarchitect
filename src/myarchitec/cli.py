@@ -1352,8 +1352,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "spec-export":
         try:
             raw_formats = [f.strip().lower() for f in str(args.formats).split(",") if f.strip()]
-            allowed_formats = ("openapi", "structurizr", "calm", "techdocs")
-            valid_formats: list[Literal["openapi", "structurizr", "calm", "techdocs"]] = [
+            allowed_formats = ("openapi", "structurizr", "calm", "techdocs", "madr")
+            valid_formats: list[Literal["openapi", "structurizr", "calm", "techdocs", "madr"]] = [
                 f for f in raw_formats if f in allowed_formats
             ]  # type: ignore[assignment]
             if not valid_formats:

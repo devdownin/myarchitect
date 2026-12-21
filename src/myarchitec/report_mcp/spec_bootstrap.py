@@ -134,6 +134,8 @@ _TOPIC_IN_ANNOTATION_RE = re.compile(r'topics?\s*=\s*\{?\s*"([^"]+)"')
 _VERSION_SEG_RE = re.compile(r"^v\d+$", re.IGNORECASE)
 # Contrôleur d'exemple des modèles ASP.NET : ce n'est pas une fonctionnalité.
 _SAMPLE_SYMBOL_RE = re.compile(r"^WeatherForecast(?:Controller)?\b")
+_DI_JOB_SYMBOL_RE = re.compile(r"(?:Extensions|Registration|Startup|DependencyInjection)$", re.IGNORECASE)
+_GENERIC_TOPIC_HINTS = frozenset({"topic", "topics", "topicname", "topic_name"})
 
 TRIGGER_FAMILIES = (
     ("http", "Points d'entrée HTTP"),
@@ -172,6 +174,9 @@ def _assign_http_domains(http: list[dict[str, Any]]) -> None:
         nexts = {sg[1] for sg in segs.values() if len(sg) >= 2 and sg[0] == head}
         if n < 0.8 * len(segs) or len(nexts) < 2:
             break
+        # Ne pas éclater un petit contrôleur/service dédié (ex. 3 routes /conformite/{entree,sortie,update})
+        if len(segs) < 5 and len(nexts) < 4:
+            break
         segs = {k: (sg[1:] if len(sg) >= 2 and sg[0] == head else sg) for k, sg in segs.items()}
     for t in http:
         sg = segs[id(t)]
@@ -181,8 +186,13 @@ def _assign_http_domains(http: list[dict[str, Any]]) -> None:
 def _topic_of(item: dict[str, Any]) -> str:
     det = item.get("details") or {}
     for key in ("topic", "topic_pattern", "property", "property_hint"):
-        if det.get(key):
-            return str(det[key])
+        val = det.get(key)
+        if not val:
+            continue
+        s_val = str(val).strip()
+        if key == "property_hint" and s_val.lower() in _GENERIC_TOPIC_HINTS:
+            continue
+        return s_val
     m = _TOPIC_IN_ANNOTATION_RE.search(str(det.get("annotation") or ""))
     if m:
         return m.group(1)
@@ -458,28 +468,70 @@ def _collect_triggers(
 
     _assign_http_domains([t for t in triggers if t["family"] == "http"])
 
+    consumer_by_owner: dict[str, dict[str, Any]] = {}
+    consumer_by_path: dict[str, dict[str, Any]] = {}
     for ev in messaging:
         if str(ev.get("kind") or "") not in CONSUMER_KINDS:
             continue
         topic = _topic_of(ev)
         sym = str(ev.get("symbol") or "-")
-        domain = str(ev.get("service") or "") or topic.split(".", 1)[0]
+        cls_name = _owner(sym)
+        det = ev.get("details") or {}
+        if topic == "topic non résolu":
+            expr = str(det.get("topic_expression") or "").strip()
+            topic_desc = f"topic configuré (`{expr}`)" if expr else "topic configuré"
+            domain = str(ev.get("service") or "") or cls_name
+            lbl = f"lecture Kafka ({cls_name})"
+            title = f"Traiter les messages Kafka ({cls_name})"
+            entry = f"Lecture du message Kafka ({topic_desc}) par `{cls_name}`."
+            actor = "Producteur Kafka (topic configuré)"
+            trigger_txt = f"Message Kafka reçu ({topic_desc}, `{sym}`)"
+            main_flow = f"1. {entry}\n2. Traitement par `{sym}` (à détailler)."
+        else:
+            domain = str(ev.get("service") or "") or topic.split(".", 1)[0]
+            lbl = f"lecture {topic}"
+            title = f"Traiter les messages de {topic}"
+            entry = f"Lecture du message sur `{topic}`."
+            actor = f"Producteur du topic `{topic}`"
+            trigger_txt = f"Message reçu sur `{topic}` (`{sym}`)"
+            main_flow = f"1. Lecture du message sur `{topic}`.\n2. Traitement par `{sym}` (à détailler)."
+        before_len = len(triggers)
         add(
-            ev, family="consumer", domain=domain, label=f"lecture {topic}", title=f"Traiter les messages de {topic}",
-            entry=f"Lecture du message sur `{topic}`.",
-            actor=f"Producteur du topic `{topic}`", trigger=f"Message reçu sur `{topic}` (`{sym}`)",
-            main_flow=f"1. Lecture du message sur `{topic}`.\n2. Traitement par `{sym}` (à détailler).",
+            ev, family="consumer", domain=domain, label=lbl, title=title,
+            entry=entry,
+            actor=actor, trigger=trigger_txt,
+            main_flow=main_flow,
             error_flows="Rejeu, DLQ ou abandon à vérifier dans le consommateur.",
             postconditions="Message traité et offset validé (à vérifier).",
             preconditions="À compléter (format du message attendu, groupe de consommateurs).",
         )
+        if len(triggers) > before_len:
+            added_trig = triggers[-1]
+            consumer_by_owner.setdefault(cls_name, added_trig)
+            if ev.get("path"):
+                consumer_by_path.setdefault(str(ev["path"]), added_trig)
 
     for job in jobs:
         kind = str(job.get("kind") or "")
         if kind not in JOB_KINDS:
             continue
         sym = str(job.get("symbol") or "-")
+        cls_name = _owner(sym)
         det = job.get("details") or {}
+        if kind == "dotnet_hosted_service":
+            if _DI_JOB_SYMBOL_RE.search(cls_name):
+                if not any(i["symbol"] == cls_name for i in ignored):
+                    ignored.append({**job, "symbol": cls_name, "reason": "enregistrement DI (AddHostedService)"})
+                continue
+            # Fusionner avec le consommateur Kafka de la même classe/fichier pour éviter les doublons UC
+            linked_consumer = consumer_by_owner.get(cls_name) or (
+                consumer_by_path.get(str(job.get("path"))) if job.get("path") else None
+            )
+            if linked_consumer is not None:
+                c_det = linked_consumer["item"].setdefault("details", {})
+                if not c_det.get("calls") and det.get("calls"):
+                    c_det["calls"] = det["calls"]
+                continue
         if kind == "quartz_job":
             actor, how = f"Planificateur {det.get('framework') or 'Quartz'}", "déclenchement planifié (planning à lire dans la configuration Quartz)"
         elif kind == "spring_scheduled":
@@ -563,7 +615,11 @@ def build_draft_spec_data(
             "name": a.get("name", proj),
             "role": a.get("role", "application"),
             "stack": ", ".join(a.get("frameworks") or []) or a.get("ecosystem", "-"),
-            "path": f"`{a.get('path', '.')}:1`",
+            "path": (
+                f"`{a['entry_manifest']}:1`"
+                if a.get("entry_manifest")
+                else f"`{a.get('path', '.')}`"
+            ),
         }
         for idx, a in enumerate(apps, start=1)
     ]
@@ -573,14 +629,15 @@ def build_draft_spec_data(
     seen_ext: set[str] = set()
     first_ev = _fmt_ev(data_models[0] if data_models else (messaging[0] if messaging else (endpoints[0] if endpoints else None)))
     for app in apps:
+        app_ev = f"`{app['entry_manifest']}:1`" if app.get("entry_manifest") else first_ev
         for ds in app.get("datastores", []):
             if ds not in seen_ext:
                 seen_ext.add(ds)
-                ext_systems.append({"name": ds, "protocol": "Base de données / Store", "purpose": "Persistance", "evidence": first_ev})
+                ext_systems.append({"name": ds, "protocol": "Base de données / Store", "purpose": "Persistance", "evidence": app_ev})
         for br in app.get("brokers", []):
             if br not in seen_ext:
                 seen_ext.add(br)
-                ext_systems.append({"name": br, "protocol": "Messaging / Broker", "purpose": "Événements asynchrones", "evidence": _fmt_ev(messaging[0]) if messaging else first_ev})
+                ext_systems.append({"name": br, "protocol": "Messaging / Broker", "purpose": "Événements asynchrones", "evidence": _fmt_ev(messaging[0]) if messaging else app_ev})
 
     # 4-5. Déclencheurs → domaines (FEAT-*) et cas d'usage (UC-*). Tous les déclencheurs, pas seulement
     # HTTP : un consommateur Kafka, une tâche Quartz ou une opération WCF est un cas d'usage.
@@ -597,12 +654,13 @@ def build_draft_spec_data(
     for f_idx, (dom, trigs) in enumerate(kept_domains, start=1):
         feat_id = f"FEAT-{f_idx:03d}"
         feat_of[dom] = feat_id
+        unique_labels = list(dict.fromkeys(t["label"] for t in trigs))[:4]
         func_domains.append(
             {
                 "id": feat_id,
                 "domain": dom,
                 "name": f"Gestion {dom}",
-                "summary": f"{len(trigs)} déclencheur(s) ({', '.join(t['label'] for t in trigs[:4])})",
+                "summary": f"{len(trigs)} déclencheur(s) ({', '.join(unique_labels)})",
                 "symbol": str(trigs[0]["item"].get("symbol") or dom),
                 "source_anchors": _anchor_dict(trigs[0]["item"]),
                 "evidence": _fmt_ev(trigs[0]["item"]),
@@ -681,7 +739,11 @@ def build_draft_spec_data(
     for d_idx, hint in enumerate(rule_hints[:10], start=1):
         det = hint.get("details") or {}
         sym = str(hint.get("symbol") or hint.get("kind") or f"Rule{d_idx}")
-        val = str(det.get("value") or det.get("values") or "-")[:80]
+        raw_val = det.get("value") if det.get("value") not in (None, "") else det.get("values")
+        if isinstance(raw_val, (list, tuple)):
+            val = " · ".join(str(x) for x in raw_val if x is not None)[:80] or "-"
+        else:
+            val = str(raw_val or "-")[:80]
         decision_tables.append(
             {
                 "id": f"DT-{d_idx:03d}",
@@ -694,17 +756,54 @@ def build_draft_spec_data(
         )
 
     # 7. Stack technique, Interfaces, Modèles de données, Dettes
-    tech_stack: list[dict[str, str]] = []
+    src_root = Path(source_path).expanduser() if source_path else None
+
+    def _extract_manifest_version(manifest_rel: str | None, fw_name: str) -> str:
+        if not manifest_rel or src_root is None or not src_root.is_dir():
+            return "Voir manifest"
+        mpath = src_root / manifest_rel
+        if not mpath.is_file():
+            return "Voir manifest"
+        try:
+            text = mpath.read_text(encoding="utf-8", errors="ignore")[:120_000]
+        except OSError:
+            return "Voir manifest"
+        token = re.escape(fw_name.split()[0])
+        m_cs = re.search(
+            rf'<PackageReference\s+[^>]*Include="[^"]*{token}[^"]*"[^>]*Version="([^"]+)"',
+            text,
+            re.IGNORECASE,
+        )
+        if m_cs:
+            return m_cs.group(1).strip()
+        m_tf = re.search(r"<TargetFramework>([^<]+)</TargetFramework>", text, re.IGNORECASE)
+        if m_tf and "asp.net" in fw_name.lower():
+            return m_tf.group(1).strip()
+        return "Voir manifest"
+
+    stack_by_fw: dict[str, dict[str, Any]] = {}
     for app in apps:
+        app_name = str(app.get("name") or "-")
+        manifest_rel = app.get("entry_manifest")
+        ev = f"`{manifest_rel}:1`" if manifest_rel else first_ev
         for fw in app.get("frameworks", []):
-            tech_stack.append(
-                {
-                    "component": fw,
-                    "version": "Voir manifest",
-                    "role": f"Framework ({app.get('name', '-')})",
-                    "evidence": f"`{app.get('entry_manifest')}:1`" if app.get("entry_manifest") else first_ev,
-                }
-            )
+            ver = _extract_manifest_version(manifest_rel, fw)
+            if fw not in stack_by_fw:
+                stack_by_fw[fw] = {"component": fw, "version": ver, "apps": [app_name], "evidence": ev}
+            else:
+                if app_name not in stack_by_fw[fw]["apps"]:
+                    stack_by_fw[fw]["apps"].append(app_name)
+                if stack_by_fw[fw]["version"] == "Voir manifest" and ver != "Voir manifest":
+                    stack_by_fw[fw]["version"] = ver
+    tech_stack: list[dict[str, str]] = [
+        {
+            "component": item["component"],
+            "version": item["version"],
+            "role": f"Framework ({', '.join(item['apps'][:4])}{'…' if len(item['apps']) > 4 else ''})",
+            "evidence": item["evidence"],
+        }
+        for item in stack_by_fw.values()
+    ]
 
     def _fmt_details(det: Any) -> str:
         if not isinstance(det, dict):
@@ -713,6 +812,7 @@ def build_draft_spec_data(
         for k, lbl in (
             ("topic", "Topic"),
             ("topics", "Topics"),
+            ("topic_expression", "Expression topic"),
             ("queue", "Queue"),
             ("group", "Groupe"),
             ("group_id", "Groupe"),
@@ -720,15 +820,34 @@ def build_draft_spec_data(
             ("schedule", "Planification"),
             ("annotation", "Annotation"),
             ("framework", "Framework"),
+            ("call", "Appel"),
         ):
             val = det.get(k)
             if val:
-                rendered_val = ", ".join(str(x) for x in val) if isinstance(val, list) else str(val)
-                parts.append(f"{lbl}: {rendered_val}")
+                if isinstance(val, list):
+                    rendered_val = ", ".join(str(x) for x in val[:5] if not isinstance(x, (dict, list)))
+                elif isinstance(val, dict):
+                    continue
+                else:
+                    rendered_val = str(val)
+                if rendered_val:
+                    parts.append(f"{lbl}: {rendered_val}")
+        calls = det.get("calls")
+        if isinstance(calls, list) and calls:
+            parts.append(f"{len(calls)} appel(s) interne(s)")
         if parts:
             return " · ".join(parts)[:160]
-        compact = ", ".join(f"{k}={v}" for k, v in det.items() if v not in (None, "", [], {}))
-        return compact[:160] or "-"
+        compact_parts: list[str] = []
+        for k, v in det.items():
+            if v in (None, "", [], {}) or isinstance(v, dict):
+                continue
+            if isinstance(v, list):
+                scalars = [str(x) for x in v[:5] if not isinstance(x, (dict, list))]
+                if scalars:
+                    compact_parts.append(f"{k}={', '.join(scalars)}")
+            else:
+                compact_parts.append(f"{k}={v}")
+        return ", ".join(compact_parts)[:160] or "-"
 
     interfaces = [
         {
@@ -791,6 +910,20 @@ def build_draft_spec_data(
         f"[DÉDUCTION] `{ign['symbol']}` ignoré : {ign['reason']} ({_fmt_ev(ign)})." for ign in ignored
     )
 
+    if len(apps) > 10:
+        deployables = [a for a in apps if a.get("role") not in ("library", "test")]
+        libs = [a for a in apps if a.get("role") == "library"]
+        tests_apps = [a for a in apps if a.get("role") == "test"]
+        in_scope_list = [f"`{a.get('name')}` ({a.get('role')}, {a.get('path', '.')})" for a in deployables]
+        if libs:
+            in_scope_list.append(f"{len(libs)} bibliothèque(s) interne(s) (`{', '.join(a.get('name', '-') for a in libs[:5])}{'…' if len(libs) > 5 else ''}`)")
+        if tests_apps:
+            in_scope_list.append(f"{len(tests_apps)} projet(s) de tests (`{', '.join(a.get('name', '-') for a in tests_apps[:4])}`)")
+        if not in_scope_list:
+            in_scope_list = [f"`{a.get('name')}` ({a.get('role')}, {a.get('path', '.')})" for a in apps[:10]]
+    else:
+        in_scope_list = [f"`{a.get('name')}` ({a.get('role')}, {a.get('path', '.')})" for a in apps] or ["Code source analysé statiquement."]
+
     return {
         "coverage": coverage,
         "project_name": proj,
@@ -799,9 +932,9 @@ def build_draft_spec_data(
         "branch": str(src.get("branch") or "N/A"),
         "commit": str(src.get("commit") or src.get("directory_sha256") or "N/A"),
         "generated_at": date.today().isoformat(),
-        "overall_confidence": "medium",
+        "overall_confidence": "Moyenne",
         "purpose": f"Spécification pré-extraite automatiquement pour `{proj}` ({len(apps)} composant(s), {len(endpoints)} points d'entrée).",
-        "in_scope": [f"`{a.get('name')}` ({a.get('role')}, {a.get('path', '.')})" for a in apps] or ["Code source analysé statiquement."],
+        "in_scope": in_scope_list,
         "out_of_scope": ["Comportements dynamiques non observés statiquement (à valider en revue métier)."],
         "actors": actors,
         "external_systems": ext_systems,
@@ -831,7 +964,7 @@ def build_draft_spec_data(
         },
         "build_and_deployment": {
             "build": ", ".join(sorted({str(a.get("ecosystem", "")) for a in apps if a.get("ecosystem")})) or "-",
-            "tests": "Présents" if any(a.get("has_tests") for a in apps) else "Non détectés",
+            "tests": "Présents" if any(a.get("has_tests") or a.get("role") == "test" for a in apps) else "Non détectés",
             "cicd": "Dockerfile présent" if any(a.get("has_dockerfile") for a in apps) else "Voir workflows CI",
         },
         "technical_risks": risks,

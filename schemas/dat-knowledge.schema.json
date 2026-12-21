@@ -1310,7 +1310,7 @@
     "GeneratorMetadata": {
       "properties": {
         "name": {
-          "default": "MyArchitect Auto-DAT Engine",
+          "default": "MyArchitec Auto-DAT Engine",
           "title": "Name",
           "type": "string"
         },

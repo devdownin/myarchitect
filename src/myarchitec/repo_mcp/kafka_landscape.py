@@ -49,11 +49,32 @@ def _is_repo(path: Path) -> bool:
     return (path / ".git").exists()
 
 
+_PROJECT_ROOT_MARKERS = (
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "package.json",
+    "pyproject.toml",
+    "go.mod",
+    "catalog-info.yaml",
+)
+
+
+def _is_project_root(d: Path) -> bool:
+    if any((d / m).is_file() for m in _PROJECT_ROOT_MARKERS):
+        return True
+    try:
+        return any(d.glob("*.sln"))
+    except OSError:
+        return False
+
+
 def discover_repositories(root: str | Path, max_depth: int = MAX_DEPTH) -> list[Path]:
     """Les dépôts sous ``root`` : chaque dossier qui porte un ``.git``, sans descendre dedans.
 
-    ``root`` lui-même s'il est un dépôt. Sans aucun ``.git`` (copies exportées), chaque sous-dossier
-    direct est lu comme un dépôt — et ``root`` seul s'il n'en a pas.
+    ``root`` lui-même s'il est un dépôt. Sans aucun ``.git`` (copies exportées), recherche les
+    racines de projets (manifeste build / `.sln`) jusqu'à ``max_depth`` ; à défaut, chaque
+    sous-dossier direct — et ``root`` seul s'il n'en a pas.
     """
     base = Path(root)
     if not base.is_dir():
@@ -78,6 +99,27 @@ def discover_repositories(root: str | Path, max_depth: int = MAX_DEPTH) -> list[
     walk(base, 1)
     if found:
         return found
+
+    # Copies exportées sans `.git` : découvrir les projets imbriqués (ex. Domaine/Sous-domaine/Projet)
+    projects: list[Path] = []
+
+    def walk_projects(d: Path, depth: int) -> None:
+        try:
+            children = sorted(p for p in d.iterdir() if p.is_dir())
+        except OSError:
+            return
+        for child in children:
+            if child.name.startswith(".") or child.name in SKIP_DIRS:
+                continue
+            if _is_project_root(child):
+                projects.append(child)
+            elif depth < max_depth:
+                walk_projects(child, depth + 1)
+
+    walk_projects(base, 1)
+    if projects:
+        return projects
+
     direct = sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name not in SKIP_DIRS)
     return direct or [base]
 
@@ -447,9 +489,34 @@ def landscape_tables(landscape: dict[str, Any]) -> dict[str, tuple[list[str], li
              f"{s['findings']['élevée']} / {s['findings']['moyenne']} / {s['findings']['info']}"],
         ],
     )
+    raw_findings = landscape["findings"]
+    config_only = [f for f in raw_findings if f.get("code") == "KL-CONFIG-ONLY"]
+    if len(config_only) > 5:
+        topic_repos = {t["name"]: ", ".join(t.get("repositories") or []) or "—" for t in landscape.get("topics", [])}
+        finding_rows = [
+            [f["severity"], f["code"], f["subject"], f["message"]]
+            for f in raw_findings
+            if f.get("code") != "KL-CONFIG-ONLY"
+        ]
+        by_repo: dict[str, list[str]] = {}
+        for f in config_only:
+            r_lbl = topic_repos.get(f["subject"], "—")
+            by_repo.setdefault(r_lbl, []).append(f["subject"])
+        for r_lbl, subjects in sorted(by_repo.items()):
+            sample = ", ".join(subjects[:3]) + (f", … (+{len(subjects) - 3})" if len(subjects) > 3 else "")
+            finding_rows.append(
+                [
+                    "info",
+                    "KL-CONFIG-ONLY",
+                    f"{len(subjects)} topic(s) ({r_lbl})",
+                    f"Noms présents dans la configuration seulement ({sample}) : aucun envoi ni lecture relié dans le code (détail dans le JSON).",
+                ]
+            )
+    else:
+        finding_rows = [[f["severity"], f["code"], f["subject"], f["message"]] for f in raw_findings]
     tables["findings"] = (
         ["Gravité", "Code", "Sujet", "Constat"],
-        [[f["severity"], f["code"], f["subject"], f["message"]] for f in landscape["findings"]],
+        finding_rows,
     )
     tables["topics"] = (
         ["Topic", "Producteurs", "Consommateurs [groupes]", "Dépôts", "Statut"],

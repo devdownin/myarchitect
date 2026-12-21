@@ -794,6 +794,17 @@ def parse_spec_metrics(
     )
     stores = _match_table(t03, "support", "store") or _match_table(t03, "persistance") or _match_table(t03, "support")
     risks = _match_table(t03, "sévérité") or _match_table(t03, "constat")
+    if not risks and audit_data:
+        for f in audit_data.get("findings") or []:
+            if isinstance(f, dict):
+                risks.append(
+                    [
+                        str(f.get("finding_id") or "-"),
+                        str(f.get("severity") or "medium"),
+                        str(f.get("title") or "-"),
+                        str(f.get("impact") or "-"),
+                    ]
+                )
 
     uc_matches = re.findall(r"^###\s+(UC-\d+)\s+[—-]\s+(.+)$", doc02, re.MULTILINE)
 
@@ -1092,8 +1103,8 @@ def render_actor_surface_matrix(metrics: dict[str, Any], output_path: Path) -> P
 
     for idx, row in enumerate(display):
         actor = textwrap.shorten(_clean_md_inline(row[0] if len(row) > 0 else "-"), width=26, placeholder="…")
-        surface = textwrap.shorten(_clean_md_inline(row[1] if len(row) > 1 else "-"), width=38, placeholder="…")
-        rights = textwrap.shorten(_clean_md_inline(row[2] if len(row) > 2 else "-"), width=62, placeholder="…")
+        surface = textwrap.shorten(_clean_md_inline(row[1] if len(row) > 1 else "-"), width=68, placeholder="…")
+        rights = textwrap.shorten(_clean_md_inline(row[2] if len(row) > 2 else "-"), width=72, placeholder="…")
         posture_lbl, p_bg, p_border, p_txt = _security_posture(rights + " " + surface)
 
         cy = total_h - 0.95 - idx * 0.90
@@ -1180,7 +1191,10 @@ def render_tech_landscape(metrics: dict[str, Any], output_path: Path) -> Path | 
     ax_l.set_yticks(y_l)
     ax_l.set_yticklabels(l_labels, fontsize=8.8, color="#1E293B")
     ax_l.invert_yaxis()
+    from matplotlib.ticker import MaxNLocator
+
     ax_l.set_xlim(0, max(4, int(max(l_vals or [1]) * 1.28)))
+    ax_l.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax_l.spines["top"].set_visible(False)
     ax_l.spines["right"].set_visible(False)
     ax_l.grid(axis="x", linestyle="--", alpha=0.3)
@@ -1207,20 +1221,57 @@ def render_tech_landscape(metrics: dict[str, Any], output_path: Path) -> Path | 
     sev_cols = [DARK_RED, RED, AMBER, "#64748B"]
     sev_vals = [len(sev_buckets[k]) for k in sev_keys]
 
-    y_r = np.arange(len(sev_labels))
-    bars_r = ax_r.barh(y_r, sev_vals, color=sev_cols, height=0.55, edgecolor="white")
-    ax_r.set_yticks(y_r)
-    ax_r.set_yticklabels(sev_labels, fontsize=8.8, color="#1E293B")
-    ax_r.invert_yaxis()
-    ax_r.set_xlim(0, max(3, int(max(sev_vals or [1]) * 1.45)))
-    ax_r.spines["top"].set_visible(False)
-    ax_r.spines["right"].set_visible(False)
-    ax_r.grid(axis="x", linestyle="--", alpha=0.3)
     ax_r.set_title("Dettes & risques techniques par sévérité", fontsize=10.5, fontweight="bold", color=PRIMARY, pad=8)
-    for bar, k, v in zip(bars_r, sev_keys, sev_vals):
-        ids_txt = ", ".join(sev_buckets[k][:4])
-        suffix = f" ({ids_txt})" if ids_txt else ""
-        ax_r.text(v + 0.12, bar.get_y() + bar.get_height() / 2.0, f"{v}{suffix}", va="center", fontsize=8.2, fontweight="bold", color="#1E293B")
+    if sum(sev_vals) == 0:
+        ax_r.axis("off")
+        ax_r.add_patch(
+            patches.FancyBboxPatch(
+                (0.06, 0.22),
+                0.88,
+                0.56,
+                boxstyle="round,pad=0.02,rounding_size=0.06",
+                facecolor=BG_LIGHT,
+                edgecolor=BORDER_GRAY,
+                linewidth=1.2,
+                transform=ax_r.transAxes,
+            )
+        )
+        ax_r.text(
+            0.50,
+            0.54,
+            "Aucune dette technique consolidée",
+            ha="center",
+            va="center",
+            fontsize=9.5,
+            fontweight="bold",
+            color=PRIMARY,
+            transform=ax_r.transAxes,
+        )
+        ax_r.text(
+            0.50,
+            0.39,
+            "(coupler un fichier audit-results.json)",
+            ha="center",
+            va="center",
+            fontsize=8.2,
+            color=SLATE,
+            transform=ax_r.transAxes,
+        )
+    else:
+        y_r = np.arange(len(sev_labels))
+        bars_r = ax_r.barh(y_r, sev_vals, color=sev_cols, height=0.55, edgecolor="white")
+        ax_r.set_yticks(y_r)
+        ax_r.set_yticklabels(sev_labels, fontsize=8.8, color="#1E293B")
+        ax_r.invert_yaxis()
+        ax_r.set_xlim(0, max(3, int(max(sev_vals) * 1.45)))
+        ax_r.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax_r.spines["top"].set_visible(False)
+        ax_r.spines["right"].set_visible(False)
+        ax_r.grid(axis="x", linestyle="--", alpha=0.3)
+        for bar, k, v in zip(bars_r, sev_keys, sev_vals):
+            ids_txt = ", ".join(sev_buckets[k][:4])
+            suffix = f" ({ids_txt})" if ids_txt else ""
+            ax_r.text(v + 0.12, bar.get_y() + bar.get_height() / 2.0, f"{v}{suffix}", va="center", fontsize=8.2, fontweight="bold", color="#1E293B")
 
     fig.suptitle(f"Paysage technique & dettes — {metrics['project_name']}", fontsize=12, fontweight="bold", color=PRIMARY, y=1.02)
     return _save_fig(fig, output_path)

@@ -281,6 +281,8 @@ def build_kafka_flow(
             if not name and d.get("property"):
                 name = groups.resolve(service, "${" + d["property"] + "}")
             if name:
+                name = str(name).strip().rstrip(".")
+            if name:
                 groups.declare(service, name, _site(e))
                 groups.by_path.setdefault((service, e["path"], d.get("call", "")), set()).add(name)
             else:
@@ -293,17 +295,19 @@ def build_kafka_flow(
         service, d = e.get("service", ""), e.get("details", {})
         # Un conteneur déclaré en code porte le groupe de sa méthode : il prime sur celui du fichier.
         if d.get("group"):
-            return d["group"]
+            return str(d["group"]).strip().rstrip(".") or None
         if d.get("group_property") and (g := groups.resolve(service, "${" + d["group_property"] + "}")):
-            return g
+            return str(g).strip().rstrip(".") or None
         if str(d.get("call", "")).startswith("StreamsBuilder"):
             in_file = groups.by_path.get((service, e["path"], "application.id"), set())
-            return next(iter(in_file)) if len(in_file) == 1 else groups.streams_id(service)
+            res = next(iter(in_file)) if len(in_file) == 1 else groups.streams_id(service)
+            return str(res).strip().rstrip(".") if res else None
         in_file = set().union(
             *(v for (svc, path, call), v in groups.by_path.items()
               if svc == service and path == e["path"] and call != "application.id")
         )
-        return next(iter(in_file)) if len(in_file) == 1 else groups.default(service)
+        res = next(iter(in_file)) if len(in_file) == 1 else groups.default(service)
+        return str(res).strip().rstrip(".") if res else None
 
     for e in events:
         kind = e.get("kind")
@@ -500,13 +504,21 @@ def database_label(database: dict[str, Any]) -> str:
     return f"{label} (pilote {', '.join(extra[:2])})" if extra else label
 
 
-GROUP_THRESHOLD = 40
+GROUP_THRESHOLD = 15
+
+_NUMERIC_SUFFIX_TOPIC_RE = re.compile(r"^\d+([A-Za-z][A-Za-z0-9]+)$")
 
 
 def topic_family(name: str) -> str:
-    """``orders.created`` → ``orders`` : le premier segment, que séparent ``.``, ``-`` ou ``_``."""
+    """``orders.created`` → ``orders`` : premier segment séparé par ``.``, ``-`` ou ``_``,
+    ou suffixe commun pour les topics préfixés numériquement (ex. ``25005050TopicIn`` → ``num-TopicIn``)."""
     parts = [p for p in re.split(r"[._-]", name) if p]
-    return parts[0] if len(parts) > 1 else name
+    if len(parts) > 1:
+        return parts[0]
+    m_num = _NUMERIC_SUFFIX_TOPIC_RE.match(name)
+    if m_num:
+        return f"num-{m_num.group(1)}"
+    return name
 
 
 def render_mermaid(graph: dict[str, Any], group: str = "auto") -> str:
@@ -570,7 +582,12 @@ def _render_grouped(graph: dict[str, Any]) -> str:
         if any(e["service"] == s["name"] for e in graph["edges"]):
             lines.append(f'    {_id("svc_", s["name"])}["{_label(s["name"])}"]:::service')
     for fam, names in sorted(families.items()):
-        label = names[0] if len(names) == 1 else f"{fam}.* · {len(names)} topics"
+        if len(names) == 1:
+            label = names[0]
+        elif fam.startswith("num-"):
+            label = f"<num>{fam[4:]} · {len(names)} topics"
+        else:
+            label = f"{fam}.* · {len(names)} topics"
         lines.append(f'    {_id("fam_", fam)}{{{{"{_label(label)}"}}}}:::topic')
     agg: dict[tuple[str, str, str], set[str]] = {}
     for e in graph["edges"]:
