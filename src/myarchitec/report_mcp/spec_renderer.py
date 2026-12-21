@@ -454,7 +454,9 @@ def _render_from_spec_data(
     commit = commit_raw[:8] if re.fullmatch(r"[0-9a-fA-F]{16,64}", commit_raw) else commit_raw
     generated_at = str(spec_data.get("generated_at") or date.today().isoformat())
     # Sans indication, rien n'autorise « high » : la confiance se déclare, elle ne se présume pas.
-    confidence = str(spec_data.get("overall_confidence") or "non évaluée")
+    _conf_map = {"high": "Élevée", "medium": "Moyenne", "low": "Faible"}
+    raw_conf = str(spec_data.get("overall_confidence") or "non évaluée").strip()
+    confidence = _conf_map.get(raw_conf.lower(), raw_conf)
     nav_bar = "[01 Vue d'ensemble](01-project-overview.md) · [02 Spécifications fonctionnelles](02-functional-specifications.md) · [03 Spécifications techniques](03-technical-specifications.md)"
 
     purpose = str(spec_data.get("purpose") or "Synthèse extraite statiquement depuis le code et les configurations du projet.")
@@ -664,7 +666,7 @@ def _render_from_spec_data(
             "\n### Tables de décision candidates\n\n"
             + _table("| ID | Symbole | Condition | Seuils / Valeurs | Preuve |", dt_rows, "Aucune table de décision.")
         )
-    extra_func_md = "\n".join(extra_func_parts)
+    extra_func_md = ("\n".join(extra_func_parts) + "\n") if extra_func_parts else ""
 
     doc02 = f"""# 02 — Spécifications fonctionnelles : {project_name}
 

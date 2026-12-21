@@ -193,7 +193,11 @@ def _format_scalar(value: Any, *, raw: bool, escape_html: bool) -> str:
     if isinstance(value, bool):
         text = "true" if value else "false"
     elif isinstance(value, (list, tuple)):
-        text = ", ".join(str(x) for x in value if x is not None)
+        items = [str(x).strip() for x in value if x is not None and str(x).strip()]
+        if len(items) > 1 and any(item.endswith(".") for item in items[:-1]):
+            text = " ".join(items)
+        else:
+            text = ", ".join(items)
     else:
         text = str(value)
     if raw:

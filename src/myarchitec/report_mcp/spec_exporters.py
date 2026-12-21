@@ -63,7 +63,10 @@ def export_inferred_openapi(
 
     for ep in endpoints:
         det = ep.get("details") or {}
+        sym_str = str(ep.get("symbol") or "")
         raw_route = str(det.get("route") or "/").strip().split("?", 1)[0]
+        if re.match(r"^WeatherForecast(?:Controller)?\b", sym_str) or "weatherforecast" in raw_route.lower():
+            continue
         if not raw_route.startswith("/"):
             raw_route = "/" + raw_route
         raw_method = str(det.get("method") or "GET").strip().lower()
@@ -80,7 +83,7 @@ def export_inferred_openapi(
             for pname in _PATH_PARAM_RE.findall(raw_route)
         ]
 
-        op_slug = re.sub(r"[^A-Za-z0-9_]+", "_", f"{method}_{raw_route}").strip("_")
+        op_slug = re.sub(r"[^A-Za-z0-9]+", "_", f"{method}_{raw_route.lstrip('/')}").strip("_")
         op: dict[str, Any] = {
             "tags": [tag],
             "summary": f"{ep.get('symbol') or tag} ({ep.get('kind')})",

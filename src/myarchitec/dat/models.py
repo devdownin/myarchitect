@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 DAT_SCHEMA_VERSION = "1.0.0"
 DAT_TEMPLATE_VERSION = "1.0.0"
-DAT_GENERATOR_NAME = "MyArchitect Auto-DAT Engine"
+DAT_GENERATOR_NAME = "MyArchitec Auto-DAT Engine"
 
 
 class FactQualification(StrEnum):

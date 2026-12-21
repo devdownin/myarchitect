@@ -181,9 +181,15 @@ def build_project_dossier(
         if spec_res.get("html_path"):
             hp = Path(spec_res["html_path"])
             lines.append(f"- **Tableau de bord HTML Specs :** [`{_rel_link(hp)}`]({_rel_link(hp)})")
+        _spec_doc_labels = {
+            "01-project-overview.md": "Vue d'ensemble (01)",
+            "02-functional-specifications.md": "Spécifications fonctionnelles (02)",
+            "03-technical-specifications.md": "Spécifications techniques (03)",
+        }
         for fn in SPEC_FILENAMES:
             fp = resolved_specs / fn
-            lines.append(f"- **Document source :** [`{_rel_link(fp)}`]({_rel_link(fp)})")
+            lbl_doc = _spec_doc_labels.get(fn, "Document source")
+            lines.append(f"- **{lbl_doc} :** [`{_rel_link(fp)}`]({_rel_link(fp)})")
         trace_p = resolved_specs / "spec-traceability.json"
         if trace_p.is_file():
             lines.append(f"- **Traçabilité QA :** [`{_rel_link(trace_p)}`]({_rel_link(trace_p)})")

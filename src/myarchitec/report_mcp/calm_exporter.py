@@ -109,8 +109,10 @@ def export_calm_architecture(
         }
     )
 
-    # Services / Applications
-    app_list = apps if apps else [{"name": project_name, "ecosystem": "application", "role": "service"}]
+    # Services / Applications (ne pas promouvoir les bibliothèques internes / tests si des services déployables existent)
+    deployable_apps = [a for a in apps if a.get("role") not in ("test", "library")]
+    selected_apps = deployable_apps or [a for a in apps if a.get("role") != "test"] or apps
+    app_list = selected_apps if selected_apps else [{"name": project_name, "ecosystem": "application", "role": "service"}]
     multi_app = len(app_list) > 1
     service_ids: list[str] = []
     service_by_name: dict[str, str] = {}

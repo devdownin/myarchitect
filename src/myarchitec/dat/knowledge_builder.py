@@ -25,6 +25,7 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
+from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
 from .c4_builder import build_c4_diagrams
@@ -200,19 +201,46 @@ def _build_security_posture(
     context_sig: dict[str, Any],
     inventory: dict[str, Any],
     deployment: DeploymentSnapshot | None,
+    security_boundaries: list[dict[str, Any]] | None = None,
 ) -> SecurityPosture:
     hits = heuristics.get("heuristics", [])
     by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
     deps = inventory.get("dependencies", [])
     dep_names = " ".join(str(d.get("name", "")).lower() for d in deps if isinstance(d, dict))
+    fw_names = " ".join(
+        str(fw.get("name", "") if isinstance(fw, dict) else fw).lower()
+        for fw in (inventory.get("frameworks") or [])
+    )
     ctx_text = json.dumps(context_sig, ensure_ascii=False).lower()
+    sec_bounds = security_boundaries or []
+    sb_text = json.dumps(sec_bounds, ensure_ascii=False).lower() if sec_bounds else ""
+    sb_roles: list[str] = []
+    sb_refs: list[str] = []
+    for sb in sec_bounds:
+        if not isinstance(sb, dict):
+            continue
+        det = sb.get("details") or {}
+        for r in det.get("roles") or []:
+            rs = str(r).strip()
+            if rs and rs not in sb_roles:
+                sb_roles.append(rs)
+        if sb.get("path") and sb.get("start_line"):
+            ref = f"{sb['path']}:{sb['start_line']}"
+            if ref not in sb_refs:
+                sb_refs.append(ref)
 
-    has_oidc = any(k in dep_names or k in ctx_text for k in ("oauth", "oidc", "keycloak", "jwt", "security", "auth0", "msal"))
+    has_oidc = any(
+        k in dep_names or k in fw_names or k in ctx_text or k in sb_text
+        for k in ("oauth", "oidc", "keycloak", "jwt", "security", "auth0", "msal", "authorize", "preauthorize", "securityfilterchain")
+    )
     has_tls = any(k in ctx_text for k in ("tls", "https", "ssl", "ingress"))
-    has_rbac = any(k in ctx_text for k in ("rbac", "role", "preauthorize", "authorize"))
+    has_rbac = bool(sb_roles) or any(
+        k in ctx_text or k in sb_text for k in ("rbac", "role", "preauthorize", "authorize", "hasrole", "policy")
+    )
+    ci_cd_entries = inventory.get("ci_cd_files") or inventory.get("ci_cd") or []
     has_sbom = any(
         "sbom" in str(p).lower() or "cyclonedx" in str(p).lower()
-        for p in inventory.get("ci_cd_files", [])
+        for p in ci_cd_entries
     )
     sec_hits = int((by_rule.get("SEC-001") or {}).get("total_occurrences") or 0)
     sens_vars = [v for v in (deployment.variable_refs if deployment else []) if v.is_sensitive]
@@ -237,9 +265,18 @@ def _build_security_posture(
     axes = [
         _axis(
             "Authentification & autorisation",
-            "Mécanisme d'authentification détecté (OIDC/JWT/Security) — portée exacte à confirmer." if has_oidc else "Aucun mécanisme d'authentification explicitement identifié dans les manifestes.",
+            (
+                f"Mécanisme d'authentification / autorisation détecté (rôles/politiques : {', '.join(sb_roles[:6])}) — portée exacte à confirmer."
+                if sb_roles
+                else (
+                    "Mécanisme d'authentification détecté (OIDC/JWT/Security) — portée exacte à confirmer."
+                    if has_oidc
+                    else "Aucun mécanisme d'authentification explicitement identifié dans les manifestes."
+                )
+            ),
             FactQualification.INFERRED if has_oidc else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if has_oidc else ConfidenceLevel.NONE,
+            refs=sb_refs[:5] if has_oidc else [],
             gaps=[] if has_oidc else ["Documenter le protocole d'authentification (OIDC/OAuth2/SAML) et les scopes."],
         ),
         _axis(
@@ -293,9 +330,18 @@ def _build_security_posture(
         ),
         _axis(
             "RBAC & permissions",
-            "Indices de contrôle d'accès par rôles (RBAC) détectés dans le code." if has_rbac else "Matrice RBAC / permissions non identifiée.",
+            (
+                f"Contrôle d'accès par rôles / politiques détecté dans le code ({', '.join(sb_roles[:6])})."
+                if sb_roles
+                else (
+                    "Indices de contrôle d'accès par rôles (RBAC) détectés dans le code."
+                    if has_rbac
+                    else "Matrice RBAC / permissions non identifiée."
+                )
+            ),
             FactQualification.INFERRED if has_rbac else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if has_rbac else ConfidenceLevel.NONE,
+            refs=sb_refs[:5] if has_rbac else [],
             gaps=["Formaliser la matrice rôles × permissions."],
         ),
         _axis(
@@ -674,6 +720,24 @@ def build_architecture_knowledge(
         nfr_specs_res = extract_nfr_specs(source_path=root)
         nfr_cand_res = propose_nfr_candidates(source_path=root)
         adrs_val, adrs_prop = _extract_adrs(root)
+        try:
+            _surf_all = extract_specification_surfaces(
+                source_path=root,
+                max_items_per_category=80,
+            ).get("surfaces", {})
+            sec_surfaces = list(_surf_all.get("security_boundaries", []) or [])
+            for ep in _surf_all.get("endpoints", []) or []:
+                acc = (ep.get("details") or {}).get("access") if isinstance(ep, dict) else None
+                if isinstance(acc, dict) and (acc.get("roles") or acc.get("rule")):
+                    sec_surfaces.append(
+                        {
+                            "path": ep.get("path"),
+                            "start_line": ep.get("start_line"),
+                            "details": {"roles": acc.get("roles") or [], "rule": acc.get("rule")},
+                        }
+                    )
+        except Exception:  # noqa: BLE001
+            sec_surfaces = []
 
         # Identité déclarée (catalog-info.yaml) vs inférée
         resolver = IdentityResolver(root)
@@ -782,19 +846,60 @@ def build_architecture_knowledge(
             if isinstance(raw_mods, dict)
             else (raw_mods if isinstance(raw_mods, list) else [])
         )
-        modules = [str(m.get("name") or m.get("path") or "") for m in mods_list if isinstance(m, dict)]
-        stacks = [str(s) for s in inv.get("stacks", [])]
+        modules: list[str] = []
+        for m in mods_list:
+            mname = str(m.get("name") or m.get("path") or "") if isinstance(m, dict) else str(m or "")
+            if mname and mname not in modules:
+                modules.append(mname)
+
+        # Stacks : compatibilité `inv["stacks"]` + clés réelles `frameworks` & `languages`
+        stacks: list[str] = []
+        for raw_s in inv.get("stacks") or []:
+            s_val = str(raw_s).strip()
+            if s_val and s_val not in stacks:
+                stacks.append(s_val)
+        for fw in inv.get("frameworks") or []:
+            fw_name = str(fw.get("name") if isinstance(fw, dict) else fw).strip()
+            if fw_name and fw_name not in stacks:
+                stacks.append(fw_name)
+        for lang in inv.get("languages") or []:
+            lang_name = str(lang.get("name") if isinstance(lang, dict) else lang).strip()
+            if lang_name and lang_name not in stacks:
+                stacks.append(lang_name)
+
+        topo_apps = [
+            c for c in (topo.get("components") or topo.get("applications") or [])
+            if isinstance(c, dict)
+        ]
+        # Compléter les modules C4 Niveau 3 avec les sous-projets non-tests si l'inventaire n'a pas déjà >= 2 modules
+        if len(modules) < 2:
+            for app in topo_apps:
+                if str(app.get("role") or "") == "test":
+                    continue
+                aname = str(app.get("name") or app.get("id") or "").strip()
+                if aname and aname not in modules:
+                    modules.append(aname)
+
+        deployable_comps = [
+            c for c in topo_apps if str(c.get("role") or "") not in ("test", "library")
+        ]
+        selected_comps = (
+            deployable_comps
+            or [c for c in topo_apps if str(c.get("role") or "") != "test"]
+            or topo_apps
+        )
+
         raw_containers: list[ContainerBlock] = []
-        for comp in topo.get("components", [])[:14]:
-            if not isinstance(comp, dict):
-                continue
+        for comp in selected_comps[:14]:
             cname = str(comp.get("name") or comp.get("id") or resolved_cid)
             cpath = str(comp.get("path") or ".")
+            comp_fws = [str(x) for x in (comp.get("frameworks") or []) if str(x).strip()]
+            comp_tech = ", ".join(comp_fws[:3]) if comp_fws else (", ".join(stacks[:3]) if stacks else "Application")
             raw_containers.append(
                 ContainerBlock(
                     name=cname,
-                    kind=str(comp.get("kind") or "service"),
-                    technology=", ".join(stacks[:3]) if stacks else "Application",
+                    kind=str(comp.get("kind") or comp.get("role") or "service"),
+                    technology=comp_tech,
                     responsibility=f"Composant détecté dans `{cpath}`.",
                     qualification=FactQualification.DECLARED if identity_declared else FactQualification.INFERRED,
                     evidence_refs=[f"{cpath}"] if cpath else [],
@@ -813,31 +918,79 @@ def build_architecture_knowledge(
             )
 
         dep_names_low = " ".join(str(d.get("name", "")).lower() for d in inv.get("dependencies", []) if isinstance(d, dict))
-        datastores = [
-            label
-            for kw, label in (
-                ("postgres", "PostgreSQL"),
-                ("mysql", "MySQL"),
-                ("oracle", "Oracle DB"),
-                ("sqlserver", "SQL Server"),
-                ("mongo", "MongoDB"),
-                ("redis", "Redis"),
-                ("elastic", "Elasticsearch"),
-            )
-            if kw in dep_names_low
-        ]
+        ds_norm_map = {
+            "postgres": "PostgreSQL",
+            "postgresql": "PostgreSQL",
+            "mysql": "MySQL",
+            "oracle": "Oracle DB",
+            "oracle db": "Oracle DB",
+            "sqlserver": "SQL Server",
+            "sql server": "SQL Server",
+            "mongo": "MongoDB",
+            "mongodb": "MongoDB",
+            "redis": "Redis",
+            "elastic": "Elasticsearch",
+            "elasticsearch": "Elasticsearch",
+            "h2": "H2",
+        }
+        datastores: list[str] = []
+
+        def _add_ds(raw_label: str) -> None:
+            low = raw_label.strip().lower()
+            if not low:
+                return
+            canonical = ds_norm_map.get(low, raw_label.strip())
+            if canonical not in datastores:
+                datastores.append(canonical)
+
+        for ds_item in inv.get("datastores") or []:
+            _add_ds(str(ds_item.get("name") if isinstance(ds_item, dict) else ds_item))
+        for app in topo_apps:
+            for ds_item in app.get("datastores") or []:
+                _add_ds(str(ds_item))
+        for kw, label in (
+            ("postgres", "PostgreSQL"),
+            ("mysql", "MySQL"),
+            ("oracle", "Oracle DB"),
+            ("sqlserver", "SQL Server"),
+            ("mongo", "MongoDB"),
+            ("redis", "Redis"),
+            ("elastic", "Elasticsearch"),
+        ):
+            if kw in dep_names_low:
+                _add_ds(label)
+
         brokers: list[str] = []
-        if kafka.get("topics") or "kafka" in dep_names_low:
-            brokers.append("Apache Kafka")
+
+        def _add_broker(raw_label: str) -> None:
+            low = raw_label.strip().lower()
+            if not low:
+                return
+            canonical = (
+                "Apache Kafka"
+                if "kafka" in low
+                else ("RabbitMQ" if ("rabbit" in low or "amqp" in low) else raw_label.strip())
+            )
+            if canonical not in brokers:
+                brokers.append(canonical)
+
+        for br_item in inv.get("brokers") or []:
+            _add_broker(str(br_item.get("name") if isinstance(br_item, dict) else br_item))
+        for app in topo_apps:
+            for br_item in app.get("brokers") or []:
+                _add_broker(str(br_item))
+        if kafka.get("topics") or kafka.get("has_kafka") or "kafka" in dep_names_low:
+            _add_broker("Apache Kafka")
         if "rabbit" in dep_names_low or "amqp" in dep_names_low:
-            brokers.append("RabbitMQ")
+            _add_broker("RabbitMQ")
 
         external_systems: list[tuple[str, str, str]] = []
         if deployment_snap is not None:
             external_systems.append(("Octopus Deploy", "CD / REST", "OBSERVED"))
-        for topic in [str(t.get("name") or t) for t in (kafka.get("topics") or [])[:4]]:
-            if topic:
-                external_systems.append((f"Topic {topic}", "Kafka", "INFERRED"))
+        if "Apache Kafka" not in brokers:
+            for topic in [str(t.get("name") or t) for t in (kafka.get("topics") or [])[:4]]:
+                if topic:
+                    external_systems.append((f"Topic {topic}", "Kafka", "INFERRED"))
 
         ctx_dump = json.dumps(ctx_sig, ensure_ascii=False).lower()
         has_oidc_or_ingress = any(k in dep_names_low or k in ctx_dump for k in ("oidc", "oauth", "keycloak", "ingress"))
@@ -963,7 +1116,7 @@ def build_architecture_knowledge(
                 fact_id="STRAT-STYLE",
                 domain="strategy",
                 label="Style architectural",
-                value=f"Topologie détectée : {topo.get('mode', 'single-repo')} ({len(raw_containers)} bloc(s))",
+                value=f"Topologie détectée : {topo.get('mode') or topo.get('topology') or 'single-repo'} ({len(raw_containers)} bloc(s))",
                 qualification=FactQualification.INFERRED,
                 confidence=ConfidenceLevel.MEDIUM,
                 provenance=Provenance(
@@ -975,7 +1128,7 @@ def build_architecture_knowledge(
             )
         ]
 
-        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap)
+        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces)
         quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
 
         mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"
