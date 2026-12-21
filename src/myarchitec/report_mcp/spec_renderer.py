@@ -450,10 +450,12 @@ def _render_from_spec_data(
     topology = str(spec_data.get("topology") or "single_repo_local")
     repo = str(spec_data.get("repository") or "N/A")
     branch = str(spec_data.get("branch") or "N/A")
-    commit = str(spec_data.get("commit") or "N/A")
+    commit_raw = str(spec_data.get("commit") or "N/A")
+    commit = commit_raw[:8] if re.fullmatch(r"[0-9a-fA-F]{16,64}", commit_raw) else commit_raw
     generated_at = str(spec_data.get("generated_at") or date.today().isoformat())
     # Sans indication, rien n'autorise « high » : la confiance se déclare, elle ne se présume pas.
     confidence = str(spec_data.get("overall_confidence") or "non évaluée")
+    nav_bar = "[01 Vue d'ensemble](01-project-overview.md) · [02 Spécifications fonctionnelles](02-functional-specifications.md) · [03 Spécifications techniques](03-technical-specifications.md)"
 
     purpose = str(spec_data.get("purpose") or "Synthèse extraite statiquement depuis le code et les configurations du projet.")
     in_scope = spec_data.get("in_scope") or ["Périmètre principal extrait des manifests et points d'entrée."]
@@ -526,13 +528,18 @@ def _render_from_spec_data(
         for g in glossary
     )
 
+    volumetry = f"{len(applications)} application(s) · {len(domains)} FEAT · {len(use_cases)} UC · {len(business_rules)} RG · {len(interfaces)} interface(s)"
+
     doc01 = f"""# 01 — Vue d'ensemble du projet : {project_name}
+
+> {nav_bar}
 
 ## 1. Fiche d'identité & périmètre
 
 - **Projet** : `{project_name}`
 - **Topologie détectée** : `{topology}`
 - **Source** : `{repo}` (branche `{branch}`, commit `{commit}`)
+- **Volumétrie** : {volumetry}
 - **Date d'analyse** : `{generated_at}` · **Confiance globale** : `{confidence}`
 {f"- **Audit d'architecture lié** : `{audit_data.get('audit_id')}` (score `{audit_data.get('summary', {}).get('overall_maturity', {}).get('score_0_100')}/100`)" if audit_data else ""}
 
@@ -625,7 +632,43 @@ def _render_from_spec_data(
         for r in business_rules
     )
 
+    gwt_scenarios = spec_data.get("gwt_scenarios") or []
+    decision_tables = spec_data.get("decision_tables") or []
+    extra_func_parts: list[str] = []
+    if gwt_scenarios:
+        gwt_rows = "\n".join(
+            _md_row(
+                s.get("id", "-"),
+                s.get("title", "-"),
+                f"Étant donné {s.get('given', '-')} / Quand {s.get('when', '-')} / Alors {s.get('then', '-')}",
+                s.get("evidence", "-"),
+            )
+            for s in gwt_scenarios
+        )
+        extra_func_parts.append(
+            "\n### Scénarios Given / When / Then candidats\n\n"
+            + _table("| ID | Scénario | Comportement attendu | Preuve |", gwt_rows, "Aucun scénario GWT.")
+        )
+    if decision_tables:
+        dt_rows = "\n".join(
+            _md_row(
+                d.get("id", "-"),
+                d.get("rule_symbol", "-"),
+                d.get("condition", "-"),
+                d.get("threshold_or_values", "-"),
+                d.get("evidence", "-"),
+            )
+            for d in decision_tables
+        )
+        extra_func_parts.append(
+            "\n### Tables de décision candidates\n\n"
+            + _table("| ID | Symbole | Condition | Seuils / Valeurs | Preuve |", dt_rows, "Aucune table de décision.")
+        )
+    extra_func_md = "\n".join(extra_func_parts)
+
     doc02 = f"""# 02 — Spécifications fonctionnelles : {project_name}
+
+> {nav_bar}
 
 ## 1. Domaines fonctionnels & fonctionnalités (`FEAT-*`)
 
@@ -642,7 +685,7 @@ def _render_from_spec_data(
 ## 4. Règles métier (`RG-*`), seuils & états
 
 {_table("| ID | Règle métier | Paramètres / seuils | Niveau | Preuves |", rg_rows, "Aucune règle métier extraite.")}
-{render_state_machines(spec_data.get("state_machines") or [])}
+{render_state_machines(spec_data.get("state_machines") or [])}{extra_func_md}
 ## 5. Interfaces, comportements dégradés & hypothèses à valider
 
 ### Comportements dégradés & gestion d'erreurs fonctionnelles
@@ -671,6 +714,8 @@ def _render_from_spec_data(
     )
 
     doc03 = f"""# 03 — Spécifications techniques : {project_name}
+
+> {nav_bar}
 
 ## 1. Architecture logicielle & composants
 

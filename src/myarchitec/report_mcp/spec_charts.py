@@ -208,6 +208,8 @@ def _parse_node_token(token: str) -> tuple[str, str | None]:
     if not tok:
         return "", None
     patterns = (
+        r'^([A-Za-z0-9_.\-]+)\[\["(.+?)"\]\]$',
+        r'^([A-Za-z0-9_.\-]+)\[\[(.+?)\]\]$',
         r'^([A-Za-z0-9_.\-]+)\[\("(.+?)"\)\]$',
         r'^([A-Za-z0-9_.\-]+)\(\("(.+?)"\)\)$',
         r'^([A-Za-z0-9_.\-]+)\["(.+?)"\]$',
@@ -535,31 +537,40 @@ def _render_state_diagram_png(src: str, output_path: Path, title: str | None) ->
         return _render_flowchart_png(src, output_path, title)
 
     n_states = len(states)
-    fig_w = max(9.8, n_states * 3.4 + 2.2)
-    fig_h = 5.4
+    multi_row = n_states > 4
+    per_row = (n_states + 1) // 2 if multi_row else n_states
+    fig_w = max(9.8, per_row * 3.4 + 2.2)
+    fig_h = 7.2 if multi_row else 5.4
     fig, ax = plt.subplots(figsize=(min(14.0, fig_w), fig_h))
-    total_w = n_states * 3.55 + 2.2
+    total_w = per_row * 3.55 + 2.2
     ax.set_xlim(0, total_w)
-    ax.set_ylim(0, 5.4)
+    ax.set_ylim(0, fig_h)
     ax.axis("off")
 
-    state_cy = 2.95
+    top_cy = 4.9 if multi_row else 2.95
+    bot_cy = 2.0
     pos: dict[str, tuple[float, float]] = {}
     has_start = any(u == "[*]" for u, _, _ in transitions)
     start_x = 0.85
     if has_start:
-        pos["[*]"] = (start_x, state_cy)
-        ax.add_patch(patches.Circle((start_x, state_cy), 0.17, facecolor=PRIMARY, edgecolor="white", linewidth=1.5, zorder=5))
+        pos["[*]"] = (start_x, top_cy)
+        ax.add_patch(patches.Circle((start_x, top_cy), 0.17, facecolor=PRIMARY, edgecolor="white", linewidth=1.5, zorder=5))
 
     x_offset = 2.95 if has_start else 2.0
     box_w = 2.05
     box_h = 0.90
     for idx, st in enumerate(states):
-        cx = x_offset + idx * 3.55
-        pos[st] = (cx, state_cy)
+        if multi_row and idx >= per_row:
+            col_i = idx - per_row
+            cy = bot_cy
+        else:
+            col_i = idx
+            cy = top_cy
+        cx = x_offset + col_i * 3.55
+        pos[st] = (cx, cy)
         bg, border, txt_col = _state_style(st)
         box = patches.FancyBboxPatch(
-            (cx - box_w / 2, state_cy - box_h / 2),
+            (cx - box_w / 2, cy - box_h / 2),
             box_w,
             box_h,
             boxstyle="round,pad=0.02,rounding_size=0.14",
@@ -569,7 +580,7 @@ def _render_state_diagram_png(src: str, output_path: Path, title: str | None) ->
             zorder=4,
         )
         ax.add_patch(box)
-        ax.text(cx, state_cy, st, ha="center", va="center", fontsize=9.5, fontweight="bold", color=txt_col, zorder=5)
+        ax.text(cx, cy, st, ha="center", va="center", fontsize=9.5, fontweight="bold", color=txt_col, zorder=5)
 
     back_seen = 0
     fwd_seen = 0
@@ -1029,9 +1040,37 @@ def render_functional_capability_map(metrics: dict[str, Any], output_path: Path)
 
 def _security_posture(rights_text: str) -> tuple[str, str, str, str]:
     low = rights_text.lower()
-    if any(k in low for k in ("non authentifi", "sans auth", "désactivé par défaut", "no auth")):
+    if any(
+        k in low
+        for k in (
+            "non authentifi",
+            "sans auth",
+            "aucune auth",
+            "désactivé par défaut",
+            "no auth",
+            "anonyme",
+            "permitall",
+            "allowanonymous",
+            "à préciser",
+        )
+    ):
         return "Sans auth native", "#FEE2E2", RED, DARK_RED
-    if any(k in low for k in ("oauth", "jwt", "bearer", "tls", "hmac", "scope", "approbation")):
+    if any(
+        k in low
+        for k in (
+            "oauth",
+            "jwt",
+            "bearer",
+            "tls",
+            "hmac",
+            "scope",
+            "approbation",
+            "preauthorize",
+            "authorize",
+            "hasrole",
+            "authenticated",
+        )
+    ):
         return "Auth / Garde-fou fort", "#DCFCE7", GREEN, "#166534"
     return "Accès restreint / mixte", "#FEF3C7", AMBER, "#92400E"
 
@@ -1128,15 +1167,14 @@ def render_tech_landscape(metrics: dict[str, Any], output_path: Path) -> Path | 
     fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(10.6, 4.1), gridspec_kw={"width_ratios": [1.15, 1.0]})
 
     # Panneau gauche : synthèse des couches techniques recensées
-    l_labels = ["Apps / Services", "Stack & Libs", "Interfaces / APIs", "Supports données", "Règles métier (RG)"]
+    l_labels = ["Apps / Services", "Stack & Libs", "Interfaces / APIs", "Supports données"]
     l_vals = [
         len(metrics["applications"]),
         len(stack),
         len(metrics["interfaces"]),
         len(stores),
-        len(metrics["business_rules"]),
     ]
-    l_cols = [PRIMARY, SECONDARY, "#0284C7", TEAL, INDIGO]
+    l_cols = [PRIMARY, SECONDARY, "#0284C7", TEAL]
     y_l = np.arange(len(l_labels))
     bars_l = ax_l.barh(y_l, l_vals, color=l_cols, height=0.58, edgecolor="white")
     ax_l.set_yticks(y_l)

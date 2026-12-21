@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
+from datetime import date
 import json
 from pathlib import Path
 import re
+import shutil
 from typing import Any, Literal
 
 import yaml
@@ -282,29 +284,52 @@ def export_madr_files(
     adrs: Sequence[dict[str, Any]],
     output_dir: str | Path,
 ) -> dict[str, Any]:
-    """Exporte une liste d'ADR au format Markdown MADR (`ADR-NNN-<slug>.md`)."""
+    """Exporte une liste d'ADR au format Markdown MADR v3 (`ADR-NNN-<slug>.md`)."""
     out = Path(output_dir).expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     files: list[str] = []
+    today_iso = date.today().isoformat()
     for idx, adr in enumerate(adrs, start=1):
         adr_id = str(adr.get("adr_id") or f"ADR-{idx:03d}").strip()
         title = str(adr.get("title") or adr_id).strip()
         slug = re.sub(r"[^a-z0-9-]+", "-", title.lower()).strip("-") or "decision"
         status = str(adr.get("status") or "PROPOSED_TO_CONFIRM").strip()
+        madr_status = "accepted" if status.upper() == "VALIDATED" else "proposed"
+        qualification = str(adr.get("qualification") or "DECLARED").strip()
         decision = str(adr.get("decision") or "-").strip()
+        context_txt = str(adr.get("context") or f"Décision architecturale recensée pour `{title}`.").strip()
         rationale = str(adr.get("rationale") or "Non renseigné.").strip()
+        options = adr.get("considered_options") or [decision]
+        consequences = str(adr.get("consequences") or "À valider lors de la revue d'architecture.").strip()
+        decision_makers = str(adr.get("decision_makers") or "Comité Architecture (CAT)").strip()
         comps = ", ".join(adr.get("linked_components") or []) or "-"
         reqs = ", ".join(adr.get("linked_requirements") or []) or "-"
         findings = ", ".join(adr.get("linked_findings") or []) or "-"
+        options_md = "\n".join(f"- {opt}" for opt in options)
         md = (
+            "---\n"
+            f"status: {madr_status}\n"
+            f"date: {adr.get('date') or today_iso}\n"
+            f"decision-makers: {decision_makers}\n"
+            f"qualification: {qualification}\n"
+            "---\n\n"
             f"# {adr_id} — {title}\n\n"
-            f"- **Statut :** `{status}`\n"
-            f"- **Qualification :** `{adr.get('qualification', 'DECLARED')}`\n"
+            "## Contexte et problème\n\n"
+            f"{context_txt}\n\n"
+            "## Options envisagées\n\n"
+            f"{options_md}\n\n"
+            "## Décision retenue\n\n"
+            f"{decision}\n\n"
+            "## Justification\n\n"
+            f"{rationale}\n\n"
+            "## Conséquences\n\n"
+            f"{consequences}\n\n"
+            "## Traçabilité MyArchitec\n\n"
+            f"- **Statut interne :** `{status}`\n"
+            f"- **Qualification :** `{qualification}`\n"
             f"- **Composants liés :** {comps}\n"
             f"- **Exigences liées :** {reqs}\n"
-            f"- **Constats liés :** {findings}\n\n"
-            f"## Décision\n\n{decision}\n\n"
-            f"## Justification\n\n{rationale}\n"
+            f"- **Constats liés :** {findings}\n"
         )
         leaked = contains_unredacted_secret(md)
         if leaked:
@@ -332,6 +357,7 @@ def export_backstage_techdocs(
 
     nav_entries: list[dict[str, str]] = [{"Accueil": "index.md"}]
     copied_docs: list[str] = []
+    copied_assets: list[str] = []
 
     candidates = [
         ("Vue d'ensemble projet", "01-project-overview.md", [src_root / "01-project-overview.md", src_root / "specs" / "01-project-overview.md"]),
@@ -356,6 +382,16 @@ def export_backstage_techdocs(
         nav_entries.append({title: dest_name})
         copied_docs.append(dest_name)
 
+    # Copie des figures PNG générées dans docs/assets/
+    assets_dir = docs_dir / "assets"
+    for fig_dir in (src_root / "figures", src_root / "specs" / "figures"):
+        if fig_dir.is_dir():
+            for png in sorted(fig_dir.glob("*.png")):
+                assets_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(png, assets_dir / png.name)
+                if png.name not in copied_assets:
+                    copied_assets.append(png.name)
+
     # Page d'accueil docs/index.md
     index_lines = [
         f"# {project_name} — Documentation d'architecture (MyArchitec)",
@@ -370,12 +406,37 @@ def export_backstage_techdocs(
             index_lines.append(f"- [{k}]({v})")
     if len(nav_entries) == 1:
         index_lines.append("- *Aucun livrable Markdown source trouvé dans le dossier.*")
+
+    aac_links: list[str] = []
+    for label, fname in (
+        ("Contrat OpenAPI 3.1 inféré", "openapi-inferred.yaml"),
+        ("Modèle Structurizr C4", "workspace.dsl"),
+        ("Architecture FINOS CALM", "calm.json"),
+    ):
+        cand = next((p for p in (src_root / fname, src_root / "specs" / fname) if p.is_file()), None)
+        if cand is not None:
+            aac_links.append(f"- **{label} :** `{cand.name}`")
+    if aac_links:
+        index_lines.extend(["", "## Artefacts Architecture-as-Code", "", *aac_links])
+
     index_txt = "\n".join(index_lines) + "\n"
     (docs_dir / "index.md").write_text(index_txt, encoding="utf-8")
 
     mkdocs_cfg = {
         "site_name": f"{project_name} — MyArchitec",
         "plugins": ["techdocs-core"],
+        "markdown_extensions": [
+            {
+                "pymdownx.superfences": {
+                    "custom_fences": [
+                        {
+                            "name": "mermaid",
+                            "class": "mermaid",
+                        }
+                    ]
+                }
+            }
+        ],
         "nav": nav_entries,
     }
     mkdocs_path = target_root / "mkdocs.yml"
@@ -386,13 +447,53 @@ def export_backstage_techdocs(
         "mkdocs_path": str(mkdocs_path),
         "docs_count": len(copied_docs) + 1,
         "docs": ["index.md", *copied_docs],
+        "assets_count": len(copied_assets),
     }
+
+
+def _collect_adrs_for_madr(out: Path) -> list[dict[str, Any]]:
+    """Collecte les ADR depuis `dat-knowledge.json` ou `myarchitec-graph.json` voisins."""
+    adrs: list[dict[str, Any]] = []
+    for dat_cand in (
+        out / "dat-knowledge.json",
+        out / "dat" / "dat-knowledge.json",
+        out.parent / "dat" / "dat-knowledge.json",
+        out.parent / "dat-knowledge.json",
+    ):
+        if dat_cand.is_file():
+            try:
+                raw = json.loads(dat_cand.read_text(encoding="utf-8"))
+                adrs.extend(raw.get("adrs_validated") or [])
+                adrs.extend(raw.get("adrs_proposed") or [])
+                if adrs:
+                    return adrs
+            except Exception:
+                pass
+    for graph_cand in (out / "myarchitec-graph.json", out.parent / "myarchitec-graph.json"):
+        if graph_cand.is_file():
+            try:
+                raw = json.loads(graph_cand.read_text(encoding="utf-8"))
+                for node in raw.get("nodes") or []:
+                    if node.get("kind") == "adr":
+                        attrs = node.get("attributes") or {}
+                        adrs.append(
+                            {
+                                "adr_id": node.get("external_id") or node.get("id"),
+                                "title": node.get("label") or node.get("external_id"),
+                                "status": attrs.get("status") or "PROPOSED_TO_CONFIRM",
+                                "decision": attrs.get("decision") or node.get("label"),
+                                "qualification": node.get("qualification") or "DECLARED",
+                            }
+                        )
+            except Exception:
+                pass
+    return adrs
 
 
 def export_spec_artifacts(
     output_dir: str | Path,
     source_path: str | Path | None = None,
-    formats: Sequence[Literal["openapi", "structurizr", "calm", "techdocs"]] = ("openapi", "structurizr"),
+    formats: Sequence[Literal["openapi", "structurizr", "calm", "techdocs", "madr"]] = ("openapi", "structurizr"),
     project_name: str | None = None,
     ref: str | None = None,
 ) -> dict[str, Any]:
@@ -464,6 +565,9 @@ def export_spec_artifacts(
             out / "techdocs",
             project_name=str(resolved_name),
         )
+    if "madr" in formats:
+        adrs = _collect_adrs_for_madr(out)
+        exported["madr"] = export_madr_files(adrs, out / "adr")
 
     return {
         "output_dir": str(out),

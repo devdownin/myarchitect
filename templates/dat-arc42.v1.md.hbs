@@ -15,7 +15,7 @@
 | Composant | `{{component_id}}` | `{{identity_qualification}}` |
 | Système parent | {{#if system}}{{system}}{{else}}Non déclaré (`UNKNOWN`){{/if}} | `{{identity_qualification}}` |
 | Équipe responsable (`owner`) | {{#if owner}}{{owner}}{{else}}Non déclaré (`UNKNOWN`){{/if}} | `{{identity_qualification}}` |
-| Criticité applicative métier | {{business_criticality.value}} | `{{business_criticality.qualification}}` |
+| Criticité applicative métier | {{#if business_criticality}}{{business_criticality.value}}{{else}}Non déclarée (`UNKNOWN`){{/if}} | {{#if business_criticality}}`{{business_criticality.qualification}}`{{else}}`UNKNOWN`{{/if}} |
 
 ### Faits clés qualifiés
 
@@ -156,7 +156,7 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 ## 8. Concepts transverses et sécurité
 
-> **Règle de sécurité :** aucune valeur de variable sensible (Octopus ou dépôt) n'est jamais stockée ni exposée dans ce document (`sensitive_variables_detected={{security.sensitive_variables_detected}}`, `secrets_redaction_verified={{security.secrets_redaction_verified}}`).
+> **Règle de sécurité :** aucune valeur de variable sensible (Octopus ou dépôt) n'est jamais stockée ni exposée dans ce document — {{security_redaction_summary}}.
 
 | Axe de sécurité | Constat / Posture | Qualification | Confiance | Lacunes à traiter |
 |---|---|---|---|---|
@@ -234,9 +234,19 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 ---
 
-## 12. Qualité et traçabilité de la génération
+## 12. Glossaire
 
-- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} sections couvertes)
+| Terme | Définition |
+|---|---|
+{{#each glossary}}| **{{term}}** | {{definition}} |
+{{else}}| — | — |
+{{/each}}
+
+---
+
+## Annexe A — Qualité et traçabilité de la génération
+
+- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} sections arc42 couvertes)
 - **Méthode de calcul :** {{completeness.calculation_method}}
 - **Conflits détectés :** {{completeness.conflicts_count}} · **Sources périmées :** {{completeness.stale_sources_count}}
 
@@ -244,7 +254,7 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 | Source | Fournisseur | Configurée | Disponible | Interrogée | Dernière sync | Statut fraîcheur | Erreur |
 |---|---|---|---|---|---|---|---|
-{{#each sources}}| {{source_name}} | `{{provider}}` | `{{configured}}` | `{{available}}` | `{{queried}}` | {{#if last_sync_at}}{{last_sync_at}}{{else}}—{{/if}} | `{{freshness_status}}` | {{#if error}}{{error}}{{else}}—{{/if}} |
+{{#each sources}}| {{source_name}} | `{{provider}}` | {{#if configured}}Oui{{else}}Non{{/if}} | {{#if available}}Oui{{else}}Non{{/if}} | {{#if queried}}Oui{{else}}Non{{/if}} | {{#if last_sync_at}}{{last_sync_at}}{{else}}—{{/if}} | `{{freshness_status}}` | {{#if error}}{{error}}{{else}}—{{/if}} |
 {{else}}| — | — | — | — | — | — | `UNKNOWN` | — |
 {{/each}}
 
@@ -263,14 +273,4 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 ### Limites de l'analyse statique et des déductions IA
 
 {{#each completeness.static_and_ai_limits}}- {{this}}
-{{/each}}
-
----
-
-## 13. Glossaire
-
-| Terme | Définition |
-|---|---|
-{{#each glossary}}| **{{term}}** | {{definition}} |
-{{else}}| — | — |
 {{/each}}

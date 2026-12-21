@@ -155,6 +155,37 @@ def _extract_use_case_details_html(doc02_text: str) -> str:
     return "".join(cards) or "<p>Aucun cas d'usage détaillé.</p>"
 
 
+_SPEC_FIGURE_LABELS: dict[str, str] = {
+    "spec-coverage-dashboard": "Couverture & traçabilité code",
+    "functional-map": "Cartographie fonctionnelle (FEAT)",
+    "actor-surface-matrix": "Matrice acteurs × surfaces exposées",
+    "tech-landscape": "Paysage technique & interfaces",
+}
+
+
+def _spec_figure_title(stem: str) -> str:
+    if stem in _SPEC_FIGURE_LABELS:
+        return _SPEC_FIGURE_LABELS[stem]
+    if stem.startswith("mermaid-"):
+        return f"Diagramme de flux ({stem.removeprefix('mermaid-')})"
+    return stem.replace("-", " ").capitalize()
+
+
+def _extract_md_section_bullets(md_text: str, heading_pattern: str) -> list[str]:
+    m = re.search(heading_pattern, md_text, flags=re.IGNORECASE | re.MULTILINE)
+    if not m:
+        return []
+    tail = md_text[m.end() :]
+    items: list[str] = []
+    for ln in tail.splitlines():
+        s = ln.strip()
+        if s.startswith("## ") or s.startswith("### "):
+            break
+        if s.startswith("- "):
+            items.append(clean_md_inline(s[2:].strip()))
+    return items
+
+
 def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
     if specs_dir is None or not specs_dir.is_dir():
         return None
@@ -180,10 +211,62 @@ def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
         for png in sorted(figures_dir.glob("*.png")):
             uri = _img_data_uri(png)
             if uri:
+                fig_title = _spec_figure_title(png.stem)
                 fig_cards.append(
-                    f'<div class="vis-card"><h4>{_esc(png.stem.replace("-", " "))}</h4>'
-                    f'<img src="{uri}" alt="{_esc(png.stem)}" onclick="openLightbox(this.src, this.alt)" /></div>'
+                    f'<div class="vis-card"><h4>{_esc(fig_title)}</h4>'
+                    f'<img src="{uri}" alt="{_esc(fig_title)}" tabindex="0" onclick="openLightbox(this.src, this.alt)" '
+                    f'onkeydown="if(event.key===\'Enter\'||event.key===\' \'){{event.preventDefault();openLightbox(this.src,this.alt);}}" /></div>'
                 )
+
+    # Vue d'ensemble (01-project-overview.md)
+    doc01 = docs_text["01-project-overview.md"]
+    doc02 = docs_text["02-functional-specifications.md"]
+    doc03 = docs_text["03-technical-specifications.md"]
+    m_purp = re.search(r"^##\s+2\.\s+Finalité[^\n]*\n+(.+?)(?=\n##\s+|\Z)", doc01, flags=re.DOTALL | re.MULTILINE)
+    purpose_html = f"<p>{_esc(clean_md_inline(m_purp.group(1).strip()))}</p>" if m_purp else "<p>Non renseignée.</p>"
+    in_scope = _extract_md_section_bullets(doc01, r"^###\s+Inclus dans le périmètre\s*$")
+    out_scope = _extract_md_section_bullets(doc01, r"^###\s+Hors périmètre\s*$")
+    doc_gaps = _extract_md_section_bullets(doc01, r"^###\s+Écarts constatés[^\n]*$")
+    degraded = _extract_md_section_bullets(doc02, r"^###\s+Comportements dégradés[^\n]*$")
+    hypotheses = _extract_md_section_bullets(doc02, r"^###\s+Zones d'ombre[^\n]*$")
+    nfrs_bullets = _extract_md_section_bullets(doc03, r"^##\s+5\.\s+Exigences non fonctionnelles[^\n]*$")
+
+    def _ul_html(items: list[str], empty_msg: str) -> str:
+        if not items:
+            return f"<p class=\"vis-hint\">{_esc(empty_msg)}</p>"
+        return "<ul>" + "".join(f"<li>{_esc(it)}</li>" for it in items[:20]) + "</ul>"
+
+    actors_table = _render_html_table(["Acteur", "Rôle", "Accès", "Preuve"], metrics["actors"])
+    ext_table = _render_html_table(["Système", "Protocole", "Rôle", "Preuve"], metrics["external_systems"])
+    apps_table = _render_html_table(["ID", "Application", "Rôle", "Stack", "Emplacement"], metrics["applications"])
+
+    overview_html = f"""
+    <section>
+      <h2>Finalité & périmètre</h2>
+      {purpose_html}
+      <div class="vis-grid">
+        <div class="vis-card"><h4>Inclus dans le périmètre</h4>{_ul_html(in_scope, "Non renseigné.")}</div>
+        <div class="vis-card"><h4>Hors périmètre</h4>{_ul_html(out_scope, "Non renseigné.")}</div>
+      </div>
+    </section>
+    <section>
+      <h2>Acteurs & systèmes externes</h2>
+      {actors_table}
+      {ext_table}
+    </section>
+    <section>
+      <h2>Applications & services ({len(metrics['applications'])})</h2>
+      {apps_table}
+    </section>
+    <section>
+      <h2>Écarts documentation / code, modes dégradés & hypothèses</h2>
+      <div class="vis-grid">
+        <div class="vis-card"><h4>Écarts documentation / code</h4>{_ul_html(doc_gaps, "Aucun écart signalé.")}</div>
+        <div class="vis-card"><h4>Comportements dégradés</h4>{_ul_html(degraded, "Aucun mode dégradé signalé.")}</div>
+        <div class="vis-card"><h4>Hypothèses à confirmer</h4>{_ul_html(hypotheses, "Aucune hypothèse en attente.")}</div>
+      </div>
+    </section>
+    """
 
     kpi_html = f"""
     <div class="kpi-grid">
@@ -278,8 +361,13 @@ def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
 
     return {
         "metrics": metrics,
+        "overview_html": overview_html,
         "functional_html": functional_html,
-        "technical_html": technical_html,
+        "technical_html": technical_html + (
+            f'<section><h2>Exigences non fonctionnelles</h2>{_ul_html(nfrs_bullets, "Non renseignées.")}</section>'
+            if nfrs_bullets
+            else ""
+        ),
     }
 
 
@@ -1815,12 +1903,14 @@ try {
   </div>
 </header>
 <nav class="tab-bar" role="tablist">
-  <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabFunc" onclick="switchTab('tabFunc', this)">Spécifications fonctionnelles</button>
-  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTech" onclick="switchTab('tabTech', this)">Spécifications techniques &amp; Figures</button>
+  <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabOverview" onclick="switchTab('tabOverview', this)">Vue d'ensemble (01)</button>
+  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFunc" onclick="switchTab('tabFunc', this)">Spécifications fonctionnelles (02)</button>
+  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTech" onclick="switchTab('tabTech', this)">Spécifications techniques &amp; Figures (03)</button>
 </nav>
 <div class="layout-shell">
   <aside class="sidebar-nav" aria-label="Sommaire des spécifications">
     <div class="nav-title">Navigation</div>
+    <a href="#tabOverview" onclick="switchTab('tabOverview', document.querySelector('[aria-controls=tabOverview]'))">Vue d'ensemble (01)</a>
     <a href="#tabFunc" onclick="switchTab('tabFunc', document.querySelector('[aria-controls=tabFunc]'))">Fonctionnalités ({len(m['feat_items'])})</a>
     <a href="#tabFunc" onclick="switchTab('tabFunc', document.querySelector('[aria-controls=tabFunc]'))">Cas d'usage ({len(m['use_cases'])})</a>
     <a href="#tabFunc" onclick="switchTab('tabFunc', document.querySelector('[aria-controls=tabFunc]'))">Règles métier ({len(m['business_rules'])})</a>
@@ -1828,7 +1918,8 @@ try {
     <a href="#tabTech" onclick="switchTab('tabTech', document.querySelector('[aria-controls=tabTech]'))">Modèles &amp; Dettes</a>
   </aside>
   <main>
-    <div id="tabFunc" class="tab-panel active" role="tabpanel">{panel['functional_html']}</div>
+    <div id="tabOverview" class="tab-panel active" role="tabpanel">{panel['overview_html']}</div>
+    <div id="tabFunc" class="tab-panel" role="tabpanel">{panel['functional_html']}</div>
     <div id="tabTech" class="tab-panel" role="tabpanel">{panel['technical_html']}</div>
   </main>
 </div>

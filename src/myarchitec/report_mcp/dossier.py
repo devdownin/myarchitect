@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import date
 import json
+import os
 from pathlib import Path
 from typing import Any, Literal
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.governance import format_score
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
@@ -147,7 +149,10 @@ def build_project_dossier(
             {"cross_validation": cross_val},
         )
 
-    # Rédaction de dossier-index.md (point d'entrée unique)
+    def _rel_link(target_p: Path) -> str:
+        return os.path.relpath(target_p, out).replace("\\", "/")
+
+    # Rédaction de dossier-index.md (point d'entrée unique, ordonné selon le parcours en 6 étapes)
     lines = [
         f"# Dossier d'ingénierie logicielle — {resolved_proj}",
         "",
@@ -155,66 +160,104 @@ def build_project_dossier(
         f"- **Identifiant unifié (`project_slug`) :** `{resolved_slug}`",
     ]
     if audit_data:
-        mat = audit_data.get("summary", {}).get("overall_maturity", {})
-        lines.extend(
-            [
-                f"- **Audit d'architecture (`{audit_data.get('audit_id')}`) :** score `{mat.get('score_0_100')}/100` (niveau `{mat.get('level')}`)",
-                "",
-                "## Livrables Audit d'architecture",
-                "",
-            ]
+        score_val, score_lbl = format_score(audit_data.get("summary") or {})
+        lines.append(
+            f"- **Audit d'architecture (`{audit_data.get('audit_id')}`) :** `{score_val}` ({score_lbl})"
         )
-        docx_lbl = "Synthèse exécutive Word (.docx)" if audience == "executive" else "Rapport Word (.docx)"
-        for key, lbl in (("docx", docx_lbl), ("pdf", "Rapport PDF"), ("html", "Portail HTML unifié (Audit + Specs)"), ("md", "Synthèse Markdown")):
-            if audit_res and key in audit_res.get("generated_files", {}):
-                rel = Path(audit_res["generated_files"][key]).name
-                lines.append(f"- **{lbl} :** [`{rel}`]({rel})")
-        lines.append("- **Source JSON v1.2 :** [`audit-results.json`](audit-results.json)")
 
+    # Étape 1 — Spécifications fonctionnelles, techniques & exports SI
     if spec_res and resolved_specs is not None:
         st = spec_res["stats"]
-        rel_dir = resolved_specs.name if resolved_specs.parent == out else str(resolved_specs)
-        docx_name = Path(spec_res["docx_path"]).name
+        docx_p = Path(spec_res["docx_path"])
         lines.extend(
             [
                 "",
-                "## Livrables Spécifications fonctionnelles & techniques",
+                "## 1. Spécifications fonctionnelles, techniques & exports SI",
                 "",
                 f"- **Couverture :** `{st['feat_count']}` FEAT · `{st['uc_count']}` UC · `{st['rg_count']}` RG · `{st['citations_verified']}/{st['citations_total']}` citations vérifiées",
-                f"- **Dossier Word (.docx) :** [`{rel_dir}/{docx_name}`]({rel_dir}/{docx_name})",
+                f"- **Dossier Word (.docx) :** [`{_rel_link(docx_p)}`]({_rel_link(docx_p)})",
             ]
         )
         if spec_res.get("html_path"):
-            h_name = Path(spec_res["html_path"]).name
-            lines.append(f"- **Tableau de bord HTML Specs :** [`{rel_dir}/{h_name}`]({rel_dir}/{h_name})")
+            hp = Path(spec_res["html_path"])
+            lines.append(f"- **Tableau de bord HTML Specs :** [`{_rel_link(hp)}`]({_rel_link(hp)})")
         for fn in SPEC_FILENAMES:
-            lines.append(f"- **Document source :** [`{rel_dir}/{fn}`]({rel_dir}/{fn})")
-        lines.append(f"- **Traçabilité QA :** [`{rel_dir}/spec-traceability.json`]({rel_dir}/spec-traceability.json)")
+            fp = resolved_specs / fn
+            lines.append(f"- **Document source :** [`{_rel_link(fp)}`]({_rel_link(fp)})")
+        trace_p = resolved_specs / "spec-traceability.json"
+        if trace_p.is_file():
+            lines.append(f"- **Traçabilité QA :** [`{_rel_link(trace_p)}`]({_rel_link(trace_p)})")
+        for lbl, fname in (
+            ("Contrat OpenAPI 3.1", "openapi-inferred.yaml"),
+            ("Modèle Structurizr C4", "workspace.dsl"),
+            ("Architecture FINOS CALM", "calm.json"),
+            ("Backstage TechDocs", "techdocs/mkdocs.yml"),
+        ):
+            cand_exp = next((p for p in (resolved_specs / fname, out / fname) if p.is_file()), None)
+            if cand_exp is not None:
+                lines.append(f"- **{lbl} :** [`{_rel_link(cand_exp)}`]({_rel_link(cand_exp)})")
 
+    # Étape 2 — Auto-DAT arc42 (détection automatique)
+    dat_links: list[str] = []
+    for lbl, cands in (
+        ("Portail HTML Auto-DAT (C4 interactif)", [out / "dat" / "dat.html", out / "dat.html"]),
+        ("DAT Markdown (arc42)", [out / "dat" / "dat.md", out / "dat.md"]),
+        ("Modèle AKM DAT JSON", [out / "dat" / "dat-knowledge.json", out / "dat-knowledge.json"]),
+    ):
+        found_dat = next((p for p in cands if p.is_file()), None)
+        if found_dat is not None:
+            dat_links.append(f"- **{lbl} :** [`{_rel_link(found_dat)}`]({_rel_link(found_dat)})")
+    for adr_dir in (out / "dat" / "adr", out / "adr"):
+        if adr_dir.is_dir() and any(adr_dir.glob("ADR-*.md")):
+            dat_links.append(f"- **Décisions d'architecture (ADR MADR) :** [`{_rel_link(adr_dir)}/`]({_rel_link(adr_dir)}/)")
+            break
+    if dat_links:
+        lines.extend(["", "## 2. Dossier d'Architecture Technique (Auto-DAT arc42)", "", *dat_links])
+
+    # Étape 3 — Audit d'architecture
+    if audit_data:
+        lines.extend(["", "## 3. Livrables Audit d'architecture", ""])
+        docx_lbl = "Synthèse exécutive Word (.docx)" if audience == "executive" else "Rapport Word (.docx)"
+        for key, lbl in (("docx", docx_lbl), ("pdf", "Rapport PDF"), ("html", "Portail HTML unifié (Audit + Specs)"), ("md", "Synthèse Markdown")):
+            if audit_res and key in audit_res.get("generated_files", {}):
+                rel = _rel_link(Path(audit_res["generated_files"][key]))
+                lines.append(f"- **{lbl} :** [`{rel}`]({rel})")
+        lines.append("- **Source JSON v1.2 :** [`audit-results.json`](audit-results.json)")
+        for lbl, fname in (
+            ("Fiche de revue contradictoire", "human-review.yml"),
+            ("Plan d'actions GitHub Issues", "remediation-issues.md"),
+        ):
+            extra_p = out / fname
+            if extra_p.is_file():
+                lines.append(f"- **{lbl} :** [`{fname}`]({fname})")
+
+    # Étape 4 — Graphe AKM v2 & Validation croisée
     if graph_res.get("graph_path"):
-        g_name = Path(graph_res["graph_path"]).name
+        g_rel = _rel_link(Path(graph_res["graph_path"]))
         gs = graph_res["stats"]
         lines.extend(
             [
                 "",
-                "## Graphe de connaissances unifié (AKM v2)",
+                "## 4. Graphe de connaissances unifié (AKM v2) & Validation croisée",
                 "",
-                f"- **Graphe canonique JSON :** [`{g_name}`]({g_name}) (`{gs['nodes_total']}` nœuds · `{gs['edges_total']}` arêtes)",
+                f"- **Graphe canonique JSON :** [`{g_rel}`]({g_rel}) (`{gs['nodes_total']}` nœuds · `{gs['edges_total']}` arêtes)",
             ]
         )
+    else:
+        lines.extend(["", "## 4. Validation croisée inter-livrables", ""])
 
     cv_sum = cross_val["summary"]
-    lines.extend(
-        [
-            "",
-            "## Validation croisée inter-livrables",
-            "",
-            f"- **Statut QA :** `{'VALIDE' if cross_val['valid'] else 'ÉCHEC'}` "
-            f"(`{cv_sum['passed']}` contrôles réussis · `{cv_sum['failed']}` échecs · `{cv_sum['skipped']}` ignorés)",
-        ]
+    lines.append(
+        f"- **Statut QA croisée :** `{'VALIDE' if cross_val['valid'] else 'ÉCHEC'}` "
+        f"(`{cv_sum['passed']}` contrôles réussis · `{cv_sum['failed']}` échecs · `{cv_sum['skipped']}` ignorés)"
     )
     for w in cross_val["warnings"]:
         lines.append(f"- Avertissement : {w}")
+
+    # Étape 5 — Impact PR continu (si présent)
+    pr_md = out / "pr-impact.md"
+    if pr_md.is_file():
+        lines.extend(["", "## 5. Impact PR continu (`STALE`)", "", "- **Rapport d'impact PR :** [`pr-impact.md`](pr-impact.md)"])
 
     if coherence["warnings"]:
         lines.extend(["", "## Points d'attention de cohérence", ""])

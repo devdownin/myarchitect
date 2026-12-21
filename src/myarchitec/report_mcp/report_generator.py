@@ -152,6 +152,59 @@ def _format_human_review_cell(hr: Any, origin: str) -> str:
     return f"{base} — {' · '.join(extras)}" if extras else base
 
 
+_EVIDENCE_TYPE_FR: dict[str, str] = {
+    "source_reference": "Référence code",
+    "tool_result": "Résultat d'outil",
+    "config_excerpt": "Configuration",
+    "document_excerpt": "Document",
+    "diagram": "Diagramme",
+}
+
+_CAT_STATUS_ORDER: dict[ComplianceStatus, int] = {
+    ComplianceStatus.NON_COMPLIANT: 0,
+    ComplianceStatus.NOT_VERIFIABLE: 1,
+    ComplianceStatus.PARTIALLY_COMPLIANT: 2,
+    ComplianceStatus.COMPLIANT: 3,
+    ComplianceStatus.NOT_APPLICABLE: 4,
+}
+
+
+def _effort_summary_rows(actions: Sequence[Any]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    tot_min = 0.0
+    tot_max = 0.0
+    tot_qw = 0
+    for prio in ("P0", "P1", "P2", "P3"):
+        grp = [a for a in actions if a.priority.value == prio]
+        if not grp:
+            continue
+        mn = sum(float(a.effort_estimate.min_days) for a in grp)
+        mx = sum(float(a.effort_estimate.max_days) for a in grp)
+        qw = sum(1 for a in grp if a.is_quick_win)
+        tot_min += mn
+        tot_max += mx
+        tot_qw += qw
+        rows.append([prio, str(len(grp)), str(qw), f"{mn:g}–{mx:g} j-h"])
+    if rows:
+        rows.append(["Total", str(len(actions)), str(tot_qw), f"{tot_min:g}–{tot_max:g} j-h"])
+    return rows
+
+
+def _fmt_inventory_items(items: Sequence[Any], *, limit: int = 20) -> str:
+    formatted: list[str] = []
+    for x in list(items)[:limit]:
+        if isinstance(x, dict):
+            name = str(x.get("name") or x.get("kind") or x.get("path") or "-").strip()
+            ver = str(x.get("version") or "").strip()
+            formatted.append(f"{name} ({ver})" if ver else name)
+        else:
+            formatted.append(str(x))
+    if not formatted:
+        return "Non détecté"
+    extra = f" (+{len(items) - limit} autres)" if len(items) > limit else ""
+    return ", ".join(formatted) + extra
+
+
 def _compute_cat_verdict(results: AuditResults) -> tuple[str, list[Any], list[Any], list[Any], list[Any]]:
     cat = compute_cat_verdict(results.compliance_matrix)
     return cat.verdict, cat.entries, cat.non_compliant, cat.partial, cat.not_verifiable
@@ -185,6 +238,7 @@ def _build_executive_docx(
         meta_rows=[
             ["Identifiant d'audit", results.audit_id],
             ["Projet", f"`{display_project}` (`{meta.project_slug}`)"],
+            ["Branche / Commit", f"`{meta.branch or '-'}` / `{(meta.commit or meta.directory_sha256 or '-')[:12]}`"],
             ["Date de l'audit", meta.audit_date.isoformat()],
             ["Référentiel", f"{meta.referential} (v{meta.referential_version})"],
             ["Audience", "Comité Architecture & Direction (CODIR / CAT)"],
@@ -207,7 +261,7 @@ def _build_executive_docx(
         [
             (*format_score(summary), "1B365D"),
             (f"{fbs.critical + fbs.high}", f"Critiques ({fbs.critical}) / Élevés ({fbs.high})", kpi_crit_color),
-            (f"{stats.evaluable}/{stats.total}", f"Évaluables (NV: {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
+            (f"{stats.evaluable}/{stats.total}", f"Évaluables (Non vérif. : {summary.not_verifiable_rate * 100:.1f}%)", "2B4C7E"),
             (f"{quick_wins_count}", "Quick Wins P0/P1", "16A34A"),
         ],
     )
@@ -236,27 +290,53 @@ def _build_executive_docx(
         fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
     )
 
+    if meta.sampling.is_sampled or meta.limitations or not score_sig:
+        scope_lines = [
+            f"Couverture évaluée : {stats.evaluable}/{stats.total - stats.not_applicable} exigence(s) applicable(s) "
+            f"({(1.0 - summary.not_verifiable_rate) * 100:.0f} %)."
+        ]
+        if meta.sampling.is_sampled:
+            scope_lines.append(
+                f"Échantillonnage : {len(meta.sampling.sampled_files)}/{meta.sampling.total_source_files} fichiers "
+                f"({meta.sampling.reason or 'dépôt volumineux'})."
+            )
+        for lim in meta.limitations[:4]:
+            scope_lines.append(f"• {lim}")
+        _add_callout_box(
+            doc,
+            "Périmètre & réserves méthodologiques",
+            "\n".join(scope_lines),
+            border_hex="D97706",
+            fill_hex="FFFBEB",
+        )
+
     for key, cap, alt in (
         ("maturity_gauge", "Indice de maturité architecturale", "Jauge de maturité 0-100"),
         ("findings_severity", "Répartition des constats par criticité", "Graphique des constats"),
     ):
+        if key == "maturity_gauge" and not score_sig:
+            continue
         if key in chart_paths:
             added = _embed_picture(doc, chart_paths[key], cap, alt, figure_counter, width_inches=5.0)
             images_embedded += added
             figure_counter += added
 
     if summary.strengths:
+        shown_s = summary.strengths[:6]
+        extra_s = f"\n• (+{len(summary.strengths) - 6} autre(s) dans le rapport complet)" if len(summary.strengths) > 6 else ""
         _add_callout_box(
             doc,
             "Atouts architecturaux majeurs",
-            "\n".join(f"• {s}" for s in summary.strengths[:6]),
+            "\n".join(f"• {s}" for s in shown_s) + extra_s,
             border_hex="16A34A",
             fill_hex="F0FDF4",
         )
 
     # Section 2 : Porte Go/No-Go CAT & Top 5 risques
     doc.add_heading("2. Porte Go/No-Go CAT & Top 5 risques", level=1)
+    doc.add_heading("2.1 Porte Go/No-Go CAT", level=2)
     if cat_entries:
+        sorted_cat = sorted(cat_entries, key=lambda c: (_CAT_STATUS_ORDER.get(c.status, 9), c.req_id))
         _add_styled_table(
             doc,
             ["ID", "Domaine", "Exigence bloquante CAT", "Statut", "Constats"],
@@ -265,23 +345,25 @@ def _build_executive_docx(
                     c.req_id,
                     c.domain,
                     c.requirement,
-                    f"[{COMPLIANCE_STATUS_FR[c.status]}]",
+                    COMPLIANCE_STATUS_FR[c.status],
                     ", ".join(c.finding_ids) or "-",
                 ]
-                for c in cat_entries
+                for c in sorted_cat
             ],
             semantic_cols={3},
         )
     else:
-        doc.add_paragraph("Aucune exigence marquée `blocking_cat` dans le référentiel actif.")
+        doc.add_paragraph("Aucune exigence bloquante CAT définie dans le référentiel actif.")
 
     if "domain_radar" in chart_paths:
+        doc.add_heading("2.2 Couverture et maturité par domaine", level=2)
         added = _embed_picture(
             doc, chart_paths["domain_radar"], "Couverture et maturité par axe", "Radar par domaine", figure_counter, width_inches=5.2
         )
         images_embedded += added
         figure_counter += added
 
+    doc.add_heading("2.3 Top 5 risques prioritaires", level=2)
     if results.risks:
         _add_styled_table(
             doc,
@@ -292,6 +374,8 @@ def _build_executive_docx(
             ],
             semantic_cols={4},
         )
+    else:
+        doc.add_paragraph("Aucun risque formalisé.")
 
     # Section 3 : Constats Critiques & Élevés (vue décisionnelle)
     doc.add_heading("3. Constats Critiques & Élevés (décision)", level=1)
@@ -336,20 +420,30 @@ def _build_executive_docx(
         key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
     )
     if prio_actions:
+        eff_rows = _effort_summary_rows(prio_actions)
+        if eff_rows:
+            _add_styled_table(
+                doc,
+                ["Vague", "Actions", "Quick Wins", "Effort estimé (j-h)"],
+                eff_rows,
+                semantic_cols={0},
+            )
         _add_styled_table(
             doc,
-            ["ID", "Priorité", "Quick Win", "Action", "Effort estimé", "Critère d'acceptation"],
+            ["ID", "Priorité", "Quick Win", "Action", "Effort estimé (j-h)", "Constats", "Critère d'acceptation"],
             [
                 [
                     a.action_id,
                     a.priority.value,
                     "Oui" if a.is_quick_win else "Non",
                     a.title,
-                    f"{a.effort_estimate.min_days:g}–{a.effort_estimate.max_days:g} j",
+                    f"{a.effort_estimate.min_days:g}–{a.effort_estimate.max_days:g} j-h",
+                    ", ".join(a.related_findings) or "-",
                     a.acceptance_criteria,
                 ]
                 for a in prio_actions
             ],
+            semantic_cols={1, 2},
         )
     else:
         doc.add_paragraph("Aucune action P0/P1 ou Quick Win définie.")
@@ -377,6 +471,7 @@ def _build_docx(
     qa_report: dict[str, Any],
     chart_paths: dict[str, Path],
     project_name_override: str | None = None,
+    baseline_results: AuditResults | None = None,
 ) -> dict[str, Any]:
     doc = Document(str(template_file))
     meta = results.metadata
@@ -398,12 +493,11 @@ def _build_docx(
         meta_rows=[
             ["Identifiant d'audit", results.audit_id],
             ["Projet", f"`{display_project}` (`{meta.project_slug}`)"],
-            ["Repository", f"`{meta.repository}`"],
-            ["Branche / Commit", f"`{meta.branch or '-'}` / `{meta.commit or meta.directory_sha256 or '-'}`"],
+            ["Dépôt", f"`{meta.repository}`"],
+            ["Branche / Commit", f"`{meta.branch or '-'}` / `{(meta.commit or meta.directory_sha256 or '-')[:12]}`"],
             ["Date de l'audit", meta.audit_date.isoformat()],
             ["Référentiel", f"{meta.referential} (v{meta.referential_version})"],
             ["Classification", meta.classification],
-            ["Version du schéma", results.schema_version],
         ],
     )
 
@@ -446,7 +540,21 @@ def _build_docx(
         fill_hex="FEF2F2" if is_red_verdict else "EFF6FF",
     )
 
-    if "maturity_gauge" in chart_paths:
+    if baseline_results is not None:
+        b_mat = baseline_results.summary.overall_maturity
+        delta = round(mat.score_0_100 - b_mat.score_0_100, 1)
+        b_f_count = len(baseline_results.findings)
+        c_f_count = len(results.findings)
+        _add_callout_box(
+            doc,
+            f"Évolution par rapport à l'audit de référence ({baseline_results.audit_id})",
+            f"Score de maturité : {b_mat.score_0_100}/100 → {mat.score_0_100}/100 (delta {delta:+.1f} pts) · "
+            f"Constats recensés : {b_f_count} → {c_f_count} ({c_f_count - b_f_count:+d}).",
+            border_hex="16A34A" if delta >= 0 else "DC2626",
+            fill_hex="F0FDF4" if delta >= 0 else "FEF2F2",
+        )
+
+    if "maturity_gauge" in chart_paths and score_sig:
         added = _embed_picture(
             doc,
             chart_paths["maturity_gauge"],
@@ -561,14 +669,16 @@ def _build_docx(
     doc.add_heading("3. Cartographie technique", level=1)
     inv = results.inventory
     tech_rows = [
-        ["Langages", ", ".join(str(x.get("name", x)) for x in inv.languages) or "-"],
-        ["Frameworks", ", ".join(str(x.get("name", x)) for x in inv.frameworks) or "-"],
-        ["Modules", ", ".join(str(x.get("name", x)) for x in inv.modules) or "-"],
-        ["Datastores", ", ".join(str(x.get("name", x)) for x in inv.datastores) or "-"],
-        ["Brokers", ", ".join(str(x.get("name", x)) for x in inv.brokers) or "-"],
-        ["Services externes", ", ".join(str(x.get("name", x)) for x in inv.external_services) or "-"],
-        ["Déploiement", ", ".join(str(x.get("kind", x.get("path", x))) for x in inv.deployment) or "-"],
+        ["Langages", _fmt_inventory_items(inv.languages)],
+        ["Frameworks", _fmt_inventory_items(inv.frameworks)],
+        ["Modules", _fmt_inventory_items(inv.modules)],
+        ["Bases & stockages", _fmt_inventory_items(inv.datastores)],
+        ["Bus de messages", _fmt_inventory_items(inv.brokers)],
+        ["Services externes", _fmt_inventory_items(inv.external_services)],
+        ["Déploiement", _fmt_inventory_items(inv.deployment)],
     ]
+    if inv.dependencies:
+        tech_rows.append(["Dépendances clés", _fmt_inventory_items(inv.dependencies, limit=12)])
     _add_styled_table(doc, ["Composant technique", "Éléments détectés"], tech_rows)
 
     # 5. Architecture existante
@@ -690,13 +800,14 @@ def _build_docx(
 
     # 7. Sécurité, résilience, exploitabilité
     doc.add_heading("6. Sécurité, résilience et exploitabilité", level=1)
+    _sec_tags = {"security", "resilience", "observability", "ops", "gdpr", "rgpd", "reliability"}
+    _sec_kws = ("sécurité", "securite", "security", "auth", "résilience", "resilience", "observabilité", "observabilite", "observability", "exploitabilité", "reliability", "rgpd", "gdpr")
+    req_tags_by_id = {c.req_id: {t.lower() for t in c.tags} for c in results.compliance_matrix}
     sec_res_findings = [
         f
-        for f in results.findings
-        if any(
-            kw in f.domain.lower()
-            for kw in ("sécurité", "securite", "résilience", "resilience", "observabilité", "observabilite", "rgpd", "batch", "legacy")
-        )
+        for f in _sorted_findings(results)
+        if any(kw in f.domain.lower() for kw in _sec_kws)
+        or any(req_tags_by_id.get(rid, set()) & _sec_tags for rid in f.related_requirements)
     ]
     if sec_res_findings:
         doc.add_paragraph(
@@ -823,28 +934,34 @@ def _build_docx(
 
     # 11. Architecture cible et recommandations
     doc.add_heading("10. Architecture cible et recommandations", level=1)
-    doc.add_paragraph(
-        "La trajectoire cible est structurée par vague de priorité afin de traiter d'abord "
-        "l'exposition sécurité (P0), puis le découplage modulaire (P1) et l'industrialisation des contrats et logs (P2–P3)."
-    )
-    prio_labels = {
-        "P0": "Priorité P0 — Sécurisation critique immédiate",
-        "P1": "Priorité P1 — Découplage architectural & garde-fous CI",
-        "P2": "Priorité P2 — Contrats, migrations, RGPD & observabilité",
-        "P3": "Priorité P3 — Hygiène & alignement opérationnel",
-    }
-    for prio_code, prio_title in prio_labels.items():
-        group_f = [f for f in results.findings if f.priority.value == prio_code and f.status.value != "observation"]
-        if not group_f:
-            continue
-        doc.add_heading(prio_title, level=2)
-        for f in group_f:
-            _add_rich_paragraph(
-                doc,
-                f"**{f.finding_id}** ({f.domain}) : {f.recommendation}",
-                style="List Bullet",
-                font_size=9.3,
-            )
+    non_obs = [f for f in _sorted_findings(results) if f.status.value != "observation"]
+    if non_obs:
+        doc.add_paragraph(
+            f"La trajectoire cible est structurée par vague de priorité sur les {len(non_obs)} écart(s) identifié(s), "
+            "en commençant par les actions critiques immédiates (P0), puis la consolidation structurelle (P1) "
+            "et l'industrialisation progressive (P2–P3)."
+        )
+        prio_labels = {
+            "P0": "Priorité P0 — Actions critiques immédiates",
+            "P1": "Priorité P1 — Consolidation structurelle",
+            "P2": "Priorité P2 — Industrialisation & qualité",
+            "P3": "Priorité P3 — Amélioration continue",
+        }
+        for prio_code, prio_title in prio_labels.items():
+            group_f = [f for f in non_obs if f.priority.value == prio_code]
+            if not group_f:
+                continue
+            doms = ", ".join(sorted({f.domain for f in group_f}))
+            doc.add_heading(f"{prio_title} ({doms})", level=2)
+            for f in group_f:
+                _add_rich_paragraph(
+                    doc,
+                    f"**{f.finding_id}** ({f.domain}) : {f.recommendation}",
+                    style="List Bullet",
+                    font_size=9.3,
+                )
+    else:
+        doc.add_paragraph("Aucun écart de conformité ouvert ne nécessite de trajectoire de remédiation dédiée.")
 
     # 12. Plan de remédiation P0-P3 (Section PAYSAGE)
     _switch_orientation(doc, landscape=True)
@@ -856,7 +973,7 @@ def _build_docx(
             "Feuille de route de remédiation P0–P3 (efforts estimés)",
             "Feuille de route P0-P3",
             figure_counter,
-            width_inches=7.6,
+            width_inches=8.6,
         )
         images_embedded += added
         figure_counter += added
@@ -866,6 +983,14 @@ def _build_docx(
             results.remediation_plan,
             key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
         )
+        eff_rows = _effort_summary_rows(ordered)
+        if eff_rows:
+            _add_styled_table(
+                doc,
+                ["Vague", "Actions", "Quick Wins", "Effort estimé (j-h)"],
+                eff_rows,
+                semantic_cols={0},
+            )
         _add_styled_table(
             doc,
             ["ID", "Priorité", "Quick Win", "Action", "Effort estimé (j-h)", "Constats", "Critère d'acceptation"],
@@ -874,7 +999,7 @@ def _build_docx(
                     a.action_id,
                     a.priority.value,
                     "Oui" if a.is_quick_win else "Non",
-                    a.title,
+                    f"{a.title} (Dépendances : {', '.join(a.dependencies)})" if a.dependencies else a.title,
                     f"{a.effort_estimate.min_days:g}–{a.effort_estimate.max_days:g} j-h",
                     ", ".join(a.related_findings) or "-",
                     a.acceptance_criteria,
@@ -891,8 +1016,9 @@ def _build_docx(
     doc.add_heading("12. Annexes", level=1)
     doc.add_heading("Annexe A — Manifeste et échantillonnage", level=2)
     doc.add_paragraph(
-        f"Audit ID : {results.audit_id} · Repository : {meta.repository} · "
-        f"Commit : {meta.commit or '-'} · Échantillonnage : {'Oui' if meta.sampling.is_sampled else 'Non'}."
+        f"Identifiant d'audit : {results.audit_id} · Dépôt : {meta.repository} · "
+        f"Commit : {meta.commit or '-'} · Échantillonnage : {'Oui' if meta.sampling.is_sampled else 'Non'} · "
+        f"Schéma JSON : v{results.schema_version}."
     )
     doc.add_heading("Annexe B — Outils exécutés", level=2)
     if meta.tools_executed:
@@ -915,6 +1041,7 @@ def _build_docx(
 
     doc.add_heading("Annexe C — Index des preuves", level=2)
     ev = get_evidence(output_dir)
+    indexed_keys: set[tuple[str, str]] = set()
     if ev["items"]:
         _add_styled_table(
             doc,
@@ -922,14 +1049,19 @@ def _build_docx(
             [
                 [
                     item["evidence_id"],
-                    item["type"],
+                    _EVIDENCE_TYPE_FR.get(str(item["type"]).lower(), str(item["type"])),
                     item.get("path") or item.get("artifact_path") or "-",
                     f"{item.get('start_line') or '-'}-{item.get('end_line') or '-'}",
-                    item.get("confidence", "-"),
+                    CONFIDENCE_FR.get(
+                        next((c for c in CONFIDENCE_FR if c.value == str(item.get("confidence", "")).lower()), None),
+                        str(item.get("confidence", "-")),
+                    ),
                 ]
                 for item in ev["items"]
             ],
         )
+        for item in ev["items"]:
+            indexed_keys.add((str(item.get("path") or ""), f"{item.get('start_line') or '-'}-{item.get('end_line') or '-'}"))
     proof_rows = [
         [
             f.finding_id,
@@ -939,14 +1071,15 @@ def _build_docx(
         ]
         for f in results.findings
         for proof in f.proofs
+        if (proof.path, f"{proof.start_line or '-'}-{proof.end_line or proof.start_line or '-'}") not in indexed_keys
     ]
     if proof_rows:
-        doc.add_paragraph("Preuves citées par les constats (vérifiées verbatim sur la source lors de la QA) :")
+        doc.add_paragraph("Preuves citées par les constats (vérifiées verbatim lors de la QA) :")
         _add_styled_table(doc, ["Constat", "Fichier", "Lignes", "Confiance"], proof_rows)
     elif not ev["items"]:
         doc.add_paragraph("Index des preuves vide.")
 
-    doc.add_heading("Annexe D — Vérification QA (Phase 8)", level=2)
+    doc.add_heading("Annexe D — Vérification QA (contrôle qualité automatisé)", level=2)
     checked_counts = qa_report.get("checked_counts", {})
     proofs_indexed = len(ev["items"])
     proofs_verified = int(checked_counts.get("proofs_verified") or 0)
@@ -980,31 +1113,67 @@ def _build_docx(
     }
 
 
-def _build_markdown_overview(results: AuditResults, output_dir: Path, md_path: Path) -> None:
+def _build_markdown_overview(
+    results: AuditResults,
+    output_dir: Path,
+    md_path: Path,
+    project_name_override: str | None = None,
+) -> None:
     meta = results.metadata
     summary = results.summary
     mat = summary.overall_maturity
     stats = summary.compliance_stats
+    display_project = project_name_override or meta.project
+    cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
+    score_val, score_lbl = format_score(summary)
+    score_sig = is_score_significant(summary.not_verifiable_rate, stats.evaluable)
+    flags: list[str] = []
+    if mat.is_indicative and score_sig:
+        flags.append("score indicatif : > 25 % non vérifiable")
+    if mat.capped_by_critical_finding:
+        flags.append("plafonné par constat CRITIQUE ouvert")
+    flags_txt = f" ({'; '.join(flags)})" if flags else ""
     _, mmds = _load_diagrams(output_dir)
 
+    def _pct(n: int) -> str:
+        return f"{(100.0 * n / stats.total):.1f} %" if stats.total else "0.0 %"
+
     lines = [
-        f"# Architecture Overview — {meta.project}",
+        f"# Synthèse d'audit d'architecture — {display_project}",
         "",
-        f"- **Audit ID :** `{results.audit_id}`",
-        f"- **Repository :** `{meta.repository}` (`{meta.branch or '-'}` @ `{meta.commit or meta.directory_sha256 or '-'}`)",
+        f"- **Identifiant d'audit :** `{results.audit_id}`",
+        f"- **Dépôt :** `{meta.repository}` (`{meta.branch or '-'}` @ `{(meta.commit or meta.directory_sha256 or '-')[:12]}`)",
         f"- **Date :** {meta.audit_date.isoformat()}",
         f"- **Référentiel :** {meta.referential} (v{meta.referential_version})",
-        f"- **Maturité :** {_maturity_sentence(summary, MATURITY_LEVEL_FR[mat.level]).removeprefix('Maturité globale : ')} · Non vérifiable : {summary.not_verifiable_rate * 100:.1f} %",
-        "",
-        "## Répartition de conformité",
-        "",
-        f"- CONFORME : {stats.compliant}",
-        f"- PARTIELLEMENT CONFORME : {stats.partially_compliant}",
-        f"- NON CONFORME : {stats.non_compliant}",
-        f"- NON VÉRIFIABLE : {stats.not_verifiable}",
-        f"- NON APPLICABLE : {stats.not_applicable}",
+        f"- **Verdict CAT :** **`{cat_verdict}`** ({len(cat_entries)} bloquante(s) : {len(cat_nc)} NC, {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s))",
+        f"- **Maturité :** `{score_val}` — {score_lbl}{flags_txt} · Non vérifiable : {summary.not_verifiable_rate * 100:.1f} %",
         "",
     ]
+
+    if meta.sampling.is_sampled or meta.limitations:
+        lines.extend(["## Périmètre & limites", ""])
+        if meta.sampling.is_sampled:
+            lines.append(
+                f"- **Échantillonnage :** {len(meta.sampling.sampled_files)}/{meta.sampling.total_source_files} fichiers ({meta.sampling.reason or 'dépôt volumineux'})"
+            )
+        for lim in meta.limitations:
+            lines.append(f"- {lim}")
+        lines.append("")
+
+    lines.extend(
+        [
+            "## Répartition de conformité",
+            "",
+            "| Statut | Nombre | Part |",
+            "|---|---:|---:|",
+            f"| CONFORME | {stats.compliant} | {_pct(stats.compliant)} |",
+            f"| PARTIELLEMENT CONFORME | {stats.partially_compliant} | {_pct(stats.partially_compliant)} |",
+            f"| NON CONFORME | {stats.non_compliant} | {_pct(stats.non_compliant)} |",
+            f"| NON VÉRIFIABLE | {stats.not_verifiable} | {_pct(stats.not_verifiable)} |",
+            f"| NON APPLICABLE | {stats.not_applicable} | {_pct(stats.not_applicable)} |",
+            "",
+        ]
+    )
 
     if summary.strengths:
         lines.append("## Points forts")
@@ -1013,11 +1182,42 @@ def _build_markdown_overview(results: AuditResults, output_dir: Path, md_path: P
             lines.append(f"- {s}")
         lines.append("")
 
+    key_findings = [f for f in _sorted_findings(results) if f.severity in (Severity.CRITICAL, Severity.HIGH)]
+    if key_findings:
+        lines.extend(
+            [
+                "## Constats Critiques & Élevés",
+                "",
+                "| ID | Domaine | Constat | Criticité | Priorité |",
+                "|---|---|---|---|---|",
+            ]
+        )
+        for f in key_findings:
+            lines.append(
+                f"| `{f.finding_id}` | {f.domain} | {display_finding_title(f.title).replace('|', '/')} | {SEVERITY_FR[f.severity]} | {f.priority.value} |"
+            )
+        lines.append("")
+
+    if results.risks:
+        lines.extend(
+            [
+                "## Top 5 risques prioritaires",
+                "",
+                "| ID | Risque | Probabilité | Impact | Niveau |",
+                "|---|---|---|---|---|",
+            ]
+        )
+        for r in _sorted_risks(results)[:5]:
+            lines.append(
+                f"| `{r.risk_id}` | {r.description.replace('|', '/')} | {SEVERITY_FR[r.likelihood]} | {SEVERITY_FR[r.impact]} | {SEVERITY_FR[r.level]} |"
+            )
+        lines.append("")
+
     if mmds:
         lines.append("## Diagrammes d'architecture")
         lines.append("")
         for mmd in mmds:
-            lines.append(f"### {mmd.stem}")
+            lines.append(f"### {_friendly_diagram_title(mmd.stem)}")
             lines.append("")
             lines.append("```mermaid")
             lines.append(mmd.read_text(encoding="utf-8").strip())
@@ -1043,14 +1243,24 @@ def _build_markdown_overview(results: AuditResults, output_dir: Path, md_path: P
                 lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
             lines.append("")
 
-    priority_actions = [a for a in results.remediation_plan if a.priority.value in ("P0", "P1")]
+    priority_actions = sorted(
+        [a for a in results.remediation_plan if a.priority.value in ("P0", "P1")],
+        key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
+    )
     if priority_actions:
-        lines.append("## Actions prioritaires (P0 / P1)")
-        lines.append("")
+        lines.extend(
+            [
+                "## Actions prioritaires (P0 / P1)",
+                "",
+                "| ID | Priorité | Quick Win | Action | Effort (j-h) | Constats | Critère d'acceptation |",
+                "|---|---|---|---|---|---|---|",
+            ]
+        )
         for act in priority_actions:
             lines.append(
-                f"- **[{act.priority.value}] {act.action_id} — {act.title}** "
-                f"({act.effort_estimate.min_days:g}–{act.effort_estimate.max_days:g} j-h estimés)"
+                f"| `{act.action_id}` | {act.priority.value} | {'Oui' if act.is_quick_win else 'Non'} | "
+                f"{act.title.replace('|', '/')} | {act.effort_estimate.min_days:g}–{act.effort_estimate.max_days:g} | "
+                f"{', '.join(act.related_findings) or '-'} | {act.acceptance_criteria.replace('|', '/')} |"
             )
         lines.append("")
 
@@ -1139,6 +1349,7 @@ def generate_report(
                 qa_report,
                 chart_paths,
                 project_name_override=project_name_override,
+                baseline_results=baseline_results,
             )
         generated["docx"] = str(docx_path)
 
@@ -1151,7 +1362,7 @@ def generate_report(
 
     if "md" in formats:
         md_path = out / "architecture-overview.md"
-        _build_markdown_overview(results, out, md_path)
+        _build_markdown_overview(results, out, md_path, project_name_override=project_name_override)
         generated["md"] = str(md_path)
 
     if "html" in formats:

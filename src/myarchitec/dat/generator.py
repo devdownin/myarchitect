@@ -75,6 +75,13 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
         data["deployment_success_rate_label"] = f"{model.deployment.success_metrics.success_rate_pct:.1f} %"
     else:
         data["deployment_success_rate_label"] = ""
+
+    sens_cnt = int(getattr(model.security, "sensitive_variables_detected", 0) or 0)
+    red_ok = bool(getattr(model.security, "secrets_redaction_verified", True))
+    data["security_redaction_summary"] = (
+        f"{sens_cnt} variable(s) sensible(s) recensée(s) en métadonnées seules, "
+        f"masquage anti-secrets {'vérifié' if red_ok else 'à contrôler'}"
+    )
     return data
 
 
@@ -474,7 +481,7 @@ def render_dat_outputs(
     output_dir: str | Path,
     *,
     template_path: str | Path | None = None,
-    formats: Sequence[Literal["md", "html", "json"]] = ("md", "html", "json"),
+    formats: Sequence[Literal["md", "html", "json", "madr"]] = ("md", "html", "json"),
 ) -> dict[str, Any]:
     """Rend les livrables DAT (`dat.md`, `dat.html`, `dat-knowledge.json`) depuis un AKM."""
     out = prepare_output_dir(Path(output_dir))
@@ -515,6 +522,14 @@ def render_dat_outputs(
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dat.html.")
         html_path.write_text(html_text, encoding="utf-8")
         generated["html"] = str(html_path)
+
+    if "madr" in formats:
+        from myarchitec.report_mcp.spec_exporters import export_madr_files
+
+        adr_dicts = [a.model_dump(mode="json") for a in [*model.adrs_validated, *model.adrs_proposed]]
+        madr_res = export_madr_files(adr_dicts, out / "adr")
+        generated["madr_dir"] = madr_res["output_dir"]
+        generated["madr_files"] = madr_res["files"]
 
     return {
         "component_id": model.component_id,
