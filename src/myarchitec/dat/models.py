@@ -1,4 +1,4 @@
-"""Modèles de connaissance d'architecture (AKM) pour le moteur MyArchitect Auto-DAT."""
+"""Modèles de connaissance d'architecture (AKM) pour le moteur MyArchitec Auto-DAT."""
 
 from __future__ import annotations
 

@@ -10,6 +10,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.governance import is_score_significant
+from myarchitec.common.labels import display_finding_title
 from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReviewStatus
 
 STATUS_RANK: dict[ComplianceStatus, int] = {
@@ -63,6 +65,19 @@ def compare_audit_results(
         warnings.append(
             "Changement de méthode d'échantillonnage entre les deux audits "
             f"(baseline={base.metadata.sampling.is_sampled}, current={curr.metadata.sampling.is_sampled})."
+        )
+    base_sig = is_score_significant(base.summary.not_verifiable_rate, base.summary.compliance_stats.evaluable)
+    curr_sig = is_score_significant(curr.summary.not_verifiable_rate, curr.summary.compliance_stats.evaluable)
+    if base_sig != curr_sig:
+        warnings.append(
+            "Significativité de couverture différente entre les deux audits "
+            f"(baseline significatif={base_sig}, current significatif={curr_sig})."
+        )
+    nv_delta = round(curr.summary.not_verifiable_rate - base.summary.not_verifiable_rate, 4)
+    if abs(nv_delta) > 0.15:
+        warnings.append(
+            f"Écart important du taux d'exigences non vérifiables ({nv_delta * 100:+.1f} pts) : "
+            "le delta de score reflète en partie l'évolution de la couverture."
         )
 
     b_mat = base.summary.overall_maturity
@@ -124,7 +139,9 @@ def compare_audit_results(
             )
 
     def _finding_key(f) -> str:
-        return f"{f.domain}::{f.title.strip().lower()}"
+        norm_title = display_finding_title(f.title).strip().lower()
+        reqs = ",".join(sorted(f.related_requirements))
+        return f"{f.domain}::{reqs}::{norm_title}"
 
     base_findings = {_finding_key(f): f for f in base.findings}
     curr_findings = {_finding_key(f): f for f in curr.findings}
@@ -162,12 +179,16 @@ def compare_audit_results(
                 }
             )
         else:
+            bf = base_findings[key]
             persisting.append(
                 {
                     "finding_id": cf.finding_id,
-                    "baseline_finding_id": base_findings[key].finding_id,
+                    "baseline_finding_id": bf.finding_id,
                     "title": cf.title,
                     "severity": cf.severity.value,
+                    "baseline_severity": bf.severity.value,
+                    "severity_changed": cf.severity != bf.severity,
+                    "review_changed": cf.human_review.status != bf.human_review.status,
                 }
             )
 

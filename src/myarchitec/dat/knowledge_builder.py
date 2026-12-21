@@ -122,6 +122,45 @@ def _git_metadata(root: Path, source_desc: dict[str, Any]) -> GitMetadata:
     )
 
 
+def _extract_adr_decision_summary(text: str, rel: str) -> str:
+    """Extrait le résumé de la décision depuis `## Décision` / `## Decision` ou le 1er paragraphe."""
+    lines = text.splitlines()
+    # 1. Chercher une section explicite Décision / Decision Outcome
+    in_dec = False
+    dec_buf: list[str] = []
+    for ln in lines:
+        s = ln.strip()
+        if re.match(r"^#{2,3}\s+(?:d[ée]cision(?:\s+retenue)?|decision(?:\s+outcome)?)\b", s, re.IGNORECASE):
+            in_dec = True
+            continue
+        if in_dec:
+            if s.startswith("#"):
+                break
+            if s:
+                dec_buf.append(s)
+                if len(" ".join(dec_buf)) >= 180:
+                    break
+    if dec_buf:
+        return redact_text(" ".join(dec_buf)[:240]).text
+
+    # 2. Fallback : premier paragraphe substantiel hors frontmatter YAML et titres
+    in_fm = False
+    for idx, ln in enumerate(lines):
+        s = ln.strip()
+        if idx == 0 and s == "---":
+            in_fm = True
+            continue
+        if in_fm:
+            if s == "---":
+                in_fm = False
+            continue
+        if not s or s.startswith("#") or re.match(r"^(?:status|statut|date)\s*:", s, re.IGNORECASE):
+            continue
+        return redact_text(s[:240]).text
+
+    return f"Décision documentée dans `{rel}`."
+
+
 def _extract_adrs(root: Path) -> tuple[list[AdrEntry], list[AdrEntry]]:
     validated: list[AdrEntry] = []
     proposed: list[AdrEntry] = []
@@ -140,11 +179,12 @@ def _extract_adrs(root: Path) -> tuple[list[AdrEntry], list[AdrEntry]]:
         title = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip().startswith("#")), path.stem)
         rel = path.resolve().relative_to(root.resolve()).as_posix()
         is_proposed = bool(re.search(r"\b(?:proposed|draft|en\s+discussion|proposé)\b", text[:600], re.IGNORECASE))
+        decision_summary = _extract_adr_decision_summary(text, rel)
         entry = AdrEntry(
             adr_id=f"ADR-{idx:03d}",
             title=redact_text(title).text,
             status="PROPOSED_TO_CONFIRM" if is_proposed else "VALIDATED",
-            decision=f"Décision documentée dans `{rel}`.",
+            decision=decision_summary,
             qualification=FactQualification.INFERRED if is_proposed else FactQualification.DECLARED,
             source_ref=f"{rel}:1",
         )
@@ -526,18 +566,25 @@ def reconcile_knowledge(
             )
     model.risks = risks
 
-    # Comptage transparent des qualifications
+    # Comptage transparent des qualifications sur l'ensemble des sections
     qual_counts: Counter[str] = Counter()
-    for f in model.facts:
-        qual_counts[f.qualification.value] += 1
-    for ax in model.security.axes:
-        qual_counts[ax.qualification.value] += 1
-    for item in [*model.quality_dex.declared_objectives, *model.quality_dex.declared_configurations, *model.quality_dex.observed_metrics]:
+    for item in [
+        *model.facts,
+        *model.constraints,
+        *model.containers,
+        *model.dynamics,
+        *model.security.axes,
+        *model.adrs_validated,
+        *model.adrs_proposed,
+        *model.quality_dex.declared_objectives,
+        *model.quality_dex.declared_configurations,
+        *model.quality_dex.observed_metrics,
+    ]:
         qual_counts[item.qualification.value] += 1
 
     conflicts_count = sum(1 for d in divergences if d.category in ("git_vs_deployment", "security_gap") or d.severity == "critical")
     has_mapping_problem = bool(model.mapping_issues)
-    covered_sections = 13
+    covered_sections = 12
     if model.deployment is None:
         covered_sections -= 1
     if not model.adrs_validated and not model.adrs_proposed:
@@ -547,7 +594,7 @@ def reconcile_knowledge(
 
     if conflicts_count > 0 or stale_sources > 0 or has_mapping_problem:
         status = CompletenessStatus.NEEDS_REVIEW
-    elif len(missing_items) <= 2 and covered_sections >= 11:
+    elif len(missing_items) <= 2 and covered_sections >= 10:
         status = CompletenessStatus.COMPLETE
     else:
         status = CompletenessStatus.PARTIAL
@@ -555,7 +602,7 @@ def reconcile_knowledge(
     model.completeness = CompletenessAssessment(
         status=status,
         covered_sections=covered_sections,
-        total_sections=13,
+        total_sections=12,
         qualified_facts_by_status=dict(sorted(qual_counts.items())),
         missing_items=missing_items[:25],
         conflicts_count=conflicts_count,
