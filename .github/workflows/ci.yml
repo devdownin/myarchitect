@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      image_version:
+        description: "Version explicite de l'image Docker (ex. 0.3.0 ou 0.4.0-rc.1 ; vide = version de pyproject.toml)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -110,7 +116,6 @@ jobs:
         run: python -m myarchitec.common.export_schemas --check
 
       - name: Lint with ruff
-        if: matrix.python-version == '3.12'
         run: ruff check src tests
 
       - name: Run MyArchitec Doctor
@@ -149,6 +154,19 @@ jobs:
       - name: Smoke-test Docker container
         run: docker run --rm myarchitec:ci doctor
 
+      - name: Lint Dockerfile with Hadolint
+        run: docker run --rm --entrypoint hadolint -i myarchitec:ci --failure-threshold error - < Dockerfile
+
+      - name: Scan Docker image for vulnerabilities (Trivy)
+        run: |
+          TAR_PATH="${{ runner.temp }}/myarchitec-ci.tar"
+          trap 'rm -f "$TAR_PATH"' EXIT
+          docker save myarchitec:ci -o "$TAR_PATH"
+          chmod a+r "$TAR_PATH"
+          docker run --rm --entrypoint trivy -v "${{ runner.temp }}:/scan:ro" myarchitec:ci \
+            image --input /scan/myarchitec-ci.tar --cache-dir /tmp/trivy-cache \
+            --severity CRITICAL,HIGH --ignore-unfixed --vuln-type os,library --exit-code 0 --format table
+
       - name: Validate Docker Compose manifests
         run: |
           docker compose -f docker-compose.audit.yml config --quiet
@@ -162,12 +180,81 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is_stable: ${{ steps.version.outputs.is_stable }}
+      ghcr_digest: ${{ steps.build-push.outputs.digest }}
+      dockerhub_enabled: ${{ steps.dockerhub-check.outputs.enabled }}
+      dockerhub_image: ${{ steps.dockerhub-check.outputs.image }}
+      dockerhub_digest: ${{ steps.build-push-dockerhub.outputs.digest }}
 
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve Docker image version
+        id: version
+        env:
+          INPUT_IMAGE_VERSION: ${{ inputs.image_version }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          with Path("pyproject.toml").open("rb") as fh:
+              pyproject_version = str(tomllib.load(fh)["project"]["version"]).strip()
+
+          raw = os.environ.get("INPUT_IMAGE_VERSION", "").strip()
+          source = "workflow_dispatch"
+          if not raw and os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ.get("GITHUB_REF_NAME", "").startswith("v"):
+              raw = os.environ["GITHUB_REF_NAME"].strip()
+              source = "git-tag"
+          if not raw:
+              raw = pyproject_version
+              source = "pyproject.toml"
+
+          version = raw[1:] if raw.startswith(("v", "V")) else raw
+          match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:[-.]([0-9A-Za-z.-]+))?", version)
+          if not match:
+              raise SystemExit(
+                  f"Version d'image Docker invalide ({source}) : {raw!r}. "
+                  "Format attendu : MAJOR.MINOR.PATCH (ex. 0.3.0 ou 0.4.0-rc.1)."
+              )
+
+          if source == "git-tag" and version != pyproject_version:
+              raise SystemExit(
+                  f"Incohérence de version : le tag Git {raw!r} ({version}) ne correspond pas "
+                  f"à pyproject.toml ({pyproject_version}). Alignez pyproject.toml et __init__.py avant de taguer."
+              )
+
+          major, minor, _patch, prerelease = match.groups()
+          major_minor = f"{major}.{minor}"
+          is_stable = prerelease is None
+          publish_latest = is_stable and os.environ.get("GITHUB_REF") == "refs/heads/main"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"major_minor={major_minor}\n")
+              out.write(f"is_stable={'true' if is_stable else 'false'}\n")
+              out.write(f"publish_latest={'true' if publish_latest else 'false'}\n")
+              out.write(f"source={source}\n")
+
+          print(
+              f"Resolved Docker image version: {version} "
+              f"(major_minor={major_minor}, stable={is_stable}, latest={publish_latest}, source={source})"
+          )
+          EOF
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -185,12 +272,15 @@ jobs:
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=${{ steps.version.outputs.major_minor }},enable=${{ steps.version.outputs.is_stable == 'true' }}
             type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ steps.version.outputs.publish_latest == 'true' }}
           labels: |
             org.opencontainers.image.title=MyArchitec
             org.opencontainers.image.description=Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
 
       - name: Build and push Docker image to GHCR
         id: build-push
@@ -200,15 +290,27 @@ jobs:
           file: ./Dockerfile
           platforms: linux/amd64
           push: true
+          provenance: mode=max
+          sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Sign GHCR Docker image with Cosign (keyless)
+        env:
+          IMAGE_NAME: ghcr.io/${{ github.repository }}
+          IMAGE_DIGEST: ${{ steps.build-push.outputs.digest }}
+        run: |
+          IMAGE_NAME="$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')"
+          cosign sign --yes "${IMAGE_NAME}@${IMAGE_DIGEST}"
+
       - name: Publish image summary
         run: |
           {
             echo "### Image Docker publiée sur GHCR"
+            echo ""
+            echo "**Version :** \`${{ steps.version.outputs.version }}\` (source : \`${{ steps.version.outputs.source }}\`)"
             echo ""
             echo "**Digest :** \`${{ steps.build-push.outputs.digest }}\`"
             echo ""
@@ -223,9 +325,15 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
         run: |
           if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            REPO="${DOCKERHUB_REPOSITORY:-${DOCKERHUB_USERNAME}/myarchitect}"
+            REPO="${REPO#docker.io/}"
+            REPO="$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
             echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "repository=${REPO}" >> "$GITHUB_OUTPUT"
+            echo "image=docker.io/${REPO}" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
@@ -242,26 +350,119 @@ jobs:
         id: meta-dockerhub
         uses: docker/metadata-action@v5
         with:
-          images: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/myarchitec
+          images: ${{ steps.dockerhub-check.outputs.image }}
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=${{ steps.version.outputs.major_minor }},enable=${{ steps.version.outputs.is_stable == 'true' }}
             type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ steps.version.outputs.publish_latest == 'true' }}
           labels: |
             org.opencontainers.image.title=MyArchitec
             org.opencontainers.image.description=Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
 
       - name: Build and push Docker image to Docker Hub (optional)
         if: steps.dockerhub-check.outputs.enabled == 'true'
+        id: build-push-dockerhub
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64
           push: true
+          provenance: mode=max
+          sbom: true
           tags: ${{ steps.meta-dockerhub.outputs.tags }}
           labels: ${{ steps.meta-dockerhub.outputs.labels }}
           cache-from: type=gha
+
+      - name: Sign Docker Hub image with Cosign (keyless, optional)
+        if: steps.dockerhub-check.outputs.enabled == 'true'
+        env:
+          IMAGE_NAME: ${{ steps.dockerhub-check.outputs.image }}
+          IMAGE_DIGEST: ${{ steps.build-push-dockerhub.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE_NAME}@${IMAGE_DIGEST}"
+
+      - name: Publish Docker Hub image summary (optional)
+        if: steps.dockerhub-check.outputs.enabled == 'true'
+        run: |
+          {
+            echo "### Image Docker publiée sur Docker Hub"
+            echo ""
+            echo "**Version :** \`${{ steps.version.outputs.version }}\` (source : \`${{ steps.version.outputs.source }}\`)"
+            echo ""
+            echo "**Digest :** \`${{ steps.build-push-dockerhub.outputs.digest }}\`"
+            echo ""
+            echo "**Tags :**"
+            echo '```text'
+            echo "${{ steps.meta-dockerhub.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sync Docker Hub repository description (optional)
+        if: steps.dockerhub-check.outputs.enabled == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        continue-on-error: true
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ steps.dockerhub-check.outputs.repository }}
+          readme-filepath: ./README.md
+          short-description: "Orchestrateur d'audit d'architecture logicielle et serveurs MCP (Java, .NET, Python, TS)"
+
+  github-release:
+    needs: [docker-publish]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          VERSION: ${{ needs.docker-publish.outputs.version }}
+          IS_STABLE: ${{ needs.docker-publish.outputs.is_stable }}
+          GHCR_IMAGE: ghcr.io/${{ github.repository }}
+          GHCR_DIGEST: ${{ needs.docker-publish.outputs.ghcr_digest }}
+          DOCKERHUB_ENABLED: ${{ needs.docker-publish.outputs.dockerhub_enabled }}
+          DOCKERHUB_IMAGE: ${{ needs.docker-publish.outputs.dockerhub_image }}
+          DOCKERHUB_DIGEST: ${{ needs.docker-publish.outputs.dockerhub_digest }}
+        run: |
+          GHCR_IMAGE="$(printf '%s' "$GHCR_IMAGE" | tr '[:upper:]' '[:lower:]')"
+          NOTES_FILE="${{ runner.temp }}/release-notes.md"
+          {
+            echo "## Images Docker publiées (v${VERSION})"
+            echo ""
+            echo "### GitHub Container Registry (GHCR)"
+            echo "- \`${GHCR_IMAGE}:${VERSION}\`"
+            echo "- Digest : \`${GHCR_DIGEST}\`"
+            echo "- Vérification signature Cosign :"
+            echo '```bash'
+            echo "cosign verify ${GHCR_IMAGE}@${GHCR_DIGEST} --certificate-identity-regexp \"https://github.com/${GITHUB_REPOSITORY}/.*\" --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+            if [ "$DOCKERHUB_ENABLED" = "true" ] && [ -n "$DOCKERHUB_IMAGE" ]; then
+              echo ""
+              echo "### Docker Hub"
+              echo "- \`${DOCKERHUB_IMAGE}:${VERSION}\`"
+              echo "- Digest : \`${DOCKERHUB_DIGEST}\`"
+            fi
+          } > "$NOTES_FILE"
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --notes-file "$NOTES_FILE"
+          else
+            EXTRA_ARGS=(--generate-notes --notes-file "$NOTES_FILE")
+            if [ "$IS_STABLE" != "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG_NAME" --title "$TAG_NAME" "${EXTRA_ARGS[@]}"
+          fi

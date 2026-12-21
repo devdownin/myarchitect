@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
+import textwrap
+import tomllib
 
 import pytest
 import yaml
+
+from myarchitec import __version__
 
 from myarchitec.cli import main as cli_main
 from myarchitec.common.errors import AuditError, ErrorCode
@@ -277,20 +283,73 @@ def test_docker_and_github_workflows_are_valid() -> None:
     assert "concurrency" in ci_yml
     ci_triggers = ci_yml.get("on") or ci_yml.get(True) or {}
     assert "workflow_dispatch" in ci_triggers
+    dispatch_inputs = (ci_triggers.get("workflow_dispatch") or {}).get("inputs") or {}
+    assert "image_version" in dispatch_inputs
     assert "v*" in (ci_triggers.get("push") or {}).get("tags", [])
-    assert {"test-linux", "test-windows", "docker-validate", "docker-publish"} <= set(ci_yml["jobs"].keys())
+    assert {
+        "test-linux",
+        "test-windows",
+        "docker-validate",
+        "docker-publish",
+        "github-release",
+    } <= set(ci_yml["jobs"].keys())
+
+    # Lot 1 : test-windows ne doit pas conditionner ruff sur une matrix inexistante
+    win_ruff = next(s for s in ci_yml["jobs"]["test-windows"]["steps"] if "ruff check" in str(s.get("run", "")))
+    assert "matrix.python-version" not in str(win_ruff.get("if", ""))
+
+    # Lot 3 : docker-validate exécute hadolint + trivy depuis l'image construite (pas de trivy-action tiers)
+    dv_steps = ci_yml["jobs"]["docker-validate"]["steps"]
+    assert not any("aquasecurity/trivy-action" in str(s.get("uses", "")) for s in dv_steps)
+    assert any("hadolint" in str(s.get("run", "")) and "myarchitec:ci" in str(s.get("run", "")) for s in dv_steps)
+    assert any("trivy" in str(s.get("run", "")) and "myarchitec:ci" in str(s.get("run", "")) for s in dv_steps)
 
     pub = ci_yml["jobs"]["docker-publish"]
     assert {"test-linux", "test-windows", "docker-validate"} <= set(pub["needs"])
     assert pub["permissions"]["packages"] == "write"
+    assert pub["permissions"]["id-token"] == "write"
     assert "pull_request" in str(pub["if"])
     steps = pub["steps"]
+    version_step = next(s for s in steps if s.get("id") == "version")
+    assert "pyproject.toml" in str(version_step.get("run", ""))
+    assert any(str(s.get("uses", "")).startswith("sigstore/cosign-installer@") for s in steps)
     login_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/login-action@"))
     assert login_step["with"]["registry"] == "ghcr.io"
-    meta_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/metadata-action@"))
-    assert "ghcr.io/${{ github.repository }}" in str(meta_step["with"]["images"])
-    push_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/build-push-action@"))
-    assert push_step["with"]["push"] is True
+    meta_steps = [s for s in steps if str(s.get("uses", "")).startswith("docker/metadata-action@")]
+    assert len(meta_steps) >= 2
+    assert "ghcr.io/${{ github.repository }}" in str(meta_steps[0]["with"]["images"])
+    dockerhub_check = next(s for s in steps if s.get("id") == "dockerhub-check")
+    dh_env = dockerhub_check.get("env") or {}
+    assert dh_env.get("DOCKERHUB_REPOSITORY") == "${{ vars.DOCKERHUB_REPOSITORY }}"
+    assert dh_env.get("DOCKERHUB_USERNAME") == "${{ secrets.DOCKERHUB_USERNAME }}"
+    assert dh_env.get("DOCKERHUB_TOKEN") == "${{ secrets.DOCKERHUB_TOKEN }}"
+    assert "repository=" in str(dockerhub_check.get("run", ""))
+    assert "image=docker.io/" in str(dockerhub_check.get("run", ""))
+    assert meta_steps[1]["with"]["images"] == "${{ steps.dockerhub-check.outputs.image }}"
+    for meta_step in meta_steps:
+        tags_str = str(meta_step["with"]["tags"])
+        labels_str = str(meta_step["with"]["labels"])
+        assert "steps.version.outputs.version" in tags_str
+        assert "steps.version.outputs.major_minor" in tags_str
+        assert "org.opencontainers.image.version=${{ steps.version.outputs.version }}" in labels_str
+    push_steps = [s for s in steps if str(s.get("uses", "")).startswith("docker/build-push-action@")]
+    assert len(push_steps) == 2
+    for push_step in push_steps:
+        assert push_step["with"]["push"] is True
+        assert push_step["with"]["provenance"] == "mode=max"
+        assert push_step["with"]["sbom"] is True
+    cosign_steps = [s for s in steps if "cosign sign --yes" in str(s.get("run", ""))]
+    assert len(cosign_steps) == 2
+    dh_desc = next(s for s in steps if str(s.get("uses", "")).startswith("peter-evans/dockerhub-description@v5"))
+    assert dh_desc.get("continue-on-error") is True
+    assert dh_desc["with"]["repository"] == "${{ steps.dockerhub-check.outputs.repository }}"
+
+    # Lot 4 : GitHub Release automatique sur tag v*
+    rel = ci_yml["jobs"]["github-release"]
+    assert rel["needs"] == ["docker-publish"]
+    assert rel["permissions"]["contents"] == "write"
+    assert "startsWith(github.ref, 'refs/tags/v')" in str(rel["if"])
+    assert any("gh release create" in str(s.get("run", "")) for s in rel["steps"])
 
     pre_yml = yaml.safe_load(
         (root / ".github" / "workflows" / "architecture-pre-audit.yml").read_text(encoding="utf-8")
@@ -299,3 +358,106 @@ def test_docker_and_github_workflows_are_valid() -> None:
     assert "jobs" in pre_yml
     triggers = pre_yml.get("on") or pre_yml.get(True) or {}
     assert {"workflow_dispatch", "workflow_call"} <= set(triggers.keys())
+
+
+def test_ci_docker_image_version_resolution(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+
+    with (root / "pyproject.toml").open("rb") as fh:
+        pyproject_version = str(tomllib.load(fh)["project"]["version"]).strip()
+    assert pyproject_version == __version__
+
+    ci_yml = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    version_step = next(s for s in ci_yml["jobs"]["docker-publish"]["steps"] if s.get("id") == "version")
+    run_block = str(version_step["run"])
+    marker = "python3 - <<'EOF'\n"
+    assert marker in run_block
+    py_script = textwrap.dedent(run_block.split(marker, 1)[1].rsplit("\nEOF", 1)[0])
+
+    def _run_resolver(extra_env: dict[str, str], out_name: str) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+        out_file = tmp_path / out_name
+        env = os.environ.copy()
+        env.pop("GITHUB_OUTPUT", None)
+        env.update(
+            {
+                "GITHUB_OUTPUT": str(out_file),
+                "INPUT_IMAGE_VERSION": "",
+                "GITHUB_REF_TYPE": "branch",
+                "GITHUB_REF_NAME": "main",
+                "GITHUB_REF": "refs/heads/main",
+            }
+        )
+        env.update(extra_env)
+        proc = subprocess.run(
+            [sys.executable, "-c", py_script],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        outputs: dict[str, str] = {}
+        if out_file.is_file():
+            for line in out_file.read_text(encoding="utf-8").splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    outputs[k] = v
+        return proc, outputs
+
+    # 1. Push sur main sans input -> fallback pyproject.toml
+    proc, out = _run_resolver({}, "out_main.txt")
+    assert proc.returncode == 0, proc.stderr
+    major, minor, _ = __version__.split(".", 2)
+    assert out == {
+        "version": __version__,
+        "major_minor": f"{major}.{minor}",
+        "is_stable": "true",
+        "publish_latest": "true",
+        "source": "pyproject.toml",
+    }
+
+    # 2. workflow_dispatch pré-release sur main -> ne pollue pas major.minor ni latest
+    proc, out = _run_resolver({"INPUT_IMAGE_VERSION": "v0.4.0-rc.1"}, "out_prerelease.txt")
+    assert proc.returncode == 0, proc.stderr
+    assert out == {
+        "version": "0.4.0-rc.1",
+        "major_minor": "0.4",
+        "is_stable": "false",
+        "publish_latest": "false",
+        "source": "workflow_dispatch",
+    }
+
+    # 3. Push d'un tag Git v* aligné sur pyproject.toml -> source git-tag, publish_latest=false
+    proc, out = _run_resolver(
+        {
+            "GITHUB_REF_TYPE": "tag",
+            "GITHUB_REF_NAME": f"v{__version__}",
+            "GITHUB_REF": f"refs/tags/v{__version__}",
+        },
+        "out_tag.txt",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out == {
+        "version": __version__,
+        "major_minor": f"{major}.{minor}",
+        "is_stable": "true",
+        "publish_latest": "false",
+        "source": "git-tag",
+    }
+
+    # 4. Push d'un tag Git v* incohérent avec pyproject.toml -> garde-fou bloquant
+    proc, _ = _run_resolver(
+        {
+            "GITHUB_REF_TYPE": "tag",
+            "GITHUB_REF_NAME": "v9.9.9",
+            "GITHUB_REF": "refs/tags/v9.9.9",
+        },
+        "out_tag_mismatch.txt",
+    )
+    assert proc.returncode != 0
+    assert "Incohérence de version" in proc.stderr
+
+    # 5. Version invalide -> erreur explicite
+    proc, _ = _run_resolver({"INPUT_IMAGE_VERSION": "invalid version!"}, "out_invalid.txt")
+    assert proc.returncode != 0
