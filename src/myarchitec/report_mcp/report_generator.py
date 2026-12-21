@@ -41,6 +41,7 @@ from .docx_theme import (
     ensure_a4_section as _ensure_a4_section,
     is_landscape_active as _is_landscape_active,
     populate_toc as _populate_toc,
+    safe_save_docx as _safe_save_docx,
     set_header_text as _set_header_text,
     switch_orientation as _switch_orientation,
     verify_docx_no_secrets,
@@ -622,12 +623,14 @@ def _build_executive_docx(
         doc.add_paragraph("Aucune action P0/P1 ou Quick Win définie.")
 
     _populate_toc(doc)
-    doc.save(str(docx_path))
+    saved_path, save_warning = _safe_save_docx(doc, docx_path)
 
-    reopened = verify_docx_no_secrets(docx_path, label="exécutif")
+    reopened = verify_docx_no_secrets(saved_path, label="exécutif")
     heading1s = [p.text for p in reopened.paragraphs if p.style and p.style.name == "Heading 1"]
     return {
         "audience": "executive",
+        "saved_path": str(saved_path),
+        "save_warning": save_warning,
         "heading1_count": len(heading1s),
         "total_sections": len(heading1s) + 1,
         "table_count": len(reopened.tables),
@@ -1291,14 +1294,16 @@ def _build_docx(
     )
 
     _populate_toc(doc)
-    doc.save(str(docx_path))
+    saved_path, save_warning = _safe_save_docx(doc, docx_path)
 
     # Contrôle post-génération (réouverture du DOCX + absence de secrets en clair)
-    reopened = verify_docx_no_secrets(docx_path, label="d'audit")
+    reopened = verify_docx_no_secrets(saved_path, label="d'audit")
     heading1s = [p.text for p in reopened.paragraphs if p.style and p.style.name == "Heading 1"]
 
     return {
         "audience": "full",
+        "saved_path": str(saved_path),
+        "save_warning": save_warning,
         "heading1_count": len(heading1s),
         "total_sections": len(heading1s) + 1,  # 12 Heading 1 + Page de garde = 13 sections
         "table_count": len(reopened.tables),
@@ -1343,6 +1348,14 @@ def _build_markdown_overview(
         f"- **Référentiel :** {meta.referential} (v{meta.referential_version})",
         f"- **Verdict CAT :** **`{cat_verdict}`** ({len(cat_entries)} bloquante(s) : {len(cat_nc)} NC, {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s))",
         f"- **Maturité :** `{score_val}` — {score_lbl}{flags_txt} · Non vérifiable : {summary.not_verifiable_rate * 100:.1f} %",
+        "",
+        "## Synthèse décisionnelle",
+        "",
+        _build_executive_narrative(results, display_project),
+        "",
+        "> **Guide de lecture — Comprendre les indicateurs**",
+        ">",
+        *[f"> {ln}" for ln in _build_reading_guide_text().splitlines()],
         "",
     ]
 
@@ -1555,10 +1568,13 @@ def generate_report(
                 project_name_override=project_name_override,
                 baseline_results=baseline_results,
             )
-        generated["docx"] = str(docx_path)
+        actual_docx = Path(checks["docx"].get("saved_path") or docx_path)
+        if checks["docx"].get("save_warning"):
+            limitations.append(str(checks["docx"]["save_warning"]))
+        generated["docx"] = str(actual_docx)
 
         if convert_pdf:
-            pdf_path, pdf_err = convert_docx_to_pdf(docx_path, out)
+            pdf_path, pdf_err = convert_docx_to_pdf(actual_docx, out)
             if pdf_path is not None:
                 generated["pdf"] = str(pdf_path)
             elif pdf_err:

@@ -841,16 +841,25 @@ def build_architecture_knowledge(
 
         # Conteneurs, stockages, brokers et systèmes externes
         raw_mods = inv.get("modules")
-        mods_list = (
-            list(raw_mods.values())
-            if isinstance(raw_mods, dict)
-            else (raw_mods if isinstance(raw_mods, list) else [])
-        )
+        mods_list: list[Any] = []
+        if isinstance(raw_mods, dict):
+            for eco_key, v in raw_mods.items():
+                if eco_key == "dotnet_solutions":
+                    continue
+                if isinstance(v, list):
+                    mods_list.extend(v)
+                elif v:
+                    mods_list.append(v)
+        elif isinstance(raw_mods, list):
+            mods_list = list(raw_mods)
         modules: list[str] = []
         for m in mods_list:
-            mname = str(m.get("name") or m.get("path") or "") if isinstance(m, dict) else str(m or "")
+            mname = str(m.get("name") or m.get("path") or "").strip() if isinstance(m, dict) else str(m or "").strip()
             if mname and mname not in modules:
                 modules.append(mname)
+        non_test_mods = [m for m in modules if "test" not in m.lower()]
+        if len(non_test_mods) >= 2:
+            modules = non_test_mods
 
         # Stacks : compatibilité `inv["stacks"]` + clés réelles `frameworks` & `languages`
         stacks: list[str] = []
