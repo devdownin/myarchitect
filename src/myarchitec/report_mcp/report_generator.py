@@ -431,7 +431,6 @@ def _build_executive_docx(
 
     # Section 1 : Synthèse & Verdict CAT
     doc.add_heading("1. Synthèse exécutive & Verdict CAT", level=1)
-    level_fr = MATURITY_LEVEL_FR[mat.level]
     quick_wins_count = sum(
         1 for a in results.remediation_plan if a.is_quick_win and a.priority.value in ("P0", "P1")
     )
@@ -682,7 +681,6 @@ def _build_docx(
 
     # 2. Synthèse exécutive
     doc.add_heading("1. Synthèse exécutive", level=1)
-    level_fr = MATURITY_LEVEL_FR[mat.level]
     quick_wins_count = sum(
         1 for a in results.remediation_plan if a.is_quick_win and a.priority.value in ("P0", "P1")
     )

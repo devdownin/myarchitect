@@ -8,7 +8,7 @@ from pathlib import Path
 from docx import Document
 
 from myarchitec.dat.generator import generate_dat
-from myarchitec.repo_mcp.kafka_flow import build_kafka_flow, extract_kafka_flow
+from myarchitec.repo_mcp.kafka_flow import build_kafka_flow
 from myarchitec.repo_mcp.kafka_polyglot import (
     extract_csharp_kafka,
     extract_csharp_options_bindings,

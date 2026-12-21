@@ -7,6 +7,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ## [Non publié]
 
+---
+
+## [0.6.0] — 2026-12-21
+
 ### Ajouté
 - **MyArchitec Studio — Onglet « Portefeuille SI » (`#portfolio`) & endpoint `GET /api/portfolio`** :
   - Matrice consolidée multi-dépôts (maturité, verdict CAT, critiques/élevés, actions `P0`, taux hors code, statut Auto-DAT, statut Kafka et liens directs vers les livrables).
@@ -25,7 +29,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.5.1] — 2026-04-12
+## [0.5.1] — 2026-12-21
 
 ### Ajouté
 - **Synthèses Kafka par dépôt** : génération systématique de `kafka-flow.md` et `kafka-flow.html` (offline) + section `## 5. Topologie & Flux Kafka` dans `dossier-index.md`.
@@ -37,7 +41,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.5.0] — 2026-04-10
+## [0.5.0] — 2026-12-21
 
 ### Ajouté
 - **Topologie Kafka v2 (`kafka-landscape` & `kafka-flow`)** :
@@ -45,11 +49,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
   - Nœuds `CONSUMER_GROUP` et `STREAMS_APP`, traçage bout-en-bout au niveau méthode, clés de partitionnement et sérialiseurs.
   - Fusion hybride *code × broker* pour détecter divergences, orphelins et lag.
   - Exports **Graphviz (`.dot`)** et **graphe SVG interactif 100 % offline (`#topo-svg`)** dans `kafka-landscape.html`.
-- **Vitrine Docker Hub** : page de présentation dédiée (`docs/dockerhub-overview.md`) synchronisée par CI.
+- **Vitrine Docker Hub** : page de présentation dédiée (`docs/DOCKERHUB.md`) synchronisée par CI.
 
 ---
 
-## [0.4.1] — 2026-04-08
+## [0.4.1] — 2026-12-21
 
 ### Ajouté
 - Publication automatisée d'images Docker sur **GHCR** (`ghcr.io/devdownin/myarchitect`) et miroir **Docker Hub**.
@@ -57,7 +61,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.4.0] — 2026-04-05
+## [0.4.0] — 2026-12-21
 
 ### Ajouté
 - **Auto-DAT Engine (arc42)** : génération de `dat.md`, `dat.html` (C4 interactif), `dat-knowledge.json`, ADR MADR et connecteur Octopus lecture seule.

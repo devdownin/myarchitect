@@ -22,7 +22,6 @@ from myarchitec.repo_mcp.kafka_topics import (
     resolve_code_topics,
 )
 from myarchitec.report_mcp.bootstrap import _slugify
-from myarchitec.report_mcp.dossier import build_project_dossier
 from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
 
 
