@@ -1,0 +1,67 @@
+# Changelog
+
+Toutes les évolutions notables de **MyArchitec** sont documentées dans ce fichier.
+Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la numérotation [Semantic Versioning](https://semver.org/lang/fr/).
+
+---
+
+## [Non publié]
+
+### Ajouté
+- **MyArchitec Studio — Onglet « Portefeuille SI » (`#portfolio`) & endpoint `GET /api/portfolio`** :
+  - Matrice consolidée multi-dépôts (maturité, verdict CAT, critiques/élevés, actions `P0`, taux hors code, statut Auto-DAT, statut Kafka et liens directs vers les livrables).
+  - Découverte automatique des cartographies transverses (`kafka-landscape.json` et `system-landscape.json`) avec aperçu interactif intégré de `kafka-landscape.html` (`#topo-svg` offline) et tableau des bases de données partagées.
+  - Autorisation de téléchargement des fichiers Graphviz `.dot` via `/reports/...`.
+- **Templates CI/CD « Gouvernance continue sur PR » (`docs/ci-templates/`)** :
+  - Templates prêts à l'emploi pour **GitLab CI** (`gitlab-ci-impact-pr.yml`) et **GitHub Actions** (`github-actions-impact-pr.yml`) exécutant `myarchitec impact-pr` sans LLM avec commentaire PR automatique et flags `--fail-on-stale` / `--fail-on-regression`.
+- **Qualité & Topologie Kafka (Lots 1 & 2)** :
+  - Sauvegarde résiliente `safe_save_docx` évitant les crashs sur fichier Word verrouillé sous Windows (repli horodaté + avertissement).
+  - Résolution des tables de routage Java indexées (`pjk.routage.<n>.topic`) et des options C# nommées (`Configure<T>("name", ...)`, `options.Get(...)`, `Produce(Topics.<Prop>, ...)`).
+  - Nouvelles règles d'audit Kafka : `KAFKA-008` (absence de clé de partitionnement) et `KAFKA-009` (groupe de consommateurs orphelin).
+
+### Corrigé
+- **Auto-DAT C4 L3** : correction de la sérialisation `repr()` dans les composants de la vue C4 L3 (`knowledge_builder.py`).
+- **Alignement pédagogique** : ajout de la section « À retenir & Guide de lecture » dans `architecture-overview.md` et `specifications-*.docx`.
+
+---
+
+## [0.5.1] — 2026-04-12
+
+### Ajouté
+- **Synthèses Kafka par dépôt** : génération systématique de `kafka-flow.md` et `kafka-flow.html` (offline) + section `## 5. Topologie & Flux Kafka` dans `dossier-index.md`.
+- **Refonte pédagogique des rapports Word d'audit** (`full` et `executive`) : synthèse exécutive narrative en 3 paragraphes, guide de lecture, narration de la stack technique, synthèse par 3 piliers (Section 6), tableaux par domaine (Section 5) et table des matières compactée.
+
+### Corrigé
+- **Identité unique du DOCX de spécifications** : normalisation ASCII du slug projet (`_slugify`) et réutilisation de `audit_data.metadata.project_slug` pour éviter les doublons de fichiers `.docx`.
+- **Extraction Kafka réelle (Java / Spring Boot & .NET)** : prise en charge des clés `topicLecture` / `topicEcriture`, `Kafka.ProducerTopics.*`, `*.listeners[*].group`, `getTopicLecture()` et des options nommées C#, avec repli d'arêtes `CONFIGURES` dans `kafka-landscape`.
+
+---
+
+## [0.5.0] — 2026-04-10
+
+### Ajouté
+- **Topologie Kafka v2 (`kafka-landscape` & `kafka-flow`)** :
+  - Extraction des schémas et contrats **Avro (`.avsc`)**, **Protobuf (`.proto`)** et **AsyncAPI**.
+  - Nœuds `CONSUMER_GROUP` et `STREAMS_APP`, traçage bout-en-bout au niveau méthode, clés de partitionnement et sérialiseurs.
+  - Fusion hybride *code × broker* pour détecter divergences, orphelins et lag.
+  - Exports **Graphviz (`.dot`)** et **graphe SVG interactif 100 % offline (`#topo-svg`)** dans `kafka-landscape.html`.
+- **Vitrine Docker Hub** : page de présentation dédiée (`docs/dockerhub-overview.md`) synchronisée par CI.
+
+---
+
+## [0.4.1] — 2026-04-08
+
+### Ajouté
+- Publication automatisée d'images Docker sur **GHCR** (`ghcr.io/devdownin/myarchitect`) et miroir **Docker Hub**.
+- Refonte marketing du `README.md` et de la vitrine GitHub Pages.
+
+---
+
+## [0.4.0] — 2026-04-05
+
+### Ajouté
+- **Auto-DAT Engine (arc42)** : génération de `dat.md`, `dat.html` (C4 interactif), `dat-knowledge.json`, ADR MADR et connecteur Octopus lecture seule.
+- **Graphe de connaissances unifié AKM v2** (`myarchitec-graph.json`) et validation croisée de cohérence (`validate-dossier`).
+- **Gouvernance PR déterministe** (`myarchitec impact-pr`) avec détection `STALE` sans LLM.
+- **MyArchitec Studio (`myarchitec ui`)** : interface web locale 100 % offline (galerie multi-projets, assistant 3 étapes, revue contradictoire par lot, palette `Ctrl+K`).
+- **Serveur MCP unifié (`myarchitec-mcp`)** : 59 outils uniques, 12 Resources, 11 Prompts et 13 Agent Skills.
