@@ -7,6 +7,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ## [Non publié]
 
+---
+
+## [0.7.0] — 2026-12-21
+
 ### Ajouté
 - **UX-1 — Point d'entrée unique & Wizard Express** :
   - Nouvelle commande CLI `myarchitec analyze <cible> [--profile auto|full|express|docs|portfolio] [--open]` détectant automatiquement un dépôt unique ou un dossier multi-dépôts (`inspect_source_target`), avec aide `--help` regroupée par parcours.
