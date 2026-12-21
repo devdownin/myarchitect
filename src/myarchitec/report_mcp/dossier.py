@@ -258,7 +258,7 @@ def build_project_dossier(
         f"(`{cv_sum['passed']}` contrôles réussis · `{cv_sum['failed']}` échecs · `{cv_sum['skipped']}` ignorés)"
     )
 
-    # Étape 5 — Topologie & Flux Kafka (détection automatique)
+    # Étape 5 — Topologie & Flux Kafka (détection automatique + rafraîchissement barre croisée offline)
     kafka_links: list[str] = []
     kf_json_p = out / "work" / "kafka-flow.json"
     if kf_json_p.is_file():
@@ -270,6 +270,20 @@ def build_project_dossier(
                 f"`{len(kf_data.get('consumer_groups') or [])}` groupe(s) · "
                 f"`{len(kf_data.get('unresolved') or [])}` appel(s) non résolu(s)"
             )
+            kf_html_p = out / "kafka-flow.html"
+            if kf_html_p.is_file():
+                from myarchitec.repo_mcp.kafka_flow import render_kafka_flow_html
+                from myarchitec.report_mcp.portal_theme import render_portal_cross_nav
+
+                has_png = (out / "evidence" / "diagrams" / "kafka-flow.png").is_file()
+                kf_html_p.write_text(
+                    render_kafka_flow_html(
+                        kf_data,
+                        png_rel="evidence/diagrams/kafka-flow.png" if has_png else None,
+                        cross_nav_html=render_portal_cross_nav("kafka", kf_html_p),
+                    ),
+                    encoding="utf-8",
+                )
         except (OSError, ValueError):
             pass
     for lbl, cand_k in (

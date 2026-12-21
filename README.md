@@ -93,8 +93,9 @@ docker pull ghcr.io/devdownin/myarchitect:latest
    ```
    Puis demandez simplement à votre assistant :
    > *« Lance un audit d'architecture complet en lecture seule sur `C:\repos\order-service` et génère le dossier complet (spécifications, Auto-DAT et rapport CAT) dans `./audit-output/`. »*
-2. **Piloter visuellement depuis MyArchitec Studio :**
+2. **Analyser un dépôt ou un portefeuille en 1 commande (ou piloter visuellement depuis MyArchitec Studio) :**
    ```powershell
+   .\.venv\Scripts\myarchitec.exe analyze C:\repos\order-service --open
    .\.venv\Scripts\myarchitec.exe ui --open
    ```
 3. **Exécuter un pré-audit isolé air-gapped via Docker Compose :**
