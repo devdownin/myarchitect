@@ -754,8 +754,11 @@ def main(argv: list[str] | None = None) -> int:
     p_kflow.add_argument("--topic-prefix", default=None, help="Vue limitée aux topics de ce préfixe.")
     p_kflow.add_argument(
         "--group", choices=("auto", "prefix", "none"), default="auto",
-        help="Regroupe les topics par famille dans le Mermaid (auto : au-delà de 40 topics).",
+        help="Regroupe les topics par famille dans le Mermaid (auto : au-delà de 15 topics).",
     )
+    p_kflow.add_argument("--trace", default=None, help="Trace tous les chemins aval multi-sauts depuis ce topic.")
+    p_kflow.add_argument("--hide-internal", action="store_true", help="Masque les topics techniques (retry, DLT/DLQ, Streams internes) dans les diagrammes.")
+    p_kflow.add_argument("--dot", action="store_true", help="Exporte aussi evidence/diagrams/kafka-flow.dot (Graphviz DOT).")
     p_kflow.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_kland = sub.add_parser(
@@ -764,13 +767,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_kland.add_argument(
         "sources", nargs="+",
-        help="Dossier(s) parent(s) de dépôts (découverts par leur .git, à 4 niveaux), dépôts ou URL Git.",
+        help="Dossier(s) parent(s) de dépôts (découverts par leur .git ou manifeste, à 4 niveaux), dépôts ou URL Git.",
     )
     p_kland.add_argument("--out", default="./audit-output/kafka-landscape", help="Dossier de sortie.")
     p_kland.add_argument(
         "--format", default="md,html,docx,json",
-        help="Formats écrits, séparés par des virgules (md, html, docx, json).",
+        help="Formats écrits, séparés par des virgules (md, html, docx, json, dot).",
     )
+    p_kland.add_argument("--trace", default=None, help="Trace les chemins bout-en-bout multi-dépôts depuis ce topic.")
     p_kland.add_argument("--no-discover", action="store_true", help="Chaque source est un dépôt, sans découverte.")
     p_kland.add_argument("--exclude", action="append", default=[], help="Motif d'exclusion supplémentaire (répétable).")
     p_kland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -1438,6 +1442,7 @@ def main(argv: list[str] | None = None) -> int:
             land = extract_kafka_landscape(
                 args.sources, output_dir=args.out, formats=args.format.split(","),
                 extra_excludes=args.exclude, discover=not args.no_discover,
+                trace_topic=args.trace,
             )
         except (AuditError, ValueError) as exc:
             if args.json:
@@ -1464,6 +1469,12 @@ def main(argv: list[str] | None = None) -> int:
         for r in land["repositories"]:
             if r.get("error"):
                 print(f"- dépôt non lu : {r['name']} ({r['error']})")
+        if land.get("trace"):
+            tr = land["trace"]
+            print(
+                f"Trace '{tr['start_topic']}' -> {tr['paths_count']} chemin(s), "
+                f"destinations finales : {', '.join(tr['final_destinations']) or '—'}"
+            )
         print("Fichiers : " + ", ".join(land["artifacts"].values()))
         return 0
 
@@ -1474,6 +1485,7 @@ def main(argv: list[str] | None = None) -> int:
             graph = extract_kafka_flow(
                 args.source, ref=args.ref, output_dir=args.out, render_png=args.png,
                 focus_services=args.service, topic_prefix=args.topic_prefix, group=args.group,
+                trace=args.trace, hide_internal=args.hide_internal, render_dot_file=args.dot,
             )
         except AuditError as exc:
             if args.json:
@@ -1494,7 +1506,18 @@ def main(argv: list[str] | None = None) -> int:
             )
         if not graph["coverage"]["complete"]:
             print("Relevé partiel : " + " ; ".join(graph["coverage"]["reasons"]))
-        files = graph["artifacts"]["mmd_files"] + graph["artifacts"]["png_files"] + graph["artifacts"]["json_files"]
+        if graph.get("trace"):
+            tr = graph["trace"]
+            print(
+                f"Trace '{tr['start_topic']}' -> {tr['paths_count']} chemin(s), "
+                f"destinations finales : {', '.join(tr['final_destinations']) or '—'}"
+            )
+        files = (
+            graph["artifacts"]["mmd_files"]
+            + graph["artifacts"].get("dot_files", [])
+            + graph["artifacts"]["png_files"]
+            + graph["artifacts"]["json_files"]
+        )
         print("Fichiers : " + ", ".join(files))
         return 0
 

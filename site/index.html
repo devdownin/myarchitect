@@ -332,13 +332,13 @@
             <h3>5. Portefeuille SI &amp; Continuité ARGOS</h3>
             <p>Passez de l'application isolée à la vision transverse du SI jusqu'à la supervision de production.</p>
             <ul>
-              <li>Cartographie multi-dépôts Kafka (producteurs, consommateurs, groupes partagés, anomalies <code>KL-*</code>)</li>
+              <li>Topologie Kafka multi-dépôts : producteurs, consommateurs, <code>STREAMS_APP</code>, contrats Avro/Protobuf/AsyncAPI, <strong>trace bout-en-bout</strong>, orphelins (<code>KL-UNUSED-DLT</code>), divergences de messages et export Graphviz <code>.dot</code></li>
               <li>Détection des appels HTTP/REST, bases de données partagées (<code>SL-SHARED-DB</code>) et écarts Backstage</li>
               <li>Export de manifestes de supervision déclaratifs signés <strong>RFC 8785</strong> pour <strong>ARGOS</strong> / Kex-anHarness</li>
             </ul>
             <div class="pill-row">
-              <span class="pill">Multi-dépôts</span>
-              <span class="pill">Kafka Landscape</span>
+              <span class="pill">Trace Kafka multi-sauts</span>
+              <span class="pill">Avro · Protobuf · DOT</span>
               <span class="pill">ARGOS</span>
             </div>
           </article>

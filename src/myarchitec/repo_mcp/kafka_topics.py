@@ -28,6 +28,8 @@ from myarchitec.common.redaction import redact_text
 # Un nom de topic Kafka légal (KIP : 249 caractères, [a-zA-Z0-9._-]).
 TOPIC_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
 PLACEHOLDER_RE = re.compile(r"^\$\{([^}:]+)(?::([^}]*))?\}$")
+_INLINE_PLACEHOLDER_RE = re.compile(r"\$\{([^}:]+)(?::([^}]*))?\}")
+_PLACEHOLDER_DUMMY_VALUES = frozenset({"change_me", "replace_me", "todo", "tbd", "example", "changeme"})
 
 KAFKA_IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?org\.(?:apache|springframework)\.kafka\.", re.MULTILINE)
 PRODUCER_RECORD_RE = re.compile(r"\bnew\s+(?:[\w.]+\.)?ProducerRecord\s*(?:<[^()]*?>)?\s*\(")
@@ -567,18 +569,125 @@ def _is_topic_key(path: list[str]) -> bool:
     return leaf == "destination" and "bindings" in [p.lower() for p in path]
 
 
-def _config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+def _resolve_composite_value(raw: str, props_ctx: dict[str, str]) -> str:
+    """Résout les expressions Spring ``${cle}`` / ``${cle:defaut}`` y compris dans une chaîne composée."""
+    val = raw.strip()
+    if "${" not in val:
+        return val
+    for _ in range(4):
+        if "${" not in val:
+            break
+
+        def _sub(match: re.Match[str]) -> str:
+            key = normalize_property(match.group(1))
+            default = match.group(2)
+            if key in props_ctx and props_ctx[key]:
+                return props_ctx[key]
+            if default is not None and default.strip():
+                return default.strip()
+            return match.group(0)
+
+        new_val = _INLINE_PLACEHOLDER_RE.sub(_sub, val)
+        if new_val == val:
+            break
+        val = new_val
+    return val
+
+
+def _flatten_yaml_scalars(node: yaml.Node, path: list[str], out: dict[str, str]) -> None:
+    if isinstance(node, yaml.MappingNode):
+        for k_node, v_node in node.value:
+            if isinstance(k_node, yaml.ScalarNode):
+                _flatten_yaml_scalars(v_node, [*path, str(k_node.value)], out)
+    elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and path:
+        val = str(node.value).strip()
+        if val and val.lower() not in _PLACEHOLDER_DUMMY_VALUES:
+            out[normalize_property(".".join(path))] = val
+
+
+def _yaml_doc_profiles(node: yaml.Node) -> set[str]:
+    """Profils déclarés via ``spring.config.activate.on-profile`` ou ``spring.profiles``."""
+    profiles: set[str] = set()
+
+    def _walk(n: yaml.Node, path: list[str]) -> None:
+        if isinstance(n, yaml.MappingNode):
+            for k_node, v_node in n.value:
+                if isinstance(k_node, yaml.ScalarNode):
+                    _walk(v_node, [*path, str(k_node.value)])
+        else:
+            key = ".".join(path).lower()
+            if key in ("spring.config.activate.on-profile", "spring.profiles"):
+                if isinstance(n, yaml.ScalarNode):
+                    for tok in re.split(r"[,\s|&!]+", str(n.value)):
+                        if tok.strip():
+                            profiles.add(tok.strip())
+                elif isinstance(n, yaml.SequenceNode):
+                    for item in n.value:
+                        if isinstance(item, yaml.ScalarNode) and str(item.value).strip():
+                            profiles.add(str(item.value).strip())
+
+    _walk(node, [])
+    return profiles
+
+
+def _extract_yaml_docs_with_context(text: str, profile: str | None = None) -> list[tuple[yaml.Node, dict[str, str]]]:
+    """Sépare les documents YAML (``---``), gère les profils Spring et fusionne le contexte de résolution."""
+    docs: list[tuple[yaml.Node, set[str], dict[str, str]]] = []
+    try:
+        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            if doc is None:
+                continue
+            profs = _yaml_doc_profiles(doc)
+            flat: dict[str, str] = {}
+            _flatten_yaml_scalars(doc, [], flat)
+            docs.append((doc, profs, flat))
+    except yaml.YAMLError:
+        return []
+
+    default_ctx: dict[str, str] = {}
+    for _, profs, flat in docs:
+        if not profs:
+            default_ctx.update(flat)
+
+    if profile:
+        selected = [(d, {**default_ctx, **flat}) for d, profs, flat in docs if profile in profs]
+        if selected:
+            return selected
+        return [(d, {**default_ctx, **flat}) for d, profs, flat in docs if not profs]
+
+    return [(d, {**default_ctx, **flat}) for d, _, flat in docs]
+
+
+def _config_entry(prop: str, raw: str, rel: str, line: int, props_ctx: dict[str, str] | None = None) -> list[dict[str, Any]]:
     raw = raw.strip()
+    if raw.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
+    resolved = _resolve_composite_value(raw, props_ctx) if props_ctx else raw
+    if resolved.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
     base = {"kind": "kafka_topic_config", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
     m_ph = PLACEHOLDER_RE.match(raw)
     if m_ph:
+        ph_key = normalize_property(m_ph.group(1))
+        if props_ctx and ph_key in props_ctx and props_ctx[ph_key]:
+            resolved_ph = _resolve_composite_value(props_ctx[ph_key], props_ctx)
+            names = [t.strip() for t in resolved_ph.split(",") if t.strip()]
+            if names and all(TOPIC_NAME_RE.match(t) for t in names):
+                return [{**base, "details": {"property": prop, "topic": t, "placeholder": raw}} for t in names]
         default = (m_ph.group(2) or "").strip()
-        if default and all(TOPIC_NAME_RE.match(t.strip()) for t in default.split(",")):
+        if default and default.lower() not in _PLACEHOLDER_DUMMY_VALUES and all(TOPIC_NAME_RE.match(t.strip()) for t in default.split(",")):
             return [
                 {**base, "details": {"property": prop, "topic": t.strip(), "placeholder": raw, "default_only": True}}
                 for t in default.split(",")
             ]
         return [{**base, "details": {"property": prop, "topic_expression": redact_text(raw).text[:120]}}]
+    if resolved != raw and "${" not in resolved:
+        names = [t.strip() for t in resolved.split(",") if t.strip()]
+        if names and all(TOPIC_NAME_RE.match(t) for t in names):
+            return [
+                {**base, "details": {"property": prop, "topic": t, "placeholder": raw}}
+                for t in names
+            ]
     names = [t.strip() for t in raw.split(",") if t.strip()]
     if names and all(TOPIC_NAME_RE.match(t) for t in names):
         return [{**base, "details": {"property": prop, "topic": t}} for t in names]
@@ -587,32 +696,28 @@ def _config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, An
     return []
 
 
-def _walk_yaml(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]]) -> None:
+def _walk_yaml(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]], props_ctx: dict[str, str] | None = None) -> None:
     if isinstance(node, yaml.MappingNode):
         for k_node, v_node in node.value:
             if isinstance(k_node, yaml.ScalarNode):
-                _walk_yaml(v_node, [*path, str(k_node.value)], rel, out)
+                _walk_yaml(v_node, [*path, str(k_node.value)], rel, out, props_ctx)
     elif isinstance(node, yaml.SequenceNode):
         if _is_topic_key(path):
             for item in node.value:
                 if isinstance(item, yaml.ScalarNode) and item.tag.endswith(":str"):
-                    out.extend(_config_entry(".".join(path), item.value, rel, item.start_mark.line + 1))
+                    out.extend(_config_entry(".".join(path), item.value, rel, item.start_mark.line + 1, props_ctx))
         else:
             for idx, item in enumerate(node.value):
-                _walk_yaml(item, [*path, f"[{idx}]"], rel, out)
+                _walk_yaml(item, [*path, f"[{idx}]"], rel, out, props_ctx)
     elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and _is_topic_key(path):
-        out.extend(_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+        out.extend(_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1, props_ctx))
 
 
-def extract_yaml_topics(text: str, rel: str) -> list[dict[str, Any]]:
-    """Les topics d'un ``application*.yml``, tous documents (profils) compris, avec leur ligne."""
+def extract_yaml_topics(text: str, rel: str, profile: str | None = None) -> list[dict[str, Any]]:
+    """Les topics d'un ``application*.yml``, multi-documents/profils Spring et interpolations composées compris."""
     out: list[dict[str, Any]] = []
-    try:
-        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
-            if doc is not None:
-                _walk_yaml(doc, [], rel, out)
-    except yaml.YAMLError:
-        return out
+    for doc, ctx in _extract_yaml_docs_with_context(text, profile=profile):
+        _walk_yaml(doc, [], rel, out, ctx)
     return out
 
 
@@ -775,15 +880,27 @@ def _is_group_key(path: list[str]) -> bool:
     return "streams" in low and (leaf in ("application-id", "applicationid") or low[-2:] == ["application", "id"])
 
 
-def _group_config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+def _group_config_entry(prop: str, raw: str, rel: str, line: int, props_ctx: dict[str, str] | None = None) -> list[dict[str, Any]]:
     raw = raw.strip()
+    if raw.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
+    resolved = _resolve_composite_value(raw, props_ctx) if props_ctx else raw
+    if resolved.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
     base = {"kind": "kafka_group_config", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
     m_ph = PLACEHOLDER_RE.match(raw)
     if m_ph:
+        ph_key = normalize_property(m_ph.group(1))
+        if props_ctx and ph_key in props_ctx and props_ctx[ph_key]:
+            resolved_ph = _resolve_composite_value(props_ctx[ph_key], props_ctx)
+            if GROUP_NAME_RE.match(resolved_ph):
+                return [{**base, "details": {"property": prop, "group": resolved_ph, "placeholder": raw}}]
         default = (m_ph.group(2) or "").strip()
-        if default and GROUP_NAME_RE.match(default):
+        if default and default.lower() not in _PLACEHOLDER_DUMMY_VALUES and GROUP_NAME_RE.match(default):
             return [{**base, "details": {"property": prop, "group": default, "placeholder": raw, "default_only": True}}]
         return [{**base, "details": {"property": prop, "group_expression": redact_text(raw).text[:120]}}]
+    if resolved != raw and "${" not in resolved and GROUP_NAME_RE.match(resolved):
+        return [{**base, "details": {"property": prop, "group": resolved, "placeholder": raw}}]
     if GROUP_NAME_RE.match(raw):
         return [{**base, "details": {"property": prop, "group": raw}}]
     if "${" in raw:
@@ -791,27 +908,23 @@ def _group_config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[s
     return []
 
 
-def _walk_yaml_groups(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]]) -> None:
+def _walk_yaml_groups(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]], props_ctx: dict[str, str] | None = None) -> None:
     if isinstance(node, yaml.MappingNode):
         for k_node, v_node in node.value:
             if isinstance(k_node, yaml.ScalarNode):
-                _walk_yaml_groups(v_node, [*path, str(k_node.value)], rel, out)
+                _walk_yaml_groups(v_node, [*path, str(k_node.value)], rel, out, props_ctx)
     elif isinstance(node, yaml.SequenceNode):
         for idx, item in enumerate(node.value):
-            _walk_yaml_groups(item, [*path, f"[{idx}]"], rel, out)
+            _walk_yaml_groups(item, [*path, f"[{idx}]"], rel, out, props_ctx)
     elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and _is_group_key(path):
-        out.extend(_group_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+        out.extend(_group_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1, props_ctx))
 
 
-def extract_yaml_groups(text: str, rel: str) -> list[dict[str, Any]]:
+def extract_yaml_groups(text: str, rel: str, profile: str | None = None) -> list[dict[str, Any]]:
     """Les groupes d'un ``application*.yml`` : ``spring.kafka.consumer.group-id``, ``bindings.*.group``…"""
     out: list[dict[str, Any]] = []
-    try:
-        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
-            if doc is not None:
-                _walk_yaml_groups(doc, [], rel, out)
-    except yaml.YAMLError:
-        return out
+    for doc, ctx in _extract_yaml_docs_with_context(text, profile=profile):
+        _walk_yaml_groups(doc, [], rel, out, ctx)
     return out
 
 

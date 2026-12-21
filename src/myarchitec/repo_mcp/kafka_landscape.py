@@ -25,13 +25,13 @@ from typing import Any
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 
-from .kafka_flow import extract_kafka_flow
+from .kafka_flow import classify_topic_role, extract_kafka_flow
 
 SKIP_DIRS = {"node_modules", "target", "build", "bin", "obj", "dist", "out", "vendor", "__pycache__"}
 MAX_DEPTH = 4
 MAX_UNRESOLVED_LISTED = 300
 MAX_MERMAID_TOPICS = 60
-FORMATS = ("json", "md", "html", "docx")
+FORMATS = ("json", "md", "html", "docx", "dot")
 
 SEVERITY_ORDER = {"élevée": 0, "moyenne": 1, "info": 2}
 
@@ -162,7 +162,16 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
 
     def topic(name: str) -> dict[str, Any]:
         return topics.setdefault(
-            name, {"name": name, "producers": {}, "consumers": {}, "configured_by": {}, "message_types": set()}
+            name,
+            {
+                "name": name,
+                "producers": {},
+                "consumers": {},
+                "configured_by": {},
+                "message_types": set(),
+                "producer_message_types": set(),
+                "consumer_message_types": set(),
+            },
         )
 
     for repo, graph in flows:
@@ -209,8 +218,12 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
                  "component_id": _component(identities.get(e["service"])), "sites": [], "groups": set()},
             )
             member["sites"].extend(site for site in e.get("sites", []) if site not in member["sites"])
-            row["message_types"].update(e.get("message_types", []))
-            if e["kind"] == "consumes":
+            msg_types = e.get("message_types", [])
+            row["message_types"].update(msg_types)
+            if e["kind"] == "produces":
+                row["producer_message_types"].update(msg_types)
+            elif e["kind"] == "consumes":
+                row["consumer_message_types"].update(msg_types)
                 member["groups"].update(e.get("groups", []))
                 for g in e.get("groups", []):
                     gm = groups.setdefault(g, {}).setdefault(
@@ -240,6 +253,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         for g, members in sorted(groups.items())
     ]
     findings = _findings(topic_rows, group_rows, partial)
+    orphans = _build_orphan_report(topic_rows, group_rows)
     for row in group_rows:
         if len(row["applications"]) > 1:
             row["shared"] = True
@@ -252,6 +266,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         "topics": len(topic_rows),
         "consumer_groups": len(group_rows),
         "unresolved": len(unresolved),
+        "orphans": orphans["count"],
         "findings": {sev: sum(1 for f in findings if f["severity"] == sev) for sev in SEVERITY_ORDER},
     }
     result = {
@@ -261,6 +276,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         "consumer_groups": group_rows,
         "applications": [a for _, a in sorted(applications.items())],
         "findings": findings,
+        "orphans": orphans,
         "unresolved": unresolved,
         "coverage": {
             "complete": not partial,
@@ -297,8 +313,11 @@ def _topic_row(t: dict[str, Any], partial: list[str]) -> dict[str, Any]:
         status = "sans consommateur lu"
     else:
         status = "seulement configuré"
+    role = classify_topic_role(t["name"])
     return {
         "name": t["name"],
+        "role": role,
+        "is_internal": role != "business",
         "status": status,
         "producers": producers,
         "consumers": consumers,
@@ -306,7 +325,38 @@ def _topic_row(t: dict[str, Any], partial: list[str]) -> dict[str, Any]:
         "repositories": repos,
         "cross_repository": len({m["repository"] for m in producers + consumers}) > 1,
         "message_types": sorted(t["message_types"]),
+        "producer_message_types": sorted(t.get("producer_message_types", set())),
+        "consumer_message_types": sorted(t.get("consumer_message_types", set())),
     }
+
+
+def _build_orphan_report(topics: list[dict[str, Any]], groups: list[dict[str, Any]]) -> dict[str, Any]:
+    """Rapport structuré d'orphelins : topics retry/DLT sans consommateur et groupes sans topic consommé."""
+    items: list[dict[str, Any]] = []
+    for t in topics:
+        if t.get("role") in ("dlt_dlq", "retry") and not t["consumers"]:
+            items.append(
+                {
+                    "kind": "topic",
+                    "name": t["name"],
+                    "role": t["role"],
+                    "reason": "UNUSED_RETRY_OR_DLT_TOPIC",
+                    "description": "Topic retry ou dead-letter sans consommateur de rejeu détecté.",
+                    "repositories": t.get("repositories", []),
+                }
+            )
+    for g in groups:
+        if all(not a.get("topics") for a in g.get("applications", [])):
+            items.append(
+                {
+                    "kind": "consumer_group",
+                    "name": g["group"],
+                    "reason": "UNCONSUMED_GROUP",
+                    "description": "Groupe de consommateurs déclaré sans topic consommé relié dans le code.",
+                    "applications": [a["application"] for a in g.get("applications", [])],
+                }
+            )
+    return {"count": len(items), "items": items}
 
 
 def _finding(code: str, severity: str, subject: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -321,6 +371,13 @@ def _findings(topics: list[dict[str, Any]], groups: list[dict[str, Any]], partia
     out: list[dict[str, Any]] = []
     for g in groups:
         apps = g["applications"]
+        if all(not a.get("topics") for a in apps):
+            out.append(_finding(
+                "KL-ORPHAN-GROUP", "info", g["group"],
+                f"Le groupe « {g['group']} » ({', '.join(a['application'] for a in apps)}) est déclaré sans "
+                "aucune lecture de topic nommé reliée dans le code.",
+                applications=[a["application"] for a in apps],
+            ))
         if len(apps) < 2:
             continue
         by_topic: dict[str, list[str]] = {}
@@ -379,8 +436,176 @@ def _findings(topics: list[dict[str, Any]], groups: list[dict[str, Any]], partia
                 f"Lecture sans groupe lu ({', '.join(no_group)}) : groupe calculé, posé hors du code lu, ou "
                 "lecture par assign() sans groupe. Non lu ne veut pas dire absent.",
             ))
+        if t.get("role") in ("dlt_dlq", "retry") and not t["consumers"]:
+            out.append(_finding(
+                "KL-UNUSED-DLT", "moyenne", t["name"],
+                f"Topic technique ({t['role']}) sans aucun consommateur de rejeu détecté dans les dépôts analysés : "
+                "vérifier la stratégie de replay et de supervision." + caveat,
+            ))
+        p_types = t.get("producer_message_types") or []
+        c_types = t.get("consumer_message_types") or []
+        if p_types and c_types:
+            p_norm = {x.rsplit(".", 1)[-1].lower() for x in p_types}
+            c_norm = {x.rsplit(".", 1)[-1].lower() for x in c_types}
+            if not (p_norm & c_norm):
+                out.append(_finding(
+                    "KL-MESSAGE-CONTRACT-MISMATCH", "moyenne", t["name"],
+                    f"Divergence potentielle de contrat de message sur « {t['name']} » : produit "
+                    f"[{', '.join(p_types)}] mais consommé [{', '.join(c_types)}].",
+                    producer_message_types=p_types,
+                    consumer_message_types=c_types,
+                ))
     out.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]], f["code"], f["subject"]))
     return out
+
+
+def trace_landscape_topic(
+    landscape: dict[str, Any],
+    topic_name: str,
+    max_depth: int = 12,
+    max_paths: int = 100,
+) -> dict[str, Any]:
+    """Trace tous les chemins bout-en-bout multi-dépôts depuis un topic (Topic → Application → Topic → …)."""
+    topic_map = {t["name"]: t for t in landscape.get("topics", [])}
+    if topic_name not in topic_map:
+        return {
+            "start_topic": topic_name,
+            "found": False,
+            "paths_count": 0,
+            "paths": [],
+            "final_destinations": [],
+            "impacted_applications": [],
+            "impacted_topics": [],
+            "has_cycles": False,
+        }
+
+    produces_by_app: dict[str, list[str]] = {}
+    for app in landscape.get("applications", []):
+        produces_by_app[app["application"]] = sorted(app.get("produces", []))
+
+    paths: list[dict[str, Any]] = []
+    impacted_apps: set[str] = set()
+    impacted_topics: set[str] = {topic_name}
+
+    def _dfs(
+        kind: str,
+        name: str,
+        hops: list[dict[str, Any]],
+        visited: set[tuple[str, str]],
+        depth: int,
+    ) -> None:
+        if len(paths) >= max_paths:
+            return
+        if kind == "topic":
+            consumers = topic_map.get(name, {}).get("consumers", [])
+            if not consumers or depth >= max_depth:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": False})
+                return
+            progressed = False
+            saw_cycle = False
+            for c in consumers:
+                app_name = c["application"]
+                key = ("app", app_name)
+                if key in visited:
+                    saw_cycle = True
+                    continue
+                progressed = True
+                impacted_apps.add(app_name)
+                visited.add(key)
+                hops.append({"kind": "application", "name": app_name, "groups": list(c.get("groups", []))})
+                _dfs("app", app_name, hops, visited, depth + 1)
+                hops.pop()
+                visited.remove(key)
+            if not progressed:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": saw_cycle})
+        else:
+            next_topics = produces_by_app.get(name, [])
+            if not next_topics or depth >= max_depth:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": False})
+                return
+            progressed = False
+            saw_cycle = False
+            for nxt in next_topics:
+                key = ("topic", nxt)
+                if key in visited:
+                    saw_cycle = True
+                    continue
+                progressed = True
+                impacted_topics.add(nxt)
+                visited.add(key)
+                t_info = topic_map.get(nxt, {})
+                hops.append({
+                    "kind": "topic",
+                    "name": nxt,
+                    "role": t_info.get("role", classify_topic_role(nxt)),
+                    "message_types": list(t_info.get("message_types", [])),
+                })
+                _dfs("topic", nxt, hops, visited, depth + 1)
+                hops.pop()
+                visited.remove(key)
+            if not progressed:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": saw_cycle})
+
+    t0 = topic_map[topic_name]
+    _dfs(
+        "topic",
+        topic_name,
+        [{"kind": "topic", "name": topic_name, "role": t0.get("role", "business"), "message_types": list(t0.get("message_types", []))}],
+        {("topic", topic_name)},
+        0,
+    )
+    final_destinations = list(dict.fromkeys(p["destination"] for p in paths))
+    return {
+        "start_topic": topic_name,
+        "found": True,
+        "paths_count": len(paths),
+        "paths": paths,
+        "final_destinations": final_destinations,
+        "impacted_applications": sorted(impacted_apps),
+        "impacted_topics": sorted(impacted_topics),
+        "has_cycles": any(p["cycle_detected"] for p in paths),
+    }
+
+
+def render_landscape_dot(landscape: dict[str, Any], hide_internal: bool = False) -> str:
+    """Export Graphviz DOT multi-dépôts (`kafka-landscape.dot`)."""
+    topics = [
+        t for t in landscape.get("topics", [])
+        if (t["producers"] or t["consumers"]) and not (hide_internal and t.get("is_internal"))
+    ]
+    lines = [
+        "digraph kafka_landscape {",
+        "  rankdir=LR;",
+        '  node [fontname="Helvetica", fontsize=10];',
+        '  edge [fontname="Helvetica", fontsize=9];',
+    ]
+    apps_by_repo: dict[str, dict[str, str]] = {}
+    for t in topics:
+        for m in t["producers"] + t["consumers"]:
+            apps_by_repo.setdefault(m["repository"], {})[m["application"]] = m["service"]
+    for idx, (repo, members) in enumerate(sorted(apps_by_repo.items())):
+        lines.append(f'  subgraph cluster_{idx} {{')
+        lines.append(f'    label="{repo}"; style=rounded; color="#CBD5E1";')
+        for app, svc in sorted(members.items()):
+            lines.append(f'    {_mid("a", app)} [label="{svc}", shape=box, style="filled,rounded", fillcolor="#EEF2FF", color="#4338CA"];')
+        lines.append("  }")
+    for t in topics:
+        tid = _mid("t", t["name"])
+        role = t.get("role", classify_topic_role(t["name"]))
+        style = "filled,dashed" if role != "business" else "filled"
+        fill = "#FEE2E2" if role == "dlt_dlq" else ("#FEF3C7" if role == "retry" else "#ECFDF5")
+        color = "#B91C1C" if role == "dlt_dlq" else ("#B45309" if role == "retry" else "#047857")
+        types = t.get("message_types") or []
+        lbl = f"{t['name']}\\n({', '.join(types[:2])})" if types else t["name"]
+        lines.append(f'  {tid} [label="{lbl}", shape=hexagon, style="{style}", fillcolor="{fill}", color="{color}"];')
+        for p in t["producers"]:
+            lines.append(f'  {_mid("a", p["application"])} -> {tid} [label="produit"];')
+        for c in t["consumers"]:
+            grp = ", ".join(c.get("groups", []))
+            lbl_e = f"consomme · {grp}" if grp else "consomme"
+            lines.append(f'  {tid} -> {_mid("a", c["application"])} [label="{lbl_e}"];')
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 # --- Lecture -----------------------------------------------------------------------------------
@@ -389,9 +614,10 @@ def _findings(topics: list[dict[str, Any]], groups: list[dict[str, Any]], partia
 def extract_kafka_landscape(
     sources: Sequence[str | Path],
     output_dir: str | Path | None = None,
-    formats: Iterable[str] = FORMATS,
+    formats: Iterable[str] = ("json", "md", "html", "docx"),
     extra_excludes: Sequence[str] = (),
     discover: bool = True,
+    trace_topic: str | None = None,
 ) -> dict[str, Any]:
     """Lit chaque dépôt et rend la vue transverse ; avec ``output_dir``, écrit les formats demandés.
 
@@ -422,6 +648,8 @@ def extract_kafka_landscape(
         except Exception as exc:  # noqa: BLE001 — un dépôt illisible ne doit pas cacher les autres
             errors[name] = f"{type(exc).__name__}: {exc}"
     landscape = build_kafka_landscape(flows, errors)
+    if trace_topic:
+        landscape["trace"] = trace_landscape_topic(landscape, trace_topic)
     landscape["sources"] = [str(s) for s in sources]
     landscape["artifacts"] = {}
     if output_dir is not None:
@@ -429,7 +657,7 @@ def extract_kafka_landscape(
     return landscape
 
 
-def write_landscape(landscape: dict[str, Any], output_dir: str | Path, formats: Iterable[str] = FORMATS) -> dict[str, str]:
+def write_landscape(landscape: dict[str, Any], output_dir: str | Path, formats: Iterable[str] = ("json", "md", "html", "docx")) -> dict[str, str]:
     out = prepare_output_dir(Path(output_dir))
     wanted = {f.strip().lower() for f in formats if f.strip()}
     unknown = wanted - set(FORMATS)
@@ -444,6 +672,10 @@ def write_landscape(landscape: dict[str, Any], output_dir: str | Path, formats: 
     mmd = out / "kafka-landscape.mmd"
     mmd.write_text(landscape["mermaid"], encoding="utf-8")
     written["mmd"] = str(mmd)
+    if "dot" in wanted:
+        p = out / "kafka-landscape.dot"
+        p.write_text(render_landscape_dot(landscape), encoding="utf-8")
+        written["dot"] = str(p)
     if "md" in wanted:
         p = out / "kafka-landscape.md"
         p.write_text(render_landscape_markdown(landscape), encoding="utf-8")
@@ -630,6 +862,12 @@ h1{font-size:1.6rem;margin-bottom:.3rem}h2{font-size:1.2rem;margin-top:2rem;bord
 .note{background:#eff6ff;border-left:4px solid #2563eb;padding:.6rem 1rem;margin:1rem 0}
 .kpis{display:flex;flex-wrap:wrap;gap:.8rem}.kpi{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:9rem}
 .kpi b{display:block;font-size:1.5rem}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.7rem 1rem;margin:1rem 0}
+.toolbar select{padding:.35rem .6rem;border:1px solid #cbd5e1;border-radius:6px;max-width:26rem}
+.trace-box{background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;display:none}
+.trace-path{font-family:ui-monospace,Consolas,monospace;font-size:.84rem;background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:.4rem .6rem;margin:.35rem 0}
+.badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;margin-left:.35rem}
+.badge-dlt_dlq{background:#fee2e2;color:#b91c1c}.badge-retry{background:#fef3c7;color:#b45309}.badge-streams_internal{background:#ede9fe;color:#6d28d9}
 table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{border:1px solid #e2e8f0;padding:.35rem .5rem;text-align:left;vertical-align:top}
 th{background:#f1f5f9;position:sticky;top:0}tr:nth-child(even) td{background:#fafafa}
 .sev-élevée{color:#b91c1c;font-weight:600}.sev-moyenne{color:#b45309;font-weight:600}.sev-info{color:#475569}
@@ -638,16 +876,43 @@ input.filter{margin:.5rem 0;padding:.4rem .6rem;width:22rem;max-width:100%;borde
 
 HTML_SCRIPT = """
 document.querySelectorAll('input.filter').forEach(function(inp){inp.addEventListener('input',function(){
-var q=inp.value.toLowerCase();document.querySelectorAll('#'+inp.dataset.table+' tbody tr').forEach(function(tr){
-tr.style.display=tr.textContent.toLowerCase().indexOf(q)>=0?'':'none';});});});
+var q=inp.value.toLowerCase();var hideInt=document.getElementById('hide-internal')&&document.getElementById('hide-internal').checked;
+document.querySelectorAll('#'+inp.dataset.table+' tbody tr').forEach(function(tr){
+var match=tr.textContent.toLowerCase().indexOf(q)>=0;
+var hiddenInt=hideInt&&tr.dataset.internal==='true';
+tr.style.display=(match&&!hiddenInt)?'':'none';});});});
+var hideChk=document.getElementById('hide-internal');
+if(hideChk){hideChk.addEventListener('change',function(){
+var hide=hideChk.checked;
+document.querySelectorAll('#t-topics tbody tr').forEach(function(tr){
+if(tr.dataset.internal==='true'){tr.style.display=hide?'none':'';}});});}
+var traceSel=document.getElementById('trace-topic-select');
+var traceBox=document.getElementById('trace-result');
+if(traceSel&&traceBox&&window.__KAFKA_TRACES__){
+traceSel.addEventListener('change',function(){
+var t=traceSel.value;if(!t||!window.__KAFKA_TRACES__[t]){traceBox.style.display='none';traceBox.innerHTML='';return;}
+var tr=window.__KAFKA_TRACES__[t];
+var h='<strong>Trace bout-en-bout : '+t+'</strong> — '+tr.paths_count+' chemin(s), destinations finales : '+(tr.final_destinations.join(', ')||'—');
+if(tr.has_cycles){h+=' <span class="badge badge-retry">cycle détecté</span>';}
+tr.paths.slice(0,25).forEach(function(p){
+var chain=p.hops.map(function(hop){return hop.kind==='topic'?'['+hop.name+']':hop.name+(hop.groups&&hop.groups.length?' ('+hop.groups.join(', ')+')':'');}).join(' → ');
+h+='<div class="trace-path">'+chain+(p.cycle_detected?' ↺':'')+'</div>';});
+traceBox.innerHTML=h;traceBox.style.display='block';});}
 """
 
 
 def render_landscape_html(landscape: dict[str, Any]) -> str:
-    """Une page autonome (aucune ressource externe), filtrable, qui s'ouvre hors ligne."""
+    """Une page autonome (aucune ressource externe), filtrable avec trace bout-en-bout, qui s'ouvre hors ligne."""
     esc = html.escape
     tables = landscape_tables(landscape)
     s = landscape["summary"]
+    topics_by_name = {t["name"]: t for t in landscape.get("topics", [])}
+    traces_index = {
+        t["name"]: trace_landscape_topic(landscape, t["name"])
+        for t in landscape.get("topics", [])[:80]
+        if t.get("producers") or t.get("consumers")
+    }
+    traces_json = json.dumps(traces_index, ensure_ascii=False).replace("</", "<\\/")
     parts = [
         "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">",
         "<title>Vue transverse Kafka</title>",
@@ -663,6 +928,14 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
     ):
         parts.append(f"<div class=\"kpi\"><b>{value}</b>{esc(label)}</div>")
     parts.append("</div>")
+    # Barre interactive : masquer topics techniques + trace multi-sauts
+    opts = "".join(f"<option value=\"{esc(name)}\">{esc(name)}</option>" for name in sorted(traces_index))
+    parts.append(
+        "<div class=\"toolbar\">"
+        "<label><input type=\"checkbox\" id=\"hide-internal\"> Masquer topics techniques (retry / DLT / Streams)</label>"
+        f"<label>Tracer un topic bout-en-bout : <select id=\"trace-topic-select\"><option value=\"\">— Choisir un topic —</option>{opts}</select></label>"
+        "</div><div id=\"trace-result\" class=\"trace-box\"></div>"
+    )
     for key, title, empty in SECTIONS[1:]:
         headers, rows = tables[key]
         parts.append(f"<h2>{esc(title)}</h2>")
@@ -674,14 +947,29 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
         parts.append(f"<table id=\"t-{key}\"><thead><tr>" + "".join(f"<th>{esc(h)}</th>" for h in headers)
                      + "</tr></thead><tbody>")
         for r in rows:
+            tr_attr = ""
+            badge_html = ""
+            if key == "topics" and r:
+                t_meta = topics_by_name.get(r[0], {})
+                if t_meta.get("is_internal"):
+                    tr_attr = " data-internal=\"true\""
+                    role = str(t_meta.get("role") or "")
+                    badge_html = f"<span class=\"badge badge-{esc(role)}\">{esc(role)}</span>"
             cells = []
             for i, c in enumerate(r):
                 cls = f" class=\"sev-{esc(c)}\"" if key == "findings" and i == 0 else ""
-                cells.append(f"<td{cls}>{esc(str(c))}</td>")
-            parts.append("<tr>" + "".join(cells) + "</tr>")
+                extra = badge_html if (key == "topics" and i == 0) else ""
+                cells.append(f"<td{cls}>{esc(str(c))}{extra}</td>")
+            parts.append(f"<tr{tr_attr}>" + "".join(cells) + "</tr>")
         parts.append("</tbody></table>")
+    orphans = landscape.get("orphans") or {}
+    if orphans.get("count"):
+        parts.append(f"<h2>Orphelins détectés ({orphans['count']})</h2><ul>")
+        for item in orphans.get("items", []):
+            parts.append(f"<li><code>{esc(item['name'])}</code> ({esc(item['reason'])}) — {esc(item['description'])}</li>")
+        parts.append("</ul>")
     parts.append("<h2>Périmètre de lecture</h2><ul>" + "".join(f"<li>{esc(i)}</li>" for i in LIMITS) + "</ul>")
-    parts.append(f"<script>{HTML_SCRIPT}</script></body></html>")
+    parts.append(f"<script>window.__KAFKA_TRACES__={traces_json};{HTML_SCRIPT}</script></body></html>")
     return "\n".join(parts)
 
 
@@ -760,8 +1048,10 @@ __all__ = [
     "discover_repositories",
     "extract_kafka_landscape",
     "render_landscape_docx",
+    "render_landscape_dot",
     "render_landscape_html",
     "render_landscape_markdown",
     "render_landscape_mermaid",
+    "trace_landscape_topic",
     "write_landscape",
 ]
