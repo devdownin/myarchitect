@@ -15,6 +15,7 @@ import urllib.error
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import current_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
@@ -59,7 +60,7 @@ from .models import (
     SecurityPosture,
     SourceSyncRecord,
 )
-from .open_questions import build_open_questions
+from .open_questions import apply_answers, build_open_questions
 from .octopus import (
     OctopusReadOnlyClient,
     load_deployment_mappings,
@@ -1234,6 +1235,9 @@ def build_architecture_knowledge(
             generation_warnings=warnings,
         )
 
+    project = current_project()
+    if project is not None:
+        apply_answers(model, project.answers)
     return reconcile_knowledge(model, stale_after_days=stale_after_days, strict_mode=strict_mode)
 
 

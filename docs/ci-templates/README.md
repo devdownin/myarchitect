@@ -1,4 +1,4 @@
-# Templates CI/CD — Gouvernance continue sur Pull Request (`impact-pr`)
+# Templates CI/CD — Dossier à jour et gouvernance des Pull Requests
 
 Ces templates prêts à l'emploi exécutent `myarchitec impact-pr` **sans aucun LLM** (100 % déterministe, air-gapped) sur chaque Pull Request / Merge Request afin de détecter automatiquement :
 
@@ -9,6 +9,19 @@ Ces templates prêts à l'emploi exécutent `myarchitec impact-pr` **sans aucun 
 
 - **GitLab CI (Merge Request) :** [`gitlab-ci-impact-pr.yml`](gitlab-ci-impact-pr.yml)
 - **GitHub Actions (Pull Request + commentaire sticky) :** [`github-actions-impact-pr.yml`](github-actions-impact-pr.yml)
+
+- **Dossier régénéré à chaque fusion, GitHub Actions :** [`github-actions-dossier.yml`](github-actions-dossier.yml)
+- **Dossier régénéré à chaque fusion, GitLab CI :** [`gitlab-ci-dossier.yml`](gitlab-ci-dossier.yml)
+
+---
+
+## 0. Dossier régénéré à chaque fusion
+
+Le modèle lance `myarchitec analyze` sur la branche principale et publie le dossier complet en artefact. Sur GitHub, la synthèse d'une page s'affiche aussi sur la page du workflow.
+
+- **Réglages** : `myarchitec init` crée `myarchitec.yml`. La CI n'a pas d'autre option à porter.
+- **Réponses humaines** : versionnez `myarchitec.answers.yml` à la racine du dépôt. Une saisie faite dans un dossier généré, elle, ne survit pas à un artefact de CI.
+- **Référence des PR (GitHub)** : le dossier est gardé en cache. Dans `github-actions-impact-pr.yml`, mettez `MYARCHITEC_BASELINE_DIR` à `audit-output/dossier` pour vous passer d'une baseline versionnée.
 
 ---
 

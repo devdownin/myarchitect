@@ -309,6 +309,17 @@ Le dépôt ne répond pas à ces questions. Chacune a un destinataire.
 {{#each open_questions}}| `{{question_id}}` | {{question}} | {{recipient}} | {{why}} |
 {{else}}| — | Aucune question ouverte | — | — |
 {{/each}}
+{{#if answered_questions}}
+
+### 11.4 Réponses apportées
+
+Ces réponses sont déclarées par une personne, pas lues dans le dépôt.
+
+| Question | Réponse | Répondu par | Date | Référence |
+|---|---|---|---|---|
+{{#each answered_questions}}| {{question}} | {{answer}} | {{author}} | {{date}} | {{evidence}} |
+{{/each}}
+{{/if}}
 
 ---
 

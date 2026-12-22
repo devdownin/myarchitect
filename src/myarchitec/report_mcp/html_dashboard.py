@@ -26,6 +26,7 @@ from myarchitec.common.labels import (
     SEVERITY_FR,
 )
 from myarchitec.common.models import AuditResults, ComplianceStatus
+from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.repo_mcp.kafka_flow import kafka_flow_table, load_kafka_flow
 
@@ -1368,7 +1369,7 @@ def build_html_dashboard(
                 if pr.end_line is not None and pr.end_line != pr.start_line:
                     loc += f"-{pr.end_line}"
             proof_blocks.append(
-                f'<div class="proof"><strong>{_esc(loc)}</strong>'
+                f'<div class="proof"><strong><code>{_esc(loc)}</code></strong>'
                 + (f' · <code>{_esc(pr.symbol)}</code>' if pr.symbol else "")
                 + ' <button type="button" class="btn-copy" onclick="copyProof(this)">Copier extrait</button>'
                 + f"<pre><code>{_esc(pr.excerpt)}</code></pre></div>"
@@ -1821,6 +1822,8 @@ window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_ctx_json};
             f"Secret non masqué détecté dans audit-dashboard.html: {', '.join(leaked)}.",
         )
 
+    if project := current_project():
+        page = project.link_html(page)
     target.write_text(page, encoding="utf-8")
     return target
 
@@ -1970,5 +1973,7 @@ try {
             f"Secret non masqué détecté dans specs-dashboard.html: {', '.join(leaked)}.",
         )
 
+    if project := current_project():
+        page = project.link_html(page)
     target.write_text(page, encoding="utf-8")
     return target

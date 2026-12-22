@@ -30,6 +30,7 @@ from myarchitec.common.models import (
     SourceKind,
     ToolExecutionRecord,
 )
+from myarchitec.common.project import ProjectContext, use_project
 from myarchitec.common.redaction import redact_structure
 from myarchitec.common.workspace import infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
@@ -42,6 +43,7 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.vap_dat import analyze_vap_dat_documents
 
 from .charts import render_debt_hotspots_chart
+from .carry_over import INITIAL_NAME, apply_audit_answers, carry_previous, save_initial_state
 from .pre_evaluation import pre_evaluate as pre_evaluate_matrix
 from .requirements import load_requirements_catalog, recommend_packs_for_inventory
 
@@ -106,12 +108,61 @@ def bootstrap_audit_workspace(
     tags: Sequence[str] | None = None,
     gate: str | None = None,
     pre_evaluate: bool = True,
+    keep_previous: bool = True,
 ) -> dict[str, Any]:
     """Exécute la pré-collecte complète (Phases 1-3 + heuristiques) et prépare `audit-results.json`.
 
     Avec `pre_evaluate=True` (défaut), les indices déterministes vérifiables pré-remplissent la matrice
     (constats candidats `origin="deterministic"`, statuts provisoires à confirmer en revue).
+
+    `keep_previous=True` (défaut) reprend les saisies de l'audit déjà présent dans `output_dir` pour le même projet.
+    Les réponses de `myarchitec.answers.yml` s'appliquent ensuite.
     """
+    out = Path(output_dir).expanduser()
+    with use_project(source_path, ref=ref, output_dirs=(out,)) as project:
+        return _bootstrap_audit(
+            source_path=source_path,
+            output_dir=output_dir,
+            project_name=project_name or project.config.project_name,
+            project_slug=project_slug,
+            ref=ref,
+            referential_path=referential_path,
+            run_tools=run_tools,
+            allow_exec=allow_exec,
+            allow_build=allow_build,
+            render_png=render_png,
+            extra_excludes=extra_excludes,
+            arch_doc_paths=arch_doc_paths,
+            profiles=profiles if profiles is not None else list(project.config.packs) or None,
+            tags=tags,
+            gate=gate,
+            pre_evaluate=pre_evaluate,
+            keep_previous=keep_previous,
+            project=project,
+        )
+
+
+def _bootstrap_audit(
+    *,
+    source_path: str | Path,
+    output_dir: str | Path,
+    project_name: str | None,
+    project_slug: str | None,
+    ref: str | None,
+    referential_path: str | Path | None,
+    run_tools: bool,
+    allow_exec: bool,
+    allow_build: bool,
+    render_png: bool,
+    extra_excludes: Sequence[str],
+    arch_doc_paths: Sequence[str | Path],
+    profiles: Sequence[str] | str | None,
+    tags: Sequence[str] | None,
+    gate: str | None,
+    pre_evaluate: bool,
+    keep_previous: bool,
+    project: ProjectContext,
+) -> dict[str, Any]:
     from myarchitec.tools_mcp.arch_rules import execute_architecture_rules
     from myarchitec.tools_mcp.runner import list_tools_status
     from myarchitec.tools_mcp.static_analysis import execute_static_analysis
@@ -356,6 +407,17 @@ def bootstrap_audit_workspace(
             eol_assessment=inventory.get("eol_assessment"),
         )
 
+    tool_state = (list(initial_matrix), list(candidate_findings))
+    risks: list[Any] = []
+    plan: list[Any] = []
+    human_notes: list[str] = []
+    if keep_previous:
+        initial_matrix, candidate_findings, risks, plan, human_notes = carry_previous(out, slug, initial_matrix, candidate_findings)
+    before_answers = (list(initial_matrix), list(candidate_findings))
+    initial_matrix, candidate_findings, notes = apply_audit_answers(project.answers, initial_matrix, candidate_findings)
+    human_notes += [*notes, *project.answers.problems]
+    limitations.extend(human_notes)
+
     comp = compute_maturity(initial_matrix, candidate_findings)
     modules_flat: list[dict[str, Any]] = []
     for mod in inventory.get("modules", {}).get("maven", []):
@@ -401,12 +463,13 @@ def bootstrap_audit_workspace(
         inventory=inv_section,
         compliance_matrix=initial_matrix,
         findings=candidate_findings,
-        risks=[],
-        remediation_plan=[],
+        risks=risks,
+        remediation_plan=plan,
     )
 
     safe_results, _, _ = redact_structure(results_draft.model_dump(mode="json"))
     results_path = out / "audit-results.json"
+    save_initial_state(out / "work" / INITIAL_NAME, audit_id, tool_state, before_answers, safe_results)
     results_path.write_text(
         json.dumps(safe_results, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
@@ -430,6 +493,7 @@ def bootstrap_audit_workspace(
                 1 for e in initial_matrix if e.origin == "deterministic" and e.status != ComplianceStatus.NOT_VERIFIABLE
             ),
             "candidate_findings": len(candidate_findings),
+            "human_notes": human_notes,
             "active_packs": catalog.get("active_packs", []),
             "cat_blocking_count": sum(
                 1 for req in catalog["requirements"] if req.get("gate") == "blocking_cat"

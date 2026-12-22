@@ -20,6 +20,7 @@ myarchitec:impact-pr:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
     - |
       EXTRA_FLAGS=""

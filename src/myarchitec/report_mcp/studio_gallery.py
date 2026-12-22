@@ -183,6 +183,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "specs_docx_rel": _newest_matching(specs_dir, "specifications-*.docx", root),
                 "md_rel": _rel_posix(proj_dir / "architecture-overview.md", root),
                 "index_rel": _rel_posix(proj_dir / "dossier-index.md", root),
+                "synthesis_docx_rel": _rel_posix(proj_dir / "synthese.docx", root),
+                "questions_docx_rel": _rel_posix(proj_dir / "questions.docx", root),
                 "daa_html_rel": _rel_posix(proj_dir / "daa" / "daa.html", root),
                 "daa_docx_rel": _rel_posix(proj_dir / "daa" / "daa.docx", root),
                 "dat_html_rel": _rel_posix(dat_html_path, root),

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 import html
+from io import BytesIO
 from pathlib import Path
 import re
 import shutil
@@ -14,11 +15,14 @@ from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
+from PIL import Image
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 
 from .template_builder import PRIMARY_HEX
@@ -146,6 +150,16 @@ def apply_run_shading(run, fill_hex: str = "F1F5F9") -> None:
     r_pr.append(shd)
 
 
+def _make_clickable(paragraph, run, url: str | None) -> None:
+    """Place ``run`` dans un lien externe. Seules les adresses http(s) sont posées."""
+    if not url or not url.startswith(("https://", "http://")):
+        return
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True))
+    run._r.addprevious(link)
+    link.append(run._r)
+
+
 def add_rich_runs(
     paragraph,
     text: str,
@@ -156,6 +170,8 @@ def add_rich_runs(
 ) -> None:
     """Rend le Markdown inline (`code`, **gras**, *italique*) sans marqueurs bruts."""
     decoded = html.unescape(str(text or ""))
+    project = current_project()
+    linker = project.linker if project else None
     pos = 0
     for m in _INLINE_TOKEN_RE.finditer(decoded):
         if m.start() > pos:
@@ -172,6 +188,9 @@ def add_rich_runs(
             r.font.size = Pt(max(7.5, font_size - 0.8))
             r.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
             apply_run_shading(r, "F1F5F9")
+            if linker is not None and (url := linker.url(tok[1:-1].replace("\u200b", ""))):
+                r.font.color.rgb = RGBColor(0x1D, 0x4E, 0xD8)
+                _make_clickable(paragraph, r, url)
         elif tok.startswith("[") and "](" in tok and tok.endswith(")"):
             lbl = tok[1 : tok.index("](")]
             r = paragraph.add_run(lbl)
@@ -179,6 +198,7 @@ def add_rich_runs(
             r.bold = base_bold
             r.font.color.rgb = RGBColor(0x1D, 0x4E, 0xD8)
             r.underline = True
+            _make_clickable(paragraph, r, tok[tok.index("](") + 2 : -1])
         elif tok.startswith("**") and tok.endswith("**"):
             r = paragraph.add_run(tok[2:-2])
             r.font.size = Pt(font_size)
@@ -794,6 +814,20 @@ def embed_picture(
     return 1
 
 
+def add_logo(doc: Document, data: bytes, *, max_width_cm: float = 5.0, max_height_cm: float = 2.2) -> None:
+    """Logo du projet, à ses proportions, dans une zone fixe."""
+    try:
+        with Image.open(BytesIO(data)) as img:
+            ratio = img.width / img.height
+            clean = BytesIO()
+            img.convert("RGBA").save(clean, "PNG")  # une image re-encodée ne transporte ni métadonnée ni contenu inattendu
+    except (OSError, ValueError, Image.DecompressionBombError, ZeroDivisionError):
+        raise AuditError(ErrorCode.INVALID_INPUT, "Le `logo` de `myarchitec.yml` n'est pas une image lisible.") from None
+    clean.seek(0)
+    p = doc.add_paragraph()
+    set_picture_alt_text(p.add_run().add_picture(clean, width=Cm(min(max_width_cm, max_height_cm * ratio))), "Logo du projet")
+
+
 def add_cover_page(
     doc: Document,
     *,
@@ -803,6 +837,9 @@ def add_cover_page(
     subtitle_badge: str | None = None,
 ) -> None:
     """Page de garde standardisée (Page 1) suivie d'une Table des matières dédiée (Page 2)."""
+    project = current_project()
+    if project is not None and project.logo:
+        add_logo(doc, project.logo)
     title_p = doc.add_paragraph()
     title_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     title_p.paragraph_format.space_before = Pt(36)

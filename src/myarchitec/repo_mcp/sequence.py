@@ -13,6 +13,8 @@ import tree_sitter_java as ts_java
 
 from myarchitec.common.exclusions import iter_audit_files
 
+from .db_access import is_test_path
+
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())
 
@@ -176,13 +178,23 @@ def _index_classes(files: list[Path]) -> dict[str, dict[str, Any]]:
     return classes
 
 
+MAX_PARTICIPANTS = 7  # au-delà, une figure imprimée ne se lit plus
+MAX_STEPS = 14
+
+
+def _richness(flow: dict[str, Any]) -> tuple[bool, int, int, str]:
+    """Ordre de choix : lisible d'abord, puis le plus de participants, puis le plus d'étapes."""
+    people, steps = len(flow["participants"]), len(flow["steps"])
+    return people > MAX_PARTICIPANTS or steps > MAX_STEPS, -people, -steps, flow["entry_symbol"]
+
+
 def extract_critical_sequences(
     root_path: Path,
     extra_excludes: Sequence[str] = (),
     max_flows: int = 3,
 ) -> list[dict[str, Any]]:
-    """Reconstitue jusqu'à `max_flows` diagrammes de séquence factuels depuis les points d'entrée."""
-    files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
+    """Les `max_flows` flux qui traversent le plus de participants, un par point d'entrée, et qui restent lisibles."""
+    files = [f for f in iter_audit_files(root_path, extra_excludes=extra_excludes) if not is_test_path(f.relative_to(root_path).as_posix())]
     classes = _index_classes(files)
     flows: list[dict[str, Any]] = []
 
@@ -274,7 +286,7 @@ def extract_critical_sequences(
                     "mermaid": "\n".join(mmd_lines) + "\n",
                 }
             )
-            if len(flows) >= max_flows:
-                return flows
-
-    return flows
+    best: dict[str, dict[str, Any]] = {}
+    for flow in sorted(flows, key=_richness):
+        best.setdefault(flow["entry_symbol"].split(".")[0], flow)
+    return sorted(best.values(), key=_richness)[:max_flows]

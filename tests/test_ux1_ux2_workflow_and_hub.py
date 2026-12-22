@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import time
 
 from starlette.testclient import TestClient
@@ -189,7 +190,7 @@ def test_analyze_sans_specification_garde_registre_et_controles(tmp_path: Path) 
                            ("dat/dat.html", ("../audit-dashboard.html", "../specs/specs-dashboard.html", "../daa/daa.html"))):
         page = (full / portal).read_text(encoding="utf-8")
         assert all(f'class="portal-cross-link" href="{o}"' in page for o in others), portal
-    assert [ln[3:5] for ln in index.splitlines() if ln.startswith("## ")][:3] == ["1.", "2.", "3."]
+    assert [ln[3:5] for ln in index.splitlines() if re.match(r"## \d", ln)][:3] == ["1.", "2.", "3."]
 
     # Une spécification déjà rédigée n'est ni effacée ni présentée comme à jour.
     again = run_analyze(str(repo), output_dir=full, profile="full")

@@ -13,11 +13,12 @@ import yaml
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.paths import resolve_project_root
+from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
-from .knowledge_builder import build_architecture_knowledge
+from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
 from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
 
@@ -109,6 +110,8 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data.update(_established_only(data))
     data["runtime_view"] = _runtime_view(model)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
+    data["answered_questions"] = _sanitize_md_table_cells([
+        {**a, "date": a["date"] + (" (à reconfirmer)" if a["stale"] else ""), "evidence": a["evidence"] or "—"} for a in data["answered_questions"]])
     data["missing_count"] = str(len(model.completeness.missing_items)) if model.completeness else "0"
 
     gen_meta_payload = {"generation_metadata": data["generation_metadata"]}
@@ -573,6 +576,8 @@ def render_dat_outputs(
         html_path = out / "dat.html"
         g_ctx = build_component_context_index(out, dat_model=model)
         html_text = _render_offline_html(model, rendered_md, graph_context=g_ctx, portal_file=html_path)
+        if project := current_project():
+            html_text = project.link_html(html_text)
         if contains_unredacted_secret(html_text):
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dat.html.")
         html_path.write_text(html_text, encoding="utf-8")
@@ -599,6 +604,34 @@ def render_dat_outputs(
     }
 
 
+def carry_dat_decisions(model: ArchitectureKnowledgeModel, previous: Path) -> int:
+    """Reprend les ADR validées et les divergences acquittées du DAT précédent. Le rapprochement se fait sur le titre."""
+    if not previous.is_file():
+        return 0
+    try:
+        old = ArchitectureKnowledgeModel.model_validate(json.loads(previous.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return 0
+    if old.component_id != model.component_id:
+        return 0
+    count = 0
+    known = {a.title for a in model.adrs_validated}
+    for adr in old.adrs_validated:
+        if adr.title in known or not any(p.title == adr.title for p in model.adrs_proposed):
+            continue  # déjà lue dans le dépôt, ou sans objet dans le code actuel
+        model.adrs_proposed = [p for p in model.adrs_proposed if p.title != adr.title]
+        model.adrs_validated.append(adr)
+        count += 1
+    acks = {(d.title, d.description): d for d in old.divergences if "[Acquitté par" in d.recommendation}
+    if count:
+        reconcile_knowledge(model)
+    for d in model.divergences:
+        if (done := acks.get((d.title, d.description))) and d.requires_human_validation:
+            d.requires_human_validation, d.recommendation = False, done.recommendation
+            count += 1
+    return count
+
+
 def generate_dat(
     source_path: str | Path,
     output_dir: str | Path,
@@ -618,18 +651,21 @@ def generate_dat(
     formats: Sequence[Literal["md", "html", "json"]] = ("md", "html", "json"),
 ) -> dict[str, Any]:
     """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé."""
-    model = build_architecture_knowledge(
-        source_path=source_path,
-        ref=ref,
-        component_id=component_id,
-        mapping_file=mapping_file,
-        octopus_url=octopus_url,
-        octopus_space=octopus_space,
-        octopus_project=octopus_project,
-        octopus_api_key=octopus_api_key,
-        octopus_api_key_env=octopus_api_key_env,
-        octopus_snapshot_path=octopus_snapshot_path,
-        stale_after_days=stale_after_days,
-        strict_mode=strict_mode,
-    )
-    return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)
+    out = Path(output_dir).expanduser()
+    with use_project(source_path, ref=ref, output_dirs=(out, out.parent)):
+        model = build_architecture_knowledge(
+            source_path=source_path,
+            ref=ref,
+            component_id=component_id,
+            mapping_file=mapping_file,
+            octopus_url=octopus_url,
+            octopus_space=octopus_space,
+            octopus_project=octopus_project,
+            octopus_api_key=octopus_api_key,
+            octopus_api_key_env=octopus_api_key_env,
+            octopus_snapshot_path=octopus_snapshot_path,
+            stale_after_days=stale_after_days,
+            strict_mode=strict_mode,
+        )
+        carry_dat_decisions(model, out / "dat-knowledge.json")
+        return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)

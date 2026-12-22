@@ -22,6 +22,7 @@ from myarchitec.common.client_integrations import build_all_client_snippets
 from myarchitec.common.errors import AuditError
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.mcp_transport import ALLOWED_REPORT_EXTENSIONS
+from myarchitec.common.project import use_project
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
@@ -1354,6 +1355,8 @@ function renderHubTab(tabId) {
     return;
   }
   const dl = [];
+  if (p.synthesis_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.synthesis_docx_rel) + '">Synthèse d’une page (.docx)</a>');
+  if (p.questions_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.questions_docx_rel) + '">Questions ouvertes (.docx)</a>');
   if (p.exec_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
   if (p.docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Rapport Audit complet (.docx)</a>');
   if (p.daa_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
@@ -2314,6 +2317,8 @@ def create_studio_app(
 
     def _artifact_links_for_dir(target_dir: Path) -> list[dict[str, str]]:
         candidates: list[tuple[Path | None, str]] = [
+            (target_dir / "synthese.docx", "Synthèse d'une page (.docx)"),
+            (target_dir / "questions.docx", "Questions ouvertes (.docx)"),
             (target_dir / "audit-dashboard.html", "Ouvrir Portail HTML"),
             (next(iter(sorted(target_dir.glob("audit-executive-*.docx"), reverse=True)), None), "Synthèse CODIR (.docx)"),
             (next(iter(sorted(target_dir.glob("audit-architecture-*.docx"), reverse=True)), None), "Rapport Word (.docx)"),
@@ -2453,44 +2458,46 @@ def create_studio_app(
                 from myarchitec.daa import generate_daa
                 from myarchitec.dat import generate_dat
 
-                _update_job(job_id, phase="Phase 1/4 — Pré-audit d'architecture", progress=20, log="Lancement bootstrap_audit...")
-                boot = bootstrap_audit_workspace(
-                    source_path=source_path,
-                    output_dir=target_dir,
-                    ref=ref,
-                    profiles=profiles,
-                    arch_doc_paths=arch_docs,
-                    run_tools=run_tools,
-                    allow_exec=run_tools,
-                )
-                _update_job(job_id, phase="Phase 2/4 — Architecture applicative (DAA)", progress=45, log="Lecture des surfaces, du modèle de données et des flux...")
-                bootstrap_spec_workspace(
-                    source_path=source_path,
-                    output_dir=target_dir / "specs",
-                    ref=ref,
-                    audit_results_path=boot["files"]["audit_results"],
-                    render_initial_docs=bool(params.get("with_specs")),
-                )
-                generate_daa(source_path, target_dir / "daa", ref=ref)
-                _update_job(job_id, phase="Phase 3/4 — Génération Auto-DAT arc42 (C4)", progress=70, log="Lancement generate_dat...")
-                default_map = root / ".myarchitec-studio" / "deployment-mappings.yml"
-                map_arg = params.get("mapping_file") or (str(default_map) if default_map.is_file() else None)
-                generate_dat(
-                    source_path=source_path,
-                    output_dir=target_dir / "dat",
-                    ref=ref,
-                    mapping_file=map_arg,
-                    octopus_snapshot_path=params.get("octopus_snapshot_path"),
-                    strict_mode=bool(params.get("strict_mode", False)),
-                    stale_after_days=int(params.get("stale_after_days") or 7),
-                )
-                _update_job(job_id, phase="Phase 4/4 — Consolidation du dossier unifié", progress=90, log="Consolidation Word + HTML + barre croisée...")
-                build_project_dossier(
-                    output_dir=target_dir,
-                    audience=audience,
-                    source_path=source_path,
-                    strict_cross_validation=False,
-                )
+                with use_project(source_path, ref=ref, output_dirs=(target_dir,)) as project:
+                    _update_job(job_id, phase="Phase 1/4 — Pré-audit d'architecture", progress=20, log="Lancement bootstrap_audit...")
+                    boot = bootstrap_audit_workspace(
+                        source_path=source_path,
+                        output_dir=target_dir,
+                        ref=ref,
+                        profiles=profiles,
+                        arch_doc_paths=arch_docs,
+                        run_tools=run_tools,
+                        allow_exec=run_tools,
+                    )
+                    _update_job(job_id, phase="Phase 2/4 — Architecture applicative (DAA)", progress=45, log="Lecture des surfaces, du modèle de données et des flux...")
+                    bootstrap_spec_workspace(
+                        source_path=source_path,
+                        output_dir=target_dir / "specs",
+                        ref=ref,
+                        audit_results_path=boot["files"]["audit_results"],
+                        render_initial_docs=bool(params.get("with_specs") or project.config.with_specs),
+                        project_name=project.config.project_name,
+                    )
+                    generate_daa(source_path, target_dir / "daa", ref=ref)
+                    _update_job(job_id, phase="Phase 3/4 — Génération Auto-DAT arc42 (C4)", progress=70, log="Lancement generate_dat...")
+                    default_map = root / ".myarchitec-studio" / "deployment-mappings.yml"
+                    map_arg = params.get("mapping_file") or (str(default_map) if default_map.is_file() else None)
+                    generate_dat(
+                        source_path=source_path,
+                        output_dir=target_dir / "dat",
+                        ref=ref,
+                        mapping_file=map_arg,
+                        octopus_snapshot_path=params.get("octopus_snapshot_path"),
+                        strict_mode=bool(params.get("strict_mode", False)),
+                        stale_after_days=int(params.get("stale_after_days") or 7),
+                    )
+                    _update_job(job_id, phase="Phase 4/4 — Consolidation du dossier unifié", progress=90, log="Consolidation Word + HTML + barre croisée...")
+                    build_project_dossier(
+                        output_dir=target_dir,
+                        audience=audience,
+                        source_path=source_path,
+                        strict_cross_validation=False,
+                    )
             elif mode == "portfolio":
                 from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
                 from myarchitec.repo_mcp.system_landscape import extract_system_landscape

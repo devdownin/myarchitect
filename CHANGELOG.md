@@ -18,6 +18,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **DAA en Word** (`daa.docx`) : tout le contenu de `daa.md`, avec les diagrammes en images à taille d'impression, sans nom tronqué. `--formats` choisit les sorties.
 - **DAA en portail HTML** (`daa.html`) : fichier unique hors ligne, sans plafond de lignes, avec schémas vectoriels, recherche et une fiche par entité (attributs, relations, points d'entrée, écarts). Accessible depuis le Studio et `dossier-index.md`.
 - **Navigation entre les cinq portails** remise à jour quel que soit l'ordre de génération.
+- **Réponses humaines versionnées** (`myarchitec.answers.yml`) : signées et datées, elles alimentent l'audit, le DAA et le DAT à chaque analyse. Une réponse de plus d'un an est à reconfirmer. Une déclaration ne remplace pas un constat du code sans `override: true`.
+- **Liste unique des questions** (`questions.md`, `questions.docx`), sans doublon entre DAA et DAT, par destinataire, avec le fichier de réponses prêt à compléter.
+- **Synthèse d'une page** (`synthese.md`, `synthese.docx`) : objet de l'application, état de l'audit, trois risques, décisions attendues.
+- **Réglages du projet** (`myarchitec.yml`, créé par `myarchitec init`) : nom, profil, packs, exclusions, formats, logo. `myarchitec analyze` se lance sans argument.
+- **Preuves cliquables** vers GitHub, GitLab, Bitbucket et Azure DevOps, au commit analysé, dans les HTML et les Word. Aucun lien si le commit n'est pas publié ou si le fichier a changé localement.
+- **Modèles de CI** qui régénèrent le dossier à chaque fusion (GitHub, GitLab).
 - Les appels tracés d'un point d'entrée (`details.calls`) portent leur appelant (`from`).
 
 ### Modifié
@@ -30,6 +36,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Le DAT n'écrit plus les deux scénarios types « Flux synchrone nominal » et « Gestion des erreurs » : ils ne venaient pas du code.
 
 ### Corrigé
+- **Une nouvelle analyse effaçait les saisies** (revues, justifications, risques, actions, ADR validées, divergences acquittées). Elles sont reprises, avec l'audit et le commit d'origine ; `--fresh` repart de zéro.
+- Le guide de lecture annonçait un « NO-GO CAT » pour une exigence sans preuve, là où le verdict est « NON STATUABLE CAT ».
+- Les diagrammes de séquence de l'audit montraient les premiers appels par ordre alphabétique, avec des noms tronqués. Ils montrent les flux qui traversent le plus de composants, un par contrôleur.
+- Modèle GitHub `impact-pr` : la commande passée au conteneur répétait `myarchitec` et échouait.
+- Le DAA demandait de choisir entre PostgreSQL et Redis, qui ne sont pas interchangeables.
 - Le DAA omettait sans le dire les entités d'un domaine au-delà de la huitième, les cycles au-delà du dixième et les flux au-delà du sixième. Ce qui manque est maintenant compté, et `daa-knowledge.json` contient tous les flux.
 - `SL-SHARED-DB` déclarait partagées les bases de deux applications utilisant simplement le même moteur (PostgreSQL, par exemple) ou la même base de test.
 - `impact-pr` et `commit_impact` partent de l'ancêtre commun avec la base fournie : ce que la base a gagné depuis n'est plus attribué à la PR.

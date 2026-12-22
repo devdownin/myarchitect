@@ -7,8 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-DAT_SCHEMA_VERSION = "1.1.0"
-DAT_TEMPLATE_VERSION = "1.1.0"
+DAT_SCHEMA_VERSION = "1.2.0"
+DAT_TEMPLATE_VERSION = "1.2.0"
 DAT_GENERATOR_NAME = "MyArchitec Auto-DAT Engine"
 
 
@@ -321,9 +321,24 @@ class OpenQuestion(DatBaseModel):
     """Ce que le dépôt n'établit pas, adressé à la personne qui peut répondre."""
 
     question_id: str
+    topic: str = ""
     question: str
     recipient: str
     why: str
+
+
+class AnsweredQuestion(DatBaseModel):
+    """Réponse signée d'une personne (`myarchitec.answers.yml`), déclarée et non lue dans le code."""
+
+    topic: str
+    question: str
+    recipient: str
+    answer: str
+    author: str
+    date: str
+    source: str
+    evidence: str = ""
+    stale: bool = False
 
 
 class ContainerBlock(DatBaseModel):
@@ -464,6 +479,7 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     deployment: DeploymentSnapshot | None = None
     runtime: RuntimeTopology | None = None
     open_questions: list[OpenQuestion] = Field(default_factory=list)
+    answered_questions: list[AnsweredQuestion] = Field(default_factory=list)
     facts: list[QualifiedFact] = Field(default_factory=list)
     constraints: list[QualifiedFact] = Field(default_factory=list)
     architecture_strategy: list[QualifiedFact] = Field(default_factory=list)
