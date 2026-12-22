@@ -190,6 +190,30 @@ def expected_tables(entities: list[dict[str, Any]]) -> dict[tuple[str, str], dic
     return out
 
 
+_JPA_REPOSITORY_RE = re.compile(
+    rb"\binterface\s+(\w+)(?:\s*<[^{]*?>)?\s+extends\b[^{]*?\b\w*Repository(?:Implementation)?\s*<\s*(?:[\w.]+\.)?(\w+)\s*,")
+_CS_REPOSITORY_RE = re.compile(rb"\b(?:class|interface)\s+(\w*Repository)\b[^{;]*?:[^{;]*?\b\w*Repository(?:Base|Async)?\s*<\s*(\w+)\s*[,>]")
+
+
+def _repositories(src: dict[str, Any], entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dépôts d'accès dont le type d'entité est écrit : ``OrderRepository extends JpaRepository<Order, Long>``."""
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for e in entities:
+        by_name.setdefault(e["name"], []).append(e)
+    out = []
+    for files, pattern in ((src["java"], _JPA_REPOSITORY_RE), (src["cs"], _CS_REPOSITORY_RE)):
+        for svc, rel, raw in files:
+            if b"Repository" not in raw:
+                continue
+            for m in pattern.finditer(raw):
+                found = by_name.get(m.group(2).decode(), [])
+                same = [e for e in found if e["service"] == svc] or found
+                if len(same) == 1:  # deux entités homonymes : on ne choisit pas
+                    out.append({"name": m.group(1).decode(), "entity": same[0]["name"], "entity_id": same[0]["id"], "service": same[0]["service"],
+                                "path": rel, "line": raw.count(b"\n", 0, m.start(1)) + 1})
+    return out
+
+
 # --- Rapprochement -------------------------------------------------------------------------------
 def _link_sets(expected: dict[tuple[str, str], dict[str, Any]],
                sets: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -393,8 +417,9 @@ def extract_data_model(
             "limits": len(limits),
         },
         "entities": entities,
+        "repositories": _repositories(src, entities),
         "schemas": [{"id": s["id"], "service": s["service"], "origin": s["origin"], "vendor": s["vendor"],
-                     "scripts": s["scripts"], "compared": s["id"] in compared,
+                     "scripts": s["scripts"], "compared": s["id"] in compared, "dropped": s.get("dropped") or {},
                      "tables": [{**t, "columns": list(t["columns"].values())} for t in s["tables"].values()]}
                     for s in sets],
         "mismatches": mismatches,

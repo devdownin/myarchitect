@@ -271,6 +271,10 @@ def build_component_context_index(
                 _add_search(ext, "spec_item", n.label, n.qualification.value, project_slug)
             elif n.kind == GraphNodeKind.ADR:
                 _add_search(ext, "adr", n.label, n.status or "", project_slug)
+            elif n.kind == GraphNodeKind.DATA_ENTITY:
+                _add_search(ext, "data_entity", f"{n.label} (table {n.attributes.get('table')})", n.qualification.value, project_slug)
+            elif n.kind == GraphNodeKind.DATA_STORE:
+                _add_search(ext, "data_store", n.label, n.qualification.value, project_slug)
             for s in n.sources[:2]:
                 _add_search(f"{s.file}:{s.start_line}", "file", s.symbol or s.file, "", project_slug)
 

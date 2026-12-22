@@ -14,6 +14,8 @@ from typing import Any
 VENDORS = frozenset(
     {"h2", "hsqldb", "mysql", "mariadb", "postgres", "postgresql", "oracle", "sqlserver", "mssql", "sqlite", "db2"}
 )
+# « V12__x.sql », et « 2017…__x.sql » quand le projet a retiré le préfixe : ne s'applique qu'une fois.
+VERSIONED_RE = re.compile(r"^V?\d[\d._]*__.*\.sql$", re.I)
 FLYWAY_RE = re.compile(r"^(?P<kind>[VRUB])(?P<version>[\d._]*)__.*\.sql$", re.I)
 _VARIABLE = "__var_"
 _TOKEN_RE = re.compile(
@@ -176,7 +178,12 @@ def table_key(tables: dict[str, dict[str, Any]], schema: str | None, name: str) 
 
 def _new_table(name: str, schema: str | None, path: str, line: int) -> dict[str, Any]:
     return {"name": name, "schema": schema, "path": path, "line": line, "columns": {}, "primary_key": [],
-            "foreign_keys": [], "indexes": [], "uncertain": False}
+            "foreign_keys": [], "indexes": [], "uncertain": False, "events": []}
+
+
+def _event(table: dict[str, Any], op: str, tok: _Tok, path: str, column: str | None = None, before: str | None = None) -> None:
+    """Trace d'une instruction ``ALTER`` : ce qu'elle fait, et la ligne qui le dit."""
+    table["events"].append({"op": op, "column": column, "before": before, "path": path, "line": tok.line})
 
 
 def _references(r: _Reader, columns: list[str], line: int) -> dict[str, Any] | None:
@@ -333,6 +340,7 @@ def _alter_action(toks: list[_Tok], table: dict[str, Any], tables: dict[str, dic
                     ok = _constraint(part, table) and ok
                 else:
                     _column(part, table, path)
+                    _event(table, "add_column", part[0], path, unquote(part[0].text))
             return ok
         rest = toks[r.i :]
         if not rest:
@@ -340,6 +348,7 @@ def _alter_action(toks: list[_Tok], table: dict[str, Any], tables: dict[str, dic
         if _is_constraint(rest):
             return _constraint(rest, table) or "DEFAULT" in {t.up for t in rest}
         _column(rest, table, path)
+        _event(table, "add_column", rest[0], path, unquote(rest[0].text))
         return True
     if r.accept("DROP"):
         if r.peek() in ("CONSTRAINT", "PRIMARY", "INDEX", "KEY", "FOREIGN"):
@@ -349,11 +358,13 @@ def _alter_action(toks: list[_Tok], table: dict[str, Any], tables: dict[str, dic
         targets = _names(r.group()) if r.peek() == "(" else [n[1]] if (n := r.name()) else []
         for t in targets:
             _drop_column(table, t)
+            _event(table, "drop_column", toks[0], path, t)
         return bool(targets)
     if r.accept("RENAME"):
         if r.accept("TO") or r.accept("AS"):
             new = r.name()
             if new:
+                _event(table, "rename_table", toks[0], path, before=table["name"])
                 _rename_table(tables, table["name"], new[1])
             return bool(new)
         if r.peek() in ("CONSTRAINT", "INDEX", "KEY"):
@@ -361,12 +372,19 @@ def _alter_action(toks: list[_Tok], table: dict[str, Any], tables: dict[str, dic
         r.accept("COLUMN")
         old = r.name()
         new = r.name() if old and r.accept("TO") else None
-        return bool(old and new and _rename_column(table, old[1], new[1]))
+        if not (old and new and _rename_column(table, old[1], new[1])):
+            return False
+        _event(table, "rename_column", toks[0], path, new[1], old[1])
+        return True
     if r.accept("CHANGE"):  # MySQL : CHANGE [COLUMN] ancien nouveau définition
         r.accept("COLUMN")
         old = r.name()
         if not old or r.i >= len(toks) or not _rename_column(table, old[1], unquote(toks[r.i].text)):
             return False
+        name = unquote(toks[r.i].text)
+        if _key(name) != _key(old[1]):
+            _event(table, "rename_column", toks[0], path, name, old[1])
+        _event(table, "alter_column", toks[0], path, name)
         _column(toks[r.i :], table, path)
         return True
     if r.peek() in ("MODIFY", "ALTER"):
@@ -375,12 +393,14 @@ def _alter_action(toks: list[_Tok], table: dict[str, Any], tables: dict[str, dic
         if r.peek() == "(":
             for part in _split(r.group() or []):
                 _column(part, table, path)
+                _event(table, "alter_column", part[0], path, unquote(part[0].text))
             return True
         start = r.i
         name = r.name()
         col = table["columns"].get(_key(name[1])) if name else None
-        if col is None:
+        if col is None or name is None:
             return False
+        _event(table, "alter_column", toks[0], path, name[1])
         if r.accept("SET", "NOT", "NULL"):
             col["nullable"] = False
         elif r.accept("DROP", "NOT", "NULL"):
@@ -403,8 +423,8 @@ def _alter_action(toks: list[_Tok], table: dict[str, Any], tables: dict[str, dic
 
 
 def apply_sql(sql: str, path: str, tables: dict[str, dict[str, Any]], limits: list[dict[str, Any]],
-              views: set[str] | None = None) -> None:
-    """Applique le DDL de ``sql`` à ``tables`` (indexées par nom replié)."""
+              views: set[str] | None = None, dropped: dict[str, dict[str, Any]] | None = None) -> None:
+    """Applique le DDL de ``sql`` à ``tables`` (indexées par nom replié) ; ``dropped`` reçoit les ``DROP TABLE``."""
     for toks in _statements(sql):
         r = _Reader(toks)
         line = toks[0].line
@@ -447,13 +467,16 @@ def apply_sql(sql: str, path: str, tables: dict[str, dict[str, Any]], limits: li
         elif r.accept("DROP", "TABLE"):
             r.accept("IF", "EXISTS")
             while name := r.name():
-                tables.pop(table_key(tables, *name), None)
+                gone = tables.pop(table_key(tables, *name), None)
+                if gone is not None and dropped is not None:
+                    dropped[_key(gone["name"])] = {"path": path, "line": line}
                 if not r.accept(","):
                     break
         elif r.accept("RENAME", "TABLE"):
             old = r.name()
             new = r.name() if r.accept("TO") else None
             if old and new and _key(old[1]) in tables:
+                _event(tables[_key(old[1])], "rename_table", toks[0], path, before=tables[_key(old[1])]["name"])
                 _rename_table(tables, old[1], new[1])
         elif r.accept("ALTER", "TABLE"):
             r.accept("IF", "EXISTS")
@@ -511,13 +534,15 @@ def read_sql_sets(files: list[tuple[str, str, str]]) -> list[dict[str, Any]]:
         tables: dict[str, dict[str, Any]] = {}
         limits: list[dict[str, Any]] = []
         views: set[str] = set()
+        dropped: dict[str, dict[str, Any]] = {}
         ordered = sorted(scripts, key=lambda s: script_order(s[0]))
         for rel, text in ordered:
-            apply_sql(text, rel, tables, limits, views)
+            apply_sql(text, rel, tables, limits, views, dropped)
         if tables:
             vendor = next((x.lower() for x in reversed(key.split("/")) if x.lower() in VENDORS), None)
             out.append({"id": key, "service": service, "origin": "sql", "vendor": vendor,
                         "scripts": [rel for rel, _ in ordered], "tables": tables, "limits": limits, "views": views,
+                        "dropped": dropped,
                         # Un ALTER sur une table jamais créée : le lot n'est qu'une partie de l'historique.
                         "partial": any(x["kind"] == "alter_unknown_table" for x in limits)})
     return out

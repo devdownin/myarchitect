@@ -103,7 +103,7 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
     assert info["active_toolsets"] == ["dat"]
     assert set(info["implemented_tools"]) == dat_tools
     assert info["tools_count"] == len(dat_tools)
-    assert info["graph_schema_version"] == "2.0"
+    assert info["graph_schema_version"] == "2.1"
 
     # Serveur complet : 12 Resources (+ 5 templates) & 11 Prompts
     full_srv = create_unified_server(profile="full")
@@ -291,7 +291,7 @@ def test_mcp_v2_new_tools_resources_transport_and_error_handling(tmp_path: Path)
 
     graph_res = asyncio.run(srv.read_resource("myarchitec://dossiers/mini/graph"))
     graph_json = json.loads(graph_res[0].content)
-    assert graph_json["schema_version"] == "2.0"
+    assert graph_json["schema_version"] == "2.1"
 
     # 5. Prompts : kafka-and-argos-review utilise bien `sources=[...]` + system-landscape-review
     p_kafka = asyncio.run(srv.get_prompt("kafka-and-argos-review", {"source_path": "/tmp/repos"}))

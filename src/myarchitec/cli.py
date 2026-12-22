@@ -1285,6 +1285,8 @@ def main(argv: list[str] | None = None) -> int:
         pg = graph_sub.add_parser(g_cmd, help=g_help)
         pg.add_argument("output_dir", help="Répertoire du dossier contenant les livrables JSON.")
         pg.add_argument("--out", default=None, help="Chemin du fichier myarchitec-graph.json à écrire.")
+        pg.add_argument("--schema-version", choices=["2.0", "2.1"], default="2.1",
+                        help="Version du graphe : 2.1 (défaut), ou 2.0 pour un outil antérieur, sans entités ni bases.")
         pg.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_imp = sub.add_parser(
@@ -1301,6 +1303,9 @@ def main(argv: list[str] | None = None) -> int:
     p_imp.add_argument("--apply-stale", action="store_true", help="Écrit dans --out les copies du graphe/registre avec statut STALE.")
     p_imp.add_argument("--fail-on-regression", action="store_true", help="Retourne le code 2 en cas de régression d'audit.")
     p_imp.add_argument("--fail-on-stale", action="store_true", help="Retourne le code 2 si au moins un élément devient STALE.")
+    p_imp.add_argument("--fail-on-schema-risk", action="store_true",
+                       help="Retourne le code 2 si la PR introduit un risque élevé sur les données (écart code/base, perte de données, migration déjà appliquée modifiée).")
+    p_imp.add_argument("--no-data-impact", action="store_true", help="N'analyse pas les tables touchées.")
     p_imp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_val_dos = sub.add_parser(
@@ -1396,6 +1401,7 @@ def main(argv: list[str] | None = None) -> int:
                 current_dat_knowledge_path=args.current_dat,
                 apply_stale=args.apply_stale,
                 output_dir=args.out,
+                data_impact=not args.no_data_impact,
             )
         except AuditError as exc:
             if args.json:
@@ -1436,6 +1442,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if args.fail_on_stale and stale_total > 0:
             return 2
+        if args.fail_on_schema_risk and s.get("schema_risks_high"):
+            return 2
         return 0
 
     if args.command == "validate-dossier":
@@ -1469,9 +1477,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "graph":
         try:
             res_g = (
-                migrate_dossier_to_graph(args.output_dir, output_path=args.out)
+                migrate_dossier_to_graph(args.output_dir, output_path=args.out, schema_version=args.schema_version)
                 if args.graph_action == "migrate"
-                else build_unified_graph(args.output_dir, output_path=args.out, write_file=True)
+                else build_unified_graph(args.output_dir, output_path=args.out, write_file=True, schema_version=args.schema_version)
             )
         except AuditError as exc:
             if args.json:

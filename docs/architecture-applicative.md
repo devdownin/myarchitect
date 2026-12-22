@@ -45,6 +45,28 @@ Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus 
 
 Dapper, JDBC, MyBatis et NHibernate ne sont pas lus.
 
+## Tables touchées par une PR
+
+```bash
+myarchitec impact-pr . --baseline ./audit-output --base main --head HEAD --fail-on-schema-risk
+```
+
+Le modèle est lu des deux côtés de la PR, depuis l'ancêtre commun avec la base. Le rapport donne, preuves à l'appui :
+
+- les tables créées, supprimées, renommées ou modifiées, côté code et côté scripts ;
+- celles dont seul le dépôt d'accès (`…Repository`) a changé ;
+- les cas d'usage qui les atteignent, si le dossier de référence contient le DAA.
+
+| Risque signalé | Gravité |
+|---|---|
+| Table ou colonne supprimée en base, ou supprimée puis recréée | élevée |
+| Migration versionnée déjà présente, puis modifiée | élevée |
+| Écart code/base introduit par la PR | celle de l'écart |
+| Colonne ajoutée dans un schéma et oubliée dans un autre qui était à jour | moyenne |
+| Colonne obligatoire sans valeur par défaut, changement de type | moyenne |
+
+`--fail-on-schema-risk` rend le code 2 s'il reste un risque élevé. `--no-data-impact` désactive cette lecture. Un renommage n'est jamais compté comme une perte : il faut une instruction `RENAME`, ou le même champ avec un autre nom.
+
 ## Qualification et écarts
 
 - `DECLARED` : le nom est écrit dans le code. `INFERRED` : il vient d'une convention. `UNKNOWN` : il n'a pas pu être résolu.

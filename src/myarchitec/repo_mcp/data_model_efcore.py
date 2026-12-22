@@ -171,6 +171,11 @@ def _new_cfg() -> dict[str, Any]:
             "unique": [], "contexts": set(), "json": None, "extended": False}
 
 
+def _stored_as_json(p: dict[str, Any]) -> bool:
+    """Attribut du projet qui range l'objet dans une colonne : ``[JsonColumn]``. ``[JsonConverter]`` ne concerne que l'API."""
+    return any(re.search(r"^Json(?:Column|b)", a) for a in p["attrs"])
+
+
 class EfCoreReader:
     def __init__(self, nullable_dirs: dict[str, bool] | None = None) -> None:
         self._parser = Parser(_LANG)
@@ -472,7 +477,7 @@ class EfCoreReader:
                 prop["length"] = int(_text(pos[0]))
             elif name == "HasColumnType" and prop is not None and pos:
                 prop["db_type"] = _string(pos[0])
-            elif name == "HasConversion" and prop is not None:
+            elif re.fullmatch(r"Has\w*Conversion", name) and prop is not None:  # et ses variantes maison : HasJsonConversion…
                 prop["converted"] = True
             elif name in ("HasComputedColumnSql",) and prop is not None:
                 prop["computed"] = True
@@ -630,6 +635,8 @@ class EfCoreReader:
         backed = {f"_{p['name']}".lower(), p["name"].lower()} & {f.lower() for f in src["fields"]}
         if p["name"] in cfg["props"] or p["name"] in cfg["key"] or not p["auto"] and not backed:
             return None  # configurée comme propriété ou clé : identifiant typé, conversion, JSON…
+        if _stored_as_json(p):
+            return None
         if not p["settable"] and not _COLLECTION_RE.match(p["type"].rstrip("?")):
             return None
         target = self.resolve(el, src)
@@ -730,7 +737,7 @@ class EfCoreReader:
                                      f"embarqué de {sub['name']}", optional or p["type"].endswith("?"), depth + 1)
                 continue
             if sub is not None and _simple(self._element(p["type"])) not in self.scalars | self.structs and not (
-                cfg["props"].get(p["name"], {}).get("converted")):
+                cfg["props"].get(p["name"], {}).get("converted") or _stored_as_json(p)):
                 continue
             at = self._attr(p, src, cfg["props"].get(p["name"], {}), service, prefix)
             at["origin"] = origin

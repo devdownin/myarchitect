@@ -1,7 +1,7 @@
 # MyArchitec : plan Evol 4, documents d'architecture
 
 **Date :** 22 décembre 2026
-**Statut :** lots 1 à 5 et 8 livrés, lot 9 livré pour le Word, lot 7 abandonné, lot 6 à faire
+**Statut :** lots 1 à 6 et 8 livrés, lot 9 livré pour le Word, lot 7 abandonné
 
 ## Pourquoi
 
@@ -36,7 +36,7 @@ Un dépôt prouve comment une application est construite, rarement pourquoi elle
 | **3. EF Core** | Conventions, annotations, Fluent API, `ModelSnapshot` | Bitwarden et Jellyfin conformes à leurs instantanés | Livré |
 | **4. DAT recentré** | Lecture des manifestes Kubernetes, Kustomize, Helm (valeurs) et Compose, inconnues regroupées en questions | Le dossier `k8s` de PetClinic apparaît dans la vue de déploiement | Livré |
 | **5. Spécification en option** | Profil `analyze` sans spécification par défaut, registre conservé | `validate-dossier` et `impact-pr` passent sans les documents 01 à 03 | Livré (`--with-specs` pour les rédiger) |
-| **6. Graphe AKM et PR** | Nœuds `data_entity` et `data_store`, tables touchées par une PR, `SL-SHARED-DB` à la table | Migration de schéma `2.0` testée dans les deux sens | À faire |
+| **6. Graphe AKM et PR** | Nœuds `data_entity` et `data_store`, tables touchées par une PR, `SL-SHARED-DB` à la table | Migration de schéma `2.0` testée dans les deux sens | Livré (graphe `2.1`) |
 | **7. Liquibase** | Rejeu des changelogs XML, YAML et SQL | Fineract comparé à son schéma | Abandonné : pas de besoin |
 | **8. JAX-RS** | Points d'entrée `@Path` | Fineract et openremote listent leurs routes | Livré |
 | **9. DAA HTML et Word** | Portail hors ligne et `.docx`, comme les autres livrables | Navigation croisée à 5 portails | Word livré, HTML à faire |
@@ -46,6 +46,8 @@ Hors ORM (Dapper, JDBC, MyBatis, NHibernate) : selon les besoins constatés.
 ## Limites connues
 
 - JAX-RS : le préfixe d'une ressource montée à l'exécution reste inconnu (272 des 775 points d'entrée de Keycloak).
+- Tables touchées par une PR : le SQL écrit dans le code (JDBC, Dapper, `migrationBuilder.Sql`) n'est pas lu, et un changement passé seulement par un service métier n'est pas rattaché à une table.
+- `SL-SHARED-DB` ne compare que des applications dont le nom de base est écrit : une URL fournie par variable d'environnement ne permet aucune conclusion.
 - Une charte Helm n'est pas rendue, et les correctifs Kustomize ne sont pas appliqués.
 - Sur un gros dépôt, l'analyse complète prend encore plusieurs minutes (Kavita : 4 min, contre près de 12 avant la mise en commun des lectures).
 - Un changelog Liquibase présent suspend toute comparaison du dépôt.

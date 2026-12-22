@@ -94,9 +94,22 @@ def _components(deps: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
     return m if m["total"] > 1 else p if p["total"] else m
 
 
+def _entities_reached(item: dict[str, Any], model: dict[str, Any]) -> list[str]:
+    """Entités atteintes par les appels d'un point d'entrée : l'entité elle-même, ou son dépôt d'accès."""
+    names = {e["name"] for e in model["entities"]}
+    typed = {r["name"]: r["entity"] for r in model.get("repositories") or []}
+    out = []
+    for call in (item.get("details") or {}).get("calls") or []:
+        owner = call["symbol"].split(".")[0]
+        bare = re.sub(r"^I(?=[A-Z])", "", owner)
+        hit = typed.get(owner) or next((n for n in (bare, re.sub(r"(?:Repository|Dao|Store)$", "", bare)) if n in names), None)
+        if hit:
+            out.append(hit)
+    return out
+
+
 def _domains(http: list[dict[str, Any]], model: dict[str, Any]) -> list[dict[str, Any]]:
     """Domaines tirés des routes, avec les entités que leurs appels atteignent."""
-    names = sorted({e["name"] for e in model["entities"]}, key=len, reverse=True)
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for t in http:
         groups[_domain_name(t)].append(t["item"])
@@ -104,12 +117,7 @@ def _domains(http: list[dict[str, Any]], model: dict[str, Any]) -> list[dict[str
     for name, items in groups.items():
         touched: Counter[str] = Counter()
         for it in items:
-            symbols = [c["symbol"] for c in (it.get("details") or {}).get("calls") or []]
-            for s in symbols:
-                owner = re.sub(r"^I(?=[A-Z])", "", s.split(".")[0])
-                hit = next((n for n in names if owner == n or owner in (f"{n}Repository", f"{n}Dao", f"{n}Store")), None)
-                if hit:
-                    touched[hit] += 1
+            touched.update(_entities_reached(it, model))
         methods = Counter(str((i.get("details") or {}).get("method") or "?").upper() for i in items)
         handlers = sorted({str(i.get("symbol") or "").split(".")[0] for i in items} - {""})
         out.append({"name": name, "endpoints": len(items), "writes": sum(n for m, n in methods.items() if m not in
@@ -273,6 +281,7 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "interfaces": {
             "endpoints": [{"method": str(t["item"]["details"]["method"]).upper(), "route": _route(t["item"]),
                            "handler": t["item"].get("symbol"), "domain": _domain_name(t),
+                           "entities": list(dict.fromkeys(_entities_reached(t["item"], model))),
                            "evidence": _ref(t["item"])} for t in tagged],
             "messages": sorted(messages.values(), key=lambda m: (m["topic"], m["kind"])),
             "jobs": [{"name": j.get("symbol"), "kind": j["kind"], "evidence": _ref(j)}
