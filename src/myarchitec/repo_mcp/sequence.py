@@ -34,7 +34,8 @@ def _walk(node: Node):
     while stack:
         current = stack.pop()
         yield current
-        stack.extend(reversed(current.children))
+        if current.child_count:
+            stack.extend(reversed(current.children))
 
 
 def _classify_sink(type_name: str, receiver_name: str) -> str | None:

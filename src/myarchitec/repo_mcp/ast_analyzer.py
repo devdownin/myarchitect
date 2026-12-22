@@ -18,6 +18,7 @@ from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+from myarchitec.common.scan_cache import digest, remember, tree_digest
 
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())
@@ -69,7 +70,8 @@ def _walk(node: Node):
     while stack:
         current = stack.pop()
         yield current
-        stack.extend(reversed(current.children))
+        if current.child_count:
+            stack.extend(reversed(current.children))
 
 
 def _cyclomatic_complexity(node: Node, src_bytes: bytes, branch_types: frozenset[str]) -> int:
@@ -718,66 +720,72 @@ def analyze_code_ast(
         else nullcontext(Path(descriptor.resolved_root))
     )
 
+    with ctx as root:
+        root_path = Path(root)
+        found = remember(
+            digest("code-ast", tree_digest(root_path, extra_excludes), complexity_threshold, max_method_lines, max_class_lines),
+            lambda: _analyze_tree(root_path, extra_excludes, complexity_threshold, max_method_lines, max_class_lines))
+    return {"source": descriptor.model_dump(mode="json"), **found}
+
+
+def _analyze_tree(root_path: Path, extra_excludes: Sequence[str], complexity_threshold: int, max_method_lines: int,
+                  max_class_lines: int) -> dict[str, Any]:
     all_issues: list[dict[str, Any]] = []
     file_metrics: list[dict[str, Any]] = []
     rule_counts: Counter[str] = Counter()
+    files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
+    entity_names = _java_entity_names(files)
 
-    with ctx as root:
-        root_path = Path(root)
-        files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
-        entity_names = _java_entity_names(files)
+    for path in files:
+        rel_posix = path.relative_to(root_path).as_posix()
+        parts_lower = [p.lower() for p in Path(rel_posix).parts]
+        if "test" in parts_lower or "tests" in parts_lower:
+            continue
 
-        for path in files:
-            rel_posix = path.relative_to(root_path).as_posix()
-            parts_lower = [p.lower() for p in Path(rel_posix).parts]
-            if "test" in parts_lower or "tests" in parts_lower:
-                continue
+        suffix = path.suffix.lower()
+        if suffix == ".java":
+            issues, metrics = _analyze_java_file(
+                path,
+                rel_posix,
+                entity_names,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        elif suffix == ".cs":
+            issues, metrics = _analyze_csharp_file(
+                path,
+                rel_posix,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        elif suffix == ".py":
+            issues, metrics = _analyze_python_file(
+                path,
+                rel_posix,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        elif suffix in (".ts", ".tsx"):
+            issues, metrics = _analyze_typescript_file(
+                path,
+                rel_posix,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        else:
+            continue
 
-            suffix = path.suffix.lower()
-            if suffix == ".java":
-                issues, metrics = _analyze_java_file(
-                    path,
-                    rel_posix,
-                    entity_names,
-                    complexity_threshold,
-                    max_method_lines,
-                    max_class_lines,
-                )
-            elif suffix == ".cs":
-                issues, metrics = _analyze_csharp_file(
-                    path,
-                    rel_posix,
-                    complexity_threshold,
-                    max_method_lines,
-                    max_class_lines,
-                )
-            elif suffix == ".py":
-                issues, metrics = _analyze_python_file(
-                    path,
-                    rel_posix,
-                    complexity_threshold,
-                    max_method_lines,
-                    max_class_lines,
-                )
-            elif suffix in (".ts", ".tsx"):
-                issues, metrics = _analyze_typescript_file(
-                    path,
-                    rel_posix,
-                    complexity_threshold,
-                    max_method_lines,
-                    max_class_lines,
-                )
-            else:
-                continue
-
-            file_metrics.append(metrics)
-            all_issues.extend(issues)
-            for iss in issues:
-                rule_counts[iss["rule_id"]] += 1
+        file_metrics.append(metrics)
+        all_issues.extend(issues)
+        for iss in issues:
+            rule_counts[iss["rule_id"]] += 1
 
     file_metrics.sort(key=lambda m: (-m["max_complexity"], -m["issues_count"], m["path"]))
     return {
-        "source": descriptor.model_dump(mode="json"),
         "files_analyzed": len(file_metrics),
         "total_issues": len(all_issues),
         "issues_by_rule": dict(sorted(rule_counts.items())),

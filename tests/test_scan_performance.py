@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import random
 
+from myarchitec.repo_mcp.call_graph import build_call_graph
 from myarchitec.repo_mcp.kafka_topics import blank_java_comments
 from myarchitec.repo_mcp.nfr_candidates import config_entries
 
@@ -48,3 +49,9 @@ def test_filtre_de_cles_ne_change_pas_les_lignes(tmp_path: Path) -> None:
     full = list(config_entries(path))
     assert full == [("x.timeout", "5", 2), ("b", "t", 3), ("y.retry", "3", 4)]
     assert list(config_entries(path, lambda k: k != "b")) == [full[0], full[2]]
+
+
+def test_un_appel_python_garde_son_fichier_et_sa_ligne() -> None:
+    src = b"class Svc:\n    def run(self):\n        return self.helper()\n\n    def helper(self):\n        return 1\n"
+    (edge,) = build_call_graph([("a.py", src)]).reverse["a.Svc#helper"]
+    assert (edge.file, edge.line, edge.kind) == ("a.py", 3, "call")
