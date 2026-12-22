@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast as py_ast
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -17,6 +18,7 @@ from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+from myarchitec.common.scan_cache import digest, remember, tree_digest
 
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())
@@ -64,9 +66,12 @@ def _excerpt_line(text_lines: list[str], start_line: int, end_line: int | None =
 
 
 def _walk(node: Node):
-    yield node
-    for child in node.children:
-        yield from _walk(child)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current.child_count:
+            stack.extend(reversed(current.children))
 
 
 def _cyclomatic_complexity(node: Node, src_bytes: bytes, branch_types: frozenset[str]) -> int:
@@ -436,6 +441,266 @@ def _analyze_csharp_file(
     }
 
 
+def _py_cyclomatic(node: py_ast.AST) -> int:
+    comp = 1
+    for sub in py_ast.walk(node):
+        if isinstance(sub, (py_ast.If, py_ast.For, py_ast.AsyncFor, py_ast.While, py_ast.ExceptHandler, py_ast.IfExp)):
+            comp += 1
+        elif isinstance(sub, py_ast.BoolOp):
+            comp += max(1, len(sub.values) - 1)
+        elif isinstance(sub, py_ast.comprehension):
+            comp += 1 + len(sub.ifs)
+        elif hasattr(py_ast, "match_case") and isinstance(sub, py_ast.match_case):
+            comp += 1
+    return comp
+
+
+def _analyze_python_file(
+    path: Path,
+    rel_posix: str,
+    complexity_threshold: int,
+    max_method_lines: int,
+    max_class_lines: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    issues: list[dict[str, Any]] = []
+    max_comp = 0
+    method_count = 0
+
+    try:
+        tree = py_ast.parse(text, filename=rel_posix)
+    except SyntaxError:
+        return issues, {
+            "path": rel_posix,
+            "language": "python",
+            "lines": len(lines),
+            "methods": 0,
+            "max_complexity": 0,
+            "issues_count": 0,
+        }
+
+    for node in py_ast.walk(tree):
+        if isinstance(node, py_ast.ClassDef):
+            c_start = node.lineno
+            c_end = getattr(node, "end_lineno", c_start) or c_start
+            if (c_end - c_start + 1) > max_class_lines:
+                issues.append(
+                    {
+                        "rule_id": "AST-PY-003",
+                        "req_ids": ["STD-002"],
+                        "severity": "medium",
+                        "path": rel_posix,
+                        "start_line": c_start,
+                        "end_line": c_end,
+                        "symbol": node.name,
+                        "message": f"God Class Python '{node.name}' ({c_end - c_start + 1} lignes > {max_class_lines}).",
+                        "excerpt": _excerpt_line(lines, c_start),
+                    }
+                )
+        elif isinstance(node, (py_ast.FunctionDef, py_ast.AsyncFunctionDef)):
+            method_count += 1
+            m_start = node.lineno
+            m_end = getattr(node, "end_lineno", m_start) or m_start
+            comp = _py_cyclomatic(node)
+            max_comp = max(max_comp, comp)
+            if comp > complexity_threshold:
+                issues.append(
+                    {
+                        "rule_id": "AST-PY-001",
+                        "req_ids": ["STD-002"],
+                        "severity": "high" if comp >= complexity_threshold * 2 else "medium",
+                        "path": rel_posix,
+                        "start_line": m_start,
+                        "end_line": m_end,
+                        "symbol": node.name,
+                        "message": f"Complexité cyclomatique élevée sur '{node.name}' ({comp} > {complexity_threshold}).",
+                        "excerpt": _excerpt_line(lines, m_start),
+                    }
+                )
+            if (m_end - m_start + 1) > max_method_lines:
+                issues.append(
+                    {
+                        "rule_id": "AST-PY-002",
+                        "req_ids": ["STD-002"],
+                        "severity": "medium",
+                        "path": rel_posix,
+                        "start_line": m_start,
+                        "end_line": m_end,
+                        "symbol": node.name,
+                        "message": f"Fonction Python longue '{node.name}' ({m_end - m_start + 1} lignes > {max_method_lines}).",
+                        "excerpt": _excerpt_line(lines, m_start),
+                    }
+                )
+        elif isinstance(node, py_ast.ExceptHandler):
+            h_start = node.lineno
+            h_end = getattr(node, "end_lineno", h_start) or h_start
+            if node.type is None:
+                issues.append(
+                    {
+                        "rule_id": "AST-PY-005",
+                        "req_ids": ["STD-015"],
+                        "severity": "medium",
+                        "path": rel_posix,
+                        "start_line": h_start,
+                        "end_line": h_end,
+                        "symbol": "except",
+                        "message": "Clause `except:` sans type d'exception explicite.",
+                        "excerpt": _excerpt_line(lines, h_start, h_end),
+                    }
+                )
+            if len(node.body) == 1 and isinstance(node.body[0], py_ast.Pass):
+                issues.append(
+                    {
+                        "rule_id": "AST-PY-004",
+                        "req_ids": ["STD-015"],
+                        "severity": "high",
+                        "path": rel_posix,
+                        "start_line": h_start,
+                        "end_line": h_end,
+                        "symbol": "except",
+                        "message": "Bloc `except: pass` vide avalant l'erreur silencieusement.",
+                        "excerpt": _excerpt_line(lines, h_start, h_end),
+                    }
+                )
+
+    return issues, {
+        "path": rel_posix,
+        "language": "python",
+        "lines": len(lines),
+        "methods": method_count,
+        "max_complexity": max_comp,
+        "issues_count": len(issues),
+    }
+
+
+_TS_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+_TS_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
+_TS_STRING_RE = re.compile(r"""(['"`])(?:\\.|(?!\1)[^\\\n])*\1""")
+_TS_FUNC_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:public|private|protected)?\s*(?:static\s+)?(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::[^{;]+)?\{)"
+)
+_TS_BRANCH_RE = re.compile(r"\b(?:if|for|while|case|catch)\b|\?\s*[^:]+\s*:|&&|\|\|")
+_TS_EMPTY_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
+_TS_ANY_RE = re.compile(r":\s*any\b")
+
+
+def _strip_ts_comments_and_strings(text: str) -> str:
+    def _keep_newlines(m: re.Match[str]) -> str:
+        return "\n" * m.group(0).count("\n")
+
+    cleaned = _TS_BLOCK_COMMENT_RE.sub(_keep_newlines, text)
+    cleaned = _TS_LINE_COMMENT_RE.sub("", cleaned)
+    cleaned = _TS_STRING_RE.sub('""', cleaned)
+    return cleaned
+
+
+def _analyze_typescript_file(
+    path: Path,
+    rel_posix: str,
+    complexity_threshold: int,
+    max_method_lines: int,
+    max_class_lines: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    raw_text = path.read_text(encoding="utf-8", errors="replace")
+    lines = raw_text.splitlines()
+    cleaned_lines = _strip_ts_comments_and_strings(raw_text).splitlines()
+    issues: list[dict[str, Any]] = []
+    max_comp = 0
+    method_count = 0
+
+    any_count = sum(len(_TS_ANY_RE.findall(ln)) for ln in cleaned_lines)
+    if any_count >= 5:
+        issues.append(
+            {
+                "rule_id": "AST-TS-005",
+                "req_ids": ["STD-002"],
+                "severity": "low",
+                "path": rel_posix,
+                "start_line": 1,
+                "end_line": min(len(lines), 10),
+                "symbol": path.stem,
+                "message": f"Usage fréquent du type `any` ({any_count} occurrences) affaiblissant le typage statique.",
+                "excerpt": _excerpt_line(lines, 1),
+            }
+        )
+
+    cleaned_full = "\n".join(cleaned_lines)
+    for m in _TS_EMPTY_CATCH_RE.finditer(cleaned_full):
+        ln_no = cleaned_full[: m.start()].count("\n") + 1
+        issues.append(
+            {
+                "rule_id": "AST-TS-004",
+                "req_ids": ["STD-015"],
+                "severity": "high",
+                "path": rel_posix,
+                "start_line": ln_no,
+                "end_line": ln_no,
+                "symbol": "catch",
+                "message": "Bloc catch TypeScript vide (sans traitement d'erreur).",
+                "excerpt": _excerpt_line(lines, ln_no),
+            }
+        )
+
+    i = 0
+    n_lines = len(cleaned_lines)
+    while i < n_lines:
+        ln = cleaned_lines[i]
+        fm = _TS_FUNC_RE.match(ln)
+        if fm and (fm.group(1) or fm.group(2)) not in ("if", "for", "while", "switch", "catch"):
+            fname = fm.group(1) or fm.group(2)
+            depth = ln.count("{") - ln.count("}")
+            j = i
+            while depth <= 0 and j + 1 < n_lines and "{" not in cleaned_lines[j]:
+                j += 1
+                depth += cleaned_lines[j].count("{") - cleaned_lines[j].count("}")
+            while depth > 0 and j + 1 < n_lines:
+                j += 1
+                depth += cleaned_lines[j].count("{") - cleaned_lines[j].count("}")
+            body_text = "\n".join(cleaned_lines[i : j + 1])
+            comp = 1 + len(_TS_BRANCH_RE.findall(body_text))
+            method_count += 1
+            max_comp = max(max_comp, comp)
+            if comp > complexity_threshold:
+                issues.append(
+                    {
+                        "rule_id": "AST-TS-001",
+                        "req_ids": ["STD-002"],
+                        "severity": "high" if comp >= complexity_threshold * 2 else "medium",
+                        "path": rel_posix,
+                        "start_line": i + 1,
+                        "end_line": j + 1,
+                        "symbol": fname,
+                        "message": f"Complexité cyclomatique élevée sur '{fname}' ({comp} > {complexity_threshold}).",
+                        "excerpt": _excerpt_line(lines, i + 1),
+                    }
+                )
+            if (j - i + 1) > max_method_lines:
+                issues.append(
+                    {
+                        "rule_id": "AST-TS-002",
+                        "req_ids": ["STD-002"],
+                        "severity": "medium",
+                        "path": rel_posix,
+                        "start_line": i + 1,
+                        "end_line": j + 1,
+                        "symbol": fname,
+                        "message": f"Fonction TypeScript longue '{fname}' ({j - i + 1} lignes > {max_method_lines}).",
+                        "excerpt": _excerpt_line(lines, i + 1),
+                    }
+                )
+        i += 1
+
+    return issues, {
+        "path": rel_posix,
+        "language": "typescript",
+        "lines": len(lines),
+        "methods": method_count,
+        "max_complexity": max_comp,
+        "issues_count": len(issues),
+    }
+
+
 def analyze_code_ast(
     source_path: str | Path,
     ref: str | None = None,
@@ -455,50 +720,72 @@ def analyze_code_ast(
         else nullcontext(Path(descriptor.resolved_root))
     )
 
+    with ctx as root:
+        root_path = Path(root)
+        found = remember(
+            digest("code-ast", tree_digest(root_path, extra_excludes), complexity_threshold, max_method_lines, max_class_lines),
+            lambda: _analyze_tree(root_path, extra_excludes, complexity_threshold, max_method_lines, max_class_lines))
+    return {"source": descriptor.model_dump(mode="json"), **found}
+
+
+def _analyze_tree(root_path: Path, extra_excludes: Sequence[str], complexity_threshold: int, max_method_lines: int,
+                  max_class_lines: int) -> dict[str, Any]:
     all_issues: list[dict[str, Any]] = []
     file_metrics: list[dict[str, Any]] = []
     rule_counts: Counter[str] = Counter()
+    files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
+    entity_names = _java_entity_names(files)
 
-    with ctx as root:
-        root_path = Path(root)
-        files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
-        entity_names = _java_entity_names(files)
+    for path in files:
+        rel_posix = path.relative_to(root_path).as_posix()
+        parts_lower = [p.lower() for p in Path(rel_posix).parts]
+        if "test" in parts_lower or "tests" in parts_lower:
+            continue
 
-        for path in files:
-            rel_posix = path.relative_to(root_path).as_posix()
-            parts_lower = [p.lower() for p in Path(rel_posix).parts]
-            if "test" in parts_lower or "tests" in parts_lower:
-                continue
+        suffix = path.suffix.lower()
+        if suffix == ".java":
+            issues, metrics = _analyze_java_file(
+                path,
+                rel_posix,
+                entity_names,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        elif suffix == ".cs":
+            issues, metrics = _analyze_csharp_file(
+                path,
+                rel_posix,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        elif suffix == ".py":
+            issues, metrics = _analyze_python_file(
+                path,
+                rel_posix,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        elif suffix in (".ts", ".tsx"):
+            issues, metrics = _analyze_typescript_file(
+                path,
+                rel_posix,
+                complexity_threshold,
+                max_method_lines,
+                max_class_lines,
+            )
+        else:
+            continue
 
-            suffix = path.suffix.lower()
-            if suffix == ".java":
-                issues, metrics = _analyze_java_file(
-                    path,
-                    rel_posix,
-                    entity_names,
-                    complexity_threshold,
-                    max_method_lines,
-                    max_class_lines,
-                )
-            elif suffix == ".cs":
-                issues, metrics = _analyze_csharp_file(
-                    path,
-                    rel_posix,
-                    complexity_threshold,
-                    max_method_lines,
-                    max_class_lines,
-                )
-            else:
-                continue
-
-            file_metrics.append(metrics)
-            all_issues.extend(issues)
-            for iss in issues:
-                rule_counts[iss["rule_id"]] += 1
+        file_metrics.append(metrics)
+        all_issues.extend(issues)
+        for iss in issues:
+            rule_counts[iss["rule_id"]] += 1
 
     file_metrics.sort(key=lambda m: (-m["max_complexity"], -m["issues_count"], m["path"]))
     return {
-        "source": descriptor.model_dump(mode="json"),
         "files_analyzed": len(file_metrics),
         "total_issues": len(all_issues),
         "issues_by_rule": dict(sorted(rule_counts.items())),

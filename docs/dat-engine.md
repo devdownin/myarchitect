@@ -2,6 +2,17 @@
 
 Le moteur **Auto-DAT** (`myarchitec.dat`) génère, réconcilie et maintient un **Dossier d'Architecture Technique (DAT)** structuré selon **arc42** à partir des faits observables du dépôt, des déclarations du projet et, en option, des métadonnées de déploiement **Octopus Deploy** (en lecture seule).
 
+> **Étape 2 / 6 du parcours recommandé** ([`parcours-utilisation.md`](./parcours-utilisation.md)) — *Documenter l'architecture vivante après la découverte des spécifications ([`specification-discovery.md`](./specification-discovery.md)).*  
+> **Étape suivante :** évaluer la conformité et la dette technique dans l'**audit 13 axes** ([`audit.md`](./audit.md)), puis unifier le tout dans le graphe **AKM v2** (`myarchitec graph build`).
+
+```mermaid
+flowchart LR
+    Code["Code & Configs\n(OBSERVED)"] --> Engine["Moteur Auto-DAT\nreconcile_knowledge()"]
+    Decl["catalog-info / ADR / VAP\n(DECLARED)"] --> Engine
+    Octo["Octopus Deploy RO\n(optionnel)"] --> Engine
+    Engine --> Out["dat-knowledge.json\ndat.md (arc42)\ndat.html (C4 SVG interactif)"]
+```
+
 ---
 
 ## 1. Principes et qualification factuelle
@@ -14,6 +25,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
 | `DECLARED` | Décision ou information déclarée (ex. `catalog-info.yaml`, `argos-supervision.yaml`, ADR validée, mapping validé). |
 | `PROPOSED` | Proposition inférée ou ADR candidate soumise à validation humaine. |
 | `DIVERGENT` | Écart détecté entre deux sources (ex. déclaratif vs code ou code vs déploiement), nécessitant un arbitrage humain. |
+| `STALE` | Élément devenu potentiellement obsolète suite à une modification de code (PR/commit) détectée par `impact-pr` / `get_documentation_impact` sur le graphe unifié AKM v2. |
 
 ---
 
@@ -21,6 +33,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
 
 1. **Collecte lecture seule** (`knowledge_builder.py`) :
    - Inventaire, topologie, dépendances, surfaces API/événements, flux Kafka, signaux de contexte et ADR du dépôt (`IsolatedWorkspace`, zéro modification de la cible).
+   - **Déploiement déclaré** (`runtime_topology.py`) : manifestes Kubernetes, surcouches Kustomize, valeurs Helm et fichiers Docker Compose (voir § 2.1).
    - Collecteur optionnel **Octopus Deploy** (`octopus.py`) strictement lecture seule (`GET` uniquement) pour relever les environnements, cibles, variables non sensibles et releases.
 2. **Registre de mappings validés** (`manage_dat_mapping` / `myarchitec dat mapping`) :
    - Associe de façon explicite un `component_id` Git à un espace/projet externe (ex. Octopus Deploy) avec traçabilité de l'acteur et des notes.
@@ -28,11 +41,26 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
    - Croise les faits observés, déclarés et de déploiement pour faire ressortir les divergences (`divergences[]`), les ADR proposées (`adrs_proposed[]`) et les avertissements (`generation_warnings[]`).
 4. **Rendu multi-formats** (`template_engine.py`, `c4_builder.py`, `generator.py`) :
    - Gabarit Handlebars `arc42` (exposé aussi en Resource MCP `myarchitec://templates/dat-arc42`).
-   - Diagrammes **C4** (Contexte & Conteneurs) en Mermaid et SVG interactif.
+   - Diagrammes **C4** (Contexte, Conteneurs, Déploiement) en Mermaid et SVG interactif.
    - Livrables produits :
      - `dat-knowledge.json` (source de vérité validée par `schemas/dat-knowledge.schema.json`) ;
      - `dat.md` (dossier Markdown arc42 prêt pour Git / Confluence / GitLab) ;
      - `dat.html` (portail HTML autonome 100 % offline : diagrammes C4 SVG zoom/pan, mode sombre, filtrage, badges ADR & divergences, revue interactive).
+
+### 2.1 Déploiement déclaré et questions ouvertes
+
+La section 7 du DAT montre ce que le dépôt demande : charges, images, instances, sondes, dépendances, points d'exposition et points d'attention, chacun avec sa preuve `fichier:ligne`. Elle ne dit pas ce qui tourne réellement.
+
+| Source | Lu | Non lu |
+|---|---|---|
+| **Kubernetes** | Charges, CronJob, Service, Ingress, HPA, NetworkPolicy, comptes de service, noms des secrets | Ressources d'opérateurs (CRD) |
+| **Kustomize** | Namespace, réplicas et images des surcouches | Correctifs (`patches`) |
+| **Helm** | `Chart.yaml` et fichiers de valeurs, en `INFERRED` | Gabarits : la charte n'est pas rendue |
+| **Docker Compose** | Services, dépendances, ports, tests de santé | Ne prouve pas la production : aucun point d'attention n'en est tiré |
+
+- L'environnement vient du chemin du fichier (`overlays/prod`, `values-staging.yaml`). Les fichiers de test sont ignorés.
+- Une valeur de secret n'est jamais conservée : seuls le nom de la charge et celui de la variable sont cités.
+- Les lignes `UNKNOWN` ne sont plus écrites dans `dat.md` et `dat.html`. Elles deviennent des questions avec destinataire (§ 11.3 du DAT) et restent entières dans `dat-knowledge.json`.
 
 ---
 
@@ -48,6 +76,10 @@ myarchitec dat compare .\audit-output\dat-v1\dat-knowledge.json .\audit-output\d
 # 3. Gérer le registre de mappings Git ↔ fournisseur de déploiement (ex. Octopus)
 myarchitec dat mapping list
 myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42
+
+# 4. Construire ou migrer un dossier vers le graphe de connaissances unifié AKM v2 (myarchitec-graph.json)
+myarchitec graph build .\audit-output
+myarchitec graph migrate .\audit-output
 ```
 
 ---
@@ -74,10 +106,14 @@ myarchitec mcp --toolsets dat
 
 ---
 
-## 5. Portail interactif `dat.html` & Studio (`myarchitec ui`)
+## 5. Graphe unifié AKM v2, ADR bidirectionnels MADR, Portail `dat.html` & Studio (`myarchitec ui`)
 
-- **`dat.html`** : consultation autonome offline des 12 sections arc42, diagrammes C4 SVG avec zoom/pan, filtres par qualification (`OBSERVED`, `DECLARED`, `PROPOSED`, `DIVERGENT`), vue des divergences ouvertes et des ADR à arbitrer.
-- **MyArchitec Studio (`myarchitec ui`)** :
+- **Graphe `2.1` :** ajoute les entités (`data_entity`), les bases (`data_store`) et leurs liens (`accesses`, `stored_in`, `relates_to`), lus dans le DAA. Un graphe `2.0` reste lisible ; `myarchitec graph migrate <dossier> --schema-version 2.0` en écrit un pour un outil antérieur, sans ces éléments.
+- **Graphe canonique AKM v2 (`myarchitec-graph.json`) :** conforme à [`schemas/myarchitec-graph.schema.json`](../schemas/myarchitec-graph.schema.json), il agrège `audit-results.json`, `dat-knowledge.json`, `spec-registry.json` et `evidence-index.json` pour relier chaque composant à ses exigences `STD-*`, règles métier `RG-*`, constats `F-*`, ADR MADR et preuves (`myarchitec graph build|migrate`).
+- **Cycle de vie ADR bidirectionnel (MADR) :** chaque `AdrEntry` relie ses `component_id`, `finding_id` et `req_id`, s'exporte en fichiers MADR (`.md`) ainsi que dans la section `decisions` de `workspace.dsl`, et s'orchestre via le skill [`skills/adr-lifecycle/SKILL.md`](../skills/adr-lifecycle/SKILL.md).
+- **`dat.html` (100 % offline, budget embarqué `<= 1,5 Mo`) :** consultation autonome des 12 sections arc42, diagrammes C4 SVG (`data-component-id`) avec zoom/pan et **tiroir contextuel au clic sur un composant (`#c4ContextDrawer`)** affichant `STD-*`, `RG-*`, `ADR-*`, preuves et statut `STALE`, filtres par qualification (`OBSERVED`, `DECLARED`, `PROPOSED`, `DIVERGENT`, `STALE`), vue des divergences ouvertes et des ADR à arbitrer.
+- **MyArchitec Studio (`myarchitec ui`) :**
   - Onglet **Auto-DAT** intégré pour lancer une génération, inspecter les divergences, gérer les mappings et comparer deux instantanés `dat-knowledge.json`.
-  - Palette de commande **`Ctrl+K`** pour naviguer instantanément entre projets, rapports d'audit, spécifications et DAT.
+  - **Revue humaine par lot (`POST /api/review/batch`)**, inspection du contexte composant AKM v2 (`GET /api/graph/context`) et **tendances multi-audits (`GET /api/history`)**.
+  - Palette de commande **`Ctrl+K`** pour naviguer instantanément entre projets, rapports d'audit, spécifications, règles `RG-*`, ADR et DAT.
   - Exposition lecture seule sous `/reports/` lorsque le serveur MCP HTTP tourne avec `--serve-reports`.

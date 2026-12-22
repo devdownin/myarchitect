@@ -113,15 +113,15 @@ def test_default_and_all_yaml_packs_catalog() -> None:
     assert reqs_by_id["STD-028"]["pack"] == "enterprise-vap"
 
     all_cat = load_requirements_catalog(profiles=["all"])
-    assert all_cat["count"] == 52
-    assert len(all_cat["catalog"]["active_packs"]) == 8
+    assert all_cat["count"] == 60
+    assert len(all_cat["catalog"]["active_packs"]) == 10
     all_ids = {r["id"] for r in all_cat["catalog"]["requirements"]}
-    assert len(all_ids) == 52
-    assert {"AI-001", "SC-002", "FE-002", "ECO-001", "MT-001", "OPS-001"} <= all_ids
+    assert len(all_ids) == 60
+    assert {"AI-001", "SC-002", "FE-002", "ECO-001", "MT-001", "OPS-001", "DORA-001", "HDS-001"} <= all_ids
 
     packs_meta = list_requirement_packs()
-    assert len(packs_meta) == 8
-    assert sum(p["count"] for p in packs_meta) == 52
+    assert len(packs_meta) == 10
+    assert sum(p["count"] for p in packs_meta) == 60
 
 
 def test_requirements_tags_and_gate_filters_and_validation() -> None:
@@ -295,14 +295,14 @@ def test_mcp_and_cli_packs_integration(tmp_path: Path, capsys) -> None:
     )
     assert payload["count"] == 1
     assert payload["catalog"]["requirements"][0]["id"] == "AI-001"
-    assert len(payload["available_packs"]) == 8
+    assert len(payload["available_packs"]) == 10
 
     unified = create_unified_server(profile="read-only")
     resources = asyncio.run(unified.list_resources())
     assert "myarchitec://referential/packs" in {str(r.uri) for r in resources}
     packs_res = asyncio.run(unified.read_resource("myarchitec://referential/packs"))
     packs_json = json.loads(packs_res[0].content)
-    assert len(packs_json["packs"]) == 8
+    assert len(packs_json["packs"]) == 10
 
     repo = _create_polyglot_thematic_repo(tmp_path)
     out = tmp_path / "cli-out"

@@ -28,6 +28,8 @@ from myarchitec.common.redaction import redact_text
 # Un nom de topic Kafka légal (KIP : 249 caractères, [a-zA-Z0-9._-]).
 TOPIC_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
 PLACEHOLDER_RE = re.compile(r"^\$\{([^}:]+)(?::([^}]*))?\}$")
+_INLINE_PLACEHOLDER_RE = re.compile(r"\$\{([^}:]+)(?::([^}]*))?\}")
+_PLACEHOLDER_DUMMY_VALUES = frozenset({"change_me", "replace_me", "todo", "tbd", "example", "changeme"})
 
 KAFKA_IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?org\.(?:apache|springframework)\.kafka\.", re.MULTILINE)
 PRODUCER_RECORD_RE = re.compile(r"\bnew\s+(?:[\w.]+\.)?ProducerRecord\s*(?:<[^()]*?>)?\s*\(")
@@ -45,7 +47,7 @@ TOPIC_FIELD_DEFAULT_RE = re.compile(
     r"^\s*(?:private|protected|public)?\s*String\s+(\w*[Tt]opics?)\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;",
     re.MULTILINE,
 )
-GETTER_TOPIC_RE = re.compile(r"\bget(\w*Topics?)\s*\(\s*\)$")
+GETTER_TOPIC_RE = re.compile(r"\bget(\w*Topics?[A-Za-z0-9]*)\s*\(\s*\)$")
 CONSUMER_CALL_RE = re.compile(r"\b(\w+)\s*(?:\(\s*\))?\s*\.\s*(subscribe|assign)\s*\(")
 STREAMS_SOURCE_RE = re.compile(r"\b(\w+)\s*\.\s*(stream|table|globalTable)\s*\(")
 STREAMS_SINK_RE = re.compile(r"\.\s*(to|through|repartition)\s*\(")
@@ -65,6 +67,11 @@ IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
 
 MAX_ARGS_SCAN = 4000
+# Chaînes d'abord : un « // » dans une chaîne n'ouvre pas un commentaire. Quantificateurs possessifs, sans retour arrière.
+_STRING_OR_COMMENT_RE = re.compile(
+    r'''"(?:\\.?|[^"\\\n])*+["\n]?|'(?:\\.?|[^'\\\n])*+['\n]?|//[^\n]*+|/\*.*?(?:\*/|\Z)''', re.DOTALL
+)
+_NOT_NEWLINE_RE = re.compile(r"[^\n]")
 
 
 def blank_java_comments(text: str) -> str:
@@ -73,30 +80,8 @@ def blank_java_comments(text: str) -> str:
     Un ``template.send("x", …)`` commenté n'envoie rien : le lire comme un producteur inventerait un
     topic.
     """
-    out = list(text)
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c in "\"'":
-            q = c
-            i += 1
-            while i < n and text[i] != q and text[i] != "\n":
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-        elif text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                out[i] = " "
-                i += 1
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            for k in range(i, end):
-                if out[k] != "\n":
-                    out[k] = " "
-            i = end
-        else:
-            i += 1
-    return "".join(out)
+    return _STRING_OR_COMMENT_RE.sub(
+        lambda m: _NOT_NEWLINE_RE.sub(" ", m.group()) if m.group().startswith("/") else m.group(), text)
 
 
 def split_call_args(text: str, open_idx: int) -> list[str] | None:
@@ -192,22 +177,82 @@ def _topic_details(expr: str, consts: dict[str, str], value_fields: dict[str, st
         m_get = GETTER_TOPIC_RE.search(expr)
         if m_get:
             details["property_hint"] = _kebab(m_get.group(1))
+        elif ident and ident.lower() in ("topic", "topicname", "desttopic", "targettopic"):
+            details["property_hint"] = "topic"
     return details
 
 
+def _enclosing_java_method(code: str, pos: int) -> str | None:
+    """Nom de la méthode Java englobant ``pos`` (via ``method_start``), ou None."""
+    ms = method_start(code, pos)
+    if ms <= 0:
+        return None
+    header = code[max(0, ms - 260):ms].rstrip(" \t\r\n{")
+    m_all = list(re.finditer(r"\b([A-Za-z_]\w*)\s*\([^;{}()]*\)\s*(?:throws\s+[\w.,\s]+)?$", header))
+    if m_all:
+        name = m_all[-1].group(1)
+        if name not in ("if", "for", "while", "switch", "catch", "synchronized", "try"):
+            return name
+    return None
+
+
+def _annotated_java_method(code: str, pos: int) -> str | None:
+    """Nom de la méthode Java immédiatement après une annotation comme ``@SendTo``."""
+    m = re.search(r"\b([A-Za-z_]\w*)\s*\(", code[pos : min(len(code), pos + 400)])
+    while m and m.group(1) in (
+        "SendTo", "KafkaListener", "StreamListener", "Transactional",
+        "Timed", "Retryable", "RetryableTopic", "Override", "SuppressWarnings",
+    ):
+        nxt = code.find(")", pos + m.end() - 1)
+        if nxt < 0:
+            break
+        pos = nxt + 1
+        m = re.search(r"\b([A-Za-z_]\w*)\s*\(", code[pos : min(len(code), pos + 400)])
+    return m.group(1) if m else None
+
+
+_SERIALIZER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Avro", re.compile(r"\bKafkaAvro(?:Serializer|Deserializer)\b|io\.confluent\.kafka\.serializers\.KafkaAvro", re.I)),
+    ("Protobuf", re.compile(r"\bKafkaProtobuf(?:Serializer|Deserializer)\b", re.I)),
+    ("JSON", re.compile(r"\bJson(?:Serializer|Deserializer)\b|KafkaJson(?:Schema)?(?:Serializer|Deserializer)", re.I)),
+    ("String", re.compile(r"\bString(?:Serializer|Deserializer)\b", re.I)),
+    ("Schema Registry", re.compile(r"\bSchemaRegistryClient\b|Confluent\.SchemaRegistry|schema\.registry\.url", re.I)),
+)
+
+
+def extract_kafka_serialization(text: str) -> list[str]:
+    """Détecte les sérialiseurs / désérialiseurs Kafka et l'usage de Schema Registry dans un fichier."""
+    return [label for label, pat in _SERIALIZER_PATTERNS if pat.search(text)]
+
+
 def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
-    """Les envois Kafka d'un fichier Java, un par site d'appel."""
+    """Les envois Kafka d'un fichier Java, un par site d'appel (avec clé de partitionnement & méthode englobante)."""
     if not KAFKA_IMPORT_RE.search(text) and "ProducerRecord" not in text and "KafkaTemplate" not in text:
         return []
     code = blank_java_comments(text)
     consts = {m.group(1): m.group(2) for m in STRING_CONST_RE.finditer(code)}
     value_fields = {m.group(2): m.group(1) for m in VALUE_FIELD_RE.finditer(code)}
     found: list[tuple[int, str, str]] = []
+    extra_by_pos: dict[tuple[int, str], dict[str, Any]] = {}
 
     for m in PRODUCER_RECORD_RE.finditer(code):
         args = split_call_args(code, m.end() - 1)
         if args:
             found.append((m.start(), "ProducerRecord", args[0]))
+            if len(args) == 2:
+                extra_by_pos[(m.start(), "ProducerRecord")] = {"has_partition_key": False}
+            elif len(args) == 3:
+                k_expr = " ".join(args[1].split())
+                extra_by_pos[(m.start(), "ProducerRecord")] = {
+                    "has_partition_key": k_expr != "null",
+                    **({"partition_key": redact_text(k_expr).text[:80]} if k_expr != "null" else {}),
+                }
+            elif len(args) >= 4:
+                k_expr = " ".join(args[2].split())
+                extra_by_pos[(m.start(), "ProducerRecord")] = {
+                    "has_partition_key": k_expr != "null",
+                    **({"partition_key": redact_text(k_expr).text[:80]} if k_expr != "null" else {}),
+                }
 
     for m in SEND_CALL_RE.finditer(code):
         receiver = m.group(1)
@@ -219,6 +264,14 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
         if not args or len(args) < 2 or args[0].startswith(("new ", "MessageBuilder")):
             continue
         found.append((m.start(), "KafkaTemplate.send", args[0]))
+        if len(args) == 2:
+            extra_by_pos[(m.start(), "KafkaTemplate.send")] = {"has_partition_key": False}
+        else:
+            k_expr = " ".join(args[1].split())
+            extra_by_pos[(m.start(), "KafkaTemplate.send")] = {
+                "has_partition_key": k_expr != "null",
+                **({"partition_key": redact_text(k_expr).text[:80]} if k_expr != "null" else {}),
+            }
 
     for m in SET_DEFAULT_TOPIC_RE.finditer(code):
         args = split_call_args(code, m.end() - 1)
@@ -227,6 +280,9 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
 
     if KAFKA_IMPORT_RE.search(code):
         for m in SEND_TO_RE.finditer(code):
+            ann_method = _annotated_java_method(code, m.end())
+            if ann_method:
+                extra_by_pos[(m.start(), "@SendTo")] = {"enclosing_method": ann_method}
             literals = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
             if literals:
                 found.extend((m.start(), "@SendTo", f'"{lit}"') for lit in literals)
@@ -239,7 +295,7 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
             if args and LITERAL_RE.match(args[0]):
                 found.append((m.start(), f"KStream.{m.group(1)}", args[0]))
 
-    return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields)
+    return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields, extra_by_pos=extra_by_pos)
 
 
 # --- Types des messages ---------------------------------------------------------------------------
@@ -379,6 +435,7 @@ def _entries(
     rel: str,
     consts: dict[str, str],
     value_fields: dict[str, str],
+    extra_by_pos: dict[tuple[int, str], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     typed = typed_client_variables(code)
@@ -395,9 +452,21 @@ def _entries(
         value_type = _call_message_type(code, pos, typed)
         if value_type:
             details["message_type"] = value_type
-        entries.append(
-            {"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details}
-        )
+        entry: dict[str, Any] = {
+            "kind": kind,
+            "symbol": symbol,
+            "path": rel,
+            "start_line": ln,
+            "end_line": ln,
+            "details": details,
+        }
+        if extra_by_pos and (pos, call) in extra_by_pos:
+            entry.update(extra_by_pos[(pos, call)])
+        if "enclosing_method" not in entry:
+            enc = _enclosing_java_method(code, pos)
+            if enc:
+                entry["enclosing_method"] = enc
+        entries.append(entry)
     return entries
 
 
@@ -557,6 +626,38 @@ def extract_config_class_topic_defaults(text: str, rel: str) -> list[dict[str, A
     return out
 
 
+_NON_TOPIC_PREFIX_KEYS = frozenset({
+    "topicprefix",
+    "topicpattern",
+    "topiccount",
+    "topicenabled",
+    "topicautocreate",
+    "topicpartitions",
+    "topicreplication",
+    "topicretention",
+    "topicretentionms",
+})
+_NON_TOPIC_PARENT_LEAVES = frozenset({
+    "bootstrap",
+    "servers",
+    "bootstrapservers",
+    "group",
+    "groupid",
+    "protocol",
+    "securityprotocol",
+    "timeout",
+    "enabled",
+    "concurrency",
+    "clientid",
+    "serializer",
+    "deserializer",
+    "acks",
+    "retries",
+    "compression",
+    "compressiontype",
+})
+
+
 def _is_topic_key(path: list[str]) -> bool:
     if not path:
         return False
@@ -564,21 +665,139 @@ def _is_topic_key(path: list[str]) -> bool:
     if leaf.endswith(("topic", "topics")):
         return True
     # Spring Cloud Stream : spring.cloud.stream.bindings.<canal>.destination
-    return leaf == "destination" and "bindings" in [p.lower() for p in path]
+    if leaf == "destination" and "bindings" in [p.lower() for p in path]:
+        return True
+    norm_leaf = re.sub(r"[-_]", "", leaf)
+    # Clés préfixées « topic... » (ex. dmk.listeners[0].topicLecture, topicEcriture, topicName, topic_in)
+    if norm_leaf.startswith("topic") and len(norm_leaf) > 5 and norm_leaf not in _NON_TOPIC_PREFIX_KEYS:
+        return True
+    # Maps de topics dont la clé parente se termine par « topics » (ex. Kafka.ProducerTopics.EntreeConforme)
+    if len(path) >= 2:
+        parent = re.sub(r"[-_\[\]0-9]", "", path[-2].lower())
+        if parent.endswith("topics") and norm_leaf not in _NON_TOPIC_PARENT_LEAVES:
+            return True
+    return False
 
 
-def _config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+def _resolve_composite_value(raw: str, props_ctx: dict[str, str]) -> str:
+    """Résout les expressions Spring ``${cle}`` / ``${cle:defaut}`` y compris dans une chaîne composée."""
+    val = raw.strip()
+    if "${" not in val:
+        return val
+    for _ in range(4):
+        if "${" not in val:
+            break
+
+        def _sub(match: re.Match[str]) -> str:
+            key = normalize_property(match.group(1))
+            default = match.group(2)
+            if key in props_ctx and props_ctx[key]:
+                return props_ctx[key]
+            if default is not None and default.strip():
+                return default.strip()
+            return match.group(0)
+
+        new_val = _INLINE_PLACEHOLDER_RE.sub(_sub, val)
+        if new_val == val:
+            break
+        val = new_val
+    return val
+
+
+def _flatten_yaml_scalars(node: yaml.Node, path: list[str], out: dict[str, str]) -> None:
+    if isinstance(node, yaml.MappingNode):
+        for k_node, v_node in node.value:
+            if isinstance(k_node, yaml.ScalarNode):
+                _flatten_yaml_scalars(v_node, [*path, str(k_node.value)], out)
+    elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and path:
+        val = str(node.value).strip()
+        if val and val.lower() not in _PLACEHOLDER_DUMMY_VALUES:
+            out[normalize_property(".".join(path))] = val
+
+
+def _yaml_doc_profiles(node: yaml.Node) -> set[str]:
+    """Profils déclarés via ``spring.config.activate.on-profile`` ou ``spring.profiles``."""
+    profiles: set[str] = set()
+
+    def _walk(n: yaml.Node, path: list[str]) -> None:
+        if isinstance(n, yaml.MappingNode):
+            for k_node, v_node in n.value:
+                if isinstance(k_node, yaml.ScalarNode):
+                    _walk(v_node, [*path, str(k_node.value)])
+        else:
+            key = ".".join(path).lower()
+            if key in ("spring.config.activate.on-profile", "spring.profiles"):
+                if isinstance(n, yaml.ScalarNode):
+                    for tok in re.split(r"[,\s|&!]+", str(n.value)):
+                        if tok.strip():
+                            profiles.add(tok.strip())
+                elif isinstance(n, yaml.SequenceNode):
+                    for item in n.value:
+                        if isinstance(item, yaml.ScalarNode) and str(item.value).strip():
+                            profiles.add(str(item.value).strip())
+
+    _walk(node, [])
+    return profiles
+
+
+def _extract_yaml_docs_with_context(text: str, profile: str | None = None) -> list[tuple[yaml.Node, dict[str, str]]]:
+    """Sépare les documents YAML (``---``), gère les profils Spring et fusionne le contexte de résolution."""
+    docs: list[tuple[yaml.Node, set[str], dict[str, str]]] = []
+    try:
+        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            if doc is None:
+                continue
+            profs = _yaml_doc_profiles(doc)
+            flat: dict[str, str] = {}
+            _flatten_yaml_scalars(doc, [], flat)
+            docs.append((doc, profs, flat))
+    except yaml.YAMLError:
+        return []
+
+    default_ctx: dict[str, str] = {}
+    for _, profs, flat in docs:
+        if not profs:
+            default_ctx.update(flat)
+
+    if profile:
+        selected = [(d, {**default_ctx, **flat}) for d, profs, flat in docs if profile in profs]
+        if selected:
+            return selected
+        return [(d, {**default_ctx, **flat}) for d, profs, flat in docs if not profs]
+
+    return [(d, {**default_ctx, **flat}) for d, _, flat in docs]
+
+
+def _config_entry(prop: str, raw: str, rel: str, line: int, props_ctx: dict[str, str] | None = None) -> list[dict[str, Any]]:
     raw = raw.strip()
+    if raw.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
+    resolved = _resolve_composite_value(raw, props_ctx) if props_ctx else raw
+    if resolved.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
     base = {"kind": "kafka_topic_config", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
     m_ph = PLACEHOLDER_RE.match(raw)
     if m_ph:
+        ph_key = normalize_property(m_ph.group(1))
+        if props_ctx and ph_key in props_ctx and props_ctx[ph_key]:
+            resolved_ph = _resolve_composite_value(props_ctx[ph_key], props_ctx)
+            names = [t.strip() for t in resolved_ph.split(",") if t.strip()]
+            if names and all(TOPIC_NAME_RE.match(t) for t in names):
+                return [{**base, "details": {"property": prop, "topic": t, "placeholder": raw}} for t in names]
         default = (m_ph.group(2) or "").strip()
-        if default and all(TOPIC_NAME_RE.match(t.strip()) for t in default.split(",")):
+        if default and default.lower() not in _PLACEHOLDER_DUMMY_VALUES and all(TOPIC_NAME_RE.match(t.strip()) for t in default.split(",")):
             return [
                 {**base, "details": {"property": prop, "topic": t.strip(), "placeholder": raw, "default_only": True}}
                 for t in default.split(",")
             ]
         return [{**base, "details": {"property": prop, "topic_expression": redact_text(raw).text[:120]}}]
+    if resolved != raw and "${" not in resolved:
+        names = [t.strip() for t in resolved.split(",") if t.strip()]
+        if names and all(TOPIC_NAME_RE.match(t) for t in names):
+            return [
+                {**base, "details": {"property": prop, "topic": t, "placeholder": raw}}
+                for t in names
+            ]
     names = [t.strip() for t in raw.split(",") if t.strip()]
     if names and all(TOPIC_NAME_RE.match(t) for t in names):
         return [{**base, "details": {"property": prop, "topic": t}} for t in names]
@@ -587,32 +806,28 @@ def _config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, An
     return []
 
 
-def _walk_yaml(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]]) -> None:
+def _walk_yaml(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]], props_ctx: dict[str, str] | None = None) -> None:
     if isinstance(node, yaml.MappingNode):
         for k_node, v_node in node.value:
             if isinstance(k_node, yaml.ScalarNode):
-                _walk_yaml(v_node, [*path, str(k_node.value)], rel, out)
+                _walk_yaml(v_node, [*path, str(k_node.value)], rel, out, props_ctx)
     elif isinstance(node, yaml.SequenceNode):
         if _is_topic_key(path):
             for item in node.value:
                 if isinstance(item, yaml.ScalarNode) and item.tag.endswith(":str"):
-                    out.extend(_config_entry(".".join(path), item.value, rel, item.start_mark.line + 1))
+                    out.extend(_config_entry(".".join(path), item.value, rel, item.start_mark.line + 1, props_ctx))
         else:
             for idx, item in enumerate(node.value):
-                _walk_yaml(item, [*path, f"[{idx}]"], rel, out)
+                _walk_yaml(item, [*path, f"[{idx}]"], rel, out, props_ctx)
     elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and _is_topic_key(path):
-        out.extend(_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+        out.extend(_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1, props_ctx))
 
 
-def extract_yaml_topics(text: str, rel: str) -> list[dict[str, Any]]:
-    """Les topics d'un ``application*.yml``, tous documents (profils) compris, avec leur ligne."""
+def extract_yaml_topics(text: str, rel: str, profile: str | None = None) -> list[dict[str, Any]]:
+    """Les topics d'un ``application*.yml``, multi-documents/profils Spring et interpolations composées compris."""
     out: list[dict[str, Any]] = []
-    try:
-        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
-            if doc is not None:
-                _walk_yaml(doc, [], rel, out)
-    except yaml.YAMLError:
-        return out
+    for doc, ctx in _extract_yaml_docs_with_context(text, profile=profile):
+        _walk_yaml(doc, [], rel, out, ctx)
     return out
 
 
@@ -632,11 +847,27 @@ def extract_properties_topics(text: str, rel: str) -> list[dict[str, Any]]:
     return out
 
 
+_INDEXED_PROP_RE = re.compile(r"(?:\[\d+\]|\.\d+(?=\.))")
+
+
+def _indexed_list_prefix(props: list[str]) -> str | None:
+    """Retourne le préfixe commun si toutes les propriétés appartiennent à une même liste indexée (ex. `pjk.routage[*]`)."""
+    prefixes: set[str] = set()
+    for p in props:
+        m = _INDEXED_PROP_RE.search(p)
+        if not m:
+            return None
+        prefixes.add(p[: m.start()].rstrip(".").lower())
+    return next(iter(prefixes)) if len(prefixes) == 1 else None
+
+
 def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str], str]) -> None:
     """Relie les envois et lectures non littéraux à la valeur de configuration qui les nomme, dans le même service.
 
     N'écrit ``topic`` que si une seule valeur correspond : deux candidats, c'est une ambiguïté à
-    montrer (``candidates``), pas un choix à faire à la place du lecteur.
+    montrer (``candidates``), pas un choix à faire à la place du lecteur — sauf lorsque tous les
+    candidats proviennent d'une même liste de routage indexée (ex. ``pjk.routage.0.topic``,
+    ``pjk.routage.1.topic``), auquel cas ``topics`` recense la liste complète routée dynamiquement.
     """
     config_entries = [e for e in entries if e.get("kind") == "kafka_topic_config" and "topic" in e["details"]]
     # Une valeur de fichier de configuration l'emporte sur le défaut de la classe pour la même propriété.
@@ -646,23 +877,27 @@ def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str
         if e["details"].get("source") != "java_default"
     }
     config: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    repo_config: dict[str, list[dict[str, Any]]] = {}
     for e in config_entries:
         key = (service_of(e["path"]), normalize_property(e["details"]["property"]))
         if e["details"].get("source") == "java_default" and key in overridden:
             continue
         prop = e["details"]["property"]
         svc = service_of(e["path"])
-        config.setdefault((svc, normalize_property(prop)), []).append(e)
+        norm_prop = normalize_property(prop)
+        config.setdefault((svc, norm_prop), []).append(e)
+        repo_config.setdefault(norm_prop, []).append(e)
         leaf = normalize_property(prop.rsplit(".", 1)[-1])
         config.setdefault((svc, "leaf:" + leaf), []).append(e)
 
     for e in entries:
         d = e.get("details", {})
-        if e.get("kind") not in ("kafka_producer", "kafka_consumer") or "topic" in d or "topic_pattern" in d:
+        if e.get("kind") not in ("kafka_producer", "kafka_consumer") or "topic" in d or "topics" in d or "topic_pattern" in d:
             continue
         svc = service_of(e["path"])
         if "property" in d:
-            matches = config.get((svc, normalize_property(d["property"])), [])
+            norm_p = normalize_property(d["property"])
+            matches = config.get((svc, norm_p), []) or repo_config.get(norm_p, [])
         elif "property_hint" in d:
             matches = config.get((svc, "leaf:" + normalize_property(d["property_hint"])), [])
         else:
@@ -673,7 +908,12 @@ def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str
             d["topic"] = topics[0]
             d["resolved_via"] = f"{src['path']}:{src['start_line']} {src['details']['property']}"
         elif len(topics) > 1:
-            d["candidates"] = topics
+            idx_prefix = _indexed_list_prefix([m["details"]["property"] for m in matches])
+            if idx_prefix:
+                d["topics"] = topics
+                d["resolved_via"] = f"indexed_config_list:{idx_prefix} ({len(topics)} topics)"
+            else:
+                d["candidates"] = topics
 
 
 def is_application_config(path: Path) -> bool:
@@ -770,20 +1010,35 @@ def _is_group_key(path: list[str]) -> bool:
     leaf = low[-1]
     if leaf in ("group-id", "groupid", "group_id") or low[-2:] == ["group", "id"]:
         return True
-    if leaf == "group" and "bindings" in low:  # Spring Cloud Stream : bindings.<canal>.group
-        return True
+    if leaf == "group":
+        if "bindings" in low:  # Spring Cloud Stream : bindings.<canal>.group
+            return True
+        if any(any(tok in seg for tok in ("listener", "consumer", "kafka", "dmk")) for seg in low[:-1]):
+            return True
     return "streams" in low and (leaf in ("application-id", "applicationid") or low[-2:] == ["application", "id"])
 
 
-def _group_config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[str, Any]]:
+def _group_config_entry(prop: str, raw: str, rel: str, line: int, props_ctx: dict[str, str] | None = None) -> list[dict[str, Any]]:
     raw = raw.strip()
+    if raw.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
+    resolved = _resolve_composite_value(raw, props_ctx) if props_ctx else raw
+    if resolved.lower() in _PLACEHOLDER_DUMMY_VALUES:
+        return []
     base = {"kind": "kafka_group_config", "symbol": prop, "path": rel, "start_line": line, "end_line": line}
     m_ph = PLACEHOLDER_RE.match(raw)
     if m_ph:
+        ph_key = normalize_property(m_ph.group(1))
+        if props_ctx and ph_key in props_ctx and props_ctx[ph_key]:
+            resolved_ph = _resolve_composite_value(props_ctx[ph_key], props_ctx)
+            if GROUP_NAME_RE.match(resolved_ph):
+                return [{**base, "details": {"property": prop, "group": resolved_ph, "placeholder": raw}}]
         default = (m_ph.group(2) or "").strip()
-        if default and GROUP_NAME_RE.match(default):
+        if default and default.lower() not in _PLACEHOLDER_DUMMY_VALUES and GROUP_NAME_RE.match(default):
             return [{**base, "details": {"property": prop, "group": default, "placeholder": raw, "default_only": True}}]
         return [{**base, "details": {"property": prop, "group_expression": redact_text(raw).text[:120]}}]
+    if resolved != raw and "${" not in resolved and GROUP_NAME_RE.match(resolved):
+        return [{**base, "details": {"property": prop, "group": resolved, "placeholder": raw}}]
     if GROUP_NAME_RE.match(raw):
         return [{**base, "details": {"property": prop, "group": raw}}]
     if "${" in raw:
@@ -791,27 +1046,23 @@ def _group_config_entry(prop: str, raw: str, rel: str, line: int) -> list[dict[s
     return []
 
 
-def _walk_yaml_groups(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]]) -> None:
+def _walk_yaml_groups(node: yaml.Node, path: list[str], rel: str, out: list[dict[str, Any]], props_ctx: dict[str, str] | None = None) -> None:
     if isinstance(node, yaml.MappingNode):
         for k_node, v_node in node.value:
             if isinstance(k_node, yaml.ScalarNode):
-                _walk_yaml_groups(v_node, [*path, str(k_node.value)], rel, out)
+                _walk_yaml_groups(v_node, [*path, str(k_node.value)], rel, out, props_ctx)
     elif isinstance(node, yaml.SequenceNode):
         for idx, item in enumerate(node.value):
-            _walk_yaml_groups(item, [*path, f"[{idx}]"], rel, out)
+            _walk_yaml_groups(item, [*path, f"[{idx}]"], rel, out, props_ctx)
     elif isinstance(node, yaml.ScalarNode) and node.tag.endswith(":str") and _is_group_key(path):
-        out.extend(_group_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1))
+        out.extend(_group_config_entry(".".join(path), node.value, rel, node.start_mark.line + 1, props_ctx))
 
 
-def extract_yaml_groups(text: str, rel: str) -> list[dict[str, Any]]:
+def extract_yaml_groups(text: str, rel: str, profile: str | None = None) -> list[dict[str, Any]]:
     """Les groupes d'un ``application*.yml`` : ``spring.kafka.consumer.group-id``, ``bindings.*.group``…"""
     out: list[dict[str, Any]] = []
-    try:
-        for doc in yaml.compose_all(text, Loader=yaml.SafeLoader):
-            if doc is not None:
-                _walk_yaml_groups(doc, [], rel, out)
-    except yaml.YAMLError:
-        return out
+    for doc, ctx in _extract_yaml_docs_with_context(text, profile=profile):
+        _walk_yaml_groups(doc, [], rel, out, ctx)
     return out
 
 

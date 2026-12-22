@@ -12,7 +12,7 @@ Principes :
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,11 @@ from myarchitec.common.models import (
     Priority,
     Severity,
 )
+from myarchitec.common.redaction import redact_text
 
+from myarchitec.repo_mcp.db_access import is_test_path
+
+from .eol_findings import eol_signals, std034_status
 from .evidence import verify_source_slice
 from .kafka_findings import kafka_flow_signals
 
@@ -51,6 +55,26 @@ def _cap_severity(sev: Severity, cap: Severity) -> Severity:
     return sev if _SEVERITY_ORDER.index(sev) <= _SEVERITY_ORDER.index(cap) else cap
 
 
+def _locate_line(source_root: Path, rel_path: str, needles: Sequence[str] = ()) -> int | None:
+    """Localise la 1re ligne (1-indexée) contenant l'un des marqueurs, ou 1 si le fichier est non vide."""
+    target = source_root / rel_path
+    if not target.is_file():
+        return None
+    try:
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    if not lines:
+        return None
+    low_needles = [n.lower() for n in needles if n]
+    if low_needles:
+        for idx, line in enumerate(lines, start=1):
+            low = line.lower()
+            if any(n in low for n in low_needles):
+                return idx
+    return 1
+
+
 def _verified_proofs(
     source_root: Path | None,
     matches: Iterable[dict[str, Any]],
@@ -58,12 +82,27 @@ def _verified_proofs(
     proofs: list[FindingProof] = []
     if source_root is None:
         return proofs
-    for match in matches:
+    for match in sorted(matches, key=lambda m: _is_secondary(str(m.get("path") or ""))):
         path = match.get("path")
+        if not path:
+            continue
         start = match.get("line") or match.get("start_line")
+        if not start:
+            needles = [str(match.get(k) or "") for k in ("pkg_name", "cve_id", "rule_id") if match.get(k)]
+            start = _locate_line(source_root, str(path), needles)
+        if not start:
+            continue
         end = match.get("end_line") or start
-        excerpt = str(match.get("excerpt") or "").strip()
-        if not path or not start or not excerpt:
+        raw_excerpt = str(match.get("excerpt") or "").strip()
+        excerpt = redact_text(raw_excerpt).text.strip() if raw_excerpt else ""
+        if not excerpt:
+            try:
+                real = (source_root / str(path)).read_text(encoding="utf-8", errors="replace").splitlines()
+                raw_line = real[int(start) - 1].strip() if 0 < int(start) <= len(real) else ""
+                excerpt = redact_text(raw_line).text.strip()
+            except OSError:
+                excerpt = ""
+        if not excerpt:
             continue
         try:
             verify_source_slice(
@@ -74,10 +113,11 @@ def _verified_proofs(
                 excerpt=excerpt,
             )
         except AuditError:
-            # Extrait synthétique (ex. « Aucune directive USER détectée ») : repli sur la ligne réelle.
+            # Extrait synthétique (ex. « Aucune directive USER détectée ») : repli sur la ligne réelle masquée.
             try:
                 real = (source_root / str(path)).read_text(encoding="utf-8", errors="replace").splitlines()
-                line_txt = real[int(start) - 1].strip() if 0 < int(start) <= len(real) else ""
+                raw_line = real[int(start) - 1].strip() if 0 < int(start) <= len(real) else ""
+                line_txt = redact_text(raw_line).text.strip()
             except OSError:
                 line_txt = ""
             if not line_txt:
@@ -93,6 +133,24 @@ def _verified_proofs(
         if len(proofs) >= MAX_PROOFS_PER_FINDING:
             break
     return proofs
+
+
+_AST_TITLES = {
+    "AST-LONG-METHOD": "Méthodes trop longues",
+    "AST-COMPLEXITY": "Méthodes trop complexes",
+    "AST-GOD-CLASS": "Classes trop volumineuses",
+    "AST-EMPTY-CATCH": "Exceptions capturées puis ignorées",
+    "AST-ASYNC-ANTIPATTERN": "Usages risqués de l'asynchronisme (async void, attente bloquante)",
+    "AST-ENTITY-EXPOSED": "Entités de persistance exposées par l'API",
+    "AST-TRANSACTIONAL-INVALID": "Annotations @Transactional sans effet",
+}
+
+
+def _is_secondary(path: str) -> bool:
+    """Documentation, test ou exemple : une preuve valable, mais pas la première à montrer."""
+    low = path.lower()
+    return low.endswith((".md", ".adoc", ".rst", ".txt", ".gotmpl")) or is_test_path(path) or any(
+        part in ("docs", "doc", "samples", "examples", "integration-test") for part in low.split("/")[:-1])
 
 
 def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[dict[str, Any]]:
@@ -134,7 +192,95 @@ def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[d
         bucket["matches"].append(issue)
     for bucket in by_rule.values():
         if bucket["occurrences"] > 1:
-            bucket["title"] = f"{bucket['rule_id']} : {bucket['occurrences']} occurrence(s) détectée(s) par AST"
+            # Sans le nombre : le titre identifie le constat d'une analyse à l'autre, ``occurrences`` porte le compte.
+            bucket["title"] = _AST_TITLES.get(bucket["rule_id"], bucket["title"])
+        signals.append(bucket)
+    return signals
+
+
+def _static_analysis_signals(static_analysis: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Regroupe `static_analysis.normalized_findings` (gitleaks, trufflehog, semgrep, trivy, osv-scanner, hadolint)."""
+    if not static_analysis:
+        return []
+    raw_findings = static_analysis.get("normalized_findings") or []
+    if not raw_findings:
+        return []
+
+    buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    sev_by_name = {s.value: s for s in Severity}
+
+    for item in raw_findings:
+        if not isinstance(item, dict):
+            continue
+        tool = str(item.get("tool") or "").strip()
+        req_id = str(item.get("req_id") or "").strip()
+        if not tool or not req_id:
+            continue
+        raw_sev = str(item.get("severity") or "medium").lower()
+        sev = sev_by_name.get(raw_sev, Severity.MEDIUM)
+        kind = str(item.get("kind") or "")
+        rule_id = str(item.get("rule_id") or item.get("cve_id") or tool)
+
+        if tool in ("trivy", "osv-scanner") and (kind == "vulnerability" or item.get("cve_id")):
+            group_key = f"vuln:{sev.value}"
+            title = f"Vulnérabilités de dépendances ({sev.value}) détectées par {tool}"
+            structural = True
+        elif tool in ("gitleaks", "trufflehog"):
+            group_key = rule_id
+            title = f"Secret potentiel détecté par {tool} ({rule_id})"
+            structural = True
+        elif tool == "hadolint":
+            group_key = rule_id
+            title = f"Non-conformité Dockerfile ({rule_id}) détectée par hadolint"
+            structural = True
+        else:
+            group_key = rule_id
+            short_rule = rule_id.rsplit(".", 1)[-1]
+            title = f"Alerte SAST {tool} ({short_rule})"
+            structural = sev in (Severity.CRITICAL, Severity.HIGH)
+
+        key = (tool, req_id, group_key)
+        bucket = buckets.setdefault(
+            key,
+            {
+                "rule_id": f"{tool.upper()}:{group_key}",
+                "title": title,
+                "requirements": [req_id],
+                "occurrences": 0,
+                "matches": [],
+                "structural": structural,
+                "severity_cap": sev,
+                "tool": tool,
+                "samples": [],
+            },
+        )
+        bucket["occurrences"] += 1
+        if _SEVERITY_ORDER.index(sev) > _SEVERITY_ORDER.index(bucket["severity_cap"]):
+            bucket["severity_cap"] = sev
+        msg = redact_text(str(item.get("message") or "")).text.strip()
+        if msg and msg not in bucket["samples"] and len(bucket["samples"]) < 5:
+            bucket["samples"].append(msg)
+        bucket["matches"].append(
+            {
+                "path": item.get("path"),
+                "start_line": item.get("start_line") or item.get("line"),
+                "end_line": item.get("end_line") or item.get("start_line") or item.get("line"),
+                "excerpt": redact_text(str(item.get("excerpt") or "")).text,
+                "pkg_name": item.get("pkg_name"),
+                "cve_id": item.get("cve_id"),
+                "rule_id": item.get("rule_id"),
+            }
+        )
+
+    signals: list[dict[str, Any]] = []
+    for bucket in buckets.values():
+        tool = bucket["tool"]
+        samples_txt = f" Exemples : {'; '.join(bucket['samples'][:4])}." if bucket["samples"] else ""
+        bucket["observation"] = (
+            f"Scanner `{tool}` ({bucket['rule_id']}) : {bucket['occurrences']} occurrence(s) détectée(s) "
+            f"(artefact `evidence/tools/{tool}.json`).{samples_txt} "
+            "À confirmer par revue de contexte (faux positifs possibles)."
+        )
         signals.append(bucket)
     return signals
 
@@ -147,6 +293,8 @@ def pre_evaluate(
     ast_analysis: dict[str, Any],
     dep_graph: dict[str, Any],
     kafka_flow: dict[str, Any] | None = None,
+    eol_assessment: dict[str, Any] | None = None,
+    static_analysis: dict[str, Any] | None = None,
 ) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
     """Retourne (matrice mise à jour, constats candidats, points forts détectés)."""
     by_req = {e.req_id: e for e in matrix}
@@ -156,7 +304,12 @@ def pre_evaluate(
     rules_for_req: dict[str, list[str]] = {}
     confidence_for_req: dict[str, Confidence] = {}
 
-    for sig in _signals(heuristics, ast_analysis) + kafka_flow_signals(kafka_flow):
+    for sig in (
+        _signals(heuristics, ast_analysis)
+        + kafka_flow_signals(kafka_flow)
+        + eol_signals(eol_assessment, source_root)
+        + _static_analysis_signals(static_analysis)
+    ):
         reqs = [r for r in sig["requirements"] if r in by_req]
         if not reqs:
             continue
@@ -166,7 +319,10 @@ def pre_evaluate(
         structural = sig.get("structural", sig["rule_id"] in STRUCTURAL_RULES)
         confidence = Confidence.MEDIUM if structural else Confidence.LOW
         primary = by_req[reqs[0]]
-        severity = _cap_severity(primary.severity, Severity.HIGH if structural else Severity.MEDIUM)
+        cap = sig.get("severity_cap") or (Severity.HIGH if structural else Severity.MEDIUM)
+        severity = _cap_severity(primary.severity, cap)
+        if severity == Severity.CRITICAL and confidence == Confidence.LOW:
+            confidence = Confidence.MEDIUM
         fid = f"F-AUTO-{len(findings) + 1:03d}"
         findings.append(
             Finding(
@@ -226,6 +382,16 @@ def pre_evaluate(
                 origin="deterministic",
             )
             strengths.append("Aucune dépendance circulaire entre modules ni entre packages (algorithme de Tarjan).")
+        elif entry.req_id == "STD-034" and (eol_status := std034_status(eol_assessment)):
+            status, justification = eol_status
+            data.update(
+                status=status,
+                confidence=Confidence.MEDIUM.value if status == "compliant" else Confidence.LOW.value,
+                justification=justification,
+                origin="deterministic",
+            )
+            if status == "compliant":
+                strengths.append("Runtimes et frameworks détectés sur des versions supportées (catalogue EOL).")
         updated.append(ComplianceEntry.model_validate(data))
     return updated, findings, strengths
 

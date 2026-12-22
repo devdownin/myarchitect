@@ -27,6 +27,7 @@ Approximations assumées, toutes dans le sens de la sur-déclaration d'impact :
 
 from __future__ import annotations
 
+import ast as py_ast
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -39,7 +40,13 @@ import tree_sitter_java as ts_java
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())
 
-LANGUAGE_BY_SUFFIX = {".java": "java", ".cs": "csharp"}
+LANGUAGE_BY_SUFFIX = {
+    ".java": "java",
+    ".cs": "csharp",
+    ".py": "python",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+}
 CONSTRUCTOR = "<init>"
 
 JAVA_TYPE_DECLS = frozenset(
@@ -77,7 +84,8 @@ def _walk(node: Node) -> Iterable[Node]:
     while stack:
         current = stack.pop()
         yield current
-        stack.extend(reversed(current.children))
+        if current.child_count:
+            stack.extend(reversed(current.children))
 
 
 def _node_id(node: Node) -> tuple[int, int, str]:
@@ -158,18 +166,172 @@ class _Member:
 class ParsedFile:
     ctx: FileContext
     src: bytes
-    tree_root: Node
+    tree_root: Node | None
     spans: list[Span]
     members: list[_Member]
     type_nodes: list[tuple[str, Node]]
     types: list[TypeInfo] = field(default_factory=list)
+    polyglot_calls: list[tuple[str, str, str | None, int, str]] = field(default_factory=list)
+
+
+_PY_BUILTINS = frozenset(
+    {
+        "print", "len", "str", "int", "float", "bool", "dict", "list", "set", "tuple",
+        "range", "enumerate", "zip", "sorted", "min", "max", "sum", "any", "all",
+        "isinstance", "issubclass", "hasattr", "getattr", "setattr", "open", "super",
+        "ValueError", "TypeError", "KeyError", "RuntimeError", "Exception",
+    }
+)
+_TS_BUILTINS = frozenset(
+    {
+        "console", "log", "error", "warn", "Promise", "Array", "Object", "JSON", "Math",
+        "Date", "Number", "String", "Boolean", "Map", "Set", "fetch", "setTimeout",
+        "clearTimeout", "parseInt", "parseFloat", "Error", "require",
+    }
+)
+
+
+def _python_file(parsed: ParsedFile, src: bytes) -> None:
+    text = src.decode("utf-8", errors="replace")
+    try:
+        tree = py_ast.parse(text, filename=parsed.ctx.path)
+    except SyntaxError:
+        return
+    mod_key = parsed.ctx.path.removesuffix(".py").replace("/", ".").strip(".") or "module"
+    parsed.ctx.namespace = mod_key
+    mod_info = TypeInfo(key=mod_key, simple=mod_key.rsplit(".", 1)[-1], ctx=parsed.ctx, outer=None)
+    parsed.types.append(mod_info)
+
+    for node in tree.body:
+        if isinstance(node, py_ast.Import):
+            for alias in node.names:
+                parsed.ctx.imports[alias.asname or alias.name.rsplit(".", 1)[-1]] = alias.name
+        elif isinstance(node, py_ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.name == "*":
+                    parsed.ctx.wildcards.append(node.module)
+                else:
+                    parsed.ctx.imports[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def _collect_calls(body_node: py_ast.AST, enclosing_key: str) -> None:
+        for sub in py_ast.walk(body_node):
+            if not isinstance(sub, py_ast.Call):
+                continue
+            line_no = getattr(sub, "lineno", 1)
+            if isinstance(sub.func, py_ast.Name):
+                parsed.polyglot_calls.append((enclosing_key, sub.func.id, None, line_no, f"{sub.func.id}(...)"))
+            elif isinstance(sub.func, py_ast.Attribute):
+                recv_name = sub.func.value.id if isinstance(sub.func.value, py_ast.Name) else None
+                parsed.polyglot_calls.append(
+                    (enclosing_key, sub.func.attr, recv_name, line_no, f"{recv_name or 'expr'}.{sub.func.attr}(...)")
+                )
+
+    for node in tree.body:
+        if isinstance(node, (py_ast.FunctionDef, py_ast.AsyncFunctionDef)):
+            end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+            fkey = f"{mod_key}#{node.name}"
+            mod_info.methods[node.name] = None
+            parsed.spans.append(Span(node.lineno, end_ln, fkey, "method"))
+            _collect_calls(node, fkey)
+        elif isinstance(node, py_ast.ClassDef):
+            c_end = getattr(node, "end_lineno", node.lineno) or node.lineno
+            ckey = f"{mod_key}.{node.name}"
+            supers = [b.id for b in node.bases if isinstance(b, py_ast.Name)]
+            cinfo = TypeInfo(key=ckey, simple=node.name, ctx=parsed.ctx, outer=None, supers_raw=supers)
+            parsed.types.append(cinfo)
+            parsed.spans.append(Span(node.lineno, c_end, ckey, "type"))
+            for item in node.body:
+                if isinstance(item, (py_ast.FunctionDef, py_ast.AsyncFunctionDef)):
+                    m_end = getattr(item, "end_lineno", item.lineno) or item.lineno
+                    mkey = f"{ckey}#{item.name}"
+                    cinfo.methods[item.name] = None
+                    parsed.spans.append(Span(item.lineno, m_end, mkey, "method"))
+                    _collect_calls(item, mkey)
+
+
+_TS_IMPORT_RE = re.compile(r"""import\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s+from\s+['"]([^'"]+)['"]""")
+_TS_CLASS_RE = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface)\s+([A-Za-z_$][\w$]*)")
+_TS_CALL_RE = re.compile(r"(?:([A-Za-z_$][\w$]*)\.)?([A-Za-z_$][\w$]*)\s*\(")
+_TS_KEYWORDS = frozenset({"if", "for", "while", "switch", "catch", "function", "return", "new", "typeof", "super"})
+
+
+def _typescript_file(parsed: ParsedFile, src: bytes) -> None:
+    from .ast_analyzer import _TS_FUNC_RE, _strip_ts_comments_and_strings
+
+    text = _strip_ts_comments_and_strings(src.decode("utf-8", errors="replace"))
+    lines = text.splitlines()
+    mod_key = re.sub(r"\.tsx?$", "", parsed.ctx.path).replace("/", ".").strip(".") or "module"
+    parsed.ctx.namespace = mod_key
+    mod_info = TypeInfo(key=mod_key, simple=mod_key.rsplit(".", 1)[-1], ctx=parsed.ctx, outer=None)
+    parsed.types.append(mod_info)
+
+    for m in _TS_IMPORT_RE.finditer(text):
+        src_mod = m.group(3)
+        if m.group(1):
+            for part in m.group(1).split(","):
+                tok = part.strip().split(" as ")[-1].strip()
+                if tok:
+                    parsed.ctx.imports[tok] = f"{src_mod}.{tok}"
+        elif m.group(2):
+            parsed.ctx.imports[m.group(2)] = src_mod
+
+    n_lines = len(lines)
+    current_class: TypeInfo | None = None
+    class_end = -1
+    for i, ln in enumerate(lines):
+        if i > class_end:
+            current_class = None
+        cm = _TS_CLASS_RE.match(ln)
+        if cm:
+            cname = cm.group(1)
+            depth = ln.count("{") - ln.count("}")
+            j = i
+            while depth > 0 and j + 1 < n_lines:
+                j += 1
+                depth += lines[j].count("{") - lines[j].count("}")
+            ckey = f"{mod_key}.{cname}"
+            current_class = TypeInfo(key=ckey, simple=cname, ctx=parsed.ctx, outer=None)
+            parsed.types.append(current_class)
+            parsed.spans.append(Span(i + 1, j + 1, ckey, "type"))
+            class_end = j
+            continue
+
+        fm = _TS_FUNC_RE.match(ln)
+        if fm:
+            fname = fm.group(1) or fm.group(2)
+            if not fname or fname in _TS_KEYWORDS:
+                continue
+            depth = ln.count("{") - ln.count("}")
+            j = i
+            while depth > 0 and j + 1 < n_lines:
+                j += 1
+                depth += lines[j].count("{") - lines[j].count("}")
+            owner = current_class if (current_class is not None and i <= class_end) else mod_info
+            mkey = f"{owner.key}#{fname}"
+            owner.methods[fname] = None
+            parsed.spans.append(Span(i + 1, j + 1, mkey, "method"))
+            for k in range(i + 1, min(j + 1, n_lines)):
+                for call_m in _TS_CALL_RE.finditer(lines[k]):
+                    recv, callee = call_m.group(1), call_m.group(2)
+                    if callee in _TS_KEYWORDS:
+                        continue
+                    parsed.polyglot_calls.append((mkey, callee, recv, k + 1, call_m.group(0)))
 
 
 def parse_declarations(path: str, src: bytes, lang: str) -> ParsedFile:
     """Passe 1 : types, membres et portées d'un fichier, sans rien résoudre."""
+    ctx = FileContext(path=path, lang=lang)
+    if lang == "python":
+        parsed = ParsedFile(ctx=ctx, src=src, tree_root=None, spans=[], members=[], type_nodes=[])
+        _python_file(parsed, src)
+        return parsed
+    if lang == "typescript":
+        parsed = ParsedFile(ctx=ctx, src=src, tree_root=None, spans=[], members=[], type_nodes=[])
+        _typescript_file(parsed, src)
+        return parsed
+
     parser = Parser(JAVA_LANGUAGE if lang == "java" else CSHARP_LANGUAGE)
     root = parser.parse(src).root_node
-    ctx = FileContext(path=path, lang=lang)
     parsed = ParsedFile(ctx=ctx, src=src, tree_root=root, spans=[], members=[], type_nodes=[])
     if lang == "java":
         _java_file(parsed, root)
@@ -534,7 +696,55 @@ class CallGraph:
     # Passe 2
     def build_edges(self, interest_type_names: set[str] | None = None) -> None:
         interest_type_names = interest_type_names or set()
+        # Index des méthodes par nom simple pour la résolution polyglotte (Python / TypeScript)
+        methods_by_name: dict[str, list[str]] = defaultdict(list)
+        for tkey, info in self.types.items():
+            for mname in info.methods:
+                methods_by_name[mname].append(f"{tkey}#{mname}")
+
         for parsed in self.files.values():
+            if parsed.ctx.lang in ("python", "typescript"):
+                builtins = _PY_BUILTINS if parsed.ctx.lang == "python" else _TS_BUILTINS
+                for enclosing, callee, recv, line_no, raw_txt in parsed.polyglot_calls:
+                    self.calls["total"] += 1
+                    if callee in builtins or (recv and recv in builtins):
+                        self.calls["external"] += 1
+                        continue
+                    enclosing_owner = enclosing.partition("#")[0]
+                    # 1. Appel self/this ou dans le même module
+                    if recv in (None, "self", "cls", "this"):
+                        same_target = self.lookup_method(enclosing_owner, callee)
+                        if same_target and same_target != enclosing:
+                            self.add_edge(enclosing, same_target, parsed.ctx.path, line_no, "call")
+                            self.calls["resolved"] += 1
+                            continue
+                    # 2. Constructeur / type importé du dépôt
+                    if recv is None and callee in self.by_simple and len(self.by_simple[callee]) == 1:
+                        self.add_edge(enclosing, self.by_simple[callee][0], parsed.ctx.path, line_no, "reference")
+                        self.calls["resolved"] += 1
+                        continue
+                    # 3. Méthode unique dans le dépôt
+                    cands = [c for c in methods_by_name.get(callee, []) if c != enclosing]
+                    if len(cands) == 1:
+                        self.add_edge(enclosing, cands[0], parsed.ctx.path, line_no, "call")
+                        self.calls["resolved"] += 1
+                        continue
+                    self.calls["unresolved"] += 1
+                    reason = "cible ambiguë" if len(cands) > 1 else "receveur ou symbole non résolu"
+                    self.unresolved_by_reason[reason] += 1
+                    self.non_resolved_calls[callee].append(
+                        CallSite(
+                            file=parsed.ctx.path,
+                            line=line_no,
+                            enclosing=enclosing,
+                            name=callee,
+                            text=raw_txt[:120],
+                            category="unresolved",
+                            reason=reason,
+                        )
+                    )
+                continue
+
             member_nodes = {_node_id(m.node) for m in parsed.members}
             for member in parsed.members:
                 _MemberWalker(self, member, interest_type_names).run()
@@ -575,10 +785,12 @@ class _MemberWalker:
         self.interest = interest
         self.locals: dict[str, str | Node | object | None] = {}
         self._evaluating: set[str] = set()
+        self._active_cs_nodes: set[tuple[int, int, str]] = set()
 
     def run(self) -> None:
-        self._collect_locals()
-        for n in _walk(self.node):
+        nodes = list(_walk(self.node))
+        self._collect_locals(nodes)
+        for n in nodes:
             if self.lang == "java":
                 self._java_node(n)
             else:
@@ -588,9 +800,9 @@ class _MemberWalker:
         return n.start_point[0] + 1
 
     # Variables locales et paramètres, sans gestion du masquage : un nom, un type par membre.
-    def _collect_locals(self) -> None:
+    def _collect_locals(self, nodes: Iterable[Node]) -> None:
         src = self.src
-        for n in _walk(self.node):
+        for n in nodes:
             t = n.type
             if t in ("lambda_expression", "simple_lambda_expression", "parenthesized_lambda_expression"):
                 params = n.child_by_field_name("parameters") or (n.named_children[0] if n.named_children else None)
@@ -872,42 +1084,77 @@ class _MemberWalker:
             self._record_type_ref(n, _text(n.child_by_field_name("name"), src))
 
     # --- C#
+    def _cs_conditional_holder(self, n: Node) -> Node | None:
+        """Retourne le `conditional_access_expression` englobant dont `n` vient de la branche droite."""
+        child: Node = n
+        holder = n.parent
+        while holder is not None:
+            if holder.type == "conditional_access_expression":
+                cond = holder.named_children[0] if holder.named_children else None
+                if cond is None or _node_id(child) != _node_id(cond):
+                    return holder
+            child = holder
+            holder = holder.parent
+        return None
+
     def _cs_expr(self, n: Node | None) -> _Receiver:
         if n is None:
             return _Receiver("unresolved", reason="receveur absent")
-        t, src = n.type, self.src
-        text = _text(n, src)
-        if t in ("identifier", "this_expression", "base_expression") or text in ("this", "base"):
-            return self._identifier(text)
-        if t == "generic_name":
-            return self._identifier(_text(n.named_children[0], src))
-        if t == "member_access_expression":
-            obj = self._cs_expr(n.child_by_field_name("expression"))
-            name_node = n.child_by_field_name("name")
-            if name_node is not None and name_node.type == "generic_name":
-                name_node = name_node.named_children[0]
-            return self._member_of(obj, _text(name_node, src))
-        if t == "invocation_expression":
-            recv, name = self._cs_callee(n)
-            if name is None:
-                return _Receiver("unresolved", reason="appel non nommé")
-            cat, targets, reason = self._resolve_call(recv, name)
-            if cat == "resolved":
-                return self._call_result(targets)
-            if cat == "external":
-                return _Receiver("external_chain", reason="résultat d'un appel externe")
-            return _Receiver(cat, reason=reason)
-        if t == "object_creation_expression":
-            return self._type(_text(n.child_by_field_name("type"), src))
-        if t in ("parenthesized_expression",) and n.named_children:
-            return self._cs_expr(n.named_children[0])
-        if t == "cast_expression":
-            return self._type(_text(n.child_by_field_name("type"), src))
-        if t in ("predefined_type", "string_literal", "interpolated_string_expression"):
-            return _Receiver("external")
-        if t == "qualified_name":
-            return self._identifier(text)
-        return _Receiver("unresolved", reason=f"receveur non typé ({t})")
+        nid = _node_id(n)
+        if nid in self._active_cs_nodes or len(self._active_cs_nodes) > 40:
+            return _Receiver("unresolved", reason="récursion accès conditionnel")
+        self._active_cs_nodes.add(nid)
+        try:
+            t, src = n.type, self.src
+            text = _text(n, src)
+            if t in ("identifier", "this_expression", "base_expression") or text in ("this", "base"):
+                return self._identifier(text)
+            if t == "generic_name":
+                return self._identifier(_text(n.named_children[0], src))
+            if t == "member_access_expression":
+                obj = self._cs_expr(n.child_by_field_name("expression"))
+                name_node = n.child_by_field_name("name")
+                if name_node is not None and name_node.type == "generic_name":
+                    name_node = name_node.named_children[0]
+                return self._member_of(obj, _text(name_node, src))
+            if t == "conditional_access_expression":
+                if n.named_children:
+                    return self._cs_expr(n.named_children[-1])
+                return _Receiver("unresolved", reason="accès conditionnel")
+            if t == "member_binding_expression":
+                name_node = n.child_by_field_name("name")
+                if name_node is not None and name_node.type == "generic_name":
+                    name_node = name_node.named_children[0]
+                holder = self._cs_conditional_holder(n)
+                recv = (
+                    self._cs_expr(holder.named_children[0])
+                    if holder is not None and holder.named_children
+                    else _Receiver("unresolved", reason="accès conditionnel")
+                )
+                return self._member_of(recv, _text(name_node, src))
+            if t == "invocation_expression":
+                recv, name = self._cs_callee(n)
+                if name is None:
+                    return _Receiver("unresolved", reason="appel non nommé")
+                cat, targets, reason = self._resolve_call(recv, name)
+                if cat == "resolved":
+                    return self._call_result(targets)
+                if cat == "external":
+                    return _Receiver("external_chain", reason="résultat d'un appel externe")
+                return _Receiver(cat, reason=reason)
+            if t == "object_creation_expression":
+                return self._type(_text(n.child_by_field_name("type"), src))
+            if t in ("parenthesized_expression",) and n.named_children:
+                return self._cs_expr(n.named_children[0])
+            if t == "cast_expression":
+                return self._type(_text(n.child_by_field_name("type"), src))
+            if t in ("predefined_type", "string_literal", "interpolated_string_expression"):
+                return _Receiver("external")
+            if t == "qualified_name":
+                return self._identifier(text)
+            return _Receiver("unresolved", reason=f"receveur non typé ({t})")
+        finally:
+            self._active_cs_nodes.discard(nid)
 
     def _cs_callee(self, n: Node) -> tuple[_Receiver | None, str | None]:
         fn = n.child_by_field_name("function")
@@ -923,14 +1170,16 @@ class _MemberWalker:
             if name_node is not None and name_node.type == "generic_name":
                 name_node = name_node.named_children[0]
             return self._cs_expr(fn.child_by_field_name("expression")), _text(name_node, src)
-        if fn.type == "member_binding_expression":  # a?.M()
+        if fn.type == "member_binding_expression":  # a?.M() / a?.B()?.C()
             name_node = fn.child_by_field_name("name")
             if name_node is not None and name_node.type == "generic_name":
                 name_node = name_node.named_children[0]
-            holder = n.parent
-            while holder is not None and holder.type != "conditional_access_expression":
-                holder = holder.parent
-            recv = self._cs_expr(holder.named_children[0]) if holder is not None and holder.named_children else _Receiver("unresolved", reason="accès conditionnel")
+            holder = self._cs_conditional_holder(n)
+            recv = (
+                self._cs_expr(holder.named_children[0])
+                if holder is not None and holder.named_children
+                else _Receiver("unresolved", reason="accès conditionnel")
+            )
             return recv, _text(name_node, src)
         return _Receiver("unresolved", reason=f"appelé non typé ({fn.type})"), _text(fn, src).rsplit(".", 1)[-1][:60]
 
@@ -949,8 +1198,10 @@ class _MemberWalker:
                     self._record_type_ref(c, head)
         elif t == "attribute":
             self._record_type_ref(n, _text(n.child_by_field_name("name"), src))
+        if t == "object_creation_expression" or not n.child_count:
+            return
         for i, c in enumerate(n.children):
-            if n.field_name_for_child(i) in ("type", "returns") and t not in ("object_creation_expression",):
+            if n.field_name_for_child(i) in ("type", "returns"):
                 for head in _cs_type_heads(c, src)[:1]:
                     self._record_type_ref(c, head)
 

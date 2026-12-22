@@ -399,6 +399,11 @@ def test_unified_mcp_publishes_kex_skills_catalogue_and_templates() -> None:
         "spec-functional-analyst",
         "spec-java-spring",
         "spec-polyglot-web-python",
+        "architecture-diff-and-impact",
+        "cross-deliverable-validation",
+        "adr-lifecycle",
+        "architecture-review-brief",
+        "multi-repository-mapping",
     }
     assert {e["frontmatter"]["name"] for e in entries} == expected_names
 

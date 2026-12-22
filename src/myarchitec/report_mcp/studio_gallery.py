@@ -134,12 +134,22 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 dat_divs = len(dat_data.get("divergences") or [])
             except Exception:
                 pass
+        kafka_html_rel = _rel_posix(proj_dir / "kafka-flow.html", root)
+        kafka_md_rel = _rel_posix(proj_dir / "kafka-flow.md", root) or _newest_matching(proj_dir, "kafka-*.md", root)
         kafka_present = bool(
             (proj_dir / "kafka-flow.json").is_file()
+            or (proj_dir / "work" / "kafka-flow.json").is_file()
             or (proj_dir / "evidence" / "kafka-flow.json").is_file()
-            or list(proj_dir.glob("kafka-*.md"))
+            or kafka_html_rel
+            or kafka_md_rel
         )
         argos_present = bool(list(proj_dir.glob("supervision-manifest*.json")))
+        rem_plan = data.get("remediation_plan") or []
+        actions_p0 = sum(
+            1
+            for a in rem_plan
+            if isinstance(a, dict) and str(a.get("priority") or "").upper() == "P0"
+        )
 
         projects.append(
             {
@@ -160,7 +170,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "findings_critical": int(fbs.get("critical") or 0),
                 "findings_high": int(fbs.get("high") or 0),
                 "findings_total": len(data.get("findings") or []),
-                "actions_total": len(data.get("remediation_plan") or []),
+                "actions_total": len(rem_plan),
+                "actions_p0": actions_p0,
                 "cat_verdict": cat_verdict,
                 "cat_blocking_count": cat_total,
                 "cat_nc_count": cat_nc,
@@ -172,11 +183,17 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "specs_docx_rel": _newest_matching(specs_dir, "specifications-*.docx", root),
                 "md_rel": _rel_posix(proj_dir / "architecture-overview.md", root),
                 "index_rel": _rel_posix(proj_dir / "dossier-index.md", root),
+                "synthesis_docx_rel": _rel_posix(proj_dir / "synthese.docx", root),
+                "questions_docx_rel": _rel_posix(proj_dir / "questions.docx", root),
+                "daa_html_rel": _rel_posix(proj_dir / "daa" / "daa.html", root),
+                "daa_docx_rel": _rel_posix(proj_dir / "daa" / "daa.docx", root),
                 "dat_html_rel": _rel_posix(dat_html_path, root),
                 "dat_json_rel": _rel_posix(dat_json_path, root),
                 "dat_completeness": dat_comp,
                 "dat_divergences_count": dat_divs,
                 "kafka_present": kafka_present,
+                "kafka_html_rel": kafka_html_rel,
+                "kafka_md_rel": kafka_md_rel,
                 "argos_present": argos_present,
             }
         )
@@ -212,6 +229,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "findings_high": 0,
                 "findings_total": 0,
                 "actions_total": 0,
+                "actions_p0": 0,
                 "cat_verdict": None,
                 "cat_blocking_count": 0,
                 "cat_nc_count": 0,
@@ -228,6 +246,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "dat_completeness": None,
                 "dat_divergences_count": 0,
                 "kafka_present": False,
+                "kafka_html_rel": None,
+                "kafka_md_rel": None,
                 "argos_present": False,
             }
         )
@@ -270,6 +290,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "findings_high": 0,
                 "findings_total": 0,
                 "actions_total": 0,
+                "actions_p0": 0,
                 "cat_verdict": None,
                 "cat_blocking_count": 0,
                 "cat_nc_count": 0,
@@ -287,6 +308,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "dat_completeness": comp_st,
                 "dat_divergences_count": len(d_data.get("divergences") or []),
                 "kafka_present": False,
+                "kafka_html_rel": None,
+                "kafka_md_rel": None,
                 "argos_present": False,
             }
         )
@@ -326,6 +349,8 @@ def render_reports_gallery_html(
             ("html_rel", "Ouvrir portail HTML", True),
             ("docx_rel", "Rapport Word (.docx)", False),
             ("exec_docx_rel", "Synthèse CODIR (.docx)", False),
+            ("daa_html_rel", "Architecture applicative", False),
+            ("daa_docx_rel", "Architecture applicative Word (.docx)", False),
             ("specs_html_rel", "Portail Specs", False),
             ("specs_docx_rel", "Specs Word (.docx)", False),
             ("md_rel", "Synthèse MD", False),
@@ -362,7 +387,7 @@ def render_reports_gallery_html(
             *(
                 p[k]
                 for p in projects
-                for k in ("html_rel", "docx_rel", "exec_docx_rel", "specs_html_rel", "specs_docx_rel", "md_rel", "results_rel_path")
+                for k in ("html_rel", "docx_rel", "exec_docx_rel", "daa_html_rel", "daa_docx_rel", "specs_html_rel", "specs_docx_rel", "md_rel", "results_rel_path")
                 if p.get(k)
             ),
         }
@@ -434,3 +459,277 @@ def render_reports_gallery_html(
 </main>
 </body>
 </html>"""
+
+
+def _count_stale_nodes_in_dir(proj_dir: Path) -> int:
+    graph_file = proj_dir / "myarchitec-graph.json"
+    if not graph_file.is_file():
+        return 0
+    try:
+        raw = json.loads(graph_file.read_text(encoding="utf-8"))
+        return int((raw.get("stats") or {}).get("nodes_by_qualification", {}).get("STALE") or 0)
+    except Exception:
+        return 0
+
+
+def build_project_history(
+    reports_root: str | Path,
+    *,
+    project_slug: str | None = None,
+) -> dict[str, Any]:
+    """Agrège N instantanés `audit-results.json` par projet pour suivre les tendances dans le temps."""
+    root = Path(reports_root).expanduser().resolve()
+    by_slug: dict[str, list[dict[str, Any]]] = {}
+
+    for res_file in _iter_results_files(root):
+        try:
+            data = json.loads(res_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        meta = data.get("metadata") or {}
+        slug = str(meta.get("project_slug") or res_file.parent.name).strip()
+        if project_slug and slug != project_slug:
+            continue
+        summary = data.get("summary") or {}
+        mat = summary.get("overall_maturity") or {}
+        open_p0_p1 = sum(
+            1
+            for f in (data.get("findings") or [])
+            if isinstance(f, dict)
+            and f.get("severity") in ("critical", "high")
+            and ((f.get("human_review") or {}).get("status") != "waived")
+        )
+        proj_dir = res_file.parent.resolve()
+        rel_dir = "." if proj_dir == root else proj_dir.relative_to(root).as_posix()
+        by_slug.setdefault(slug, []).append(
+            {
+                "project": str(meta.get("project") or slug),
+                "slug": slug,
+                "audit_id": str(data.get("audit_id") or ""),
+                "audit_date": str(meta.get("audit_date") or ""),
+                "commit": str(meta.get("commit") or ""),
+                "rel_dir": rel_dir,
+                "results_rel_path": _rel_posix(res_file, root),
+                "maturity_score": float(mat.get("score_0_100") or 0.0),
+                "maturity_level": str(mat.get("level") or "low"),
+                "open_p0_p1_findings": open_p0_p1,
+                "findings_total": len(data.get("findings") or []),
+                "not_verifiable_rate": round(float(summary.get("not_verifiable_rate") or 0.0), 4),
+                "stale_count": _count_stale_nodes_in_dir(proj_dir),
+            }
+        )
+
+    series: list[dict[str, Any]] = []
+    for slug, points in sorted(by_slug.items()):
+        points.sort(key=lambda p: (p["audit_date"], p["audit_id"], p["rel_dir"]))
+        latest = points[-1]
+        first = points[0]
+        prev = points[-2] if len(points) >= 2 else first
+        delta_prev = round(latest["maturity_score"] - prev["maturity_score"], 1)
+        delta_first = round(latest["maturity_score"] - first["maturity_score"], 1)
+        if delta_prev > 0.5:
+            trend = "improving"
+        elif delta_prev < -0.5:
+            trend = "regressing"
+        else:
+            trend = "stable"
+        series.append(
+            {
+                "project": latest["project"],
+                "slug": slug,
+                "snapshots_count": len(points),
+                "trend_direction": trend,
+                "deltas": {
+                    "score_vs_previous": delta_prev,
+                    "score_vs_first": delta_first,
+                    "open_p0_p1_vs_previous": latest["open_p0_p1_findings"] - prev["open_p0_p1_findings"],
+                    "nv_rate_vs_previous": round(latest["not_verifiable_rate"] - prev["not_verifiable_rate"], 4),
+                },
+                "points": points,
+                "trend_svg": render_history_trend_svg(points, title=f"Tendance — {latest['project']}"),
+            }
+        )
+
+    return {
+        "reports_root": str(root),
+        "projects_count": len(series),
+        "series": series,
+    }
+
+
+def render_history_trend_svg(
+    points: Sequence[dict[str, Any]],
+    *,
+    title: str = "Évolution de la maturité",
+) -> str:
+    """Rend une courbe de tendance SVG autonome 100 % offline (maturité 0–100 + constats P0/P1)."""
+    pts = list(points)
+    if not pts:
+        return ""
+    w, h = 560, 190
+    pad_l, pad_r, pad_t, pad_b = 42, 24, 34, 42
+    plot_w = w - pad_l - pad_r
+    plot_h = h - pad_t - pad_b
+
+    def _x(i: int) -> float:
+        if len(pts) == 1:
+            return pad_l + plot_w / 2.0
+        return pad_l + (i * plot_w) / (len(pts) - 1)
+
+    def _y_score(val: float) -> float:
+        clamped = max(0.0, min(100.0, float(val)))
+        return pad_t + plot_h * (1.0 - clamped / 100.0)
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" '
+        f'aria-label="{html.escape(title, quote=True)}" '
+        'style="width:100%;height:auto;max-width:560px;background:var(--card,#FFFFFF);border:1px solid var(--border,#E2E8F0);border-radius:8px;">',
+        f'<text x="{pad_l}" y="20" font-family="Segoe UI,system-ui,sans-serif" font-size="12" font-weight="700" fill="var(--text,#1B365D)">{html.escape(title)}</text>',
+    ]
+    for tick in (0, 50, 100):
+        yt = _y_score(tick)
+        parts.append(f'<line x1="{pad_l}" y1="{yt:.1f}" x2="{w - pad_r}" y2="{yt:.1f}" stroke="var(--border,#E2E8F0)" stroke-dasharray="4 3" />')
+        parts.append(f'<text x="{pad_l - 6}" y="{yt + 3:.1f}" text-anchor="end" font-family="Segoe UI,sans-serif" font-size="9" fill="var(--muted,#64748B)">{tick}</text>')
+
+    coords = [(_x(i), _y_score(float(p.get("maturity_score") or 0.0))) for i, p in enumerate(pts)]
+    if len(coords) >= 2:
+        poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+        base_y = _y_score(0)
+        area_pts = f"{coords[0][0]:.1f},{base_y:.1f} {poly} {coords[-1][0]:.1f},{base_y:.1f}"
+        parts.append(f'<polygon fill="var(--primary,#2563EB)" fill-opacity="0.09" points="{area_pts}" />')
+        parts.append(f'<polyline fill="none" stroke="var(--primary,#2563EB)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="{poly}" />')
+
+    for i, (p, (x, y)) in enumerate(zip(pts, coords)):
+        score = float(p.get("maturity_score") or 0.0)
+        p01 = int(p.get("open_p0_p1_findings") or 0)
+        stale = int(p.get("stale_count") or 0)
+        commit_short = str(p.get("commit") or "")[:8]
+        lbl = str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}")[-10:]
+        tip = f"{lbl} · Score {score:.1f}/100 · P0/P1: {p01}" + (f" · STALE: {stale}" if stale else "") + (f" · {commit_short}" if commit_short else "")
+        parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="var(--primary,#2563EB)" stroke="var(--card,#FFFFFF)" stroke-width="1.5">'
+            f"<title>{html.escape(tip)}</title></circle>"
+        )
+        parts.append(f'<text x="{x:.1f}" y="{max(pad_t + 10, y - 9):.1f}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="9" font-weight="700" fill="var(--text,#1B365D)">{score:.0f}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{h - 22}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8.5" fill="var(--muted,#475569)">{html.escape(lbl)}</text>')
+        sub_meta = f"P0/P1:{p01}" + (f" · ST:{stale}" if stale else "")
+        parts.append(f'<text x="{x:.1f}" y="{h - 10}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8" fill="#DC2626">{html.escape(sub_meta)}</text>')
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _iter_named_files(root: Path, filename: str, *, max_depth: int = 3) -> list[Path]:
+    if not root.is_dir():
+        return []
+    found: list[Path] = []
+    root_resolved = root.resolve()
+    for path in root.rglob(filename):
+        try:
+            rel_parts = path.resolve().relative_to(root_resolved).parts
+        except ValueError:
+            continue
+        if len(rel_parts) - 1 > max_depth or "work" in rel_parts:
+            continue
+        found.append(path)
+    return sorted(found, key=lambda p: p.as_posix().lower())
+
+
+def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> dict[str, Any]:
+    """Agrège une vue consolidée Portefeuille SI : matrice projets + kafka-landscape + system-landscape."""
+    root = Path(reports_root).resolve()
+    projects = scan_reports_gallery(root) if root.is_dir() else []
+
+    audits = [p for p in projects if p.get("kind") == "audit"]
+    specs_only = [p for p in projects if p.get("kind") == "specs"]
+    dat_only = [p for p in projects if p.get("kind") == "dat"]
+
+    scores = [float(p["maturity_score"]) for p in audits if isinstance(p.get("maturity_score"), (int, float))]
+    nv_rates = [float(p.get("not_verifiable_rate") or 0.0) for p in audits]
+
+    kpis: dict[str, Any] = {
+        "projects_total": len(projects),
+        "audits_total": len(audits),
+        "specs_only_total": len(specs_only),
+        "dat_only_total": len(dat_only),
+        "avg_maturity": round(sum(scores) / len(scores), 1) if scores else None,
+        "go_count": sum(1 for p in audits if p.get("cat_verdict") == "GO CAT"),
+        "reserve_count": sum(1 for p in audits if p.get("cat_verdict") == "GO SOUS RÉSERVE CAT"),
+        "nogo_count": sum(
+            1 for p in audits if p.get("cat_verdict") in ("NO-GO CAT", "NON STATUABLE CAT")
+        ),
+        "critical_total": sum(int(p.get("findings_critical") or 0) for p in audits),
+        "high_total": sum(int(p.get("findings_high") or 0) for p in audits),
+        "p0_actions_total": sum(int(p.get("actions_p0") or 0) for p in audits),
+        "review_open_total": sum(int(p.get("review_open_count") or 0) for p in projects),
+        "avg_not_verifiable_rate": round(sum(nv_rates) / len(nv_rates), 1) if nv_rates else 0.0,
+    }
+
+    kafka_landscapes: list[dict[str, Any]] = []
+    for kl_file in _iter_named_files(root, "kafka-landscape.json", max_depth=max_depth):
+        try:
+            kl_data = json.loads(kl_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(kl_data, dict):
+            continue
+        folder = kl_file.parent.resolve()
+        rel_folder = "." if folder == root else folder.relative_to(root).as_posix()
+        raw_findings = kl_data.get("findings") or []
+        top_findings: list[dict[str, Any]] = []
+        for f in raw_findings[:12]:
+            if not isinstance(f, dict):
+                continue
+            top_findings.append(
+                {
+                    "id": str(f.get("id") or f.get("code") or ""),
+                    "severity": str(f.get("severity") or "info"),
+                    "title": str(f.get("title") or f.get("topic") or f.get("message") or ""),
+                    "message": str(f.get("message") or f.get("description") or f.get("detail") or ""),
+                }
+            )
+        kafka_landscapes.append(
+            {
+                "name": rel_folder,
+                "summary": kl_data.get("summary") or {},
+                "rel_json": _rel_posix(kl_file, root),
+                "rel_html": _rel_posix(folder / "kafka-landscape.html", root),
+                "rel_docx": _rel_posix(folder / "kafka-landscape.docx", root),
+                "rel_md": _rel_posix(folder / "kafka-landscape.md", root),
+                "rel_mmd": _rel_posix(folder / "kafka-landscape.mmd", root),
+                "rel_dot": _rel_posix(folder / "kafka-landscape.dot", root),
+                "findings_count": len(raw_findings),
+                "top_findings": top_findings,
+            }
+        )
+
+    system_landscapes: list[dict[str, Any]] = []
+    for sl_file in _iter_named_files(root, "system-landscape.json", max_depth=max_depth):
+        try:
+            sl_data = json.loads(sl_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(sl_data, dict):
+            continue
+        folder = sl_file.parent.resolve()
+        rel_folder = "." if folder == root else folder.relative_to(root).as_posix()
+        system_landscapes.append(
+            {
+                "name": rel_folder,
+                "summary": sl_data.get("summary") or {},
+                "shared_datastores": sl_data.get("shared_datastores") or [],
+                "edges_preview": (sl_data.get("edges") or [])[:30],
+                "findings": (sl_data.get("findings") or [])[:20],
+                "rel_json": _rel_posix(sl_file, root),
+                "rel_md": _rel_posix(folder / "system-landscape.md", root),
+                "rel_mmd": _rel_posix(folder / "system-landscape.mmd", root),
+            }
+        )
+
+    return {
+        "reports_dir": str(root),
+        "kpis": kpis,
+        "projects": projects,
+        "kafka_landscapes": kafka_landscapes,
+        "system_landscapes": system_landscapes,
+    }

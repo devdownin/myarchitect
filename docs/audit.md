@@ -7,6 +7,11 @@
 (`.docx`)\
 **Livrable de référence :** ce processus, conservé dans `audit.md`
 
+> **Orientation pédagogique — Étape 3 / 6 du parcours recommandé ([`parcours-utilisation.md`](./parcours-utilisation.md)) :**
+> - **Avant l'audit :** commencez par découvrir les spécifications ([`specification-discovery.md`](./specification-discovery.md)) et générer l'Auto-DAT arc42 ([`dat-engine.md`](./dat-engine.md)) pour disposer du contexte fonctionnel et technique.
+> - **Deux modes d'exécution complémentaires :** le **pré-audit déterministe sans LLM** (`myarchitec pre-audit ./mon-projet --packs auto --out ./audit-output`, 10 packs YAML jusqu'à **60 exigences** dont DORA & HDS) pour un socle rapide ou CI/CD, et l'**audit complet assisté par IA en 9 phases** décrit ci-dessous.
+> - **Après l'audit (Étape 4 / 6) :** unifiez Specs + DAT + Audit dans le graphe AKM v2 (`myarchitec graph build`), exécutez la validation croisée bloquante (`myarchitec validate-dossier`) et consolidez le dossier (`myarchitec dossier --audience full|executive`).
+
 ------------------------------------------------------------------------
 
 ## 1. Objectif

@@ -398,11 +398,11 @@ def test_full_dat_generation_reconciliation_reproducibility_compare_cli_and_mcp(
     assert parsed_meta["deployment"]["mapping_status"] == "VALIDATED"
     assert parsed_meta["git"]["commit_sha"] == git_sha
 
-    # Zéro placeholder résiduel, zéro secret, 13 sections présentes, HTML offline
-    assert "{{" not in md_text
+    # Zéro placeholder résiduel (hors hexagones Mermaid `{{"..."}}`), zéro secret, 12 sections arc42 + Annexe A présentes, HTML offline
+    assert not re.search(r'\{\{(?!\s*")', md_text)
     assert "never-stored-value" not in md_text
-    assert "## 12. Qualité et traçabilité de la génération" in md_text
-    assert "## 13. Glossaire" in md_text
+    assert "## 12. Glossaire" in md_text
+    assert "## Annexe A — Qualité et traçabilité de la génération" in md_text
     assert "https://cdn" not in html_text and "<script src=" not in html_text
     for expected_dat_ui in (
         "<svg ",
@@ -514,3 +514,27 @@ def test_full_dat_generation_reconciliation_reproducibility_compare_cli_and_mcp(
         else json.loads(mcp_res.content[0].text)
     )
     assert Path(mcp_payload["generated_files"]["md"]).is_file()
+
+
+def test_dat_template_allows_mermaid_hexagon_and_blocks_real_placeholder(tmp_path: Path) -> None:
+    from myarchitec.common.errors import ErrorCode
+    from myarchitec.dat.template_engine import TemplateRenderError, render_dat_template
+    from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
+
+    # 1. Hexagone Mermaid {{"..."}} injecté via {{{mermaid}}} dans un bloc mermaid : doit passer sans faux positif
+    tpl_ok = "# DAT {{name}}\n\n```mermaid\n{{{mermaid}}}\n```\n"
+    rendered = render_dat_template(
+        tpl_ok,
+        {"name": "Conformite", "mermaid": 'flowchart LR\n  broker_kafka{{"Apache Kafka / Messaging [INFERRED]"}}'},
+    )
+    assert '{{"Apache Kafka / Messaging [INFERRED]"}}' in rendered
+
+    # 2. Vrai placeholder Handlebars résiduel hors bloc code : doit rester bloqué
+    with pytest.raises(TemplateRenderError):
+        render_dat_template("Intro {{{raw_val}}}", {"raw_val": "Texte avec {{missing.var}}"})
+
+    # 3. ErrorCode.INVALID_INPUT existe et generate_spec_docx le lève proprement (pas AttributeError)
+    assert ErrorCode.INVALID_INPUT.value == "INVALID_INPUT"
+    with pytest.raises(AuditError) as exc_info:
+        generate_spec_docx(tmp_path / "empty-specs")
+    assert exc_info.value.code == ErrorCode.INVALID_INPUT

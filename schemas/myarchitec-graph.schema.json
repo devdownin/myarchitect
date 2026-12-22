@@ -1,0 +1,533 @@
+{
+  "$defs": {
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "FactQualification": {
+      "description": "Qualification épistémique obligatoire d'une information du DAT.",
+      "enum": [
+        "DECLARED",
+        "OBSERVED",
+        "INFERRED",
+        "UNKNOWN",
+        "STALE",
+        "CONFLICT"
+      ],
+      "title": "FactQualification",
+      "type": "string"
+    },
+    "GraphEdge": {
+      "additionalProperties": false,
+      "description": "Relation orientée typée entre deux nœuds du Graphe de Connaissances Unifié.",
+      "properties": {
+        "source_id": {
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        },
+        "target_id": {
+          "minLength": 1,
+          "title": "Target Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/GraphEdgeKind"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "OBSERVED"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "source_id",
+        "target_id",
+        "kind"
+      ],
+      "title": "GraphEdge",
+      "type": "object"
+    },
+    "GraphEdgeKind": {
+      "enum": [
+        "contains",
+        "depends_on",
+        "implements",
+        "evaluated_by",
+        "violates",
+        "impacts",
+        "decided_by",
+        "evidenced_by",
+        "derived_from",
+        "accesses",
+        "stored_in",
+        "relates_to"
+      ],
+      "title": "GraphEdgeKind",
+      "type": "string"
+    },
+    "GraphNode": {
+      "additionalProperties": false,
+      "description": "Nœud typé du Graphe de Connaissances Unifié (AKM v2).",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/GraphNodeKind"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "external_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "External Id"
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fingerprint"
+        },
+        "qualification": {
+          "$ref": "#/$defs/FactQualification",
+          "default": "OBSERVED"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "human_review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HumanReview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SpecSourceAnchor"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label"
+      ],
+      "title": "GraphNode",
+      "type": "object"
+    },
+    "GraphNodeKind": {
+      "enum": [
+        "application",
+        "component",
+        "requirement",
+        "spec_item",
+        "finding",
+        "adr",
+        "evidence",
+        "data_entity",
+        "data_store"
+      ],
+      "title": "GraphNodeKind",
+      "type": "string"
+    },
+    "GraphSourceArtifact": {
+      "additionalProperties": false,
+      "description": "Empreinte d'un artefact source agrégé dans `myarchitec-graph.json`.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "audit_results",
+            "dat_knowledge",
+            "spec_registry",
+            "spec_traceability",
+            "evidence_index",
+            "daa_knowledge"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "schema_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schema Version"
+        },
+        "sha256": {
+          "minLength": 1,
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "sha256"
+      ],
+      "title": "GraphSourceArtifact",
+      "type": "object"
+    },
+    "GraphStats": {
+      "additionalProperties": false,
+      "description": "Compteurs agrégés du graphe unifié.",
+      "properties": {
+        "nodes_total": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Nodes Total",
+          "type": "integer"
+        },
+        "edges_total": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Edges Total",
+          "type": "integer"
+        },
+        "nodes_by_kind": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Nodes By Kind",
+          "type": "object"
+        },
+        "edges_by_kind": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Edges By Kind",
+          "type": "object"
+        },
+        "nodes_by_qualification": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Nodes By Qualification",
+          "type": "object"
+        }
+      },
+      "title": "GraphStats",
+      "type": "object"
+    },
+    "HumanReview": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/HumanReviewStatus",
+          "default": "pending"
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewer"
+        },
+        "reviewed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewed At"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        },
+        "waiver_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiver Reason"
+        },
+        "waiver_expires_at": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiver Expires At"
+        }
+      },
+      "title": "HumanReview",
+      "type": "object"
+    },
+    "HumanReviewStatus": {
+      "enum": [
+        "pending",
+        "validated",
+        "contested",
+        "waived"
+      ],
+      "title": "HumanReviewStatus",
+      "type": "string"
+    },
+    "SpecSourceAnchor": {
+      "additionalProperties": false,
+      "description": "Ancre source vérifiable pour un élément de spécification ou un nœud du graphe.",
+      "properties": {
+        "file": {
+          "minLength": 1,
+          "title": "File",
+          "type": "string"
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol"
+        },
+        "start_line": {
+          "minimum": 1,
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "end_line": {
+          "minimum": 1,
+          "title": "End Line",
+          "type": "integer"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        }
+      },
+      "required": [
+        "file",
+        "start_line",
+        "end_line"
+      ],
+      "title": "SpecSourceAnchor",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Modèle canonique AKM v2 (`myarchitec-graph.json`) unifiant Audit, DAT, Spécifications et Preuves.",
+  "properties": {
+    "schema_version": {
+      "default": "2.1",
+      "enum": [
+        "2.0",
+        "2.1"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "graph_id": {
+      "minLength": 1,
+      "title": "Graph Id",
+      "type": "string"
+    },
+    "project_name": {
+      "minLength": 1,
+      "title": "Project Name",
+      "type": "string"
+    },
+    "project_slug": {
+      "minLength": 1,
+      "title": "Project Slug",
+      "type": "string"
+    },
+    "repository": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Repository"
+    },
+    "branch": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Branch"
+    },
+    "commit": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Commit"
+    },
+    "generated_at": {
+      "minLength": 1,
+      "title": "Generated At",
+      "type": "string"
+    },
+    "source_artifacts": {
+      "items": {
+        "$ref": "#/$defs/GraphSourceArtifact"
+      },
+      "title": "Source Artifacts",
+      "type": "array"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/GraphNode"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "edges": {
+      "items": {
+        "$ref": "#/$defs/GraphEdge"
+      },
+      "title": "Edges",
+      "type": "array"
+    },
+    "stats": {
+      "$ref": "#/$defs/GraphStats"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "graph_id",
+    "project_name",
+    "project_slug",
+    "generated_at"
+  ],
+  "title": "UnifiedArchitectureGraph",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

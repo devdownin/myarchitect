@@ -45,13 +45,19 @@ CS_TOPIC_PARTITION_RE = re.compile(r"^new\s+TopicPartition(?:Offset)?\s*\(")
 # liée à T donne la clé complète, que la résolution par service relie à appsettings.json.
 
 CS_OPTIONS_DECL_RE = re.compile(r"\bIOptions(?:Monitor|Snapshot)?\s*<\s*([\w.]+)\s*>\s+(\w+)\b")
-CS_PLAIN_DECL_RE = re.compile(r"\b([A-Z]\w*)\s+(\w+)\s*(?=[;=,)])")
+CS_PLAIN_DECL_RE = re.compile(r"\b([A-Z]\w*)\s+(\w+)\s*(?=[;=,){])")
 _SECTION_CALL = r"(?:\w+\s*\.\s*)*GetSection\s*\(\s*([^()]*(?:\([^()]*\))?[^()]*?)\s*\)"
+CS_NAMED_CONFIGURE_RE = re.compile(
+    r'\bConfigure\s*<\s*([\w.]+)\s*>\s*\(\s*"([^"]+)"\s*,\s*' + _SECTION_CALL
+)
 CS_OPTIONS_BIND_RES = (
     re.compile(r"\bConfigure\s*<\s*([\w.]+)\s*>\s*\(\s*" + _SECTION_CALL),
     re.compile(r"\bAddOptions\s*<\s*([\w.]+)\s*>\s*\(\s*\)\s*\.\s*Bind\s*\(\s*" + _SECTION_CALL),
     re.compile(r"\bAddOptions\s*<\s*([\w.]+)\s*>\s*\(\s*\)\s*\.\s*BindConfiguration\s*\(\s*([^()]*(?:\([^()]*\))?[^()]*?)\s*\)"),
 )
+CS_OPTIONS_GET_NAMED_RE = re.compile(r'\b(\w+)\s*=\s*\w+\s*\.\s*Get\s*\(\s*"([^"]+)"\s*\)')
+CS_BASE_SIDE_RE = re.compile(r':\s*base\s*\(\s*"([a-zA-Z0-9_-]+)"\s*,')
+CS_WRAPPER_PRODUCE_RE = re.compile(r'\bProduce(?:Kafka)?\s*(?:<[^>]*>)?\s*\(\s*(Topics\.\w+)\b')
 CS_SECTION_GET_RE = re.compile(_SECTION_CALL + r"\s*\.\s*(?:Get|Bind)\s*<\s*([\w.]+)\s*>")
 SECTION_NAME_RE = re.compile(r"^[\w.:-]{1,200}$")
 OPTIONS_ACCESSORS = ("Value", "CurrentValue")
@@ -81,13 +87,17 @@ def extract_csharp_options_bindings(text: str, symbol: str, rel: str) -> list[di
     code = blank_java_comments(text)
     consts = {m.group(1): m.group(2) for m in CS_CONST_RE.finditer(code)}
     out: list[dict[str, Any]] = []
-    found: list[tuple[int, str, str]] = []
+    found: list[tuple[int, str, str, str | None]] = []
+    for m in CS_NAMED_CONFIGURE_RE.finditer(code):
+        found.append((m.start(), m.group(1), m.group(3), m.group(2)))
     for rx in CS_OPTIONS_BIND_RES:
-        found.extend((m.start(), m.group(1), m.group(2)) for m in rx.finditer(code))
-    found.extend((m.start(), m.group(2), m.group(1)) for m in CS_SECTION_GET_RE.finditer(code))
-    for pos, type_name, section_expr in sorted(found):
+        found.extend((m.start(), m.group(1), m.group(2), None) for m in rx.finditer(code))
+    found.extend((m.start(), m.group(2), m.group(1), None) for m in CS_SECTION_GET_RE.finditer(code))
+    for pos, type_name, section_expr, opt_name in sorted(found):
         ln = text[:pos].count("\n") + 1
-        details = {"options_type": type_name.rsplit(".", 1)[-1], **_cs_section(section_expr, consts)}
+        details: dict[str, Any] = {"options_type": type_name.rsplit(".", 1)[-1], **_cs_section(section_expr, consts)}
+        if opt_name:
+            details["options_name"] = opt_name
         out.append({"kind": "cs_options_binding", "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln,
                     "details": details})
     return out
@@ -135,9 +145,11 @@ def options_note(details: dict[str, Any]) -> str:
 def resolve_csharp_options(events: list[dict[str, Any]], constants: Any = None) -> int:
     """Donne une ``property`` complète aux lectures ``IOptions<T>`` dont la section de T est connue.
 
-    Section cherchée d'abord dans le service, puis dans le dépôt ; deux sections possibles ne se
-    départagent pas (``options_sections``). Rend le nombre de lectures reliées.
+    Gère d'abord les options nommées exactes ``Configure<T>("nom", GetSection(...))``, puis la section
+    cherchée dans le service et dans le dépôt ; deux sections possibles ne se départagent pas
+    (``options_sections``). Rend le nombre de lectures reliées.
     """
+    by_named: dict[tuple[str, str], set[str]] = {}
     by_service: dict[tuple[str, str], set[str]] = {}
     repo: dict[str, set[str]] = {}
     for e in events:
@@ -149,6 +161,8 @@ def resolve_csharp_options(events: list[dict[str, Any]], constants: Any = None) 
             section = constants.resolve(d["section_expression"], e["path"], SECTION_NAME_RE)[0]
         if not section:
             continue
+        if d.get("options_name"):
+            by_named.setdefault((d["options_type"], str(d["options_name"]).lower()), set()).add(section)
         by_service.setdefault((e.get("service", ""), d["options_type"]), set()).add(section)
         repo.setdefault(d["options_type"], set()).add(section)
     linked = 0
@@ -156,7 +170,11 @@ def resolve_csharp_options(events: list[dict[str, Any]], constants: Any = None) 
         d = e.get("details", {})
         if not d.get("options_member") or d.get("topic") or d.get("group"):
             continue
-        sections = by_service.get((e.get("service", ""), d["options_type"])) or repo.get(d["options_type"], set())
+        sections: set[str] = set()
+        if d.get("options_name"):
+            sections = by_named.get((d["options_type"], str(d["options_name"]).lower()), set())
+        if not sections:
+            sections = by_service.get((e.get("service", ""), d["options_type"])) or repo.get(d["options_type"], set())
         if len(sections) == 1:
             section = next(iter(sections))
             d["options_section"] = section
@@ -229,6 +247,7 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
     consts = {m.group(1): m.group(2) for m in CS_CONST_RE.finditer(code)}
     typed = _cs_typed_variables(code)
     options_vars = _cs_options_variables(code)
+    named_opts = {m.group(1): m.group(2) for m in CS_OPTIONS_GET_NAMED_RE.finditer(code)}
     out: list[dict[str, Any]] = []
 
     def add(kind: str, pos: int, details: dict[str, Any]) -> None:
@@ -246,6 +265,34 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
         if value:
             details["message_type"] = value
         add("kafka_producer", m.start(), details)
+    # Wrappers hérités C# : Produce(Topics.EntreeConforme, ...) relié à TopicsOptions
+    for m in CS_WRAPPER_PRODUCE_RE.finditer(code):
+        expr = m.group(1)
+        member = expr.split(".", 1)[1]
+        add(
+            "kafka_producer",
+            m.start(),
+            {
+                "call": "Produce",
+                "topic_expression": expr,
+                "options_type": "TopicsOptions",
+                "options_member": member,
+            },
+        )
+    # Sous-classes C# passant le nom de section au constructeur base("entree", ...) / base("sortie", ...)
+    for m in CS_BASE_SIDE_RE.finditer(code):
+        side = m.group(1)
+        add(
+            "kafka_consumer",
+            m.start(),
+            {
+                "call": "BaseBackgroundService.Subscribe",
+                "topic_expression": f"Kafka:{side}-consumer:Topic",
+                "options_type": "KafkaOptions",
+                "options_name": f"{side}-consumer",
+                "options_member": "Topic",
+            },
+        )
     for m in CS_SUBSCRIBE_RE.finditer(code):
         if "consumer" not in m.group(1).lower():
             continue
@@ -261,6 +308,9 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
                 tp_args = split_call_args(src, m_tp.end() - 1)
                 src = tp_args[0] if tp_args else src
             details = {"call": f"IConsumer.{m.group(2)}", **_cs_details(src, consts, options_vars)}
+            root_var = src.split(".", 1)[0]
+            if root_var in named_opts and "options_name" not in details:
+                details["options_name"] = named_opts[root_var]
             if typed.get(m.group(1)):
                 details["message_type"] = typed[m.group(1)]
             add("kafka_consumer", m.start(), details)

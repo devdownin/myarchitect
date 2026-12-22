@@ -282,8 +282,8 @@ def test_export_remediation_issues_and_cli_commands(tmp_path: Path, monkeypatch,
     # 3. CLI `myarchitec packs list` et `packs recommend`
     assert cli_main(["packs", "--json"]) == 0
     packs_out = json.loads(capsys.readouterr().out)
-    assert len(packs_out["packs"]) == 8
-    assert packs_out["total_requirements"] == 52
+    assert len(packs_out["packs"]) == 10
+    assert packs_out["total_requirements"] == 60
 
     assert cli_main(["packs", "recommend", str(repo), "--json"]) == 0
     rec_out = json.loads(capsys.readouterr().out)

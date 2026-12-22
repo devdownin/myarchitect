@@ -141,6 +141,30 @@ def _sln_projects(sln_path: Path) -> list[str]:
     return [m.replace("\\", "/") for m in matches]
 
 
+def _classify_dotnet_project_role(proj_file: Path) -> str:
+    """Classe un projet .NET (.csproj/.fsproj/.vbproj) en `test`, `service` ou `library`."""
+    low_stem = proj_file.stem.lower()
+    try:
+        text = proj_file.read_text(encoding="utf-8", errors="ignore")[:80_000]
+    except OSError:
+        text = ""
+    if (
+        "test" in low_stem
+        or re.search(r"<IsTestProject>\s*true\s*</IsTestProject>", text, re.IGNORECASE)
+        or re.search(r"Microsoft\.NET\.Test\.Sdk|xunit|nunit|mstest", text, re.IGNORECASE)
+    ):
+        return "test"
+    if (
+        re.search(r"Microsoft\.NET\.Sdk\.(?:Web|Worker)", text, re.IGNORECASE)
+        or re.search(r"<OutputType>\s*(?:Exe|WinExe)\s*</OutputType>", text, re.IGNORECASE)
+        or re.search(r"Microsoft\.AspNetCore", text, re.IGNORECASE)
+        or (proj_file.parent / "Program.cs").is_file()
+        or (proj_file.parent / "Startup.cs").is_file()
+    ):
+        return "service"
+    return "library"
+
+
 def _package_workspaces(pkg_path: Path) -> list[str]:
     try:
         data = json.loads(pkg_path.read_text(encoding="utf-8", errors="replace"))
@@ -321,7 +345,7 @@ def _discover_monorepo_subapps(
             for proj_rel in projs:
                 pfile = root / proj_rel
                 if pfile.is_file():
-                    role = "test" if "test" in pfile.stem.lower() else "service"
+                    role = _classify_dotnet_project_role(pfile)
                     _add(pfile.stem, pfile.parent, "dotnet", proj_rel, role)
         elif (root / sln.name).is_file() and root.resolve() not in seen_dirs:
             _add(sln.stem, root, "dotnet", sln.name, "backend")
@@ -485,9 +509,10 @@ def _inspect_single_root(
             }
         ]
 
-    # Déterminer la topologie
-    non_test_apps = [a for a in apps if a.get("role") != "test"]
-    if len(non_test_apps) >= 2:
+    # Déterminer la topologie (une solution .NET avec 1 seul service déployable + des bibliothèques
+    # internes n'est pas un monorepo multi-applications).
+    deployable_apps = [a for a in apps if a.get("role") not in ("test", "library")]
+    if len(deployable_apps) >= 2:
         topology = "monorepo"
     elif descriptor.kind == SourceKind.GIT_REMOTE:
         topology = "single_repo_remote"

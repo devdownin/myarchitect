@@ -24,7 +24,7 @@ from myarchitec.common.client_integrations import (
     merge_instructions_file,
     resolve_user_config_path,
 )
-from myarchitec.common.errors import AuditError
+from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.export_schemas import export_all
 from myarchitec.common.kex_integration import (
     build_kex_compact_skill,
@@ -35,14 +35,19 @@ from myarchitec.common.kex_integration import (
 )
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
 from myarchitec.common.paths import resolve_project_root
-from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.common.project import CONFIG_FILENAME, CONFIG_TEMPLATE, ProjectConfig, use_project
+from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
 from myarchitec.report_mcp.compare import compare_audit_results
+from myarchitec.report_mcp.cross_validator import validate_dossier_consistency
+from myarchitec.report_mcp.doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from myarchitec.report_mcp.dossier import build_project_dossier
+from myarchitec.report_mcp.dossier_front import write_dossier_front
+from myarchitec.report_mcp.graph_builder import build_unified_graph, migrate_dossier_to_graph
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
 from myarchitec.report_mcp.requirements import (
@@ -52,6 +57,7 @@ from myarchitec.report_mcp.requirements import (
     recommend_packs_for_inventory,
 )
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
+from myarchitec.report_mcp.spec_docx_generator import SPEC_FILENAMES
 from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
 from myarchitec.report_mcp.spec_exporters import export_spec_artifacts
 from myarchitec.report_mcp.template_builder import default_template_path
@@ -509,12 +515,379 @@ def run_pre_audit(
     return summary
 
 
+_ROOT_PROJECT_MARKERS = (
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "package.json",
+    "pyproject.toml",
+    "requirements.txt",
+    "go.mod",
+    "Cargo.toml",
+)
+
+
+def _detect_dir_stacks(folder: Path) -> list[str]:
+    stacks: list[str] = []
+    if (folder / "pom.xml").is_file() or (folder / "build.gradle").is_file() or (folder / "build.gradle.kts").is_file():
+        stacks.append("Java / Spring")
+    if any(folder.glob("*.sln")) or any(folder.glob("*.slnx")) or any(folder.glob("*.csproj")):
+        stacks.append(".NET / C#")
+    if (folder / "package.json").is_file() or (folder / "tsconfig.json").is_file():
+        stacks.append("TypeScript / Node")
+    if (folder / "pyproject.toml").is_file() or (folder / "requirements.txt").is_file():
+        stacks.append("Python")
+    if (folder / "go.mod").is_file():
+        stacks.append("Go")
+    return stacks
+
+
+def _is_project_dir(folder: Path) -> bool:
+    if not folder.is_dir():
+        return False
+    if (folder / ".git").exists():
+        return True
+    if any((folder / m).is_file() for m in _ROOT_PROJECT_MARKERS):
+        return True
+    if any(folder.glob("*.sln")) or any(folder.glob("*.slnx")) or any(folder.glob("*.csproj")):
+        return True
+    return False
+
+
+def _slugify_target_name(raw: str) -> str:
+    import re
+
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw.strip()).strip(".-").lower()
+    return cleaned or "projet"
+
+
+def inspect_source_target(source_path: str) -> dict[str, Any]:
+    """Diagnostique rapidement une cible (URL Git, dépôt unique ou dossier portefeuille multi-dépôts)."""
+    raw = str(source_path or "").strip()
+    if not raw:
+        return {
+            "exists": False,
+            "kind": "missing",
+            "label": "Chemin ou URL vide.",
+            "detected_stacks": [],
+            "child_repos": [],
+            "suggested_mode": "all-in-one",
+            "suggested_subdir": "projet",
+        }
+    if is_git_remote_url(raw):
+        tail = raw.rstrip("/").removesuffix(".git").split("/")[-1].split(":")[-1]
+        return {
+            "exists": True,
+            "kind": "git_url",
+            "label": f"URL Git distante détectée ({tail or 'dépôt'}).",
+            "detected_stacks": [],
+            "child_repos": [],
+            "suggested_mode": "all-in-one",
+            "suggested_subdir": _slugify_target_name(tail or "repo"),
+        }
+
+    p = Path(raw).expanduser()
+    if not p.exists() or not p.is_dir():
+        return {
+            "exists": False,
+            "kind": "missing",
+            "label": f"Dossier introuvable : {raw}",
+            "detected_stacks": [],
+            "child_repos": [],
+            "suggested_mode": "all-in-one",
+            "suggested_subdir": _slugify_target_name(p.name or "projet"),
+        }
+
+    p = p.resolve()  # `.` n'a pas de nom
+    root_stacks = _detect_dir_stacks(p)
+    root_is_proj = _is_project_dir(p)
+    child_repos: list[str] = []
+    child_stacks: set[str] = set()
+    try:
+        for child in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+            if child.name.startswith(".") or child.name in ("node_modules", "target", "bin", "obj", "audit-output", "__pycache__", ".venv", "venv"):
+                continue
+            if _is_project_dir(child):
+                child_repos.append(child.name)
+                child_stacks.update(_detect_dir_stacks(child))
+                if len(child_repos) >= 50:
+                    break
+    except OSError:
+        pass
+
+    if not root_is_proj and len(child_repos) >= 2:
+        stacks_list = sorted(child_stacks)
+        return {
+            "exists": True,
+            "kind": "portfolio_dir",
+            "label": f"Portefeuille multi-dépôts détecté : {len(child_repos)} dépôts"
+            + (f" ({', '.join(stacks_list)})" if stacks_list else ""),
+            "detected_stacks": stacks_list,
+            "child_repos": child_repos,
+            "suggested_mode": "portfolio",
+            "suggested_subdir": "_portfolio",
+        }
+
+    stacks_list = root_stacks or sorted(child_stacks)
+    stack_hint = f" · {', '.join(stacks_list)}" if stacks_list else ""
+    return {
+        "exists": True,
+        "kind": "single_repo",
+        "label": f"Dépôt local détecté ({p.name}{stack_hint})",
+        "detected_stacks": stacks_list,
+        "child_repos": child_repos,
+        "suggested_mode": "all-in-one",
+        "suggested_subdir": _slugify_target_name(p.name),
+    }
+
+
+def run_analyze(
+    source_path: str,
+    *,
+    output_dir: str | Path | None = None,
+    profile: Literal["auto", "full", "express", "docs", "portfolio"] | None = None,
+    audience: Literal["full", "executive"] | None = None,
+    ref: str | None = None,
+    packs: str | None = None,
+    allow_exec: bool = False,
+    strict: bool = False,
+    open_browser: bool = False,
+    with_specs: bool | None = None,
+    answers_path: str | Path | None = None,
+    fresh: bool = False,
+) -> dict[str, Any]:
+    """Point d'entrée unique (`analyze`) : détecte la cible et génère le dossier complet adapté.
+
+    Une option laissée à ``None`` prend la valeur de ``myarchitec.yml``, puis la valeur par défaut. ``with_specs`` rédige
+    aussi les documents de spécification (01 à 03). Sans lui, seul le registre ``specs/spec-registry.json`` est tenu à
+    jour : le graphe et la détection ``STALE`` en dépendent. ``fresh`` repart de zéro, sans reprendre les saisies.
+    """
+    diag = inspect_source_target(source_path)
+    if not diag["exists"]:
+        raise AuditError(ErrorCode.INVALID_INPUT, diag["label"])
+    if profile == "portfolio" or profile in (None, "auto") and diag["kind"] == "portfolio_dir":
+        return _analyze(source_path, diag, ProjectConfig(), output_dir=output_dir, profile="portfolio", audience=audience or "full", ref=ref,
+                        packs=packs, allow_exec=allow_exec, strict=strict, open_browser=open_browser, with_specs=bool(with_specs), fresh=fresh)
+    out = Path(output_dir).expanduser() if output_dir is not None else Path("./audit-output") / diag["suggested_subdir"]
+    with use_project(source_path, ref=ref, output_dirs=(out,), answers_path=answers_path) as project:
+        cfg = project.config
+        return _analyze(
+            source_path, diag, cfg, output_dir=output_dir, ref=ref, allow_exec=allow_exec, strict=strict, open_browser=open_browser, fresh=fresh,
+            profile=profile or cfg.profile or "auto",  # type: ignore[arg-type]
+            audience=audience or cfg.audience or "full",  # type: ignore[arg-type]
+            packs=packs or ",".join(cfg.packs) or None,
+            with_specs=bool(cfg.with_specs) if with_specs is None else with_specs)
+
+
+def _analyze(
+    source_path: str,
+    diag: dict[str, Any],
+    config: ProjectConfig,
+    *,
+    output_dir: str | Path | None,
+    profile: Literal["auto", "full", "express", "docs", "portfolio"],
+    audience: Literal["full", "executive"],
+    ref: str | None,
+    packs: str | None,
+    allow_exec: bool,
+    strict: bool,
+    open_browser: bool,
+    with_specs: bool,
+    fresh: bool,
+) -> dict[str, Any]:
+    from myarchitec.daa import generate_daa
+    from myarchitec.dat import generate_dat
+    from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
+    from myarchitec.repo_mcp.system_landscape import extract_system_landscape
+
+    effective_profile: Literal["full", "express", "docs", "portfolio"]
+    if profile == "auto":
+        effective_profile = "portfolio" if diag["kind"] == "portfolio_dir" else "full"
+    else:
+        effective_profile = profile
+
+    if output_dir is not None:
+        out = Path(output_dir).expanduser().resolve()
+    elif effective_profile == "portfolio":
+        out = (Path("./audit-output") / "_portfolio").resolve()
+    else:
+        out = (Path("./audit-output") / diag["suggested_subdir"]).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    stale_specs = not with_specs and any((out / "specs" / name).is_file() for name in SPEC_FILENAMES)
+    pack_list = [p.strip() for p in packs.split(",") if p.strip()] if packs else ["auto"]
+    result: dict[str, Any] = {
+        "source": source_path,
+        "detected": diag,
+        "profile": effective_profile,
+        "output_dir": str(out),
+        "primary_html": None,
+        "artifacts": {},
+        "notes": [],
+    }
+
+    if effective_profile == "portfolio":
+        kafka_dir = out / "kafka"
+        sys_dir = out / "system"
+        kl = extract_kafka_landscape(
+            [source_path],
+            output_dir=kafka_dir,
+            formats=["json", "md", "html", "docx", "dot"],
+            discover=True,
+        )
+        sl = extract_system_landscape(
+            sources=[source_path],
+            output_dir=sys_dir,
+            discover=True,
+        )
+        result["kafka_landscape"] = kl.get("summary")
+        result["system_landscape"] = sl.get("summary")
+        result["artifacts"] = {
+            "kafka": kl.get("artifacts") or {},
+            "system": sl.get("artifacts") or {},
+        }
+        kl_html = (kl.get("artifacts") or {}).get("html") or str(kafka_dir / "kafka-landscape.html")
+        if kl_html and Path(kl_html).is_file():
+            result["primary_html"] = str(Path(kl_html).resolve())
+    elif effective_profile == "express":
+        pre = run_pre_audit(
+            source_path=source_path,
+            output_dir=out,
+            ref=ref,
+            allow_exec=allow_exec,
+            packs=packs or "auto",
+            render_report=True,
+            audience="executive",
+        )
+        result["audit_id"] = pre.get("audit_id")
+        result["metrics"] = pre.get("metrics")
+        result["artifacts"] = pre.get("files") or {}
+        result["primary_html"] = (pre.get("files") or {}).get("html")
+    elif effective_profile == "docs":
+        spec = bootstrap_spec_workspace(
+            source_path=source_path,
+            output_dir=out / "specs",
+            ref=ref,
+            render_initial_docs=with_specs,
+            project_name=config.project_name,
+        )
+        dat_res = generate_dat(
+            source_path=source_path,
+            output_dir=out / "dat",
+            ref=ref,
+            strict_mode=strict,
+        )
+        daa_res = generate_daa(source_path, out / "daa", ref=ref)
+        result["daa"] = daa_res["generated_files"]
+        front = write_dossier_front(out, config.project_name)
+        result["specs"] = spec.get("rendered") or spec.get("files")
+        result["dat"] = dat_res.get("generated_files")
+        result["artifacts"] = {
+            "specs_html": (spec.get("rendered") or {}).get("html_path"),
+            "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
+        }
+        result["artifacts"].update(front)
+        result["primary_html"] = (dat_res.get("generated_files") or {}).get("html") or (
+            spec.get("rendered") or {}
+        ).get("html_path")
+    else:
+        boot = bootstrap_audit_workspace(
+            source_path=source_path,
+            output_dir=out,
+            ref=ref,
+            profiles=pack_list,
+            run_tools=allow_exec,
+            allow_exec=allow_exec,
+            keep_previous=not fresh,
+        )
+        result["notes"] += boot["overview"]["human_notes"]
+        bootstrap_spec_workspace(
+            source_path=source_path,
+            output_dir=out / "specs",
+            ref=ref,
+            audit_results_path=boot["files"]["audit_results"],
+            render_initial_docs=with_specs,
+            project_name=config.project_name,
+        )
+        dat_res = generate_dat(
+            source_path=source_path,
+            output_dir=out / "dat",
+            ref=ref,
+            strict_mode=strict,
+        )
+        daa_res = generate_daa(source_path, out / "daa", ref=ref)
+        dos = build_project_dossier(
+            output_dir=out,
+            audience=audience,
+            source_path=source_path,
+            strict_cross_validation=False,
+        )
+        result["audit_id"] = boot.get("audit_id")
+        result["project_slug"] = dos.get("project_slug")
+        result["index_path"] = dos.get("index_path")
+        result["artifacts"] = {
+            "audit_html": ((dos.get("audit") or {}).get("generated_files") or {}).get("html"),
+            "audit_docx": ((dos.get("audit") or {}).get("generated_files") or {}).get("docx"),
+            "specs_html": (dos.get("specs") or {}).get("html_path"),
+            "specs_docx": (dos.get("specs") or {}).get("docx_path"),
+            "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
+            "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
+            "index": dos.get("index_path"),
+            **dos.get("front", {}),
+        }
+        result["primary_html"] = result["artifacts"].get("audit_html") or result["artifacts"].get("dat_html")
+
+    if stale_specs and effective_profile in ("full", "docs"):
+        result["notes"] += ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
+                           "Relancez avec --with-specs pour la mettre à jour."]
+    if open_browser and result.get("primary_html"):
+        _open_in_browser(Path(result["primary_html"]))
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="myarchitec",
-        description="CLI d'installation et de diagnostic pour MyArchitec.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="MyArchitec — Spécifications, Auto-DAT arc42, Audit Go/No-Go CAT & Portefeuille SI.",
+        epilog=(
+            "Parcours recommandés :\n"
+            "  Démarrer       : myarchitec analyze <repo_ou_dossier> --open  |  myarchitec ui --open  |  myarchitec doctor\n"
+            "  Analyser       : pre-audit, spec-discover, dat, kafka-flow, dossier, validate-dossier\n"
+            "  Portefeuille   : kafka-landscape, system-landscape, graph\n"
+            "  CI/CD & IA     : impact-pr, setup, mcp, packs, export-issues, supervision-manifest"
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_an = sub.add_parser(
+        "analyze",
+        help="Point d'entrée unique : détecte la cible (dépôt ou portefeuille) et génère le dossier complet.",
+    )
+    p_an.add_argument("source", nargs="?", default=".", help="Chemin local (dépôt ou dossier multi-dépôts) ou URL Git (défaut : dossier courant).")
+    p_an.add_argument("--out", default=None, help="Dossier de sortie (défaut: ./audit-output/<projet>).")
+    p_an.add_argument(
+        "--profile",
+        choices=["auto", "full", "express", "docs", "portfolio"],
+        default=None,
+        help="auto (défaut), full (Audit+DAA+DAT+Dossier), express (CODIR rapide), docs (DAA+DAT), portfolio (multi-dépôts).",
+    )
+    p_an.add_argument("--audience", choices=["full", "executive"], default=None, help="Format du Word d'audit (défaut : full).")
+    p_an.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_an.add_argument("--packs", default=None, help="Packs YAML (défaut: auto).")
+    p_an.add_argument("--allow-exec", action="store_true", help="Active les outils externes isolés.")
+    p_an.add_argument("--strict", action="store_true", help="Active le mode strict Auto-DAT.")
+    p_an.add_argument("--with-specs", action="store_true",
+                      help="Rédige aussi la spécification fonctionnelle et technique (01 à 03, Word, HTML).")
+    p_an.add_argument("--answers", default=None, help="Fichier de réponses (défaut : myarchitec.answers.yml du dépôt, puis du dossier de sortie).")
+    p_an.add_argument("--fresh", action="store_true", help="Repart de zéro : ne reprend pas les saisies de l'audit précédent.")
+    p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
+    p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_init = sub.add_parser("init", help="Crée `myarchitec.yml` (réglages du projet) à la racine d'un dépôt.")
+    p_init.add_argument("path", nargs="?", default=".", help="Racine du dépôt (défaut : dossier courant).")
 
     p_doc = sub.add_parser("doctor", help="Vérifie l'environnement, les schémas et les outils externes.")
     p_doc.add_argument("--json", action="store_true", help="Affiche le diagnostic au format JSON.")
@@ -750,10 +1123,34 @@ def main(argv: list[str] | None = None) -> int:
     p_kflow.add_argument("--service", action="append", default=[], help="Vue centrée sur ce service (répétable).")
     p_kflow.add_argument("--topic-prefix", default=None, help="Vue limitée aux topics de ce préfixe.")
     p_kflow.add_argument(
-        "--group", choices=("auto", "prefix", "none"), default="auto",
-        help="Regroupe les topics par famille dans le Mermaid (auto : au-delà de 40 topics).",
+        "--group", choices=("auto", "prefix", "groups", "none"), default="auto",
+        help="Rendu Mermaid : auto (familles > 15 topics), prefix, groups (nœuds CONSUMER_GROUP explicites) ou none.",
     )
+    p_kflow.add_argument("--trace", default=None, help="Trace tous les chemins aval multi-sauts depuis ce topic.")
+    p_kflow.add_argument("--hide-internal", action="store_true", help="Masque les topics techniques (retry, DLT/DLQ, Streams internes) dans les diagrammes.")
+    p_kflow.add_argument("--dot", action="store_true", help="Exporte aussi evidence/diagrams/kafka-flow.dot (Graphviz DOT).")
     p_kflow.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_dm = sub.add_parser(
+        "data-model",
+        help="Modèle de données lu dans le code (JPA, EF Core) et comparé aux scripts SQL et ModelSnapshot.",
+    )
+    p_dm.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_dm.add_argument("--out", default="./audit-output", help="Dossier de sortie (evidence/diagrams, work).")
+    p_dm.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_dm.add_argument("--fail-on-mismatch", action="store_true", help="Code de sortie 2 s'il reste un écart de gravité élevée.")
+    p_dm.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_daa = sub.add_parser(
+        "daa",
+        help="Dossier d'architecture applicative : domaines, composants, modèle de données, interfaces, flux et questions.",
+    )
+    p_daa.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.html, daa.md, daa.docx, daa-knowledge.json).")
+    p_daa.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_daa.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
+    p_daa.add_argument("--formats", default=None, help="Formats à écrire (défaut : md,json,docx,html).")
+    p_daa.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_kland = sub.add_parser(
         "kafka-landscape",
@@ -761,13 +1158,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_kland.add_argument(
         "sources", nargs="+",
-        help="Dossier(s) parent(s) de dépôts (découverts par leur .git, à 4 niveaux), dépôts ou URL Git.",
+        help="Dossier(s) parent(s) de dépôts (découverts par leur .git ou manifeste, à 4 niveaux), dépôts ou URL Git.",
     )
     p_kland.add_argument("--out", default="./audit-output/kafka-landscape", help="Dossier de sortie.")
     p_kland.add_argument(
         "--format", default="md,html,docx,json",
-        help="Formats écrits, séparés par des virgules (md, html, docx, json).",
+        help="Formats écrits, séparés par des virgules (md, html, docx, json, dot).",
     )
+    p_kland.add_argument("--trace", default=None, help="Trace les chemins bout-en-bout multi-dépôts depuis ce topic.")
+    p_kland.add_argument("--cluster-snapshot", default=None, help="Snapshot JSON cluster (topics/partitions/lag) ou liste texte .txt (kafka-topics --list) pour fusion hybride code × broker.")
     p_kland.add_argument("--no-discover", action="store_true", help="Chaque source est un dépôt, sans découverte.")
     p_kland.add_argument("--exclude", action="append", default=[], help="Motif d'exclusion supplémentaire (répétable).")
     p_kland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -795,11 +1194,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_sexp = sub.add_parser(
         "spec-export",
-        help="Exporte OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et/ou Structurizr DSL (`workspace.dsl`).",
+        help="Exporte OpenAPI 3.1, Structurizr DSL, FINOS CALM (`calm.json`) et/ou Backstage TechDocs (`techdocs/`).",
     )
     p_sexp.add_argument("target", help="Dossier specs/ existant (contenant work/) ou source (chemin/URL Git/manifeste).")
     p_sexp.add_argument("--out", default=None, help="Dossier de sortie (défaut: <target> si specs/, sinon ./audit-output/specs).")
-    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr.")
+    p_sexp.add_argument("--formats", default="openapi,structurizr", help="Formats séparés par virgule : openapi,structurizr,calm,techdocs.")
     p_sexp.add_argument("--project-name", default=None, help="Nom du projet dans les exports.")
     p_sexp.add_argument("--ref", default=None, help="Branche, tag ou commit cible si target est une source.")
     p_sexp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -830,6 +1229,9 @@ def main(argv: list[str] | None = None) -> int:
         default="full",
         help="Profil Word : full (13 sections, défaut) ou executive (synthèse CODIR/CAT).",
     )
+    p_dos.add_argument("--source", default=None, help="Dépôt source pour la validation croisée API/C4/preuves.")
+    p_dos.add_argument("--baseline", default=None, help="Dossier baseline pour vérifier la reproductibilité du diff.")
+    p_dos.add_argument("--no-strict-validation", action="store_true", help="N'interrompt pas la consolidation en cas d'écart QA croisé.")
     p_dos.add_argument("--open", action="store_true", help="Ouvre audit-dashboard.html (ou specs-dashboard.html) dans le navigateur.")
     p_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -917,7 +1319,247 @@ def main(argv: list[str] | None = None) -> int:
     p_dat_map.add_argument("--notes", default=None, help="Commentaire de traçabilité.")
     p_dat_map.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_graph = sub.add_parser(
+        "graph",
+        help="Construit ou migre un dossier vers le graphe de connaissances unifié AKM v2 (myarchitec-graph.json).",
+    )
+    graph_sub = p_graph.add_subparsers(dest="graph_action", required=True)
+    for g_cmd, g_help in (
+        ("build", "Construit myarchitec-graph.json depuis les livrables d'un dossier."),
+        ("migrate", "Migre en lecture seule un dossier existant vers myarchitec-graph.json."),
+    ):
+        pg = graph_sub.add_parser(g_cmd, help=g_help)
+        pg.add_argument("output_dir", help="Répertoire du dossier contenant les livrables JSON.")
+        pg.add_argument("--out", default=None, help="Chemin du fichier myarchitec-graph.json à écrire.")
+        pg.add_argument("--schema-version", choices=["2.0", "2.1"], default="2.1",
+                        help="Version du graphe : 2.1 (défaut), ou 2.0 pour un outil antérieur, sans entités ni bases.")
+        pg.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_imp = sub.add_parser(
+        "impact-pr",
+        help="Calcule l'impact architectural & documentaire (éléments STALE) d'une PR/commit sans LLM.",
+    )
+    p_imp.add_argument("repo", help="Chemin vers le dépôt Git local.")
+    p_imp.add_argument("--baseline", required=True, help="Dossier baseline contenant myarchitec-graph.json (ou livrables JSON).")
+    p_imp.add_argument("--base", default=None, help="Référence Git de base (défaut : premier parent de --head).")
+    p_imp.add_argument("--head", default="HEAD", help="Référence Git cible (défaut : HEAD).")
+    p_imp.add_argument("--current-audit", default=None, help="Fichier audit-results.json courant optionnel pour calculer le delta.")
+    p_imp.add_argument("--current-dat", default=None, help="Fichier dat-knowledge.json courant optionnel pour calculer le delta.")
+    p_imp.add_argument("--out", default=None, help="Dossier de sortie pour écrire pr-impact.json et pr-impact.md.")
+    p_imp.add_argument("--apply-stale", action="store_true", help="Écrit dans --out les copies du graphe/registre avec statut STALE.")
+    p_imp.add_argument("--fail-on-regression", action="store_true", help="Retourne le code 2 en cas de régression d'audit.")
+    p_imp.add_argument("--fail-on-stale", action="store_true", help="Retourne le code 2 si au moins un élément devient STALE.")
+    p_imp.add_argument("--fail-on-schema-risk", action="store_true",
+                       help="Retourne le code 2 si la PR introduit un risque élevé sur les données (écart code/base, perte de données, migration déjà appliquée modifiée).")
+    p_imp.add_argument("--no-data-impact", action="store_true", help="N'analyse pas les tables touchées.")
+    p_imp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_val_dos = sub.add_parser(
+        "validate-dossier",
+        help="Exécute les 5 contrôles de validation croisée inter-livrables sur un dossier MyArchitec.",
+    )
+    p_val_dos.add_argument("output_dir", help="Dossier contenant les livrables MyArchitec.")
+    p_val_dos.add_argument("--source", default=None, help="Chemin vers le dépôt source pour vérifier API/preuves.")
+    p_val_dos.add_argument("--baseline", default=None, help="Dossier baseline pour vérifier la reproductibilité du diff.")
+    p_val_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_sland = sub.add_parser(
+        "system-landscape",
+        help="Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées et Backstage catalog-info.yaml).",
+    )
+    p_sland.add_argument("sources", nargs="+", help="Dossier(s) parent(s) ou chemins de dépôts.")
+    p_sland.add_argument("--out", default=None, help="Dossier de sortie pour system-landscape.{json,md,mmd}.")
+    p_sland.add_argument("--no-discover", action="store_true", help="Traite chaque source directement sans découverte de sous-dépôts.")
+    p_sland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "init":
+        target = Path(args.path).expanduser() / CONFIG_FILENAME
+        if not target.parent.is_dir():
+            print(f"Erreur : `{target.parent}` n'est pas un dossier.", file=sys.stderr)
+            return 1
+        if target.exists():
+            print(f"`{target}` existe déjà : il n'a pas été modifié.")
+            return 0
+        target.write_text(CONFIG_TEMPLATE, encoding="utf-8")
+        print(f"Réglages créés -> {target}\n- Lancez ensuite : myarchitec analyze {args.path}")
+        return 0
+
+    if args.command == "analyze":
+        try:
+            res_an = run_analyze(
+                source_path=args.source,
+                output_dir=args.out,
+                profile=args.profile,
+                audience=args.audience,
+                ref=args.ref,
+                packs=args.packs,
+                allow_exec=args.allow_exec,
+                strict=args.strict,
+                open_browser=args.open,
+                with_specs=True if args.with_specs else None,
+                answers_path=args.answers,
+                fresh=args.fresh,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_an, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Analyse terminée ({res_an['profile']}) -> {res_an['output_dir']}\n"
+                f"- Cible : {res_an['detected']['label']}"
+            )
+            if res_an.get("primary_html"):
+                print(f"- Portail principal : {res_an['primary_html']}")
+            if res_an.get("index_path"):
+                print(f"- Index dossier : {res_an['index_path']}")
+            if synthesis := res_an["artifacts"].get("synthesis_docx"):
+                print(f"- Synthèse d'une page : {synthesis}")
+            if answers := res_an["artifacts"].get("answers"):
+                print(f"- Questions à compléter : {answers}")
+            for note in res_an.get("notes") or []:
+                print(f"- Attention : {note}")
+            print(f"- Ouvrir dans Studio : myarchitec ui --reports-dir \"{Path(res_an['output_dir']).parent}\" --open")
+        return 0
+
+    if args.command == "system-landscape":
+        from myarchitec.repo_mcp.system_landscape import extract_system_landscape
+
+        try:
+            res_sl = extract_system_landscape(
+                sources=args.sources,
+                output_dir=args.out,
+                discover=not args.no_discover,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(res_sl, indent=2, ensure_ascii=False))
+        else:
+            sm = res_sl["summary"]
+            print(
+                f"System Landscape : {sm['applications_count']} app(s), {sm['edges_count']} relation(s), "
+                f"{sm['shared_datastores_count']} BDD partagée(s), {sm['findings_count']} constat(s)"
+            )
+        return 0
+
+    if args.command == "impact-pr":
+        try:
+            res_imp = compute_documentation_impact(
+                repo_path=args.repo,
+                baseline_dir=args.baseline,
+                base_ref=args.base,
+                head_ref=args.head,
+                current_audit_results_path=args.current_audit,
+                current_dat_knowledge_path=args.current_dat,
+                apply_stale=args.apply_stale,
+                output_dir=args.out,
+                data_impact=not args.no_data_impact,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        md_text = render_pr_impact_markdown(res_imp)
+        if args.out:
+            from myarchitec.common.redaction import contains_unredacted_secret
+
+            out_p = Path(args.out).expanduser().resolve()
+            out_p.mkdir(parents=True, exist_ok=True)
+            json_file = out_p / "pr-impact.json"
+            md_file = out_p / "pr-impact.md"
+            serialized_json = json.dumps(res_imp, indent=2, ensure_ascii=False) + "\n"
+            leaked_json = contains_unredacted_secret(serialized_json)
+            if leaked_json:
+                print(
+                    f"Erreur [SECRET_EXPOSURE_BLOCKED]: Secret non masqué dans pr-impact.json ({', '.join(leaked_json)}).",
+                    file=sys.stderr,
+                )
+                return 1
+            json_file.write_text(serialized_json, encoding="utf-8")
+            md_file.write_text(md_text, encoding="utf-8")
+            res_imp["written_files"]["impact_json"] = str(json_file)
+            res_imp["written_files"]["impact_md"] = str(md_file)
+
+        if args.json:
+            print(json.dumps(res_imp, indent=2, ensure_ascii=False))
+        else:
+            print(md_text, end="")
+
+        s = res_imp["summary"]
+        stale_total = s["stale_specs_count"] + s["stale_requirements_count"] + s["stale_adrs_count"]
+        if args.fail_on_regression and s.get("has_audit_regression"):
+            return 2
+        if args.fail_on_stale and stale_total > 0:
+            return 2
+        if args.fail_on_schema_risk and s.get("schema_risks_high"):
+            return 2
+        return 0
+
+    if args.command == "validate-dossier":
+        try:
+            res_cv = validate_dossier_consistency(
+                output_dir=args.output_dir,
+                source_path=args.source,
+                baseline_dir=args.baseline,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            print(json.dumps(res_cv, indent=2, ensure_ascii=False))
+        else:
+            sm = res_cv["summary"]
+            print(
+                f"Validation croisée : {'VALIDE' if res_cv['valid'] else 'ÉCHEC'} "
+                f"({sm['passed']} réussis, {sm['failed']} échecs, {sm['skipped']} ignorés)"
+            )
+            for err in res_cv["errors"]:
+                print(f"  [ERR] ({err['check']}) {err['message']}", file=sys.stderr)
+            for w in res_cv["warnings"]:
+                print(f"  [WARN] {w}")
+        return 0 if res_cv["valid"] else 2
+
+    if args.command == "graph":
+        try:
+            res_g = (
+                migrate_dossier_to_graph(args.output_dir, output_path=args.out, schema_version=args.schema_version)
+                if args.graph_action == "migrate"
+                else build_unified_graph(args.output_dir, output_path=args.out, write_file=True, schema_version=args.schema_version)
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(res_g, indent=2, ensure_ascii=False))
+        else:
+            gs = res_g["stats"]
+            print(
+                f"Graphe AKM v2 ({res_g['graph_id']}) -> {res_g['graph_path']}\n"
+                f"- Nœuds : {gs['nodes_total']} · Arêtes : {gs['edges_total']} · Artefacts : {len(res_g['source_artifacts'])}"
+            )
+        return 0
 
     if args.command == "dat":
         from myarchitec.dat import (
@@ -1112,6 +1754,9 @@ def main(argv: list[str] | None = None) -> int:
                 project_name=args.project_name,
                 convert_pdf=args.convert_pdf,
                 audience=args.audience,
+                source_path=args.source,
+                baseline_dir=args.baseline,
+                strict_cross_validation=not args.no_strict_validation,
             )
         except AuditError as exc:
             if args.json:
@@ -1166,8 +1811,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "spec-export":
         try:
             raw_formats = [f.strip().lower() for f in str(args.formats).split(",") if f.strip()]
-            valid_formats: list[Literal["openapi", "structurizr"]] = [
-                f for f in raw_formats if f in ("openapi", "structurizr")
+            allowed_formats = ("openapi", "structurizr", "calm", "techdocs", "madr")
+            valid_formats: list[Literal["openapi", "structurizr", "calm", "techdocs", "madr"]] = [
+                f for f in raw_formats if f in allowed_formats
             ]  # type: ignore[assignment]
             if not valid_formats:
                 valid_formats = ["openapi", "structurizr"]
@@ -1251,6 +1897,7 @@ def main(argv: list[str] | None = None) -> int:
             land = extract_kafka_landscape(
                 args.sources, output_dir=args.out, formats=args.format.split(","),
                 extra_excludes=args.exclude, discover=not args.no_discover,
+                trace_topic=args.trace, cluster_snapshot_path=args.cluster_snapshot,
             )
         except (AuditError, ValueError) as exc:
             if args.json:
@@ -1277,8 +1924,56 @@ def main(argv: list[str] | None = None) -> int:
         for r in land["repositories"]:
             if r.get("error"):
                 print(f"- dépôt non lu : {r['name']} ({r['error']})")
+        if land.get("trace"):
+            tr = land["trace"]
+            print(
+                f"Trace '{tr['start_topic']}' -> {tr['paths_count']} chemin(s), "
+                f"destinations finales : {', '.join(tr['final_destinations']) or '—'}"
+            )
         print("Fichiers : " + ", ".join(land["artifacts"].values()))
         return 0
+
+    if args.command in ("data-model", "daa"):
+        try:
+            if args.command == "daa":
+                from myarchitec.daa import generate_daa
+
+                daa = generate_daa(args.source, args.out, ref=args.ref, project_name=args.project_name,
+                                   formats=None if args.formats is None else [f.strip() for f in args.formats.split(",") if f.strip()])
+            else:
+                from myarchitec.repo_mcp.data_model import extract_data_model
+
+                model = extract_data_model(args.source, ref=args.ref, output_dir=args.out)
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.command == "daa":
+            if args.json:
+                print(json.dumps(daa, indent=2, ensure_ascii=False))
+                return 0
+            s = daa["summary"]
+            print(f"Dossier d'architecture applicative -> {', '.join(daa['generated_files'].values())}")
+            print(f"- {s['domains']} domaine(s), {s['components']} composant(s), {s['endpoints']} point(s) d'entrée")
+            print(f"- {s['entities']} entité(s), {s['mismatches']} écart(s) avec le schéma, {s['questions']} question(s) ouverte(s)")
+            return 0
+        s = model["summary"]
+        failed = args.fail_on_mismatch and s["mismatches_high"] > 0
+        if args.json:
+            print(json.dumps(model, indent=2, ensure_ascii=False, default=str))
+            return 2 if failed else 0
+        print(f"Modèle de données -> {s['entities']} entité(s), {s['relations']} relation(s), {s['schemas']} schéma(s) lu(s)")
+        for m in model["mismatches"][:20]:
+            print(f"- [{m['severity']}] {m['label']} : {m['table']}{'.' + m['column'] if m['column'] else ''}"
+                  f" ({m['code_evidence'] or m['schema_evidence']})")
+        if s["mismatches"] > 20:
+            print(f"- … {s['mismatches'] - 20} autre(s) écart(s) dans le JSON")
+        if s["limits"]:
+            print(f"Relevé partiel : {s['limits']} élément(s) non résolu(s), listés dans le JSON")
+        print("Fichiers : " + ", ".join([*model["artifacts"]["mmd_files"], model["artifacts"]["json"]]))
+        return 2 if failed else 0
 
     if args.command == "kafka-flow":
         from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
@@ -1287,6 +1982,7 @@ def main(argv: list[str] | None = None) -> int:
             graph = extract_kafka_flow(
                 args.source, ref=args.ref, output_dir=args.out, render_png=args.png,
                 focus_services=args.service, topic_prefix=args.topic_prefix, group=args.group,
+                trace=args.trace, hide_internal=args.hide_internal, render_dot_file=args.dot,
             )
         except AuditError as exc:
             if args.json:
@@ -1307,7 +2003,18 @@ def main(argv: list[str] | None = None) -> int:
             )
         if not graph["coverage"]["complete"]:
             print("Relevé partiel : " + " ; ".join(graph["coverage"]["reasons"]))
-        files = graph["artifacts"]["mmd_files"] + graph["artifacts"]["png_files"] + graph["artifacts"]["json_files"]
+        if graph.get("trace"):
+            tr = graph["trace"]
+            print(
+                f"Trace '{tr['start_topic']}' -> {tr['paths_count']} chemin(s), "
+                f"destinations finales : {', '.join(tr['final_destinations']) or '—'}"
+            )
+        files = (
+            graph["artifacts"]["mmd_files"]
+            + graph["artifacts"].get("dot_files", [])
+            + graph["artifacts"]["png_files"]
+            + graph["artifacts"]["json_files"]
+        )
         print("Fichiers : " + ", ".join(files))
         return 0
 

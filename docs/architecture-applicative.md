@@ -1,0 +1,117 @@
+# Architecture applicative (DAA) et modèle de données
+
+Le **DAA** répond à une question : comment l'application est-elle construite ? Il ne contient que ce que le code permet d'établir. Le DAT traite l'exploitation, l'audit traite la conformité.
+
+```bash
+myarchitec daa <source> --out ./audit-output/daa          # daa.html, daa.md, daa.docx, daa-knowledge.json
+myarchitec daa <source> --formats md,json                 # sans le Word
+myarchitec data-model <source> --out ./audit-output       # work/data-model.json, evidence/diagrams/data-model.mmd
+myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'il reste un écart élevé
+```
+
+`myarchitec analyze` produit aussi le DAA, sauf en profil `express` ou `portfolio`.
+
+## Contenu du DAA
+
+1. Périmètre et domaines, avec les entités atteintes par chaque domaine
+2. Composants et dépendances
+3. Modèle de données
+4. Interfaces : API, événements, traitements planifiés, systèmes externes
+5. Flux principaux, un par domaine
+6. Règles de gestion et contrôles d'accès lus dans le code
+7. Écarts et dettes
+8. Questions ouvertes, chacune avec son destinataire
+
+Une section sans matière n'est pas écrite.
+
+Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+
+### Portail HTML
+
+`daa.html` est un fichier unique, lisible hors ligne : aucune ressource externe n'est chargée.
+
+- **Rien n'est plafonné.** Le Markdown et le Word s'arrêtent à 40 ou 80 lignes par tableau et à 6 flux ; le portail donne toutes les lignes et tous les flux. Au-delà de 40 lignes, un bouton ouvre la suite.
+- **Une fiche par entité** : tous ses attributs, ses relations, les entités qui la référencent, les points d'entrée qui l'atteignent et ses écarts avec le schéma. Les schémas et les tableaux y mènent. Un nom porté par deux entités ne reçoit pas de lien : il serait arbitraire.
+- **Schémas vectoriels** à taille lisible, qui défilent s'ils sont larges. Toucher un composant isole ses dépendances. Une matrice remplace le graphe au-delà de 28 dépendances.
+- **Preuve de chaque appel** sous chaque flux.
+- **Recherche** dans les lignes, les puces et les fiches ; `/` ou `Ctrl+K` y place le curseur.
+
+La barre du haut relie les cinq portails : audit, spécifications, architecture applicative, DAT et Kafka. Elle est remise à jour dans chacun quand un portail s'ajoute, quel que soit l'ordre de génération.
+
+### Version Word
+
+`daa.docx` reprend tout `daa.md`, avec page de garde, sommaire et diagrammes en images (dossier `figures/`).
+
+- Les figures sont posées à l'échelle 1 : la police n'y descend pas sous 6 pt et aucun nom n'est tronqué.
+- Au-delà de 28 dépendances, le graphe des composants devient une matrice : la ligne utilise la colonne.
+- Un modèle de données trop grand pour une page ne montre que ses clés, puis que ses noms. La légende le dit. S'il ne tient toujours pas, le Word renvoie à `daa.md`.
+- À l'ouverture, Word propose de mettre à jour les champs : acceptez pour obtenir les numéros de page du sommaire.
+
+## Ce que lit le modèle de données
+
+| Source | Lu | Non lu |
+|---|---|---|
+| **JPA / Hibernate** | `@Entity`, `@Table`, `@Column`, relations, `@JoinColumn`, `@JoinTable`, `@MappedSuperclass`, `@Embedded`, `@AttributeOverride`, héritage, constantes, nommage Spring Boot | mapping XML, Kotlin, stratégie de nommage propre au projet |
+| **EF Core** | `DbSet`, annotations, Fluent API, `IEntityTypeConfiguration`, conventions, clés fantômes, types embarqués, JSON, TPH/TPT/TPC | noms recalculés par une boucle, effets des extensions tierces |
+| **Schéma** | `CREATE`/`ALTER`/`DROP`/`RENAME` rejoués dans l'ordre (Flyway, `schema.sql`), vues, `ModelSnapshot` | Liquibase, procédures, SQL construit à l'exécution |
+
+Dapper, JDBC, MyBatis et NHibernate ne sont pas lus.
+
+## Tables touchées par une PR
+
+```bash
+myarchitec impact-pr . --baseline ./audit-output --base main --head HEAD --fail-on-schema-risk
+```
+
+Le modèle est lu des deux côtés de la PR, depuis l'ancêtre commun avec la base. Le rapport donne, preuves à l'appui :
+
+- les tables créées, supprimées, renommées ou modifiées, côté code et côté scripts ;
+- celles dont seul le dépôt d'accès (`…Repository`) a changé ;
+- les cas d'usage qui les atteignent, si le dossier de référence contient le DAA.
+
+| Risque signalé | Gravité |
+|---|---|
+| Table ou colonne supprimée en base, ou supprimée puis recréée | élevée |
+| Migration versionnée déjà présente, puis modifiée | élevée |
+| Écart code/base introduit par la PR | celle de l'écart |
+| Colonne ajoutée dans un schéma et oubliée dans un autre qui était à jour | moyenne |
+| Colonne obligatoire sans valeur par défaut, changement de type | moyenne |
+
+`--fail-on-schema-risk` rend le code 2 s'il reste un risque élevé. `--no-data-impact` désactive cette lecture. Un renommage n'est jamais compté comme une perte : il faut une instruction `RENAME`, ou le même champ avec un autre nom.
+
+## Qualification et écarts
+
+- `DECLARED` : le nom est écrit dans le code. `INFERRED` : il vient d'une convention. `UNKNOWN` : il n'a pas pu être résolu.
+- Aucun écart n'est affirmé sur un nom `UNKNOWN`, sur une table dont un `ALTER` n'a pas été compris, ni quand un changelog Liquibase n'a pas été rejoué.
+- Une entité dont la classe de base est hors du code lu est dite incomplète : ses colonnes en trop en base ne sont pas signalées.
+
+| Écart | Gravité |
+|---|---|
+| Table ou colonne attendue par le code, absente du schéma | élevée si le nom est déclaré, moyenne s'il vient d'une convention, faible si un autre schéma lu est conforme |
+| Colonne obligatoire en base, sans valeur par défaut, inconnue du code | élevée |
+| Colonne ou table en base non lue par le code, obligation différente | faible |
+
+## Exactitude mesurée
+
+Colonnes attendues par le code, comparées au schéma du dépôt. Pour EF Core, ce schéma est le `ModelSnapshot` écrit par EF lui-même. La mesure porte sur les tables présentes des deux côtés et exclut les entités incomplètes.
+
+**Premier passage, sur des dépôts jamais ouverts pendant la mise au point** (décembre 2026) :
+
+| Dépôt | Langage | Tables | Colonnes communes | Précision | Rappel |
+|---|---|---|---|---|---|
+| BTCPay Server | C# | 52 | 337 | 1,000 | 1,000 |
+| ccd-definition-store-api | Java | 41 | 388 | 0,987 | 0,980 |
+| openremote | Java | 13 | 108 | 0,956 | 0,964 |
+| Ombi (`OmbiContext`) | C# | 35 | 251 | 0,890 | 0,988 |
+
+L'instantané `OmbiContext` est ancien : une partie de l'écart est réelle. Les défauts révélés par ce passage ont été corrigés ensuite.
+
+**Dépôts ayant servi à la mise au point**, à lire comme un contrôle de non-régression :
+
+| Dépôt | Langage | Tables | Colonnes communes | Précision | Rappel |
+|---|---|---|---|---|---|
+| Bitwarden (3 instantanés à jour) | C# | 71 | 775 | 1,000 | 1,000 |
+| ThingsBoard | Java | 89 | 940 | 1,000 | 0,998 |
+| Kavita | C# | 58 | 657 | 1,000 | 0,997 |
+| Jellyfin | C# | 31 | 312 | 1,000 | 1,000 |
+| Spring PetClinic | Java | 7 | 24 | 1,000 | 1,000 |

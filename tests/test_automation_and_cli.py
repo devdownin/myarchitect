@@ -198,7 +198,8 @@ def test_bootstrap_and_incremental_state_workflow(tmp_path: Path) -> None:
     assert "AKIAIOSFODNN7EXAMPLE" not in up_f["finding"]["proofs"][0]["excerpt"]
 
     # 2. Mettre à jour STD-019 (poids 2.0) en non_compliant + STD-001..006 en compliant
-    #    (score pondéré 6.2 / 8.2 = 75.6 -> GOOD, plafonné à MEDIUM par le constat critique)
+    #    STD-034 (poids 1.5) est pré-évalué conforme par le catalogue EOL (versions supportées)
+    #    (score pondéré 7.7 / 9.7 = 79.4 -> GOOD, plafonné à MEDIUM par le constat critique)
     set_compliance_entry(
         audit_results_path=results_path,
         req_id="STD-019",
@@ -222,7 +223,7 @@ def test_bootstrap_and_incremental_state_workflow(tmp_path: Path) -> None:
         confidence="high",
         justification="Domaine isolé.",
     )
-    assert comp_after_crit["summary"]["overall_maturity"]["score_0_100"] == 75.6
+    assert comp_after_crit["summary"]["overall_maturity"]["score_0_100"] == 79.4
     assert comp_after_crit["summary"]["overall_maturity"]["level"] == MaturityLevel.MEDIUM.value
     assert comp_after_crit["summary"]["overall_maturity"]["capped_by_critical_finding"] is True
 

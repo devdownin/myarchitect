@@ -141,6 +141,18 @@
       "title": "Files",
       "type": "object"
     },
+    "registry_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Registry Path"
+    },
     "docx_path": {
       "anyOf": [
         {
@@ -215,6 +227,38 @@
       },
       "title": "Warnings",
       "type": "array"
+    },
+    "completeness_status": {
+      "default": "instructed",
+      "description": "`draft` tant qu'il reste des marqueurs « à compléter » hors des zones d'ombre.",
+      "enum": [
+        "draft",
+        "instructed"
+      ],
+      "title": "Completeness Status",
+      "type": "string"
+    },
+    "draft_markers": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Marqueurs de brouillon par document, hors section « Zones d'ombre & hypothèses ».",
+      "title": "Draft Markers",
+      "type": "object"
+    },
+    "coverage": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Couverture du brouillon (`spec-bootstrap`) : déclencheurs, domaines et règles trouvés / retenus, extraction plafonnée. `partial` quand quelque chose a été laissé de côté.",
+      "title": "Coverage"
     }
   },
   "required": [

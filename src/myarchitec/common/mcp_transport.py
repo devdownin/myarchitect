@@ -1,4 +1,4 @@
-"""Utilitaires de transport MCP multi-protocole (`stdio`, `streamable-http`, `sse`), `/health`, Bearer auth et `/reports/`."""
+"""Utilitaires de transport MCP multi-protocole (`stdio`, `streamable-http`, `sse`), `/health`, Bearer ou OIDC et `/reports/`."""
 
 from __future__ import annotations
 
@@ -18,9 +18,10 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Respon
 
 from .errors import AuditError
 from .exclusions import ensure_within_root
+from .oidc_auth import OidcBearerASGIApp, OidcSettings
 
 ALLOWED_REPORT_EXTENSIONS = frozenset(
-    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv"}
+    {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv", ".mmd", ".dsl", ".dot", ".txt"}
 )
 
 
@@ -66,7 +67,10 @@ def register_health_route(server: MCPServer, info_fn: Callable[[], dict[str, Any
 
     @server.custom_route("/health", methods=["GET"], name="health")
     async def health(_request: Request) -> Response:
-        return JSONResponse({"status": "ok", **info_fn()})
+        return JSONResponse(
+            {"status": "ok", **info_fn()},
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
 
 def _collect_report_links(root: Path) -> list[str]:
@@ -101,7 +105,14 @@ def register_reports_routes(server: MCPServer, reports_dir: str | Path) -> None:
             url_prefix="/reports",
             extra_raw_links=files,
         )
-        return HTMLResponse(body, headers={"X-Content-Type-Options": "nosniff"})
+        return HTMLResponse(
+            body,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "SAMEORIGIN",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
 
     @server.custom_route("/reports", methods=["GET"], name="reports_root")
     async def reports_root(request: Request) -> Response:
@@ -135,7 +146,11 @@ def register_reports_routes(server: MCPServer, reports_dir: str | Path) -> None:
         if not target.is_file():
             return JSONResponse({"error": "not_found", "message": "Livrable introuvable."}, status_code=404)
 
-        headers = {"X-Content-Type-Options": "nosniff"}
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            "Referrer-Policy": "no-referrer",
+        }
         if target.suffix.lower() == ".docx":
             headers["Content-Disposition"] = f'attachment; filename="{target.name}"'
         return FileResponse(target, headers=headers)
@@ -182,6 +197,32 @@ def add_transport_args(parser: argparse.ArgumentParser) -> None:
         help="Jeton Bearer requis sur /mcp, /sse et /reports/ (laisser vide pour mode local sans auth).",
     )
     parser.add_argument(
+        "--auth-mode",
+        choices=("bearer", "oidc"),
+        default=os.getenv("MYARCHITEC_MCP_AUTH_MODE", "bearer"),
+        help="bearer : jeton statique (--auth-token) ; oidc : JWT d'un fournisseur d'identité, jeton statique refusé.",
+    )
+    parser.add_argument(
+        "--oidc-issuer",
+        default=os.getenv("MYARCHITEC_MCP_OIDC_ISSUER"),
+        help="Mode oidc : émetteur, comparé tel quel au claim iss.",
+    )
+    parser.add_argument(
+        "--oidc-audience",
+        default=os.getenv("MYARCHITEC_MCP_OIDC_AUDIENCE"),
+        help="Mode oidc : audience exigée dans le claim aud.",
+    )
+    parser.add_argument(
+        "--oidc-jwks-uri",
+        default=os.getenv("MYARCHITEC_MCP_OIDC_JWKS_URI"),
+        help="Mode oidc : JWKS de l'émetteur ; absent, découvert par /.well-known/openid-configuration.",
+    )
+    parser.add_argument(
+        "--oidc-scope",
+        default=os.getenv("MYARCHITEC_MCP_OIDC_SCOPE", "myarchitec.read"),
+        help="Mode oidc : portée exigée (claim scope ou scp) ; vide pour n'en exiger aucune.",
+    )
+    parser.add_argument(
         "--serve-reports",
         default=os.getenv("MYARCHITEC_SERVE_REPORTS"),
         help="Dossier audit-output à exposer en lecture seule sous /reports/.",
@@ -198,7 +239,7 @@ def build_transport_security(allowed_hosts: str | None) -> TransportSecuritySett
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
-        allowed_origins=[f"http://{h}" for h in hosts],
+        allowed_origins=[origin for h in hosts for origin in (f"http://{h}", f"https://{h}")],
     )
 
 
@@ -212,6 +253,7 @@ def build_http_app(
     allowed_hosts: str | None = None,
     auth_token: str | None = None,
     serve_reports: str | Path | None = None,
+    oidc: OidcSettings | None = None,
 ) -> Any:
     """Construit l'application ASGI HTTP (`streamable-http` ou `sse`) avec `/reports/` et Bearer auth optionnels."""
     if serve_reports:
@@ -232,9 +274,26 @@ def build_http_app(
         )
 
     cleaned_token = (auth_token or "").strip()
+    if oidc is not None:
+        if cleaned_token:
+            # Deux modes exclusifs : accepter aussi le secret statique en ferait la porte la plus facile.
+            raise ValueError("Mode OIDC : --auth-token / MYARCHITEC_MCP_AUTH_TOKEN doit rester vide.")
+        return OidcBearerASGIApp(app, oidc)
     if cleaned_token:
         app = BearerAuthASGIApp(app, cleaned_token)
     return app
+
+
+def oidc_settings_from_args(args: argparse.Namespace) -> OidcSettings | None:
+    """``None`` en mode ``bearer`` ; en mode ``oidc``, des réglages validés ou une erreur qui nomme le manque."""
+    if getattr(args, "auth_mode", "bearer") != "oidc":
+        return None
+    return OidcSettings(
+        issuer=(getattr(args, "oidc_issuer", None) or "").strip(),
+        audience=(getattr(args, "oidc_audience", None) or "").strip(),
+        scope=(getattr(args, "oidc_scope", None) or "").strip() or None,
+        jwks_uri=(getattr(args, "oidc_jwks_uri", None) or "").strip() or None,
+    )
 
 
 class _IgnoreBenignUpgradeFilter(logging.Filter):
@@ -319,6 +378,7 @@ def run_mcp_server(server: MCPServer, args: argparse.Namespace) -> None:
         allowed_hosts=getattr(args, "allowed_hosts", None),
         auth_token=getattr(args, "auth_token", None),
         serve_reports=getattr(args, "serve_reports", None),
+        oidc=oidc_settings_from_args(args),
     )
     uvicorn.run(
         app,

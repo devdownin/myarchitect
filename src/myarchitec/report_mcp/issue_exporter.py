@@ -6,9 +6,12 @@ from collections.abc import Sequence
 import csv
 import io
 from pathlib import Path
+import re
 from typing import Any, Literal
+import unicodedata
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.labels import SEVERITY_FR
 from myarchitec.common.models import Finding, RemediationAction
 from myarchitec.common.redaction import contains_unredacted_secret
 
@@ -28,6 +31,20 @@ DEFAULT_EXPORT_NAMES: dict[str, str] = {
 }
 
 
+def _csv_safe(value: object) -> str:
+    """Neutralise l'injection de formules tableur (Excel/LibreOffice) dans les cellules CSV."""
+    text = "" if value is None else str(value)
+    stripped = text.lstrip()
+    if stripped and stripped[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _jira_label_slug(raw: str) -> str:
+    normalized = unicodedata.normalize("NFKD", str(raw or "")).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", normalized.lower()).strip("-")
+
+
 def _collect_finding_context(
     action: RemediationAction,
     findings_by_id: dict[str, Finding],
@@ -41,7 +58,8 @@ def _collect_finding_context(
             continue
         if finding.domain and finding.domain not in domains:
             domains.append(finding.domain)
-        summaries.append(f"- **{finding.finding_id}** ({finding.severity.value}): {finding.title}")
+        sev_fr = SEVERITY_FR.get(finding.severity, finding.severity.value)
+        summaries.append(f"- **{finding.finding_id}** ({sev_fr}): {finding.title}")
         for comp in finding.affected_components:
             if comp not in affected:
                 affected.append(comp)
@@ -109,24 +127,25 @@ def export_remediation_issues(
             if act.is_quick_win:
                 labels.append("quick-win")
             for dom in domains:
-                slug_dom = dom.lower().replace(" ", "-").replace("&", "").replace("--", "-").strip("-")
+                slug_dom = _jira_label_slug(dom)
                 if slug_dom and slug_dom not in labels:
                     labels.append(slug_dom)
             desc_parts = [f"Action d'audit {act.action_id} ({results.metadata.project})."]
             if f_summaries:
                 desc_parts.append("Constats associés :\n" + "\n".join(f_summaries))
             if affected:
-                desc_parts.append("Composants / fichiers concernés : " + ", ".join(affected[:15]))
+                extra = f" (+{len(affected) - 15} autres)" if len(affected) > 15 else ""
+                desc_parts.append("Composants / fichiers concernés : " + ", ".join(affected[:15]) + extra)
             writer.writerow(
                 [
-                    f"[{act.action_id}] {act.title}",
+                    _csv_safe(f"[{act.action_id}] {act.title}"),
                     "Task",
                     JIRA_PRIORITY_MAP.get(act.priority.value, "Medium"),
-                    " ".join(labels),
+                    _csv_safe(" ".join(labels)),
                     f"{act.effort_estimate.min_days:g}-{act.effort_estimate.max_days:g}",
-                    "\n\n".join(desc_parts),
-                    act.acceptance_criteria,
-                    ", ".join(act.related_findings),
+                    _csv_safe("\n\n".join(desc_parts)),
+                    _csv_safe(act.acceptance_criteria),
+                    _csv_safe(", ".join(act.related_findings)),
                     "Oui" if act.is_quick_win else "Non",
                 ]
             )
@@ -141,7 +160,7 @@ def export_remediation_issues(
                 "Priorité",
                 "Quick Win",
                 "Action",
-                "Effort estimé (j)",
+                "Effort estimé (j-h)",
                 "Constats liés",
                 "Dépendances",
                 "Critère d'acceptation",
@@ -150,14 +169,14 @@ def export_remediation_issues(
         for act in actions:
             writer.writerow(
                 [
-                    act.action_id,
-                    act.priority.value,
+                    _csv_safe(act.action_id),
+                    _csv_safe(act.priority.value),
                     "Oui" if act.is_quick_win else "Non",
-                    act.title,
+                    _csv_safe(act.title),
                     f"{act.effort_estimate.min_days:g}-{act.effort_estimate.max_days:g}",
-                    ", ".join(act.related_findings),
-                    ", ".join(act.dependencies),
-                    act.acceptance_criteria,
+                    _csv_safe(", ".join(act.related_findings)),
+                    _csv_safe(", ".join(act.dependencies)),
+                    _csv_safe(act.acceptance_criteria),
                 ]
             )
         content = buf.getvalue()

@@ -200,4 +200,51 @@ def _absence_signals(flow: dict[str, Any]) -> list[dict[str, Any]]:
                 ),
                 "matches": [_site(s, e["topic"]) for e in groupless for s in e.get("sites", [])[:1]],
             })
+
+        no_pkey = [
+            e for e in edges
+            if e["service"] == name
+            and e["kind"] == "produces"
+            and e.get("has_partition_key") is False
+            and not DLQ_RE.search(e["topic"])
+            and not RETRY_RE.search(e["topic"])
+        ]
+        if no_pkey:
+            signals.append({
+                "rule_id": "KAFKA-008",
+                "title": f"Production sans clé de partitionnement explicite : {name}",
+                "requirements": ["STD-013"],
+                "occurrences": len(no_pkey),
+                "structural": False,
+                "observation": (
+                    f"{name} produit sur {', '.join(sorted({e['topic'] for e in no_pkey}))} sans clé de "
+                    "partitionnement explicite (répartition round-robin/sticky). Vérifier si l'ordonnancement "
+                    "par entité métier est requis."
+                ),
+                "matches": [_site(s, e["topic"]) for e in no_pkey for s in e.get("sites", [])[:1]],
+            })
+
+        orphan_groups = [
+            g for g in service.get("consumer_groups", [])
+            if not g.get("topics")
+        ]
+        if orphan_groups and not _unresolved(flow, "consumes", name):
+            g_names = sorted({str(g.get("group") or "") for g in orphan_groups if g.get("group")})
+            if g_names:
+                signals.append({
+                    "rule_id": "KAFKA-009",
+                    "title": f"Groupe(s) de consommateurs orphelin(s) sans lecture reliée : {name}",
+                    "requirements": ["STD-013"],
+                    "occurrences": len(g_names),
+                    "structural": False,
+                    "observation": (
+                        f"{name} déclare le(s) groupe(s) {', '.join(g_names)} sans aucun topic consommé relié "
+                        "dans le code analysé : vérifier s'il s'agit d'une configuration résiduelle."
+                    ),
+                    "matches": [
+                        _site(s, g["group"])
+                        for g in orphan_groups
+                        for s in (g.get("sites") or [])[:1]
+                    ],
+                })
     return signals

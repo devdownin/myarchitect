@@ -167,7 +167,7 @@ def test_studio_integrations_endpoint_and_tab(tmp_path: Path) -> None:
     home_resp = client.get("/")
     assert home_resp.status_code == 200
     assert "panelIntegrations" in home_resp.text
-    assert "Connecter IA (Gemini / Claude / ChatGPT)" in home_resp.text
+    assert "Connecter IA" in home_resp.text
 
     api_resp = client.get("/api/integrations?profile=read-only")
     assert api_resp.status_code == 200

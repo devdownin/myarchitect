@@ -85,10 +85,11 @@ def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
     angle_rad = math.radians(180.0 - (score / 100.0) * 180.0)
     r_inner, r_outer, r_dot = 0.66, 1.02, 0.86
     if significant:
+        needle_color = DARK_RED if mat.capped_by_critical_finding else PRIMARY
         ax.plot(
             [r_inner * math.cos(angle_rad), r_outer * math.cos(angle_rad)],
             [r_inner * math.sin(angle_rad), r_outer * math.sin(angle_rad)],
-            color=PRIMARY,
+            color=needle_color,
             linewidth=3.4,
             solid_capstyle="round",
             zorder=5,
@@ -98,11 +99,21 @@ def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
                 (r_dot * math.cos(angle_rad), r_dot * math.sin(angle_rad)),
                 0.052,
                 facecolor="white",
-                edgecolor=PRIMARY,
+                edgecolor=needle_color,
                 linewidth=2.6,
                 zorder=6,
             )
         )
+        if mat.capped_by_critical_finding:
+            cap_rad = math.radians(180.0 - (69.0 / 100.0) * 180.0)
+            ax.plot(
+                [0.68 * math.cos(cap_rad), 1.04 * math.cos(cap_rad)],
+                [0.68 * math.sin(cap_rad), 1.04 * math.sin(cap_rad)],
+                color=DARK_RED,
+                linewidth=2.0,
+                linestyle="--",
+                zorder=4,
+            )
 
     # Labels extrêmes et repères
     for val in (0, 40, 70, 90, 100):
@@ -144,8 +155,8 @@ def render_compliance_by_domain(results: AuditResults, output_path: Path) -> Pat
     if not domains:
         domains = ["Aucun domaine"]
 
-    fig_h = max(3.4, 0.45 * len(domains) + 1.5)
-    fig, ax = plt.subplots(figsize=(8.2, fig_h))
+    fig_h = max(3.6, 0.48 * len(domains) + 1.8)
+    fig, ax = plt.subplots(figsize=(7.2, fig_h))
 
     series_spec = [
         (ComplianceStatus.COMPLIANT, "CONFORME", GREEN, None),
@@ -155,6 +166,7 @@ def render_compliance_by_domain(results: AuditResults, output_path: Path) -> Pat
         (ComplianceStatus.NOT_APPLICABLE, "NON APPLICABLE", LIGHT_GRAY, None),
     ]
 
+    row_totals = np.array([sum(by_dom[d].values()) for d in domains], dtype=float)
     y = np.arange(len(domains))
     left = np.zeros(len(domains))
     for status, label, color, hatch in series_spec:
@@ -170,36 +182,46 @@ def render_compliance_by_domain(results: AuditResults, output_path: Path) -> Pat
             hatch=hatch,
         )
         for idx, bar in enumerate(bars):
-            if vals[idx] >= 1:
+            tot = row_totals[idx] if row_totals[idx] > 0 else 1.0
+            if vals[idx] >= 1 and (vals[idx] / tot) >= 0.08:
                 cx = left[idx] + vals[idx] / 2.0
                 txt_color = "white" if status in (ComplianceStatus.COMPLIANT, ComplianceStatus.NON_COMPLIANT) else "#111827"
-                ax.text(cx, y[idx], f"{int(vals[idx])}", ha="center", va="center", fontsize=8, fontweight="bold", color=txt_color)
+                bbox_kw = {"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 1.2} if hatch else None
+                ax.text(cx, y[idx], f"{int(vals[idx])}", ha="center", va="center", fontsize=8.5, fontweight="bold", color=txt_color, bbox=bbox_kw)
         left += vals
 
     ax.set_yticks(y)
-    ax.set_yticklabels(domains, fontsize=9, color="#1F2937")
+    ax.set_yticklabels(domains, fontsize=9.5, color="#1F2937")
     ax.invert_yaxis()
     ax.set_xlabel("Nombre d'exigences", fontsize=9.5, color=SLATE)
-    ax.set_title("Répartition des statuts de conformité par domaine", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
+    ax.set_title("Répartition des statuts de conformité par domaine", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=26)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.grid(axis="x", linestyle="--", alpha=0.35)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=False, fontsize=8)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.13), ncol=3, frameon=False, fontsize=8.5)
 
     return _save_fig(fig, output_path)
 
 
 def _domain_scores(results: AuditResults) -> dict[str, float]:
-    buckets: dict[str, list[float]] = defaultdict(list)
+    points_by_dom: dict[str, float] = defaultdict(float)
+    weight_by_dom: dict[str, float] = defaultdict(float)
+    status_scores = {
+        ComplianceStatus.COMPLIANT: 100.0,
+        ComplianceStatus.PARTIALLY_COMPLIANT: 50.0,
+        ComplianceStatus.NON_COMPLIANT: 0.0,
+    }
     for entry in results.compliance_matrix:
-        if entry.status == ComplianceStatus.COMPLIANT:
-            buckets[entry.domain].append(100.0)
-        elif entry.status == ComplianceStatus.PARTIALLY_COMPLIANT:
-            buckets[entry.domain].append(50.0)
-        elif entry.status == ComplianceStatus.NON_COMPLIANT:
-            buckets[entry.domain].append(0.0)
-    return {dom: round(sum(vals) / len(vals), 1) for dom, vals in sorted(buckets.items()) if vals}
+        if entry.status in status_scores:
+            w = float(getattr(entry, "weight", 1.0) or 1.0)
+            points_by_dom[entry.domain] += w * status_scores[entry.status]
+            weight_by_dom[entry.domain] += w
+    return {
+        dom: round(points_by_dom[dom] / weight_by_dom[dom], 1)
+        for dom in sorted(weight_by_dom)
+        if weight_by_dom[dom] > 0
+    }
 
 
 def render_domain_radar(
@@ -214,20 +236,26 @@ def render_domain_radar(
     domains = sorted(set(scores.keys()) | set(base_scores.keys()))
     if len(domains) < 5:
         # Repli lisible en barres horizontales si < 5 domaines évaluables (un radar à 3-4 axes est trompeur)
-        fig, ax = plt.subplots(figsize=(6.8, 3.2))
+        fig, ax = plt.subplots(figsize=(6.8, max(3.2, len(domains) * 0.65 + 1.4)))
         labels = domains or ["Aucune exigence évaluable"]
         vals = [scores.get(d, 0.0) for d in labels]
         y = np.arange(len(labels))
-        ax.barh(y, vals, color=SECONDARY, height=0.5)
+        if base_scores:
+            b_vals = [base_scores.get(d, 0.0) for d in labels]
+            ax.barh(y - 0.18, b_vals, color="#94A3B8", height=0.34, label="Référence")
+            ax.barh(y + 0.18, vals, color=SECONDARY, height=0.34, label="Audit courant")
+            ax.legend(loc="upper right", frameon=False, fontsize=8.5)
+        else:
+            ax.barh(y, vals, color=SECONDARY, height=0.5)
         ax.set_yticks(y)
-        ax.set_yticklabels(labels, fontsize=9)
-        ax.set_xlim(0, 105)
+        ax.set_yticklabels(labels, fontsize=9.5)
+        ax.set_xlim(0, 108)
         ax.set_xlabel("Score (%)")
         ax.set_title("Maturité par domaine évaluable", fontsize=11.5, fontweight="bold", color=PRIMARY)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         for i, v in enumerate(vals):
-            ax.text(v + 2, i, f"{v:.0f}%", va="center", fontsize=8.5, fontweight="bold", color=PRIMARY)
+            ax.text(v + 2, i + (0.18 if base_scores else 0), f"{v:.0f}%", va="center", fontsize=8.8, fontweight="bold", color=PRIMARY)
         return _save_fig(fig, output_path)
 
     n = len(domains)
@@ -385,19 +413,32 @@ def render_findings_by_severity(results: AuditResults, output_path: Path) -> Pat
     return _save_fig(fig, output_path)
 
 
-def render_remediation_roadmap(results: AuditResults, output_path: Path) -> Path | None:
+def render_remediation_roadmap(
+    results: AuditResults,
+    output_path: Path,
+    *,
+    priorities_filter: set[str] | None = None,
+) -> Path | None:
     """Feuille de route visuelle P0–P3 avec fourchettes d'effort estimées (j-h) et Quick Wins."""
     if not results.remediation_plan:
         return None
 
+    filtered = [
+        a
+        for a in results.remediation_plan
+        if not priorities_filter or a.priority.value in priorities_filter
+    ]
+    if not filtered:
+        return None
+    total_actions = len(filtered)
     ordered = sorted(
-        results.remediation_plan,
+        filtered,
         key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
     )[:15]
 
     prio_colors = {"P0": DARK_RED, "P1": RED, "P2": AMBER, "P3": SECONDARY}
     fig_h = max(3.4, 0.48 * len(ordered) + 1.5)
-    fig, ax = plt.subplots(figsize=(9.2, fig_h))
+    fig, ax = plt.subplots(figsize=(9.5, fig_h))
 
     y = np.arange(len(ordered))
     labels: list[str] = []
@@ -415,14 +456,15 @@ def render_remediation_roadmap(results: AuditResults, output_path: Path) -> Path
         ax.barh(idx, lo, height=0.52, color=color, alpha=0.92)
         if hi > lo:
             ax.barh(idx, hi - lo, left=lo, height=0.52, color=color, alpha=0.38, hatch="///", edgecolor=color)
-        ax.text(hi + 0.25, idx, f"{lo:g}–{hi:g} j", va="center", fontsize=8, color="#1F2937", fontweight="bold")
+        ax.text(hi + 0.25, idx, f"{lo:g}–{hi:g} j-h", va="center", fontsize=8.5, color="#1F2937", fontweight="bold")
 
     ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=8.5, color="#1F2937")
+    ax.set_yticklabels(labels, fontsize=9, color="#1F2937")
     ax.invert_yaxis()
     ax.set_xlim(0, max(5.0, max_days * 1.25))
-    ax.set_xlabel("Effort estimé (jours-homme · valeur indicative [QW] = Quick Win)", fontsize=9, color=SLATE)
-    ax.set_title("Feuille de route de remédiation P0–P3 (efforts estimés)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
+    ax.set_xlabel("Effort estimé (j-h · valeur indicative [QW] = Quick Win)", fontsize=9.5, color=SLATE)
+    trunc_note = f" (Top 15 / {total_actions} actions)" if total_actions > 15 else ""
+    ax.set_title(f"Feuille de route de remédiation P0–P3{trunc_note}", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
@@ -503,5 +545,48 @@ def render_debt_hotspots_chart(
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(True, linestyle="--", alpha=0.35)
+
+    return _save_fig(fig, output_path)
+
+
+def render_history_trend_png(
+    points: list[dict[str, Any]],
+    output_path: Path,
+    *,
+    title: str = "Tendance multi-audits",
+) -> Path | None:
+    """Graphique PNG 240 DPI d'évolution multi-audits (maturité 0–100 + constats P0/P1 ouverts + taux NV)."""
+    if not points:
+        return None
+
+    labels = [str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}") for i, p in enumerate(points)]
+    scores = [float(p.get("maturity_score") or 0.0) for p in points]
+    p01 = [int(p.get("open_p0_p1_findings") or 0) for p in points]
+    nv_pct = [float(p.get("not_verifiable_rate") or 0.0) * 100.0 for p in points]
+    x = np.arange(len(points))
+
+    fig, ax1 = plt.subplots(figsize=(7.6, 4.0))
+    ax1.plot(x, scores, marker="o", linewidth=2.4, color=PRIMARY, label="Maturité (/100)")
+    ax1.plot(x, nv_pct, marker="s", linewidth=1.6, linestyle="--", color=AMBER, label="Non vérifiable (%)")
+    ax1.set_ylim(0, 105)
+    ax1.set_ylabel("Score / Pourcentage", fontsize=9.5, color=PRIMARY)
+    ax1.set_xticks(x)
+    if len(points) >= 6:
+        ax1.set_xticklabels(labels, fontsize=8.5, color=SLATE, rotation=30, ha="right")
+    else:
+        ax1.set_xticklabels(labels, fontsize=8.5, color=SLATE)
+    ax1.grid(True, linestyle="--", alpha=0.35)
+    ax1.spines["top"].set_visible(False)
+
+    ax2 = ax1.twinx()
+    ax2.bar(x, p01, width=0.28, alpha=0.25, color=RED, label="Constats Critiques/Élevés ouverts")
+    ax2.yaxis.set_major_locator(MaxNLocator(integer=True))
+    ax2.set_ylabel("Constats Critiques/Élevés", fontsize=9.5, color=RED)
+    ax2.spines["top"].set_visible(False)
+
+    h1, l1 = ax1.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax1.legend(h1 + h2, l1 + l2, loc="upper center", bbox_to_anchor=(0.5, 1.15), ncol=3, fontsize=8.5, frameon=False)
+    ax1.set_title(title, fontsize=11.5, fontweight="bold", color=PRIMARY, pad=26)
 
     return _save_fig(fig, output_path)

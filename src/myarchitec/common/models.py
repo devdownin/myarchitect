@@ -500,6 +500,7 @@ class SpecTraceability(StrictModel):
     valid: bool
     linked_audit: SpecLinkedAudit | None = None
     files: dict[str, str | None] = Field(default_factory=dict)
+    registry_path: str | None = None
     docx_path: str | None = None
     html_path: str | None = None
     figures: dict[str, str] = Field(default_factory=dict)
@@ -509,3 +510,16 @@ class SpecTraceability(StrictModel):
     citations: list[SpecCitation] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    completeness_status: Literal["draft", "instructed"] = Field(
+        default="instructed",
+        description="`draft` tant qu'il reste des marqueurs « à compléter » hors des zones d'ombre.",
+    )
+    draft_markers: dict[str, int] = Field(
+        default_factory=dict,
+        description="Marqueurs de brouillon par document, hors section « Zones d'ombre & hypothèses ».",
+    )
+    coverage: dict[str, Any] | None = Field(
+        default=None,
+        description="Couverture du brouillon (`spec-bootstrap`) : déclencheurs, domaines et règles trouvés / retenus, "
+        "extraction plafonnée. `partial` quand quelque chose a été laissé de côté.",
+    )

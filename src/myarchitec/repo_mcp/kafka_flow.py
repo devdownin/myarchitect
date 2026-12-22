@@ -13,6 +13,7 @@ des accès base de données par service. Ce que le graphe s'interdit :
 from __future__ import annotations
 
 from collections.abc import Sequence
+from html import escape as _html_escape
 from pathlib import Path
 import re
 from typing import Any
@@ -31,6 +32,7 @@ from .kafka_topics import (
     GROUP_NAME_RE,
     PLACEHOLDER_RE,
     TOPIC_NAME_RE,
+    extract_kafka_serialization,
     normalize_property,
 )
 from .spec_surfaces import _scan_root, new_buckets, resolve_messaging, scan_roots
@@ -38,6 +40,24 @@ from .spec_surfaces import _scan_root, new_buckets, resolve_messaging, scan_root
 LISTENER_TOPICS_RE = re.compile(r"\btopics\s*=\s*(\{[^}]*\}?|\"[^\"]*\"|[^,)]+)")
 QUOTED_RE = re.compile(r'"([^"]*)"')
 MAX_TOPICS = 200
+_DLT_TOPIC_RE = re.compile(r"(?:^|[._-])(?:dlt|dlq|dead[_-]?letter)(?:$|[._-])", re.IGNORECASE)
+_RETRY_TOPIC_RE = re.compile(r"(?:^|[._-])retry(?:$|[._-]|\d)", re.IGNORECASE)
+_PROTO_MSG_RE = re.compile(r"^\s*message\s+([A-Za-z_]\w*)\s*\{", re.MULTILINE)
+
+
+def classify_topic_role(name: str) -> str:
+    """Classe un topic Kafka : ``streams_internal``, ``dlt_dlq``, ``retry`` ou ``business``."""
+    if (
+        name.endswith(("-changelog", "-repartition"))
+        or "-KSTREAM-" in name
+        or "-KTABLE-" in name
+    ):
+        return "streams_internal"
+    if _DLT_TOPIC_RE.search(name):
+        return "dlt_dlq"
+    if _RETRY_TOPIC_RE.search(name):
+        return "retry"
+    return "business"
 
 
 def _site(entry: dict[str, Any]) -> str:
@@ -241,10 +261,11 @@ def build_kafka_flow(
     drivers: dict[str, list[str]] | None = None,
     schemas: dict[str, str] | None = None,
     constants: SharedConstants | None = None,
+    serializers: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Le graphe, sans lecture de fichiers : ce que les tests exercent.
 
-    ``schemas`` : nom d'un enregistrement Avro (``.avsc``) → fichier, pour rattacher un type de message.
+    ``schemas`` : nom d'un enregistrement Avro/Protobuf/AsyncAPI → fichier, pour rattacher un type de message.
     """
     config: dict[tuple[str, str], set[str]] = {}
     for e in events:
@@ -255,10 +276,25 @@ def build_kafka_flow(
     edges: dict[tuple[str, str, str], list[str]] = {}
     edge_groups: dict[tuple[str, str], set[str]] = {}
     edge_types: dict[tuple[str, str, str], set[str]] = {}
+    edge_pkeys: dict[tuple[str, str], set[str]] = {}
+    edge_has_pkey_flags: dict[tuple[str, str], list[bool]] = {}
+    method_consumes: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    method_produces: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
     unresolved: list[dict[str, Any]] = []
     groups = _Groups(events)
     functions = _Functions(events)
     configured: list[tuple[str, str, str]] = []
+
+    def _event_method(e: dict[str, Any]) -> str | None:
+        if e.get("enclosing_method"):
+            return str(e["enclosing_method"])
+        d = e.get("details") or {}
+        if d.get("enclosing_method"):
+            return str(d["enclosing_method"])
+        sym = str(e.get("symbol") or "")
+        if e.get("kind") == "kafka_listener" and "." in sym:
+            return sym.rsplit(".", 1)[-1]
+        return None
 
     def edge(service: str, topic: str, kind: str, site: str, message_type: str | None = None) -> None:
         sites = edges.setdefault((service, topic, kind), [])
@@ -281,6 +317,8 @@ def build_kafka_flow(
             if not name and d.get("property"):
                 name = groups.resolve(service, "${" + d["property"] + "}")
             if name:
+                name = str(name).strip().rstrip(".")
+            if name:
                 groups.declare(service, name, _site(e))
                 groups.by_path.setdefault((service, e["path"], d.get("call", "")), set()).add(name)
             else:
@@ -293,17 +331,19 @@ def build_kafka_flow(
         service, d = e.get("service", ""), e.get("details", {})
         # Un conteneur déclaré en code porte le groupe de sa méthode : il prime sur celui du fichier.
         if d.get("group"):
-            return d["group"]
+            return str(d["group"]).strip().rstrip(".") or None
         if d.get("group_property") and (g := groups.resolve(service, "${" + d["group_property"] + "}")):
-            return g
+            return str(g).strip().rstrip(".") or None
         if str(d.get("call", "")).startswith("StreamsBuilder"):
             in_file = groups.by_path.get((service, e["path"], "application.id"), set())
-            return next(iter(in_file)) if len(in_file) == 1 else groups.streams_id(service)
+            res = next(iter(in_file)) if len(in_file) == 1 else groups.streams_id(service)
+            return str(res).strip().rstrip(".") if res else None
         in_file = set().union(
             *(v for (svc, path, call), v in groups.by_path.items()
               if svc == service and path == e["path"] and call != "application.id")
         )
-        return next(iter(in_file)) if len(in_file) == 1 else groups.default(service)
+        res = next(iter(in_file)) if len(in_file) == 1 else groups.default(service)
+        return str(res).strip().rstrip(".") if res else None
 
     for e in events:
         kind = e.get("kind")
@@ -311,10 +351,26 @@ def build_kafka_flow(
         service = e.get("service", "")
         if kind in ("kafka_producer", "kafka_consumer"):
             role = "produces" if kind == "kafka_producer" else "consumes"
-            if d.get("topic"):
-                edge(service, d["topic"], role, _site(e), d.get("message_type"))
-                if role == "consumes" and (g := consumer_group(e)):
-                    edge_groups.setdefault((service, d["topic"]), set()).add(g)
+            resolved_topics = [d["topic"]] if d.get("topic") else [str(t) for t in (d.get("topics") or []) if t]
+            if resolved_topics:
+                m_name = _event_method(e)
+                has_pk = e["has_partition_key"] if "has_partition_key" in e else d.get("has_partition_key")
+                pk_val = e.get("partition_key") or d.get("partition_key")
+                cg = consumer_group(e) if role == "consumes" else None
+                for tname in resolved_topics:
+                    edge(service, tname, role, _site(e), d.get("message_type"))
+                    if m_name and e.get("path"):
+                        if role == "produces":
+                            method_produces.setdefault((service, e["path"], m_name), []).append((tname, _site(e)))
+                        else:
+                            method_consumes.setdefault((service, e["path"], m_name), []).append((tname, _site(e)))
+                    if role == "produces":
+                        if has_pk is not None:
+                            edge_has_pkey_flags.setdefault((service, tname), []).append(bool(has_pk))
+                        if pk_val:
+                            edge_pkeys.setdefault((service, tname), set()).add(str(pk_val))
+                    if cg:
+                        edge_groups.setdefault((service, tname), set()).add(cg)
             elif d.get("topic_pattern"):
                 miss(e, role, f"motif « {d['topic_pattern']} »")
             else:
@@ -341,8 +397,11 @@ def build_kafka_flow(
                     problems.append(f"groupe donné par une constante ({d['group_constant']}), non résolu")
             else:
                 group = groups.default(service)
+            m_name = _event_method(e)
             for t in topics:
                 edge(service, t, "consumes", _site(e), d.get("message_type"))
+                if m_name and e.get("path"):
+                    method_consumes.setdefault((service, e["path"], m_name), []).append((t, _site(e)))
                 if group:
                     edge_groups.setdefault((service, t), set()).add(group)
             for p in problems:
@@ -371,14 +430,22 @@ def build_kafka_flow(
 
     topic_rows = []
     for t in topics:
-        topic_rows.append(
-            {
-                "name": t,
-                "producers": sorted({s for s, tt, k in edges if tt == t and k == "produces"}),
-                "consumers": sorted({s for s, tt, k in edges if tt == t and k == "consumes"}),
-                "configured_by": sorted({s for s, tt, k in edges if tt == t and k == "configures"}),
-            }
-        )
+        role = classify_topic_role(t)
+        p_flags = [fl for (s, tt), fls in edge_has_pkey_flags.items() if tt == t for fl in fls]
+        p_keys = sorted({pk for (s, tt), pks in edge_pkeys.items() if tt == t for pk in pks})
+        t_row: dict[str, Any] = {
+            "name": t,
+            "role": role,
+            "is_internal": role != "business",
+            "producers": sorted({s for s, tt, k in edges if tt == t and k == "produces"}),
+            "consumers": sorted({s for s, tt, k in edges if tt == t and k == "consumes"}),
+            "configured_by": sorted({s for s, tt, k in edges if tt == t and k == "configures"}),
+        }
+        if p_keys:
+            t_row["partition_keys"] = p_keys
+        if p_flags and not any(p_flags):
+            t_row["missing_partition_key"] = True
+        topic_rows.append(t_row)
     for row in topic_rows:
         if not row["producers"] and not row["consumers"]:
             row["note"] = "seulement configuré : aucun envoi ni lecture lu"
@@ -387,21 +454,35 @@ def build_kafka_flow(
         elif not row["consumers"]:
             row["note"] = "aucun consommateur lu dans ce code (consommateur externe ou non résolu)"
 
+    streams_services: set[str] = {
+        e.get("service", "")
+        for e in events
+        if str(e.get("details", {}).get("call", "")).startswith("StreamsBuilder")
+        or e.get("details", {}).get("call") == "application.id"
+    }
+    internal_streams_topics = [t for t in topics_all if classify_topic_role(t) == "streams_internal"]
+
     service_rows = []
     for s in services:
-        service_rows.append(
-            {
-                "name": s,
-                "produces": sorted({t for ss, t, k in edges if ss == s and k == "produces"}),
-                "consumes": sorted({t for ss, t, k in edges if ss == s and k == "consumes"}),
-                "configures": sorted({t for ss, t, k in edges if ss == s and k == "configures"}),
-                "consumer_groups": [
-                    {"group": g, "sites": sites} for g, sites in sorted(groups.declared.get(s, {}).items())
-                ],
-                "unresolved": sum(1 for u in unresolved if u["service"] == s),
-                "database": summarize_database(databases.get(s, []), (drivers or {}).get(s)),
-            }
+        svc_groups = sorted(groups.declared.get(s, {}).items())
+        is_streams = s in streams_services or any(
+            t.startswith(f"{g}-") for g, _ in svc_groups for t in internal_streams_topics
         )
+        svc_entry: dict[str, Any] = {
+            "name": s,
+            "node_type": "streams_app" if is_streams else "service",
+            "produces": sorted({t for ss, t, k in edges if ss == s and k == "produces"}),
+            "consumes": sorted({t for ss, t, k in edges if ss == s and k == "consumes"}),
+            "configures": sorted({t for ss, t, k in edges if ss == s and k == "configures"}),
+            "consumer_groups": [
+                {"group": g, "sites": sites} for g, sites in svc_groups
+            ],
+            "unresolved": sum(1 for u in unresolved if u["service"] == s),
+            "database": summarize_database(databases.get(s, []), (drivers or {}).get(s)),
+        }
+        if serializers and serializers.get(s):
+            svc_entry["serializers"] = sorted(set(serializers[s]))
+        service_rows.append(svc_entry)
 
     edge_rows = []
     for (s, t, k), sites in sorted(edges.items()):
@@ -410,10 +491,39 @@ def build_kafka_flow(
         row: dict[str, Any] = {"service": s, "topic": t, "kind": k, "sites": sites}
         if k != "configures":
             row["message_types"] = sorted(edge_types.get((s, t, k), set()))
+        if k == "produces":
+            p_flags = edge_has_pkey_flags.get((s, t), [])
+            p_keys = sorted(edge_pkeys.get((s, t), set()))
+            if p_keys:
+                row["partition_keys"] = p_keys
+            if p_flags:
+                row["has_partition_key"] = any(p_flags)
         if k == "consumes":
             # Vide : le groupe n'a pas été lu, ce qui ne veut pas dire que la lecture n'en a pas.
             row["groups"] = sorted(edge_groups.get((s, t), set()))
         edge_rows.append(row)
+
+    # Liens précis au niveau méthode (élimine le faux produit cartésien sur un service multi-topics)
+    method_links: list[dict[str, Any]] = []
+    seen_mlinks: set[tuple[str, str, str, str]] = set()
+    for (svc, fpath, mname), src_items in sorted(method_consumes.items()):
+        dst_items = method_produces.get((svc, fpath, mname), [])
+        for src_t, _ in src_items:
+            for dst_t, dst_site in dst_items:
+                if src_t in topics and dst_t in topics:
+                    k_ml = (svc, src_t, dst_t, mname)
+                    if k_ml not in seen_mlinks:
+                        seen_mlinks.add(k_ml)
+                        method_links.append(
+                            {
+                                "service": svc,
+                                "from_topic": src_t,
+                                "to_topic": dst_t,
+                                "method": mname,
+                                "site": dst_site,
+                                "qualification": "OBSERVED",
+                            }
+                        )
     reasons = []
     unnamed_topics = sum(1 for u in unresolved if u["role"] != "groupe")
     unnamed_groups = len(unresolved) - unnamed_topics
@@ -447,6 +557,7 @@ def build_kafka_flow(
         # Catalogue des événements : un type sans topic lisible n'y entre pas, il resterait sans adresse.
         "events": event_rows,
         "edges": edge_rows,
+        "method_links": method_links,
         "unresolved": unresolved,
         "coverage": {
             "complete": not reasons,
@@ -457,6 +568,7 @@ def build_kafka_flow(
             ),
         },
     }
+    result["topology_graph"] = build_topology_graph(result)
     result["mermaid"] = render_mermaid(result)
     return result
 
@@ -485,6 +597,321 @@ def avro_record_names(path: Path) -> list[str]:
     return names
 
 
+def proto_message_names(path: Path) -> list[str]:
+    """Les messages nommés d'un schéma Protobuf (``.proto``)."""
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="ignore")
+    except OSError:
+        return []
+    return list(dict.fromkeys(_PROTO_MSG_RE.findall(text)))
+
+
+def asyncapi_message_names(path: Path) -> list[str]:
+    """Les messages et schémas nommés d'une spécification AsyncAPI (``.yml`` / ``.yaml`` / ``.json``)."""
+    import json
+    import yaml
+
+    try:
+        raw = path.read_text(encoding="utf-8-sig", errors="ignore")
+        data = json.loads(raw) if path.suffix.lower() == ".json" else yaml.safe_load(raw)
+    except Exception:
+        return []
+    if not isinstance(data, dict) or "asyncapi" not in data:
+        return []
+    names: list[str] = []
+    comps = data.get("components")
+    if isinstance(comps, dict):
+        for bucket in ("messages", "schemas"):
+            sec = comps.get(bucket)
+            if isinstance(sec, dict):
+                for k, v in sec.items():
+                    if isinstance(v, dict) and isinstance(v.get("name"), str) and v["name"].strip():
+                        names.append(v["name"].strip())
+                    elif isinstance(k, str) and k.strip():
+                        names.append(k.strip())
+    return list(dict.fromkeys(names))
+
+
+def trace_topic(
+    graph: dict[str, Any],
+    topic_name: str,
+    max_depth: int = 12,
+    max_paths: int = 100,
+) -> dict[str, Any]:
+    """Trace tous les chemins multi-sauts aval depuis un topic (Topic → Service → Topic → …) avec détection de cycle."""
+    topic_map = {t["name"]: t for t in graph.get("topics", [])}
+    if topic_name not in topic_map:
+        return {
+            "start_topic": topic_name,
+            "found": False,
+            "paths_count": 0,
+            "paths": [],
+            "final_destinations": [],
+            "impacted_services": [],
+            "impacted_topics": [],
+            "has_cycles": False,
+        }
+
+    consumes_by_topic: dict[str, list[dict[str, Any]]] = {}
+    produces_by_service: dict[str, list[dict[str, Any]]] = {}
+    for e in graph.get("edges", []):
+        if e.get("kind") == "consumes":
+            consumes_by_topic.setdefault(e["topic"], []).append(e)
+        elif e.get("kind") == "produces":
+            produces_by_service.setdefault(e["service"], []).append(e)
+
+    method_links_map: dict[tuple[str, str], set[str]] = {}
+    for ml in graph.get("method_links", []):
+        method_links_map.setdefault((ml["service"], ml["from_topic"]), set()).add(ml["to_topic"])
+
+    paths: list[dict[str, Any]] = []
+    impacted_services: set[str] = set()
+    impacted_topics: set[str] = {topic_name}
+
+    def _dfs(
+        kind: str,
+        name: str,
+        hops: list[dict[str, Any]],
+        visited: set[tuple[str, str]],
+        depth: int,
+        incoming_topic: str | None = None,
+    ) -> None:
+        if len(paths) >= max_paths:
+            return
+        if kind == "topic":
+            next_edges = sorted(consumes_by_topic.get(name, []), key=lambda x: x["service"])
+            if not next_edges or depth >= max_depth:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": False})
+                return
+            progressed = False
+            saw_cycle = False
+            for edge in next_edges:
+                svc = edge["service"]
+                key = ("service", svc)
+                if key in visited:
+                    saw_cycle = True
+                    continue
+                progressed = True
+                impacted_services.add(svc)
+                hop = {
+                    "kind": "service",
+                    "name": svc,
+                    "groups": list(edge.get("groups", [])),
+                    "message_types": list(edge.get("message_types", [])),
+                }
+                visited.add(key)
+                hops.append(hop)
+                _dfs("service", svc, hops, visited, depth + 1, incoming_topic=name)
+                hops.pop()
+                visited.remove(key)
+            if not progressed:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": saw_cycle})
+        else:
+            all_prod = sorted(produces_by_service.get(name, []), key=lambda x: x["topic"])
+            observed_targets = method_links_map.get((name, incoming_topic or ""), set())
+            if observed_targets:
+                next_edges = [e for e in all_prod if e["topic"] in observed_targets]
+                link_qual = "OBSERVED"
+            else:
+                next_edges = all_prod
+                link_qual = "INFERRED"
+            if not next_edges or depth >= max_depth:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": False})
+                return
+            progressed = False
+            saw_cycle = False
+            for edge in next_edges:
+                nxt = edge["topic"]
+                key = ("topic", nxt)
+                if key in visited:
+                    saw_cycle = True
+                    continue
+                progressed = True
+                impacted_topics.add(nxt)
+                hop = {
+                    "kind": "topic",
+                    "name": nxt,
+                    "role": classify_topic_role(nxt),
+                    "message_types": list(edge.get("message_types", [])),
+                    "link_qualification": link_qual,
+                }
+                visited.add(key)
+                hops.append(hop)
+                _dfs("topic", nxt, hops, visited, depth + 1, incoming_topic=nxt)
+                hops.pop()
+                visited.remove(key)
+            if not progressed:
+                paths.append({"hops": list(hops), "destination": name, "length": len(hops), "cycle_detected": saw_cycle})
+
+    start_hop = {
+        "kind": "topic",
+        "name": topic_name,
+        "role": topic_map[topic_name].get("role", classify_topic_role(topic_name)),
+        "message_types": list(topic_map[topic_name].get("message_types", [])),
+    }
+    _dfs("topic", topic_name, [start_hop], {("topic", topic_name)}, 0, incoming_topic=topic_name)
+
+    final_destinations = list(dict.fromkeys(p["destination"] for p in paths))
+    return {
+        "start_topic": topic_name,
+        "found": True,
+        "paths_count": len(paths),
+        "paths": paths,
+        "final_destinations": final_destinations,
+        "impacted_services": sorted(impacted_services),
+        "impacted_topics": sorted(impacted_topics),
+        "has_cycles": any(p["cycle_detected"] for p in paths),
+    }
+
+
+def build_topology_graph(graph: dict[str, Any]) -> dict[str, Any]:
+    """Modèle canonique de topologie avec nœuds ``CONSUMER_GROUP`` de 1er ordre (``DEPLOYS`` / ``CONSUMES`` / ``PRODUCES``)."""
+    nodes: dict[str, dict[str, Any]] = {}
+    edges_out: list[dict[str, Any]] = []
+    seen_edges: set[tuple[str, str, str]] = set()
+
+    def _add_node(nid: str, ntype: str, name: str, **meta: Any) -> None:
+        if nid not in nodes:
+            nodes[nid] = {"id": nid, "type": ntype, "name": name, **{k: v for k, v in meta.items() if v is not None}}
+
+    def _add_edge(src: str, dst: str, etype: str, qualification: str = "INFERRED", **meta: Any) -> None:
+        key = (src, dst, etype)
+        if key not in seen_edges:
+            seen_edges.add(key)
+            edges_out.append({"source": src, "target": dst, "type": etype, "qualification": qualification, **meta})
+
+    for s in graph.get("services", []):
+        stype = "STREAMS_APP" if s.get("node_type") == "streams_app" else "APPLICATION"
+        app_id = f"app:{s['name']}"
+        _add_node(app_id, stype, s["name"], serializers=s.get("serializers") or [])
+        for g in s.get("consumer_groups", []):
+            gid = f"group:{g['group']}"
+            gtype = "STREAMS_APP" if stype == "STREAMS_APP" else "CONSUMER_GROUP"
+            _add_node(gid, gtype, g["group"])
+            _add_edge(app_id, gid, "DEPLOYS", qualification="INFERRED")
+
+    for t in graph.get("topics", []):
+        tid = f"topic:{t['name']}"
+        _add_node(
+            tid,
+            "TOPIC",
+            t["name"],
+            role=t.get("role", classify_topic_role(t["name"])),
+            is_internal=bool(t.get("is_internal")),
+            message_types=t.get("message_types") or [],
+        )
+
+    for e in graph.get("edges", []):
+        app_id = f"app:{e['service']}"
+        tid = f"topic:{e['topic']}"
+        if e["kind"] == "produces":
+            _add_edge(
+                app_id,
+                tid,
+                "PRODUCES",
+                qualification="INFERRED",
+                message_types=e.get("message_types") or [],
+                **({"partition_keys": e["partition_keys"]} if e.get("partition_keys") else {}),
+            )
+        elif e["kind"] == "consumes":
+            grps = e.get("groups") or []
+            if grps:
+                for g in grps:
+                    gid = f"group:{g}"
+                    _add_node(gid, "CONSUMER_GROUP", g)
+                    _add_edge(app_id, gid, "DEPLOYS", qualification="INFERRED")
+                    _add_edge(tid, gid, "CONSUMES", qualification="INFERRED", message_types=e.get("message_types") or [])
+            else:
+                _add_edge(tid, app_id, "CONSUMES", qualification="INFERRED", message_types=e.get("message_types") or [])
+
+    return {"nodes": list(nodes.values()), "edges": edges_out}
+
+
+def render_mermaid_groups(graph: dict[str, Any], hide_internal: bool = False) -> str:
+    """Mermaid ``flowchart LR`` avec nœuds ``CONSUMER_GROUP`` explicites (``DEPLOYS`` / ``CONSUMES`` / ``PRODUCES``)."""
+    tg = graph.get("topology_graph") or build_topology_graph(graph)
+    hidden_tids = {
+        n["id"]
+        for n in tg["nodes"]
+        if hide_internal and n["type"] == "TOPIC" and n.get("is_internal")
+    }
+    lines = [
+        "flowchart LR",
+        "    classDef app fill:#EEF2FF,stroke:#4338CA,color:#111827",
+        "    classDef group fill:#F5F3FF,stroke:#7C3AED,color:#111827",
+        "    classDef topic fill:#FEF3C7,stroke:#B45309,color:#111827",
+    ]
+    for n in tg["nodes"]:
+        if n["id"] in hidden_tids:
+            continue
+        mid = _id("n_", n["id"])
+        lbl = _label(n["name"])
+        if n["type"] == "TOPIC":
+            lines.append(f'    {mid}{{{{"{lbl}"}}}}:::topic')
+        elif n["type"] == "CONSUMER_GROUP":
+            lines.append(f'    {mid}(["{lbl} [CG]"]):::group')
+        elif n["type"] == "STREAMS_APP":
+            lines.append(f'    {mid}{{"{lbl} [Streams]"}}:::group')
+        else:
+            lines.append(f'    {mid}["{lbl}"]:::app')
+    for e in tg["edges"]:
+        if e["source"] in hidden_tids or e["target"] in hidden_tids:
+            continue
+        s_mid, t_mid = _id("n_", e["source"]), _id("n_", e["target"])
+        if e["type"] == "DEPLOYS":
+            lines.append(f"    {s_mid} -.->|DEPLOYS| {t_mid}")
+        else:
+            lines.append(f"    {s_mid} -->|{e['type']}| {t_mid}")
+    return "\n".join(lines) + "\n"
+
+
+def render_dot(graph: dict[str, Any], hide_internal: bool = False) -> str:
+    """Export Graphviz DOT (``digraph kafka_topology``) avec formes distinctes par type de nœud."""
+    topics = [
+        t for t in graph.get("topics", [])
+        if not (hide_internal and t.get("is_internal", classify_topic_role(t["name"]) != "business"))
+    ]
+    topic_names = {t["name"] for t in topics}
+    edges = [e for e in graph.get("edges", []) if e["topic"] in topic_names]
+    shown_services = {e["service"] for e in edges}
+
+    lines = [
+        "digraph kafka_topology {",
+        '    rankdir=LR;',
+        '    node [fontname="Helvetica", fontsize=10];',
+        '    edge [fontname="Helvetica", fontsize=9];',
+    ]
+    for s in graph.get("services", []):
+        if s["name"] not in shown_services:
+            continue
+        sid = _id("svc_", s["name"])
+        is_streams = s.get("node_type") == "streams_app"
+        shape = "diamond" if is_streams else "box"
+        fill = "#EDE9FE" if is_streams else "#EEF2FF"
+        color = "#6D28D9" if is_streams else "#4338CA"
+        lines.append(f'    {sid} [label="{_label(s["name"])}", shape={shape}, style="filled,rounded", fillcolor="{fill}", color="{color}"];')
+    for t in topics:
+        tid = _id("topic_", t["name"])
+        role = t.get("role", classify_topic_role(t["name"]))
+        style = "filled,dashed" if role != "business" else "filled"
+        fill = "#FEE2E2" if role == "dlt_dlq" else ("#FEF3C7" if role == "retry" else "#ECFDF5")
+        color = "#B91C1C" if role == "dlt_dlq" else ("#B45309" if role == "retry" else "#047857")
+        types = t.get("message_types") or []
+        lbl = f"{t['name']}\\n({', '.join(types[:2])})" if types else t["name"]
+        lines.append(f'    {tid} [label="{_label(lbl)}", shape=hexagon, style="{style}", fillcolor="{fill}", color="{color}"];')
+    for e in edges:
+        sid, tid = _id("svc_", e["service"]), _id("topic_", e["topic"])
+        if e["kind"] == "produces":
+            lines.append(f'    {sid} -> {tid} [label="produit"];')
+        elif e["kind"] == "consumes":
+            grp = f" · {', '.join(e['groups'][:2])}" if e.get("groups") else ""
+            lines.append(f'    {tid} -> {sid} [label="{_label("consomme" + grp)}"];')
+        else:
+            lines.append(f'    {sid} -> {tid} [label="configure", style=dashed];')
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
 def _id(prefix: str, value: str) -> str:
     return prefix + re.sub(r"[^A-Za-z0-9_]", "_", value)
 
@@ -500,21 +927,42 @@ def database_label(database: dict[str, Any]) -> str:
     return f"{label} (pilote {', '.join(extra[:2])})" if extra else label
 
 
-GROUP_THRESHOLD = 40
+GROUP_THRESHOLD = 15
+
+_NUMERIC_SUFFIX_TOPIC_RE = re.compile(r"^\d+([A-Za-z][A-Za-z0-9]+)$")
 
 
 def topic_family(name: str) -> str:
-    """``orders.created`` → ``orders`` : le premier segment, que séparent ``.``, ``-`` ou ``_``."""
+    """``orders.created`` → ``orders`` : premier segment séparé par ``.``, ``-`` ou ``_``,
+    ou suffixe commun pour les topics préfixés numériquement (ex. ``25005050TopicIn`` → ``num-TopicIn``)."""
     parts = [p for p in re.split(r"[._-]", name) if p]
-    return parts[0] if len(parts) > 1 else name
+    if len(parts) > 1:
+        return parts[0]
+    m_num = _NUMERIC_SUFFIX_TOPIC_RE.match(name)
+    if m_num:
+        return f"num-{m_num.group(1)}"
+    return name
 
 
-def render_mermaid(graph: dict[str, Any], group: str = "auto") -> str:
+def render_mermaid(graph: dict[str, Any], group: str = "auto", hide_internal: bool = False) -> str:
     """``flowchart LR`` : services en rectangles, topics en hexagones, bases en cylindres.
 
     ``group`` : ``none`` (un nœud par topic), ``prefix`` (un nœud par famille de topics), ``auto`` (familles
     au-delà de ``GROUP_THRESHOLD`` topics, où un nœud par topic devient illisible).
     """
+    if hide_internal:
+        vis_topics = [
+            t for t in graph["topics"]
+            if not t.get("is_internal", classify_topic_role(t["name"]) != "business")
+        ]
+        vis_names = {t["name"] for t in vis_topics}
+        graph = {
+            **graph,
+            "topics": vis_topics,
+            "edges": [e for e in graph["edges"] if e["topic"] in vis_names],
+        }
+    if group == "groups":
+        return render_mermaid_groups(graph, hide_internal=hide_internal)
     if group == "prefix" or (group == "auto" and len(graph["topics"]) > GROUP_THRESHOLD):
         return _render_grouped(graph)
     lines = [
@@ -570,7 +1018,12 @@ def _render_grouped(graph: dict[str, Any]) -> str:
         if any(e["service"] == s["name"] for e in graph["edges"]):
             lines.append(f'    {_id("svc_", s["name"])}["{_label(s["name"])}"]:::service')
     for fam, names in sorted(families.items()):
-        label = names[0] if len(names) == 1 else f"{fam}.* · {len(names)} topics"
+        if len(names) == 1:
+            label = names[0]
+        elif fam.startswith("num-"):
+            label = f"<num>{fam[4:]} · {len(names)} topics"
+        else:
+            label = f"{fam}.* · {len(names)} topics"
         lines.append(f'    {_id("fam_", fam)}{{{{"{_label(label)}"}}}}:::topic')
     agg: dict[tuple[str, str, str], set[str]] = {}
     for e in graph["edges"]:
@@ -593,6 +1046,7 @@ def filter_kafka_flow(
     services: Sequence[str] = (),
     topic_prefix: str | None = None,
     group: str = "auto",
+    hide_internal: bool = False,
 ) -> dict[str, Any]:
     """Une vue du graphe : les topics d'un ou plusieurs services (et qui d'autre les touche), ou d'un préfixe.
 
@@ -600,7 +1054,11 @@ def filter_kafka_flow(
     la vue n'est pas un service sans flux.
     """
     focus = set(services)
-    topics = {t["name"] for t in graph["topics"]}
+    topics = {
+        t["name"]
+        for t in graph["topics"]
+        if not (hide_internal and t.get("is_internal", classify_topic_role(t["name"]) != "business"))
+    }
     if focus:
         topics &= {e["topic"] for e in graph["edges"] if e["service"] in focus}
     if topic_prefix:
@@ -620,12 +1078,13 @@ def filter_kafka_flow(
         "view": {
             "services": sorted(focus),
             "topic_prefix": topic_prefix,
+            "hide_internal": hide_internal,
             "topics": len(topics),
             "of_topics": len(graph["topics"]),
             "note": "Vue filtrée du graphe : ce qu'elle ne montre pas n'est pas absent du code.",
         },
     }
-    view["mermaid"] = render_mermaid(view, group)
+    view["mermaid"] = render_mermaid(view, group, hide_internal=hide_internal)
     return view
 
 
@@ -639,6 +1098,9 @@ def extract_kafka_flow(
     focus_services: Sequence[str] = (),
     topic_prefix: str | None = None,
     group: str = "auto",
+    trace: str | None = None,
+    hide_internal: bool = False,
+    render_dot_file: bool = False,
 ) -> dict[str, Any]:
     """Lit le dépôt et rend le graphe des flux Kafka, avec les accès base de données par service.
 
@@ -652,6 +1114,7 @@ def extract_kafka_flow(
     databases: dict[str, list[dict[str, Any]]] = {}
     drivers: dict[str, list[str]] = {}
     schemas: dict[str, str] = {}
+    serializers: dict[str, list[str]] = {}
     files_scanned = 0
     constants = SharedConstants()
 
@@ -660,8 +1123,21 @@ def extract_kafka_flow(
 
     def on_file(path: Path, rel: str, rel_prefixed: str, service: str) -> None:
         constants.read(path, rel_prefixed)
-        if path.suffix.lower() == ".avsc":
+        suf = path.suffix.lower()
+        low_name = path.name.lower()
+        if suf == ".avsc":
             schemas.update({name: rel_prefixed for name in avro_record_names(path)})
+        elif suf == ".proto":
+            schemas.update({name: rel_prefixed for name in proto_message_names(path)})
+        elif "asyncapi" in low_name and suf in (".yml", ".yaml", ".json"):
+            schemas.update({name: rel_prefixed for name in asyncapi_message_names(path)})
+        if suf in (".java", ".kt", ".cs", ".yml", ".yaml", ".properties", ".json"):
+            try:
+                ser_found = extract_kafka_serialization(path.read_text(encoding="utf-8", errors="ignore")[:80_000])
+                if ser_found:
+                    serializers.setdefault(service, []).extend(ser_found)
+            except OSError:
+                pass
         signals = scan_file_for_database(path, rel_prefixed)
         if signals:
             databases.setdefault(service, []).extend(signals)
@@ -693,6 +1169,7 @@ def extract_kafka_flow(
         drivers,
         schemas,
         constants,
+        serializers,
     )
     # Le nom du service reste celui du répertoire (les croisements existants s'y rattachent) ;
     # l'identité déclarée l'accompagne, ou dit qu'elle manque.
@@ -703,17 +1180,19 @@ def extract_kafka_flow(
         "source": topology["source"],
         "files_scanned": files_scanned,
         **graph,
-        "artifacts": {"mmd_files": [], "png_files": [], "json_files": []},
+        "artifacts": {"mmd_files": [], "png_files": [], "json_files": [], "md_files": [], "html_files": []},
     }
 
     graph["has_kafka"] = bool(graph["edges"] or [u for u in graph["unresolved"] if u["role"] != "groupe"])
     full = graph
-    if group != "auto":
-        full = {**graph, "mermaid": render_mermaid(graph, group)}
-    if focus_services or topic_prefix:
-        graph = filter_kafka_flow(full, focus_services, topic_prefix, group)
+    if group != "auto" or hide_internal:
+        full = {**graph, "mermaid": render_mermaid(graph, group, hide_internal=hide_internal)}
+    if focus_services or topic_prefix or hide_internal:
+        graph = filter_kafka_flow(full, focus_services, topic_prefix, group, hide_internal=hide_internal)
     else:
         graph = full
+    if trace:
+        graph["trace"] = trace_topic(full, trace)
     if output_dir is not None and (write_if_empty or graph["has_kafka"]):
         import json
 
@@ -725,8 +1204,12 @@ def extract_kafka_flow(
         graph["artifacts"]["mmd_files"].append(str(mmd))
         if "%% Vue regroupée" in graph["mermaid"]:
             detail = diagrams / "kafka-flow-detail.mmd"
-            detail.write_text(render_mermaid(graph, "none"), encoding="utf-8")
+            detail.write_text(render_mermaid(graph, "none", hide_internal=hide_internal), encoding="utf-8")
             graph["artifacts"]["mmd_files"].append(str(detail))
+        if render_dot_file:
+            dot_p = diagrams / "kafka-flow.dot"
+            dot_p.write_text(render_dot(graph, hide_internal=hide_internal), encoding="utf-8")
+            graph["artifacts"].setdefault("dot_files", []).append(str(dot_p))
         data = out / "work" / "kafka-flow.json"
         # Le graphe complet, même quand la réponse est une vue : les rapports et le croisement le relisent.
         data.write_text(json.dumps({k: v for k, v in full.items() if k != "artifacts"}, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -737,6 +1220,23 @@ def extract_kafka_flow(
             png = render_kafka_flow_png(graph, diagrams / "kafka-flow.png")
             if png is not None:
                 graph["artifacts"]["png_files"].append(str(png))
+        md_p = out / "kafka-flow.md"
+        md_p.write_text(render_kafka_flow_markdown(graph), encoding="utf-8")
+        graph["artifacts"]["md_files"].append(str(md_p))
+        html_p = out / "kafka-flow.html"
+        has_png = (diagrams / "kafka-flow.png").is_file()
+        from myarchitec.report_mcp.portal_theme import render_portal_cross_nav
+
+        cross_nav = render_portal_cross_nav("kafka", html_p)
+        html_p.write_text(
+            render_kafka_flow_html(
+                graph,
+                png_rel="evidence/diagrams/kafka-flow.png" if has_png else None,
+                cross_nav_html=cross_nav,
+            ),
+            encoding="utf-8",
+        )
+        graph["artifacts"]["html_files"].append(str(html_p))
     return graph
 
 
@@ -797,3 +1297,211 @@ def kafka_events_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]
         for ev in graph.get("events", [])
     ]
     return headers, rows
+
+
+def _kf_md_cell(val: Any) -> str:
+    return str(val if val is not None else "—").replace("|", "\\|").replace("\n", " ")
+
+
+def render_kafka_flow_markdown(graph: dict[str, Any]) -> str:
+    """Synthèse Markdown autonome des flux Kafka d'un dépôt (`kafka-flow.md`)."""
+    svc_headers, svc_rows, sentence = kafka_flow_table(graph)
+    topics = graph.get("topics") or []
+    groups = graph.get("consumer_groups") or []
+    unresolved = graph.get("unresolved") or []
+    producers_n = sum(len(s.get("produces") or []) for s in graph.get("services") or [])
+    consumers_n = sum(len(s.get("consumes") or []) for s in graph.get("services") or [])
+    serializers = sorted({ser for s in graph.get("services") or [] for ser in (s.get("serializers") or [])})
+
+    lines = [
+        f"# {KAFKA_FLOW_TITLE}",
+        "",
+        f"> {sentence}",
+        "",
+        "## Synthèse",
+        "",
+        "| Indicateur | Valeur |",
+        "|---|---|",
+        f"| Services analysés | {len(graph.get('services') or [])} |",
+        f"| Topics nommés | {len(topics)} |",
+        f"| Liaisons producteurs / consommateurs | {producers_n} / {consumers_n} |",
+        f"| Groupes de consommateurs | {len(groups)} |",
+        f"| Appels non résolus | {len(unresolved)} |",
+        f"| Sérialisation détectée | {', '.join(serializers) if serializers else '—'} |",
+        "",
+        "## Services & accès BDD",
+        "",
+    ]
+    if svc_rows:
+        lines.append("| " + " | ".join(svc_headers) + " |")
+        lines.append("|" + "---|" * len(svc_headers))
+        lines.extend("| " + " | ".join(_kf_md_cell(c) for c in r) + " |" for r in svc_rows)
+    else:
+        lines.append("Aucun service Kafka détecté.")
+    lines.append("")
+
+    lines.extend(["## Topics nommés", ""])
+    if topics:
+        t_headers = ["Topic", "Rôle", "Producteurs", "Consommateurs", "Configuré par", "Types de message"]
+        lines.append("| " + " | ".join(t_headers) + " |")
+        lines.append("|" + "---|" * len(t_headers))
+        for t in topics:
+            role = t.get("role") or classify_topic_role(t["name"])
+            lines.append(
+                "| "
+                + " | ".join(
+                    _kf_md_cell(c)
+                    for c in (
+                        t["name"],
+                        role,
+                        ", ".join(t.get("producers") or []) or "—",
+                        ", ".join(t.get("consumers") or []) or "—",
+                        ", ".join(t.get("configured_by") or []) or "—",
+                        ", ".join(t.get("message_types") or []) or "—",
+                    )
+                )
+                + " |"
+            )
+    else:
+        lines.append("Aucun topic nommé détecté.")
+    lines.append("")
+
+    ev_headers, ev_rows = kafka_events_table(graph)
+    if ev_rows:
+        lines.extend(["## Catalogue des événements", ""])
+        lines.append("| " + " | ".join(ev_headers) + " |")
+        lines.append("|" + "---|" * len(ev_headers))
+        lines.extend("| " + " | ".join(_kf_md_cell(c) for c in r) + " |" for r in ev_rows)
+        lines.append("")
+
+    trace = graph.get("trace")
+    if isinstance(trace, dict) and trace.get("start_topic"):
+        lines.extend([f"## Traçage aval — `{trace['start_topic']}`", ""])
+        if trace.get("paths"):
+            for idx, p in enumerate(trace["paths"], 1):
+                chain = " → ".join(h.get("name", "?") for h in p.get("hops", []))
+                lines.append(f"{idx}. {chain}")
+        else:
+            lines.append("Aucun chemin aval résolu depuis ce topic.")
+        lines.append("")
+
+    lines.extend(["## Diagramme des flux (Mermaid)", "", "```mermaid", (graph.get("mermaid") or "flowchart LR").rstrip(), "```", ""])
+
+    if unresolved:
+        lines.extend(["## Appels non résolus", "", "| Service | Rôle | Site | Appel | Raison |", "|---|---|---|---|---|"])
+        for u in unresolved[:100]:
+            lines.append(
+                "| "
+                + " | ".join(
+                    _kf_md_cell(c)
+                    for c in (u.get("service"), u.get("role"), f"{u.get('path')}:{u.get('line')}", u.get("call"), u.get("reason"))
+                )
+                + " |"
+            )
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def render_kafka_flow_html(
+    graph: dict[str, Any],
+    *,
+    png_rel: str | None = None,
+    cross_nav_html: str = "",
+) -> str:
+    """Page HTML autonome (100 % offline) de synthèse des flux Kafka d'un dépôt (`kafka-flow.html`)."""
+    esc = _html_escape
+    svc_headers, svc_rows, sentence = kafka_flow_table(graph)
+    topics = graph.get("topics") or []
+    groups = graph.get("consumer_groups") or []
+    unresolved = graph.get("unresolved") or []
+    ev_headers, ev_rows = kafka_events_table(graph)
+    serializers = sorted({ser for s in graph.get("services") or [] for ser in (s.get("serializers") or [])})
+
+    css = (
+        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#0f172a;background:#f8fafc}"
+        "header.kf-hdr{background:linear-gradient(135deg,#1B365D,#2B4C7E);color:#fff;padding:1.25rem 2rem;margin-bottom:1.5rem}"
+        "header.kf-hdr h1{font-size:1.45rem;margin:0}"
+        "main.kf-main{margin:0 auto 2rem;max-width:1280px;padding:0 1.25rem}"
+        "h2{font-size:1.15rem;margin-top:1.8rem;border-bottom:2px solid #e2e8f0;padding-bottom:.25rem;color:#1B365D}"
+        ".portal-cross-nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}"
+        ".portal-cross-link{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.74rem;font-weight:600;color:#E2E8F0;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);text-decoration:none}"
+        ".portal-cross-link:hover{background:rgba(255,255,255,.26);color:#fff}"
+        ".portal-cross-current{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.74rem;font-weight:700;color:#1B365D;background:#fff;border:1px solid #fff}"
+        ".note{background:#eff6ff;border-left:4px solid #2563eb;padding:.6rem 1rem;margin:1rem 0;border-radius:4px}"
+        ".kpis{display:flex;flex-wrap:wrap;gap:.8rem;margin:1rem 0}"
+        ".kpi{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:8.5rem}"
+        ".kpi b{display:block;font-size:1.45rem;color:#1e3a8a}"
+        "table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:.9rem;background:#fff}"
+        "th,td{border:1px solid #e2e8f0;padding:.45rem .6rem;text-align:left;vertical-align:top}"
+        "th{background:#f1f5f9;font-weight:600}tr:nth-child(even){background:#f8fafc}"
+        "pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto;font-size:.83rem}"
+        "img.flow{max-width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:.5rem}"
+        ".badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;background:#e2e8f0;color:#334155}"
+        ".badge-dlt_dlq{background:#fee2e2;color:#991b1b}.badge-retry{background:#fef3c7;color:#92400e}"
+        "@media print{.portal-cross-nav{display:none!important}body{background:#fff}}"
+    )
+
+    def _tbl(headers: list[str], rows: list[list[str]]) -> str:
+        th = "".join(f"<th>{esc(h)}</th>" for h in headers)
+        tb = "".join("<tr>" + "".join(f"<td>{esc(str(c))}</td>" for c in r) + "</tr>" for r in rows)
+        return f"<table><thead><tr>{th}</tr></thead><tbody>{tb}</tbody></table>"
+
+    parts = [
+        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">",
+        f"<title>{esc(KAFKA_FLOW_TITLE)}</title>",
+        f"<style>{css}</style></head><body>",
+        f"<header class=\"kf-hdr\"><h1>{esc(KAFKA_FLOW_TITLE)}</h1>{cross_nav_html}</header>",
+        "<main class=\"kf-main\">",
+        f"<div class=\"note\">{esc(sentence)}</div>",
+        "<div class=\"kpis\">",
+        f"<div class=\"kpi\"><b>{len(graph.get('services') or [])}</b>Services</div>",
+        f"<div class=\"kpi\"><b>{len(topics)}</b>Topics nommés</div>",
+        f"<div class=\"kpi\"><b>{len(groups)}</b>Groupes</div>",
+        f"<div class=\"kpi\"><b>{len(unresolved)}</b>Appels non résolus</div>",
+        f"<div class=\"kpi\"><b>{esc(', '.join(serializers) if serializers else '—')}</b>Sérialisation</div>",
+        "</div>",
+        "<h2>Services & accès BDD</h2>",
+        _tbl(svc_headers, svc_rows) if svc_rows else "<p>Aucun service Kafka détecté.</p>",
+        "<h2>Topics nommés</h2>",
+    ]
+    if topics:
+        t_rows = []
+        for t in topics:
+            role = t.get("role") or classify_topic_role(t["name"])
+            t_rows.append(
+                "<tr>"
+                f"<td><code>{esc(t['name'])}</code></td>"
+                f"<td><span class=\"badge badge-{esc(role)}\">{esc(role)}</span></td>"
+                f"<td>{esc(', '.join(t.get('producers') or []) or '—')}</td>"
+                f"<td>{esc(', '.join(t.get('consumers') or []) or '—')}</td>"
+                f"<td>{esc(', '.join(t.get('configured_by') or []) or '—')}</td>"
+                f"<td>{esc(', '.join(t.get('message_types') or []) or '—')}</td>"
+                "</tr>"
+            )
+        parts.append(
+            "<table><thead><tr><th>Topic</th><th>Rôle</th><th>Producteurs</th><th>Consommateurs</th>"
+            "<th>Configuré par</th><th>Types de message</th></tr></thead><tbody>"
+            + "".join(t_rows)
+            + "</tbody></table>"
+        )
+    else:
+        parts.append("<p>Aucun topic nommé détecté.</p>")
+
+    if ev_rows:
+        parts.extend(["<h2>Catalogue des événements</h2>", _tbl(ev_headers, ev_rows)])
+
+    parts.append("<h2>Diagramme des flux Kafka</h2>")
+    if png_rel:
+        parts.append(f"<p><img class=\"flow\" src=\"{esc(png_rel)}\" alt=\"Diagramme des flux Kafka\"></p>")
+    parts.append(f"<pre>{esc((graph.get('mermaid') or 'flowchart LR').rstrip())}</pre>")
+
+    if unresolved:
+        u_rows = [
+            [str(u.get("service", "")), str(u.get("role", "")), f"{u.get('path')}:{u.get('line')}", str(u.get("call", "")), str(u.get("reason", ""))]
+            for u in unresolved[:100]
+        ]
+        parts.extend(["<h2>Appels non résolus</h2>", _tbl(["Service", "Rôle", "Site", "Appel", "Raison"], u_rows)])
+
+    parts.append("</main></body></html>")
+    return "\n".join(parts)

@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
+from pydantic import ValidationError
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError, ErrorCode
@@ -22,18 +23,23 @@ from myarchitec.common.mcp_transport import (
 
 from .bootstrap import bootstrap_audit_workspace
 from .compare import compare_audit_results
+from .cross_validator import validate_dossier_consistency as validate_dossier_consistency_impl
+from .doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from .dossier import build_project_dossier
 from .evidence import get_evidence, record_evidence
+from .graph_builder import build_unified_graph, migrate_dossier_to_graph
+from .graph_view import build_component_context_index
 from .issue_exporter import export_remediation_issues as export_remediation_issues_impl
 from .report_generator import generate_report
 from .requirements import list_requirement_packs, load_requirements_catalog
 from .review import apply_human_review_sheet, export_human_review_sheet
-from .review_queue import build_review_queue
+from .review_queue import apply_review_decision, build_review_queue
 from .kafka_crosscheck import import_kafka_crosscheck
 from .sarif import import_sarif_report
 from .spec_bootstrap import bootstrap_spec_workspace
 from .spec_docx_generator import generate_spec_docx
 from .spec_exporters import export_spec_artifacts
+from .spec_registry import find_spec_registry, load_spec_registry
 from .spec_renderer import validate_and_render_spec_bundle
 from .state import (
     set_compliance_entry,
@@ -42,6 +48,7 @@ from .state import (
     upsert_remediation_entry,
     upsert_risk_entry,
 )
+from .studio_gallery import build_project_history, scan_reports_gallery
 from .validator import validate_results
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
@@ -79,6 +86,7 @@ IMPLEMENTED_TOOLS = [
     "import_kafka_crosscheck",
     "validate_and_render_specs",
     "generate_spec_report",
+    "generate_daa",
     "build_project_dossier",
     "bootstrap_spec_workspace",
     "export_spec_artifacts",
@@ -88,6 +96,15 @@ IMPLEMENTED_TOOLS = [
     "get_review_queue",
     "export_remediation_issues",
     "review_dat_decision",
+    "list_audits",
+    "get_audit_summary",
+    "get_component_context",
+    "get_business_rules",
+    "get_documentation_impact",
+    "validate_dossier_consistency",
+    "build_architecture_graph",
+    "get_audit_history",
+    "apply_batch_review",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -148,6 +165,7 @@ def register_tools(
         tags: list[str] | None = None,
         gate: str | None = None,
         pre_evaluate: bool = True,
+        keep_previous: bool = True,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
@@ -169,6 +187,7 @@ def register_tools(
                 tags=tags,
                 gate=gate,
                 pre_evaluate=pre_evaluate,
+                keep_previous=keep_previous,
             )
             await emit_mcp_progress(ctx, 3, 3, "Pré-collecte terminée.")
             return res
@@ -319,7 +338,7 @@ def register_tools(
 
     @server.tool(
         name="get_audit_evidence",
-        description="Consulte et filtre les preuves enregistrées dans `evidence-index.json`.",
+        description="Consulte et filtre les preuves enregistrées dans `evidence-index.json` (supporte `req_id`, `rule_id` et pagination).",
         annotations=READ_ONLY_ANNOTATIONS,
     )
     def get_audit_evidence(
@@ -327,6 +346,10 @@ def register_tools(
         evidence_id: str | None = None,
         evidence_type: str | None = None,
         path_contains: str | None = None,
+        req_id: str | None = None,
+        rule_id: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
     ) -> dict[str, Any]:
         try:
             return get_evidence(
@@ -334,6 +357,10 @@ def register_tools(
                 evidence_id=evidence_id,
                 evidence_type=evidence_type,
                 path_contains=path_contains,
+                req_id=req_id,
+                rule_id=rule_id,
+                cursor=cursor,
+                limit=limit,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -642,7 +669,9 @@ def register_tools(
         description=(
             "Génère (si spec_data fourni), valide et rend les 3 spécifications standardisées "
             "(01-project-overview.md, 02-functional-specifications.md, 03-technical-specifications.md) "
-            "plus le dossier Word (.docx) avec graphiques/diagrammes PNG si QA valide."
+            "plus le dossier Word (.docx) avec graphiques/diagrammes PNG si QA valide. "
+            "Refuse doublons d'ID, FEAT/UC/RG sans preuve de code et document vide ; "
+            "require_instructed=True refuse aussi un brouillon « à compléter »."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -653,6 +682,7 @@ def register_tools(
         audit_results_path: str | None = None,
         verify_references: bool = True,
         generate_docx: bool = True,
+        require_instructed: bool = False,
     ) -> dict[str, Any]:
         try:
             return validate_and_render_spec_bundle(
@@ -662,6 +692,7 @@ def register_tools(
                 audit_results_path=audit_results_path,
                 verify_references=verify_references,
                 generate_docx=generate_docx,
+                require_instructed=require_instructed,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -683,39 +714,92 @@ def register_tools(
         include_audit_diagrams: bool = True,
     ) -> dict[str, Any]:
         try:
-            return generate_spec_docx(
+            res = generate_spec_docx(
                 output_dir=output_dir,
                 project_name=project_name,
                 audit_results_path=audit_results_path,
                 template_path=template_path,
                 include_audit_diagrams=include_audit_diagrams,
             )
+            urls = build_served_report_urls(
+                server,
+                {"docx": res.get("docx_path"), "html": res.get("html_path")},
+            )
+            if urls:
+                res["report_urls"] = urls
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="generate_daa",
+        description=(
+            "Génère le dossier d'architecture applicative (daa.html, daa.md, daa.docx, daa-knowledge.json) : domaines, composants, modèle "
+            "de données, interfaces, flux, règles, écarts, puis les questions que le code laisse ouvertes, chacune "
+            "avec son destinataire. Déterministe, sans LLM ; aucune section vide n'est écrite."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def generate_daa_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        project_name: str | None = None,
+        extra_excludes: list[str] | None = None,
+        formats: list[Literal["md", "json", "docx", "html"]] | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.daa import generate_daa
+
+        try:
+            return generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
+                                extra_excludes=extra_excludes or (), formats=formats)
         except AuditError as exc:
             return exc.to_dict()
 
     @server.tool(
         name="build_project_dossier",
         description=(
-            "Consolide et harmonise un dossier complet Audit + Spécifications (.docx alignés, "
-            "portail HTML unifié et dossier-index.md)."
+            "Consolide et harmonise un dossier complet Audit + Spécifications (.docx alignés "
+            "full ou executive, portail HTML unifié et dossier-index.md)."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
-    def build_project_dossier_tool(
+    async def build_project_dossier_tool(
         output_dir: str,
         specs_dir: str | None = None,
         audit_results_path: str | None = None,
         project_name: str | None = None,
         convert_pdf: bool = False,
+        audience: Literal["full", "executive"] = "full",
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
-            return build_project_dossier(
+            await emit_mcp_progress(ctx, 1, 2, f"Consolidation du dossier ({audience})...")
+            res = build_project_dossier(
                 output_dir=output_dir,
                 specs_dir=specs_dir,
                 audit_results_path=audit_results_path,
                 project_name=project_name,
                 convert_pdf=convert_pdf,
+                audience=audience,
             )
+            audit_files = (res.get("audit") or {}).get("files") or {}
+            specs_info = res.get("specs") or {}
+            urls = build_served_report_urls(
+                server,
+                {
+                    "index": res.get("index_path"),
+                    "graph": res.get("graph_path"),
+                    "audit_docx": audit_files.get("docx"),
+                    "dashboard_html": audit_files.get("html"),
+                    "specs_docx": specs_info.get("docx_path"),
+                    "specs_html": specs_info.get("html_path"),
+                },
+            )
+            if urls:
+                res["report_urls"] = urls
+            await emit_mcp_progress(ctx, 2, 2, "Dossier consolidé.")
+            return res
         except AuditError as exc:
             return exc.to_dict()
 
@@ -754,25 +838,34 @@ def register_tools(
         name="export_spec_artifacts",
         description=(
             "Exporte des contrats techniques standardisés depuis `work/` ou `source_path` : "
-            "OpenAPI 3.1 inféré (`openapi-inferred.yaml`) et Structurizr DSL C4 (`workspace.dsl`)."
+            "OpenAPI 3.1 (`openapi-inferred.yaml`), Structurizr DSL (`workspace.dsl`), FINOS CALM (`calm.json`) et Backstage TechDocs (`techdocs/`)."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
     def export_spec_artifacts_tool(
         output_dir: str,
         source_path: str | None = None,
-        formats: list[Literal["openapi", "structurizr"]] = ["openapi", "structurizr"],
+        formats: list[Literal["openapi", "structurizr", "calm", "techdocs"]] = ["openapi", "structurizr"],
         project_name: str | None = None,
         ref: str | None = None,
     ) -> dict[str, Any]:
         try:
-            return export_spec_artifacts(
+            res = export_spec_artifacts(
                 output_dir=output_dir,
                 source_path=source_path,
                 formats=formats,
                 project_name=project_name,
                 ref=ref,
             )
+            artifacts = res.get("artifacts") or {}
+            url_map: dict[str, Any] = {}
+            for fmt_key, info in artifacts.items():
+                if isinstance(info, dict):
+                    url_map[fmt_key] = info.get("mkdocs_path") or info.get("path")
+            urls = build_served_report_urls(server, url_map)
+            if urls:
+                res["report_urls"] = urls
+            return res
         except AuditError as exc:
             return exc.to_dict()
 
@@ -979,6 +1072,329 @@ def register_tools(
                 "adrs_proposed_count": len(model.adrs_proposed),
                 "open_divergences_count": sum(1 for d in model.divergences if d.requires_human_validation),
                 **out_res,
+            }
+        except AuditError as exc:
+            return exc.to_dict()
+        except (json.JSONDecodeError, ValidationError, ValueError, OSError) as exc:
+            return AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Impossible de lire/valider dat-knowledge.json : {exc}",
+            ).to_dict()
+
+    @server.tool(
+        name="list_audits",
+        description="Liste de façon paginée les audits et dossiers disponibles dans un répertoire de livrables.",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def list_audits_tool(
+        reports_dir: str = "./audit-output",
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        from myarchitec.common.pagination import paginate_items
+
+        try:
+            projects = scan_reports_gallery(reports_dir)
+            page = paginate_items(projects, cursor=cursor, limit=limit)
+            return {
+                "schema_version": "2.0",
+                "reports_dir": str(Path(reports_dir).expanduser().resolve()),
+                **page,
+            }
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_audit_summary",
+        description="Retourne une synthèse compacte et versionnée d'un `audit-results.json` (score, verdict CAT, top risques, limites).",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_audit_summary_tool(audit_results_path: str) -> dict[str, Any]:
+        from myarchitec.common.governance import compute_cat_verdict
+        from myarchitec.common.models import AuditResults
+
+        try:
+            target = Path(audit_results_path).expanduser().resolve()
+            if not target.is_file():
+                raise AuditError(ErrorCode.VALIDATION_FAILED, f"audit-results.json introuvable: '{target}'.")
+            parsed = AuditResults.model_validate(json.loads(target.read_text(encoding="utf-8")))
+            cat = compute_cat_verdict(parsed.compliance_matrix)
+            return {
+                "schema_version": parsed.schema_version,
+                "audit_id": parsed.audit_id,
+                "project": parsed.metadata.project,
+                "project_slug": parsed.metadata.project_slug,
+                "commit": parsed.metadata.commit,
+                "audit_date": parsed.metadata.audit_date.isoformat(),
+                "referential": f"{parsed.metadata.referential} v{parsed.metadata.referential_version}",
+                "overall_maturity": parsed.summary.overall_maturity.model_dump(mode="json"),
+                "compliance_stats": parsed.summary.compliance_stats.model_dump(mode="json"),
+                "findings_by_severity": parsed.summary.findings_by_severity.model_dump(mode="json"),
+                "not_verifiable_rate": parsed.summary.not_verifiable_rate,
+                "cat_verdict": cat.verdict,
+                "cat_blocking_count": len(cat.entries),
+                "top_risks": [r.model_dump(mode="json") for r in parsed.risks[:5]],
+                "limitations": list(parsed.metadata.limitations),
+            }
+        except AuditError as exc:
+            return exc.to_dict()
+        except (json.JSONDecodeError, ValidationError, ValueError, OSError) as exc:
+            return AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Fichier audit-results.json invalide ou illisible : {exc}",
+            ).to_dict()
+
+    @server.tool(
+        name="get_component_context",
+        description="Explore un composant du graphe AKM v2 (exigences STD-*, règles RG-*, constats, ADR, sources et éléments STALE).",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_component_context_tool(
+        output_dir: str,
+        component_id: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            root = Path(output_dir).expanduser().resolve()
+            if not root.is_dir():
+                raise AuditError(ErrorCode.VALIDATION_FAILED, f"Dossier introuvable: '{root}'.")
+            ctx = build_component_context_index(root)
+            if component_id:
+                key = component_id.strip().lower()
+                comps = ctx.get("components") or {}
+                matched = comps.get(key) or next(
+                    (v for k, v in comps.items() if k == key or str(v.get("name", "")).lower() == key),
+                    None,
+                )
+                return {
+                    "schema_version": ctx["schema_version"],
+                    "project_name": ctx["project_name"],
+                    "project_slug": ctx["project_slug"],
+                    "commit": ctx["commit"],
+                    "component": matched,
+                    "available_components": sorted(comps.keys()),
+                }
+            return ctx
+        except AuditError as exc:
+            return exc.to_dict()
+        except (json.JSONDecodeError, ValidationError, ValueError, OSError) as exc:
+            return AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Contexte composant AKM v2 illisible : {exc}",
+            ).to_dict()
+
+    @server.tool(
+        name="get_business_rules",
+        description="Interroge de façon paginée les règles métier `RG-*` (et spécifications) depuis `spec-registry.json`.",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_business_rules_tool(
+        output_dir: str,
+        domain: str | None = None,
+        component: str | None = None,
+        review_status: str | None = None,
+        qualification: str | None = None,
+        include_all_types: bool = False,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        from myarchitec.common.pagination import paginate_items
+
+        try:
+            reg_file = find_spec_registry(output_dir)
+            if reg_file is None:
+                raise AuditError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"Aucun spec-registry.json trouvé dans '{output_dir}'.",
+                )
+            reg = load_spec_registry(reg_file)
+            filtered = []
+            for it in reg.items:
+                if not include_all_types and it.type.value != "business_rule":
+                    continue
+                if domain and (it.domain or "").lower() != domain.strip().lower():
+                    continue
+                if component and component.strip().lower() not in [c.lower() for c in it.linked_components]:
+                    continue
+                if review_status and it.human_review.status.value != review_status.strip().lower():
+                    continue
+                if qualification and it.qualification.value != qualification.strip().upper():
+                    continue
+                filtered.append(it.model_dump(mode="json"))
+            page = paginate_items(filtered, cursor=cursor, limit=limit)
+            return {
+                "schema_version": reg.schema_version,
+                "project_name": reg.project_name,
+                "commit": reg.commit,
+                **page,
+            }
+        except AuditError as exc:
+            return exc.to_dict()
+        except (json.JSONDecodeError, ValidationError, ValueError, OSError) as exc:
+            return AuditError(
+                ErrorCode.VALIDATION_FAILED,
+                f"Registre spec-registry.json invalide ou illisible : {exc}",
+            ).to_dict()
+
+    @server.tool(
+        name="get_documentation_impact",
+        description="Calcule de façon déterministe les règles métier, exigences STD-*, ADR et sections arc42 devenus `STALE` sur un commit/PR, ainsi que les tables touchées et les risques sur les données (`data_impact`).",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    async def get_documentation_impact_tool(
+        repo_path: str,
+        baseline_dir: str,
+        base_ref: str | None = None,
+        head_ref: str = "HEAD",
+        current_audit_results_path: str | None = None,
+        apply_stale: bool = False,
+        output_dir: str | None = None,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        try:
+            await emit_mcp_progress(ctx, 1, 2, "Calcul de l'impact architectural & documentaire (STALE)...")
+            res = compute_documentation_impact(
+                repo_path=repo_path,
+                baseline_dir=baseline_dir,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                current_audit_results_path=current_audit_results_path,
+                apply_stale=apply_stale,
+                output_dir=output_dir,
+            )
+            res["markdown_summary"] = render_pr_impact_markdown(res)
+            urls = build_served_report_urls(server, res.get("written_files") or {})
+            if urls:
+                res["report_urls"] = urls
+            await emit_mcp_progress(ctx, 2, 2, "Analyse d'impact documentaire terminée.")
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="validate_dossier_consistency",
+        description="Exécute les 5 contrôles de validation croisée inter-livrables (API↔Code, C4↔Code, Exigence↔Preuve, Word↔HTML↔JSON, Diff).",
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    async def validate_dossier_consistency_tool(
+        output_dir: str,
+        source_path: str | None = None,
+        baseline_dir: str | None = None,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        try:
+            await emit_mcp_progress(ctx, 1, 2, "Exécution des 5 contrôles de validation croisée...")
+            res = validate_dossier_consistency_impl(
+                output_dir=output_dir,
+                source_path=source_path,
+                baseline_dir=baseline_dir,
+            )
+            await emit_mcp_progress(ctx, 2, 2, "Validation croisée terminée.")
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="build_architecture_graph",
+        description=(
+            "Construit (ou migre avec `migrate=True`) le graphe de connaissances unifié AKM v2 "
+            "(`myarchitec-graph.json`) à partir d'un dossier d'audit/DAA/DAT/spécifications. "
+            "`schema_version=2.0` écrit un graphe sans entités ni bases, pour un outil antérieur."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    async def build_architecture_graph_tool(
+        output_dir: str,
+        output_path: str | None = None,
+        migrate: bool = False,
+        schema_version: Literal["2.0", "2.1"] = "2.1",
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        try:
+            action = "Migration" if migrate else "Construction"
+            await emit_mcp_progress(ctx, 1, 2, f"{action} du graphe canonique AKM v2...")
+            res = (
+                migrate_dossier_to_graph(output_dir, output_path=output_path, schema_version=schema_version)
+                if migrate
+                else build_unified_graph(output_dir, output_path=output_path, write_file=True, schema_version=schema_version)
+            )
+            urls = build_served_report_urls(server, {"graph": res.get("graph_path")})
+            if urls:
+                res["report_urls"] = urls
+            await emit_mcp_progress(ctx, 2, 2, "Graphe AKM v2 généré.")
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_audit_history",
+        description=(
+            "Retourne l'historique et les tendances multi-audits (maturité, deltas P0/P1, "
+            "taux non vérifiable, éléments STALE) paginés par projet."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_audit_history_tool(
+        reports_dir: str = "./audit-output",
+        project_slug: str | None = None,
+        include_svg: bool = False,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        from myarchitec.common.pagination import paginate_items
+
+        try:
+            raw = build_project_history(reports_dir, project_slug=project_slug)
+            series = raw.get("series") or []
+            if not include_svg:
+                series = [{k: v for k, v in s.items() if k != "trend_svg"} for s in series]
+            page = paginate_items(series, cursor=cursor, limit=limit)
+            return {
+                "schema_version": "2.0",
+                "reports_root": raw["reports_root"],
+                "projects_count": raw["projects_count"],
+                **page,
+            }
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="apply_batch_review",
+        description=(
+            "Applique un lot de décisions de revue humaine (jusqu'à 200 items : constats, "
+            "exigences, règles métier spec_item) sur un `audit-results.json` et retourne la file mise à jour."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def apply_batch_review_tool(
+        audit_results_path: str,
+        items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        try:
+            if not isinstance(items, list) or not items:
+                raise AuditError(ErrorCode.VALIDATION_FAILED, "Le paramètre `items` doit contenir au moins une décision.")
+            if len(items) > 200:
+                raise AuditError(ErrorCode.VALIDATION_FAILED, "Lot trop volumineux (maximum 200 décisions par appel).")
+            target = Path(audit_results_path).expanduser().resolve()
+            if not target.is_file():
+                raise AuditError(ErrorCode.VALIDATION_FAILED, f"audit-results.json introuvable: '{target}'.")
+
+            applied_count = 0
+            errors: list[dict[str, Any]] = []
+            last_queue: dict[str, Any] | None = None
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    last_queue = apply_review_decision(target, item)
+                    applied_count += 1
+                except AuditError as exc:
+                    errors.append({"id": item.get("id"), "kind": item.get("kind"), "message": exc.message})
+            if last_queue is None:
+                last_queue = build_review_queue(target)
+            return {
+                "applied_count": applied_count,
+                "errors": errors,
+                "queue": last_queue,
             }
         except AuditError as exc:
             return exc.to_dict()

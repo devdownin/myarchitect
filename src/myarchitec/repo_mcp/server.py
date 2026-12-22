@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
@@ -13,6 +13,8 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.mcp_transport import (
     add_transport_args,
+    build_served_report_urls,
+    emit_mcp_progress,
     register_health_route,
     run_mcp_server,
 )
@@ -33,6 +35,8 @@ from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
 from .supervision_export import export_supervision_manifests
 from .spec_surfaces import extract_specification_surfaces
+from .data_model import extract_data_model
+from .system_landscape import extract_system_landscape
 from .topology import discover_project_topology
 from .vap_dat import analyze_vap_dat_documents
 
@@ -57,11 +61,13 @@ IMPLEMENTED_TOOLS = [
     "extract_spec_surfaces",
     "kafka_flow_graph",
     "kafka_landscape",
+    "data_model_graph",
     "commit_impact",
     "propose_nfr_candidates",
     "extract_nfr_specs",
     "export_supervision_manifest",
     "read_source_slice",
+    "system_landscape",
 ]
 
 
@@ -74,6 +80,7 @@ def get_server_info() -> dict[str, Any]:
         "implemented_tools": IMPLEMENTED_TOOLS,
         "planned_tools": [],
         "supported_stacks_v1": ["java", "dotnet"],
+        "supported_stacks": ["java", "dotnet", "python", "typescript"],
     }
 
 
@@ -230,9 +237,9 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
     @server.tool(
         name="analyze_ast",
         description=(
-            "Analyse AST tree-sitter (Java & C#) sans faux positifs commentaires/chaînes : "
+            "Analyse AST polyglotte (Java, C#, Python & TypeScript) sans faux positifs commentaires/chaînes : "
             "complexité cyclomatique, God Classes, méthodes longues, catch vides multi-lignes, "
-            "@Transactional invalide, entités exposées, async void / .Result."
+            "@Transactional invalide, entités exposées, async void / .Result, AST-PY-001..005 et AST-TS-001..005."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -402,7 +409,9 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         extra_excludes: list[str] | None = None,
         focus_services: list[str] | None = None,
         topic_prefix: str | None = None,
-        group: Literal["auto", "prefix", "none"] = "auto",
+        group: Literal["auto", "prefix", "groups", "none"] = "auto",
+        trace_topic: str | None = None,
+        hide_internal: bool = False,
     ) -> dict[str, Any]:
         try:
             return extract_kafka_flow(
@@ -414,6 +423,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 focus_services=focus_services or (),
                 topic_prefix=topic_prefix,
                 group=group,
+                trace=trace_topic,
+                hide_internal=hide_internal,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -437,6 +448,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         extra_excludes: list[str] | None = None,
         discover: bool = True,
         summary_only: bool = False,
+        trace_topic: str | None = None,
+        cluster_snapshot_path: str | None = None,
     ) -> dict[str, Any]:
         try:
             res = extract_kafka_landscape(
@@ -445,6 +458,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 formats=formats or ("json", "md", "html", "docx"),
                 extra_excludes=extra_excludes or (),
                 discover=discover,
+                trace_topic=trace_topic,
+                cluster_snapshot_path=cluster_snapshot_path,
             )
             if summary_only:
                 topics = res.get("topics") or []
@@ -463,6 +478,36 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             return exc.to_dict()
         except ValueError as exc:
             return AuditError(ErrorCode.VALIDATION_FAILED, str(exc)).to_dict()
+
+    @server.tool(
+        name="data_model_graph",
+        description=(
+            "Modèle de données lu dans le code Java (JPA/Hibernate) et C# (EF Core : conventions, annotations, "
+            "Fluent API) : entités, attributs, clés, relations et cardinalités, avec un erDiagram Mermaid. Le modèle "
+            "est comparé aux scripts SQL (Flyway, schema.sql) et aux ModelSnapshot EF : chaque écart cite ses deux "
+            "preuves. Un nom de convention est INFERRED, un nom non résolu UNKNOWN et jamais compté comme écart."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def data_model_graph(
+        source_path: str,
+        ref: str | None = None,
+        output_dir: str | None = None,
+        extra_excludes: list[str] | None = None,
+        summary_only: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            res = extract_data_model(source_path, ref=ref, extra_excludes=extra_excludes or (), output_dir=output_dir)
+            if summary_only:
+                return {
+                    "summary_only": True, "summary": res["summary"], "coverage": res["coverage"],
+                    "entities": [{"name": e["name"], "table": e["table"], "path": e["path"], "line": e["line"]}
+                                 for e in res["entities"][:200]],
+                    "mismatches": res["mismatches"][:20], "artifacts": res["artifacts"],
+                }
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
 
     @server.tool(
         name="commit_impact",
@@ -620,6 +665,41 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                     "redacted_secrets_count": redacted.redaction_count,
                     "excerpt": redacted.text,
                 }
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="system_landscape",
+        description=(
+            "Cartographie transverse multi-dépôts : agrège flux Kafka, appels HTTP/REST, "
+            "bases de données partagées (`SL-SHARED-DB`) et relations Backstage `catalog-info.yaml`."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    async def system_landscape_tool(
+        sources: list[str],
+        output_dir: str | None = None,
+        formats: list[str] = ["json", "md", "mmd"],
+        extra_excludes: list[str] | None = None,
+        discover: bool = True,
+        summary_only: bool = False,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        try:
+            await emit_mcp_progress(ctx, 1, 2, "Extraction de la cartographie multi-dépôts (system_landscape)...")
+            res = extract_system_landscape(
+                sources=sources,
+                output_dir=output_dir,
+                formats=formats,
+                extra_excludes=extra_excludes or (),
+                discover=discover,
+                summary_only=summary_only,
+            )
+            urls = build_served_report_urls(server, res.get("files") or {})
+            if urls:
+                res["report_urls"] = urls
+            await emit_mcp_progress(ctx, 2, 2, "Cartographie multi-dépôts terminée.")
+            return res
         except AuditError as exc:
             return exc.to_dict()
 

@@ -2,7 +2,7 @@
 
 **Version :** 1.2  
 **Date :** 2026-12-07  
-**Références :** [audit.md](./audit.md) · [specification-discovery.md](./specification-discovery.md) · [mcp-contracts.md](./mcp-contracts.md) · [SKILL.md](../skills/software-architecture-audit/SKILL.md) · [Spec SKILL.md](../skills/software-specification-discovery/SKILL.md)
+**Références :** [parcours-utilisation.md](./parcours-utilisation.md) · [audit.md](./audit.md) · [specification-discovery.md](./specification-discovery.md) · [mcp-contracts.md](./mcp-contracts.md) · [SKILL.md](../skills/software-architecture-audit/SKILL.md) · [Spec SKILL.md](../skills/software-specification-discovery/SKILL.md)
 
 Ce document formalise les arbitrages pris pour résoudre les écarts entre la spécification de gouvernance (`docs/audit.md`) et le skill d'exécution initial (`skills/software-architecture-audit/SKILL.md`).
 
@@ -101,3 +101,13 @@ Ce document formalise les arbitrages pris pour résoudre les écarts entre la sp
 
 - **Décision licence :** le cœur `myarchitec` reste strictement sous licence **Apache-2.0** et n'embarque ni `repowise` (`AGPL-3.0-or-later`, épinglant par ailleurs `mcp<2` incompatible avec `mcp>=2.0.0`) ni `GitNexus`.
 - **Isolation opt-in :** l'intégration Repowise est déportée dans un conteneur Docker sidecar optionnel ([`compose/Dockerfile.repowise-sidecar`](../compose/Dockerfile.repowise-sidecar), [`compose/repowise-sidecar.yml`](../compose/repowise-sidecar.yml)) qui échoue au démarrage sans `REPOWISE_ACCEPT_AGPL_LICENSE=true`, copie la cible montée `:ro` vers `/work/repo` sans jamais la modifier et n'expose par défaut que les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`).
+
+---
+
+## 9. Arbitrages Evol 3 (AKM v2, Impact continu, Interopérabilité & Polyglotte)
+
+- **Convention de nommage (`myarchitect` vs `myarchitec`) :** le dépôt Git reste `myarchitect` tandis que le package Python, les binaires CLI (`myarchitec`, `myarchitec-mcp`) et les URIs MCP (`myarchitec://`) conservent le nom `myarchitec` pour préserver la rétrocompatibilité.
+- **Graphe canonique AKM v2 & provenance typée :** `myarchitec-graph.json` (`schemas/myarchitec-graph.schema.json`) et `spec-registry.json` (`schemas/spec-registry.schema.json`) coexistent sans rupture avec `audit-results` v1.2 et `dat-knowledge` v1.0 ; la commande `myarchitec graph migrate` migre les dossiers existants en lecture seule.
+- **Surface MCP sans duplication & pagination opaque :** la surface MCP passe à **56 outils uniques**, **12 Resources (+ 4 templates dynamiques)** et **10 Prompts** ; `get_audit_evidence` est étendu (`req_id`, `rule_id`, `cursor`/`limit`) au lieu d'être dupliqué, et la pagination opaque base64url est mutualisée dans `common/pagination.py`.
+- **Budget HTML offline :** l'embarquement du contexte graphe AKM v2 dans les portails HTML autonomes (`dat.html`, `audit-dashboard.html`) est borné à `<= 1,5 Mo` sans aucune dépendance CDN.
+- **Polyglotte MIT, Interopérabilité SI & Packs sectoriels :** l'analyse AST et le graphe d'appels couvrent Java, C#, Python et TypeScript (extra optionnel `.[polyglot]` avec `tree-sitter-python` / `tree-sitter-typescript` sous licence MIT) ; `export_spec_artifacts` ajoute FINOS CALM (`calm-architecture.json` + `CALM-PAT-001..003`), MADR ADR et Backstage TechDocs (`mkdocs.yml`) ; deux packs sectoriels (`banking-dora` et `healthcare-hds`) portent le référentiel à **10 packs YAML / 60 exigences** (35 par défaut).

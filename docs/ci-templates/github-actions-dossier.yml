@@ -1,0 +1,62 @@
+# Template GitHub Actions — Dossier d'architecture régénéré à chaque fusion sur `main`
+# Copiez ce fichier dans `.github/workflows/myarchitec-dossier.yml`.
+# Réglages : `myarchitec.yml` et `myarchitec.answers.yml` à la racine du dépôt (facultatifs). Sans LLM.
+
+name: MyArchitec Dossier
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: myarchitec-dossier-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dossier:
+    name: Audit, architecture applicative et DAT
+    runs-on: ubuntu-latest
+    env:
+      MYARCHITEC_OUT_DIR: audit-output/dossier
+      # Active les scanners embarqués (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint).
+      # Passer à "false" sur un runner totalement air-gapped sans accès aux bases CVE/règles.
+      MYARCHITEC_ALLOW_EXEC: "true"
+
+    steps:
+      - name: Checkout repository (historique complet)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Générer le dossier (conteneur GHCR sans LLM)
+        run: |
+          mkdir -p "${MYARCHITEC_OUT_DIR}"
+          EXTRA_ARGS=()
+          if [ "${MYARCHITEC_ALLOW_EXEC}" = "true" ]; then EXTRA_ARGS+=("--allow-exec"); fi
+          docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            ghcr.io/devdownin/myarchitect:latest \
+            analyze . --out "${MYARCHITEC_OUT_DIR}" "${EXTRA_ARGS[@]}"
+
+      - name: Afficher la synthèse sur la page du workflow
+        run: cat "${MYARCHITEC_OUT_DIR}/synthese.md" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Publier le dossier
+        uses: actions/upload-artifact@v4
+        with:
+          name: myarchitec-dossier
+          path: audit-output/dossier
+          if-no-files-found: error
+
+      # Référence lue par `github-actions-impact-pr.yml` : un cache écrit par `main` est lisible depuis chaque PR.
+      - name: Garder le dossier comme référence des PR
+        uses: actions/cache/save@v4
+        with:
+          path: audit-output/dossier
+          key: myarchitec-baseline-${{ github.sha }}-${{ github.run_attempt }}

@@ -3,13 +3,39 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
 from myarchitec.common.kex_integration import build_kex_skills_catalog
 from myarchitec.common.paths import resolve_project_root
-from myarchitec.report_mcp.requirements import list_requirement_packs
+from myarchitec.common.redaction import redact_text
+from myarchitec.report_mcp.requirements import list_requirement_packs, load_requirements_catalog
+
+
+def _reports_root(server: MCPServer | None = None) -> Path:
+    served = getattr(server, "_served_reports_root", None) if server is not None else None
+    if served is not None:
+        return Path(served).expanduser().resolve()
+    raw = os.environ.get("MYARCHITEC_REPORTS_DIR") or "./audit-output"
+    return Path(raw).expanduser().resolve()
+
+
+def _iter_safe_json_files(root: Path, filename: str, max_depth: int = 3) -> list[Path]:
+    if not root.is_dir():
+        return []
+    out: list[Path] = []
+    root_res = root.resolve()
+    for cand in sorted(root_res.rglob(filename)):
+        try:
+            parts = cand.resolve().relative_to(root_res).parts
+        except ValueError:
+            continue
+        if len(parts) - 1 > max_depth or "work" in parts:
+            continue
+        out.append(cand)
+    return out
 
 
 def _repo_root() -> Path:
@@ -47,8 +73,8 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "myarchitec://referential/packs",
         name="referential_packs",
-        title="Packs YAML modulaires du référentiel d'architecture (52 exigences)",
-        description="Catalogue JSON des 8 packs YAML disponibles (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`) avec tags et portes CAT.",
+        title="Packs YAML modulaires du référentiel d'architecture (60 exigences)",
+        description="Catalogue JSON des 10 packs YAML disponibles (`core`, `enterprise-vap`, `ai-mcp`, `supply-chain-nis2`, `frontend-rgaa`, `finops-greenit`, `multitenant-sovereignty`, `release-ops`, `banking-dora`, `healthcare-hds`) avec tags et portes CAT.",
         mime_type="application/json",
     )
     def referential_packs_resource() -> str:
@@ -95,6 +121,26 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         return _read_asset("schemas/supervision-manifest.schema.json")
 
     @server.resource(
+        "myarchitec://schemas/myarchitec-graph",
+        name="myarchitec_graph_schema",
+        title="JSON Schema myarchitec-graph v2.0 (AKM v2)",
+        description="Schéma JSON canonique du Graphe de Connaissances Unifié (`myarchitec-graph.json`).",
+        mime_type="application/json",
+    )
+    def graph_schema_resource() -> str:
+        return _read_asset("schemas/myarchitec-graph.schema.json")
+
+    @server.resource(
+        "myarchitec://schemas/spec-registry",
+        name="spec_registry_schema",
+        title="JSON Schema spec-registry v1.0",
+        description="Schéma JSON du registre typé des spécifications et règles métier (`spec-registry.json`).",
+        mime_type="application/json",
+    )
+    def spec_registry_schema_resource() -> str:
+        return _read_asset("schemas/spec-registry.schema.json")
+
+    @server.resource(
         "myarchitec://templates/dat-arc42",
         name="dat_arc42_template",
         title="Template Handlebars arc42 v1 (MyArchitect Auto-DAT)",
@@ -122,7 +168,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         name="kex_skills_catalogue",
         title="Catalogue Agent Skills MyArchitec (Kex-anHarness)",
         description=(
-            "Manifeste JSON des 8 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
+            "Manifeste JSON des 13 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
             "pour import natif dans Kex-anHarness."
         ),
         mime_type="application/json",
@@ -143,6 +189,86 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         if name not in contents:
             raise ValueError(f"Compétence MyArchitec introuvable : {name}")
         return contents[name]
+
+    @server.resource(
+        "myarchitec://audits/{audit_id}",
+        name="audit_dossier_by_id",
+        title="Dossier d'audit par identifiant ou slug",
+        description="Lit un fichier `audit-results.json` correspondant à `audit_id` (ou slug) dans `--serve-reports` ou `MYARCHITEC_REPORTS_DIR`.",
+        mime_type="application/json",
+    )
+    def audit_by_id_resource(audit_id: str) -> str:
+        root = _reports_root(server)
+        for cand in _iter_safe_json_files(root, "audit-results.json"):
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if (
+                raw.get("audit_id") == audit_id
+                or (raw.get("metadata") or {}).get("project_slug") == audit_id
+                or cand.parent.name == audit_id
+            ):
+                return redact_text(json.dumps(raw, indent=2, ensure_ascii=False)).text
+        raise ValueError(f"Audit introuvable pour identifiant '{audit_id}' dans '{root}'.")
+
+    @server.resource(
+        "myarchitec://dossiers/{dossier_id}/graph",
+        name="dossier_graph_by_id",
+        title="Graphe de connaissances AKM v2 d'un dossier",
+        description="Lit `myarchitec-graph.json` correspondant à `dossier_id` dans `--serve-reports` ou `MYARCHITEC_REPORTS_DIR`.",
+        mime_type="application/json",
+    )
+    def dossier_graph_resource(dossier_id: str) -> str:
+        root = _reports_root(server)
+        for cand in _iter_safe_json_files(root, "myarchitec-graph.json"):
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if (
+                raw.get("graph_id") == dossier_id
+                or raw.get("project_slug") == dossier_id
+                or cand.parent.name == dossier_id
+            ):
+                return redact_text(json.dumps(raw, indent=2, ensure_ascii=False)).text
+        raise ValueError(f"Graphe AKM v2 introuvable pour '{dossier_id}' dans '{root}'.")
+
+    @server.resource(
+        "myarchitec://dossiers/{dossier_id}/spec-registry",
+        name="dossier_spec_registry_by_id",
+        title="Registre typé des spécifications (`spec-registry.json`) d'un dossier",
+        description="Lit `spec-registry.json` correspondant à `dossier_id` dans `--serve-reports` ou `MYARCHITEC_REPORTS_DIR`.",
+        mime_type="application/json",
+    )
+    def dossier_spec_registry_resource(dossier_id: str) -> str:
+        root = _reports_root(server)
+        for cand in _iter_safe_json_files(root, "spec-registry.json"):
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            parent_dir = cand.parent.parent if cand.parent.name == "specs" else cand.parent
+            if (
+                raw.get("project_slug") == dossier_id
+                or cand.parent.name == dossier_id
+                or parent_dir.name == dossier_id
+            ):
+                return redact_text(json.dumps(raw, indent=2, ensure_ascii=False)).text
+        raise ValueError(f"Registre spec-registry.json introuvable pour '{dossier_id}' dans '{root}'.")
+
+    @server.resource(
+        "myarchitec://standards/{version}",
+        name="standard_referential_by_version",
+        title="Référentiel d'exigences par version ou pack",
+        description="Retourne le catalogue d'exigences pour `standard`, `all`, ou un nom de pack YAML.",
+        mime_type="application/json",
+    )
+    def standard_by_version_resource(version: str) -> str:
+        v = version.strip().lower()
+        profiles = ["all"] if v == "all" else (None if v in ("standard", "default", "1.2") else [v])
+        cat = load_requirements_catalog(profiles=profiles)
+        return json.dumps(cat, indent=2, ensure_ascii=False)
 
     @server.prompt(
         name="audit-readonly",
@@ -296,9 +422,82 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             f"Analyse les flux Kafka et le contrat de supervision ARGOS sur `{source_path}` "
             f"(livrables dans `{output_dir}`).\n\n"
             "Procédure :\n"
-            f"1. Appelle `kafka_landscape(source_path={source_path!r}, output_dir={output_dir!r}, summary_only=True)` "
+            f"1. Appelle `kafka_landscape(sources=[{source_path!r}], output_dir={output_dir!r}, summary_only=True)` "
             "(ou `kafka_flow_graph` pour un dépôt unique).\n"
             f"2. Appelle `extract_nfr_specs(source_path={source_path!r})` puis `propose_nfr_candidates(source_path={source_path!r})`.\n"
             f"3. Appelle `export_supervision_manifest(source_path={source_path!r}, output_dir={output_dir!r})` "
             "et liste les topics observés non déclarés ainsi que les ENF manquantes."
+        )
+
+    @server.prompt(
+        name="explain-audit",
+        title="Explication pédagogique d'un audit d'architecture",
+        description="Explique les résultats, le score, les preuves et les priorités d'un audit selon l'audience (technique ou CODIR).",
+    )
+    def prompt_explain_audit(
+        audit_results_path: str,
+        audience: str = "technical",
+    ) -> str:
+        return (
+            f"Explique les résultats de l'audit `{audit_results_path}` pour une audience `{audience}`.\n\n"
+            "Procédure :\n"
+            f"1. Appelle `get_audit_summary(audit_results_path={audit_results_path!r})`.\n"
+            "2. Pour chaque exigence critique non conforme, appelle `get_audit_evidence(output_dir=..., req_id=...)`.\n"
+            "3. Présente clairement : verdict CAT, points forts, top risques sourcés et actions P0/P1 immédiates."
+        )
+
+    @server.prompt(
+        name="prepare-architecture-review",
+        title="Préparation d'un dossier pour comité d'architecture (CAT)",
+        description="Assemble une synthèse décisionnelle (maturité, bloqueurs CAT, ADR, divergences, validation croisée).",
+    )
+    def prompt_prepare_architecture_review(
+        output_dir: str,
+        committee: str = "CAT",
+    ) -> str:
+        return (
+            f"Prépare un dossier de synthèse décisionnelle pour le comité `{committee}` à partir de `{output_dir}`.\n\n"
+            "Procédure :\n"
+            f"1. Appelle `validate_dossier_consistency(output_dir={output_dir!r})` pour vérifier la cohérence globale.\n"
+            f"2. Appelle `get_audit_summary` et `get_component_context(output_dir={output_dir!r})`.\n"
+            "3. Synthétise les arbitrages attendus (dérogations, ADR proposées, risques P0/P1) avec preuves `fichier:lignes`."
+        )
+
+    @server.prompt(
+        name="architecture-impact-review",
+        title="Analyse d'impact architectural et documentaire d'une PR/release",
+        description="Évalue les composants touchés, les règles RG-*/exigences STD-* devenues STALE et les appels non résolus.",
+    )
+    def prompt_architecture_impact_review(
+        repo_path: str,
+        baseline_dir: str,
+        base_ref: str = "",
+        head_ref: str = "HEAD",
+    ) -> str:
+        return (
+            f"Analyse l'impact architectural et documentaire sur `{repo_path}` (`{base_ref or 'parent'}..{head_ref}`) "
+            f"par rapport au dossier baseline `{baseline_dir}`.\n\n"
+            "Procédure :\n"
+            f"1. Appelle `get_documentation_impact(repo_path={repo_path!r}, baseline_dir={baseline_dir!r}, "
+            f"base_ref={base_ref or None!r}, head_ref={head_ref!r})`.\n"
+            "2. Liste les composants modifiés/impactés, les règles `RG-*` et exigences `STD-*` passées `STALE`.\n"
+            "3. Signale explicitement le volume d'appels non résolus (`unresolved_calls`) et les limites d'analyse."
+        )
+
+    @server.prompt(
+        name="system-landscape-review",
+        title="Cartographie multi-dépôts & détection de couplages SI (System Landscape)",
+        description="Orchestre la cartographie multi-dépôts (Kafka, HTTP/REST, BDD partagées SL-SHARED-DB et Backstage catalog-info.yaml).",
+    )
+    def prompt_system_landscape_review(
+        sources: str,
+        output_dir: str = "./audit-output/system-landscape",
+    ) -> str:
+        return (
+            f"Réalise une cartographie multi-dépôts complète sur `{sources}` avec export dans `{output_dir}`.\n\n"
+            "Procédure :\n"
+            "1. Lis la compétence `skill://multi-repository-mapping/SKILL.md`.\n"
+            f"2. Appelle `system_landscape(sources=[{sources!r}], output_dir={output_dir!r}, formats=['json', 'md', 'mmd'])`.\n"
+            "3. Synthétise les flux inter-services (Kafka + HTTP/REST), les bases de données partagées (`SL-SHARED-DB`) "
+            "et les dépendances non déclarées dans `catalog-info.yaml` (`SL-UNDECLARED-DEP`)."
         )

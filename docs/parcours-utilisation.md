@@ -1,0 +1,187 @@
+# Guide pédagogique — Parcours d'utilisation MyArchitec en 6 étapes
+
+> **Objectif de ce guide :** vous donner un ordre clair, logique et reproductible pour enchaîner la découverte de spécifications, la documentation d'architecture (Auto-DAT arc42), l'audit de conformité, la validation croisée, le contrôle continu sur Pull Request et la cartographie multi-dépôts.
+
+---
+
+## Pourquoi cet ordre logique ?
+
+En pratique, auditer une application avant d'avoir compris ce qu'elle fait mène souvent à des constats hors contexte ou des malentendus métier. **MyArchitec** suit donc une progression naturelle en **6 étapes** — des **spécifications métier** jusqu'à la **supervision SI** :
+
+```mermaid
+flowchart TD
+    S0["Code source cible\n(dépôt Git local/distant, dossier sans Git,\nmonorepo ou multi-microservices)"] --> S1
+
+    S1["1. Découvrir & Spécifier\nspec-discover · spec-export · spec-docx\n→ Que fait le système ?"]
+    S1 -->|"01/02/03-*.md, spec-registry.json\nOpenAPI, Structurizr, FINOS CALM, TechDocs"| S2
+
+    S2["2. Cartographier & Documenter (Auto-DAT)\ndat generate · dat mapping\n→ Comment est-il architecturé ?"]
+    S2 -->|"dat-knowledge.json, dat.md, dat.html\nC4 interactif, ADR MADR"| S3
+
+    S3["3. Auditer conformité, sécurité & dette\npacks recommend · pre-audit · revue humaine\n→ Est-il conforme et maîtrisé ?"]
+    S3 -->|"audit-results.json, rapport .docx\naudit-dashboard.html, remediation-issues.md"| S4
+
+    S4["4. Unifier, Valider & Consolider\ngraph build · validate-dossier · dossier · ui\n→ Tout est-il cohérent et présentable ?"]
+    S4 -->|"myarchitec-graph.json (AKM v2)\n5 contrôles croisés, dossier full/executive"| S5
+
+    S5["5. Gouverner en continu sur chaque PR\nimpact-pr · compare · get_audit_history\n→ Qu'est-ce qui dérive ? (STALE)"]
+    S5 -->|"Commentaire PR sans LLM\nCourbes de tendance multi-audits"| S6
+
+    S6["6. Piloter le SI & Superviser (ARGOS)\nsystem-landscape · kafka-landscape · supervision-manifest\n→ Comment s'intègre-t-il dans le SI ?"]
+```
+
+---
+
+## Les 6 étapes détaillées
+
+### Étape 1 — Découvrir & Spécifier (*« Que fait le système ? »*)
+
+- **Pourquoi commencer ici ?** Avant de juger une architecture, il faut cartographier la topologie du projet (mono-dépôt, monorepo, dossier local sans `.git`, microservices), les acteurs, les cas d'usage (`UC-*`), les règles métier (`RG-*`) et les surfaces exposées (HTTP/REST, MCP, Kafka, jobs, modèles de données).
+- **Commandes CLI clés :**
+  ```powershell
+  # 1. Découvrir la topologie, extraire les surfaces et générer le brouillon traçable
+  myarchitec spec-discover ./mon-projet --out ./audit-output/specs --bootstrap-draft --render-docs --export-openapi --export-structurizr
+
+  # 2. Exporter vers les formats d'interopérabilité SI (OpenAPI 3.1, Structurizr, FINOS CALM, Backstage TechDocs)
+  myarchitec spec-export ./audit-output/specs --formats openapi,structurizr,calm,techdocs
+  ```
+- **Outils MCP équivalents (`--toolsets specs`) :** `discover_topology`, `bootstrap_spec_workspace`, `validate_and_render_specs`, `export_spec_artifacts`, `generate_spec_report`.
+- **Livrables produits :** `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `spec-registry.json` (identifiants stables `fingerprint`), `openapi-inferred.yaml`, `workspace.dsl`, `calm-architecture.json`, `techdocs/`.
+- **Bonnes pratiques :** un rendu direct `--bootstrap-draft --render-docs` porte volontairement le bandeau **Brouillon non instruit (`draft`)** — faites-le relire ou instruire par un agent IA (skill `software-specification-discovery`) pour passer au statut `instructed`.
+- **Étape optionnelle :** `myarchitec analyze` ne rédige ces documents qu'avec `--with-specs`. Il tient toujours à jour `spec-registry.json`, dont dépendent le graphe, `validate-dossier` et `impact-pr`.
+- **Guide détaillé :** [`specification-discovery.md`](./specification-discovery.md).
+
+---
+
+### Étape 2 — Cartographier & Documenter l'architecture (*« Comment est-il architecturé ? »*)
+
+- **Pourquoi à ce stade ?** Une fois les surfaces fonctionnelles et techniques connues, l'**Auto-DAT Engine (arc42)** assemble le Dossier d'Architecture Technique vivant, en séparant strictement ce qui est observé dans le code (`OBSERVED`) de ce qui est déclaré (`DECLARED`), inféré (`INFERRED`) ou divergent (`DIVERGENT`).
+- **Commandes CLI clés :**
+  ```powershell
+  # Générer le DAT arc42 complet (JSON + Markdown + portail HTML C4 interactif)
+  myarchitec dat generate ./mon-projet --out ./audit-output/dat --open
+
+  # Optionnel : associer le composant à son projet de déploiement (ex. Octopus Deploy en lecture seule)
+  myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42
+  ```
+- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
+- **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
+- **Guide détaillé :** [`dat-engine.md`](./dat-engine.md).
+
+---
+
+### Étape 3 — Auditer la conformité, la sécurité & la dette (*« Est-il conforme et maîtrisé ? »*)
+
+- **Pourquoi après les specs et le DAT ?** Vous disposez désormais du contexte fonctionnel et technique pour évaluer objectivement le code face au référentiel modulaire (**10 packs YAML, jusqu'à 60 exigences** dont `banking-dora` et `healthcare-hds`), calculer le score de maturité et établir la porte **Go/No-Go CAT**.
+- **Commandes CLI clés :**
+  ```powershell
+  # 1. Identifier les packs YAML recommandés pour votre stack
+  myarchitec packs recommend ./mon-projet
+
+  # 2. Exécuter le pré-audit déterministe (Word + HTML offline + Markdown + fiche human-review.yml)
+  myarchitec pre-audit ./mon-projet --packs auto --out ./audit-output --fail-on-cycles --fail-on-secrets
+
+  # 3. Exporter le plan de remédiation P0–P3 vers GitHub Issues ou Jira
+  myarchitec export-issues ./audit-output/audit-results.json --format github-md --out ./audit-output/remediation-issues.md
+  ```
+- **Outils MCP équivalents (`--toolsets audit`) :** `run_pre_audit`, `bootstrap_audit`, `load_requirements`, `get_review_queue`, `export_review_sheet`, `apply_human_review`, `apply_batch_review`, `validate_audit_results`, `generate_audit_report`.
+- **Livrables produits :** `audit-results.json` (v1.2), `audit-architecture-<projet>-<date>.docx`, `audit-dashboard.html`, `architecture-overview.md`, `human-review.yml`, `remediation-issues.md`.
+- **Astuce :** si vous avez déjà produit les spécifications à l'étape 1, reliez-les à l'audit dans le Word de spécifications via `myarchitec spec-docx ./audit-output/specs --audit-results ./audit-output/audit-results.json`.
+- **Guide détaillé :** [`audit.md`](./audit.md).
+
+---
+
+### Étape 4 — Unifier, Valider & Consolider le dossier complet (*« Tout est-il cohérent et présentable ? »*)
+
+- **Pourquoi cette étape pivot ?** Elle assemble **Spécifications + DAT + Audit** dans le graphe canonique **AKM v2** (`myarchitec-graph.json`), exécute les **5 contrôles bloquants de validation croisée** (OpenAPI ↔ code, C4 ↔ code, preuves `fichier:lignes`, alignement Word/HTML/JSON et commits/empreintes, reproductibilité diff), puis génère le dossier unifié prêt à partager.
+- **Commandes CLI clés :**
+  ```powershell
+  # 1. Construire le graphe canonique unifié AKM v2
+  myarchitec graph build ./audit-output
+
+  # 2. Exécuter les 5 contrôles de cohérence croisée inter-livrables
+  myarchitec validate-dossier ./audit-output --source ./mon-projet
+
+  # 3. Consolider le dossier complet (équipes techniques) et la synthèse exécutive (CODIR/CAT)
+  myarchitec dossier ./audit-output --audience full --open
+  myarchitec dossier ./audit-output --audience executive
+
+  # 4. Explorer le tout dans le portail Web local MyArchitec Studio (Ctrl+K, tiroir C4, revue par lot)
+  myarchitec ui --reports-dir ./audit-output --open
+  ```
+- **Outils MCP équivalents (`--toolsets audit,specs,dat`) :** `build_architecture_graph`, `validate_dossier_consistency`, `build_project_dossier`, `get_component_context`.
+- **Livrables produits :** `myarchitec-graph.json`, `dossier-index.md`, `audit-executive-<projet>-<date>.docx`, `audit-dashboard.html` à onglets unifiés (Audit + Spécifications + DAT).
+
+---
+
+### Étape 5 — Gouverner en continu sur chaque Pull Request (*« Qu'est-ce qui dérive ? »*)
+
+- **Pourquoi ensuite ?** Votre dossier consolidé devient la **baseline**. À chaque Pull Request, **sans aucun LLM**, MyArchitec calcule quels composants, règles métier `RG-*`, exigences `STD-*` et sections arc42 sont potentiellement devenus **`STALE`** (obsolètes) et suit l'évolution de la maturité dans le temps.
+- **Commandes CLI clés :**
+  ```powershell
+  # Impact architectural & documentaire déterministe sur une PR (sans LLM)
+  myarchitec impact-pr ./mon-projet --baseline ./audit-output --base main --head HEAD --out ./pr-impact
+
+  # Comparer deux instantanés DAT dans le temps
+  myarchitec dat compare ./audit-v1/dat/dat-knowledge.json ./audit-v2/dat/dat-knowledge.json
+  ```
+- **Outils MCP équivalents :** `get_documentation_impact`, `commit_impact`, `compare_audits`, `get_audit_history`, `compare_dat`.
+- **Automatisation CI :** workflow réutilisable [`.github/workflows/architecture-pr-impact.yml`](../.github/workflows/architecture-pr-impact.yml).
+
+---
+
+### Étape 6 — Piloter le portefeuille SI & Superviser (*« Comment s'intègre-t-il dans le SI ? »*)
+
+- **Pourquoi en dernier ?** Une fois les applications maîtrisées individuellement, vous prenez de la hauteur sur l'ensemble du portefeuille : flux Kafka inter-dépôts, appels HTTP/REST, bases de données partagées (`SL-SHARED-DB`), dépendances Backstage non déclarées (`SL-UNDECLARED-DEP`) et contrat de supervision signé **ARGOS**.
+- **Commandes CLI clés :**
+  ```powershell
+  # Cartographie multi-dépôts généralisée (Kafka + HTTP/REST + BDD partagées + Backstage)
+  myarchitec system-landscape ./depots --out ./audit-output/_transverse/system-landscape
+
+  # Vue transverse Kafka multi-dépôts (graphe SVG interactif, trace bout-en-bout, orphelins, DOT & fusion cluster optionnelle)
+  myarchitec kafka-landscape ./depots --out ./audit-output/_transverse/kafka-landscape --format md,html,docx,json,dot --trace orders.created --cluster-snapshot ./cluster-snapshot.json
+
+  # Flux Kafka d'un dépôt avec nœuds CONSUMER_GROUP explicites, traçage précis par méthode et export DOT
+  myarchitec kafka-flow ./mon-projet --out ./audit-output --group groups --trace orders.created --hide-internal --dot
+
+  # Exporter puis publier les manifestes de supervision ARGOS (empreinte JCS RFC 8785)
+  myarchitec supervision-manifest ./mon-projet --out ./manifests-out
+  ```
+  *(Astuce dossiers sans `.git` : `kafka-landscape` et `system-landscape` découvrent automatiquement les projets imbriqués par manifeste build / `.sln` ; utilisez `--no-discover` pour forcer une liste explicite.)*
+- **Outils MCP équivalents (`--toolsets kafka,argos`) :** `system_landscape`, `kafka_landscape`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`.
+- **Guide détaillé :** [`supervision-manifest.md`](./supervision-manifest.md).
+
+---
+
+## Par où commencer selon votre besoin ?
+
+| Votre situation | Point d'entrée recommandé | Étapes à enchaîner |
+|---|---|---|
+| **Je reprends une application existante sans documentation** | Étape 1 (`spec-discover`) | **1 → 2 → 4** (Spécifications → Auto-DAT → Graphe AKM v2 & Studio `ui`) |
+| **Je prépare un comité d'architecture (CAT) ou un CODIR** | Étape 1 puis 3 (`pre-audit`) | **1 → 2 → 3 → 4** (`dossier --audience executive` + revue `human-review.yml`) |
+| **Je veux un garde-fou automatique sur chaque PR en CI (sans LLM)** | Étape 3 puis 5 | **3 → 4 → 5** (`pre-audit` baseline + workflow `architecture-pr-impact.yml`) |
+| **Je cartographie un portefeuille de plusieurs dépôts / dossiers sans Git** | Étape 6 (`system-landscape`) | **6** (vue transverse SI & Kafka) puis **1 → 4** sur les services critiques |
+| **J'analyse un simple dossier local sans `.git`** | Étape 1 (identique !) | **1 → 4** (empreinte SHA-256 automatique ; seule l'étape 5 `impact-pr` requiert Git) |
+
+---
+
+## Glossaire pédagogique des statuts et qualifications
+
+### Qualifications factuelles (Auto-DAT, `spec-registry.json` & AKM v2)
+- **`OBSERVED`** : lu directement dans le code source, les manifests ou la configuration (toujours cité `fichier:lignes`).
+- **`INFERRED`** : déduit de façon déterministe à partir d'indices techniques (ex. route HTTP ou broker détecté) — à confirmer métier si nécessaire.
+- **`DECLARED`** : issu d'une déclaration explicite de l'équipe (`catalog-info.yaml`, `argos-supervision.yaml`, ADR validée, mapping validé).
+- **`PROPOSED`** : proposition candidate (ex. ADR proposée, ENF candidate) soumise à arbitrage humain.
+- **`DIVERGENT`** : écart détecté entre deux sources (ex. documentation déclarative ↔ code réel ou Git ↔ déploiement Octopus).
+- **`STALE`** : élément documentaire (`RG-*`, `STD-*`, ADR, section arc42) potentiellement obsolète suite à une modification de code détectée par `impact-pr`.
+
+### Statuts de conformité (Audit)
+- **`compliant` (Conforme)** : des preuves vérifiées démontrent le respect de l'exigence.
+- **`partially_compliant` (Partiellement conforme)** : respect partiel avec constat(s) lié(s).
+- **`non_compliant` (Non conforme)** : écart avéré prouvé par au moins un constat vérifié.
+- **`not_verifiable` (Non vérifiable)** : information absente ou outil non exécuté — **l'absence de preuve n'est jamais assimilée à une conformité**.
+- **`not_applicable` (Non applicable)** : hors périmètre, avec justification écrite obligatoire.
+
+### Maturité des spécifications
+- **`draft` (Brouillon non instruit)** : généré automatiquement depuis le code (`--bootstrap-draft`), contient encore des marqueurs à enrichir métier.
+- **`instructed` (Instruit)** : relu/enrichi avec zéro marqueur de brouillon hors section *Zones d'ombre & hypothèses*.

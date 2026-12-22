@@ -1,5 +1,8 @@
 # Manifeste de supervision — règles de version et d'empreinte
 
+> **En bref — Étape 6 / 6 du parcours recommandé ([`parcours-utilisation.md`](./parcours-utilisation.md)) :**  
+> Le manifeste de supervision transforme ce que l'équipe **déclare** (`catalog-info.yaml` + `argos-supervision.yaml`) en un contrat JSON immuable et signé (`content_hash` RFC 8785) transmis à **ARGOS / Kex-anHarness** pour vérifier que la production Kafka correspond bien à l'architecture prévue. Rien n'y est deviné depuis le code : les seuils lus dans la configuration restent des *ENF candidates* (`propose_nfr_candidates`) tant qu'un humain ne les a pas validés.
+
 Ce document fixe les règles du `supervision-manifest` que MyArchitec produit pour Kex-anHarness
 (projet ARGOS, action A0.6). Le modèle Pydantic est
 `src/myarchitec/common/supervision_manifest.py` et le schéma généré
@@ -287,3 +290,23 @@ docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
   --bootstrap-server localhost:9092 --topic argos.manifests.published \
   --property parse.key=true --property key.separator=$'\t' < manifests-out/events.txt
 ```
+
+## Ce que Kex-anHarness en fait
+
+La réception est le côté Kex de cette chaîne (paquets `manifest/`, `architecture/`, `proposal/` et
+`metricsync/`, tous éteints par défaut, voir `docs/CONFIGURATION.md` de Kex-anHarness) :
+
+- **réception** par `POST /api/agent/supervision/manifests`, par l'événement et par un rattrapage
+  du dépôt au démarrage. L'empreinte est recalculée en Java ; les vecteurs de `manifest_hash.py`
+  fixent le résultat à l'octet près. Un écart est un `400`, un autre contrat pour un commit déjà reçu
+  un `409`. Le manifeste publié le plus récemment de chaque composant est le seul `PENDING` ;
+- **graphe attendu** des manifestes en vigueur, avec les incompatibilités entre déclarations
+  (`CONSUMER_WITHOUT_PRODUCER`, `SHARED_CONSUMER_GROUP`…) et les composants touchés ;
+- **proposition** par couple (composant, commit), approuvée ou refusée par un ADMIN ou par un
+  principal déclaré pour le `spec.owner` du `catalog-info.yaml` (décision D2), jamais appliquée par
+  celui qui l'a approuvée ;
+- **application** à Kafka Explorer des ENF `data_source: kafka_explorer` qui correspondent à un
+  modèle de métrique, vérifiée par relecture, reprise sans doublon, puis contrôle de dérive.
+
+C'est pourquoi `component_id`, `spec.owner` et `data_source` comptent ici : ils décident qui valide
+et ce qui sera mesuré.

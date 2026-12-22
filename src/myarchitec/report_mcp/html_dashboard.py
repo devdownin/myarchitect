@@ -26,10 +26,18 @@ from myarchitec.common.labels import (
     SEVERITY_FR,
 )
 from myarchitec.common.models import AuditResults, ComplianceStatus
+from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.repo_mcp.kafka_flow import kafka_flow_table, load_kafka_flow
 
 from .docx_theme import clean_md_inline
+from .graph_view import build_component_context_index
+from .portal_theme import (
+    SHARED_C4_DRAWER_JS,
+    SHARED_DARK_AND_PRINT_CSS,
+    SHARED_PRINT_DETAILS_JS,
+    render_portal_cross_nav,
+)
 from .spec_charts import parse_spec_metrics
 
 _DIFF_STATUS_RANK: dict[ComplianceStatus, int] = {
@@ -48,7 +56,31 @@ _SPEC_FILES = (
 def _img_data_uri(path: Path) -> str | None:
     if not path.exists() or not path.is_file():
         return None
-    raw = base64.b64encode(path.read_bytes()).decode("ascii")
+    raw_bytes = path.read_bytes()
+    if len(raw_bytes) > 250_000 and path.suffix.lower() == ".png":
+        try:
+            import io
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                w, h = img.size
+                if max(w, h) > 2200:
+                    scale = 2200.0 / float(max(w, h))
+                    img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                img.save(buf, format="PNG", optimize=True)
+                candidate = buf.getvalue()
+                if len(candidate) > 400_000:
+                    q_img = img.convert("RGBA").quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+                    q_buf = io.BytesIO()
+                    q_img.save(q_buf, format="PNG", optimize=True)
+                    if len(q_buf.getvalue()) < len(candidate):
+                        candidate = q_buf.getvalue()
+                if len(candidate) < len(raw_bytes):
+                    raw_bytes = candidate
+        except Exception:  # noqa: BLE001
+            pass
+    raw = base64.b64encode(raw_bytes).decode("ascii")
     return f"data:image/png;base64,{raw}"
 
 
@@ -59,6 +91,7 @@ _DIAGRAM_LABELS = {
     "containers": "Vue conteneurs & modules (C4)",
     "dependency-graph": "Graphe des dépendances internes",
     "kafka-flow": "Flux Kafka — producteurs, topics, consommateurs et bases de données",
+    "kafka-flow-detail": "Flux Kafka détaillé (tous les topics)",
 }
 
 
@@ -94,12 +127,12 @@ def _esc(val: object) -> str:
 
 
 def _badge_class(value: str) -> str:
-    v = value.lower()
-    if v in ("compliant", "low", "info", "validated", "fact", "conforme"):
+    v = value.strip("[] ").lower()
+    if v in ("compliant", "low", "info", "validated", "fact", "fait", "conforme", "declared", "observed"):
         return "badge-ok"
-    if v in ("partially_compliant", "medium", "hypothesis", "deduction", "moyenne"):
+    if v in ("partially_compliant", "medium", "hypothesis", "hypothèse", "hypothese", "deduction", "déduction", "moyenne", "inferred", "stale"):
         return "badge-warn"
-    if v in ("non_compliant", "critical", "high", "contested", "critique", "élevée", "elevee"):
+    if v in ("non_compliant", "critical", "high", "contested", "critique", "élevée", "elevee", "conflict", "divergent"):
         return "badge-bad"
     return "badge-muted"
 
@@ -131,12 +164,14 @@ def _extract_use_case_details_html(doc02_text: str) -> str:
         lines = stripped.splitlines()
         title = clean_md_inline(lines[0][4:])
         body_lines: list[str] = []
+        in_fence = False
         for ln in lines[1:]:
             s = ln.strip()
-            if not s or s.startswith("## "):
-                continue
             if s.startswith("```"):
-                break
+                in_fence = not in_fence
+                continue
+            if in_fence or not s or s.startswith("## "):
+                continue
             body_lines.append(f"<p>{_esc(clean_md_inline(s.lstrip('- ').strip()))}</p>")
         cards.append(
             f'<details class="finding-card" data-uc="true">'
@@ -144,6 +179,37 @@ def _extract_use_case_details_html(doc02_text: str) -> str:
             f'<div class="finding-body">{"".join(body_lines)}</div></details>'
         )
     return "".join(cards) or "<p>Aucun cas d'usage détaillé.</p>"
+
+
+_SPEC_FIGURE_LABELS: dict[str, str] = {
+    "spec-coverage-dashboard": "Couverture & traçabilité code",
+    "functional-map": "Cartographie fonctionnelle (FEAT)",
+    "actor-surface-matrix": "Matrice acteurs × surfaces exposées",
+    "tech-landscape": "Paysage technique & interfaces",
+}
+
+
+def _spec_figure_title(stem: str) -> str:
+    if stem in _SPEC_FIGURE_LABELS:
+        return _SPEC_FIGURE_LABELS[stem]
+    if stem.startswith("mermaid-"):
+        return f"Diagramme de flux ({stem.removeprefix('mermaid-')})"
+    return stem.replace("-", " ").capitalize()
+
+
+def _extract_md_section_bullets(md_text: str, heading_pattern: str) -> list[str]:
+    m = re.search(heading_pattern, md_text, flags=re.IGNORECASE | re.MULTILINE)
+    if not m:
+        return []
+    tail = md_text[m.end() :]
+    items: list[str] = []
+    for ln in tail.splitlines():
+        s = ln.strip()
+        if s.startswith("## ") or s.startswith("### "):
+            break
+        if s.startswith("- "):
+            items.append(clean_md_inline(s[2:].strip()))
+    return items
 
 
 def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
@@ -171,10 +237,62 @@ def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
         for png in sorted(figures_dir.glob("*.png")):
             uri = _img_data_uri(png)
             if uri:
+                fig_title = _spec_figure_title(png.stem)
                 fig_cards.append(
-                    f'<div class="vis-card"><h4>{_esc(png.stem.replace("-", " "))}</h4>'
-                    f'<img src="{uri}" alt="{_esc(png.stem)}" onclick="openLightbox(this.src, this.alt)" /></div>'
+                    f'<div class="vis-card"><h4>{_esc(fig_title)}</h4>'
+                    f'<img src="{uri}" alt="{_esc(fig_title)}" tabindex="0" onclick="openLightbox(this.src, this.alt)" '
+                    f'onkeydown="if(event.key===\'Enter\'||event.key===\' \'){{event.preventDefault();openLightbox(this.src,this.alt);}}" /></div>'
                 )
+
+    # Vue d'ensemble (01-project-overview.md)
+    doc01 = docs_text["01-project-overview.md"]
+    doc02 = docs_text["02-functional-specifications.md"]
+    doc03 = docs_text["03-technical-specifications.md"]
+    m_purp = re.search(r"^##\s+2\.\s+Finalité[^\n]*\n+(.+?)(?=\n##\s+|\Z)", doc01, flags=re.DOTALL | re.MULTILINE)
+    purpose_html = f"<p>{_esc(clean_md_inline(m_purp.group(1).strip()))}</p>" if m_purp else "<p>Non renseignée.</p>"
+    in_scope = _extract_md_section_bullets(doc01, r"^###\s+Inclus dans le périmètre\s*$")
+    out_scope = _extract_md_section_bullets(doc01, r"^###\s+Hors périmètre\s*$")
+    doc_gaps = _extract_md_section_bullets(doc01, r"^###\s+Écarts constatés[^\n]*$")
+    degraded = _extract_md_section_bullets(doc02, r"^###\s+Comportements dégradés[^\n]*$")
+    hypotheses = _extract_md_section_bullets(doc02, r"^###\s+Zones d'ombre[^\n]*$")
+    nfrs_bullets = _extract_md_section_bullets(doc03, r"^##\s+5\.\s+Exigences non fonctionnelles[^\n]*$")
+
+    def _ul_html(items: list[str], empty_msg: str) -> str:
+        if not items:
+            return f"<p class=\"vis-hint\">{_esc(empty_msg)}</p>"
+        return "<ul>" + "".join(f"<li>{_esc(it)}</li>" for it in items[:20]) + "</ul>"
+
+    actors_table = _render_html_table(["Acteur", "Rôle", "Accès", "Preuve"], metrics["actors"])
+    ext_table = _render_html_table(["Système", "Protocole", "Rôle", "Preuve"], metrics["external_systems"])
+    apps_table = _render_html_table(["ID", "Application", "Rôle", "Stack", "Emplacement"], metrics["applications"])
+
+    overview_html = f"""
+    <section>
+      <h2>Finalité & périmètre</h2>
+      {purpose_html}
+      <div class="vis-grid">
+        <div class="vis-card"><h4>Inclus dans le périmètre</h4>{_ul_html(in_scope, "Non renseigné.")}</div>
+        <div class="vis-card"><h4>Hors périmètre</h4>{_ul_html(out_scope, "Non renseigné.")}</div>
+      </div>
+    </section>
+    <section>
+      <h2>Acteurs & systèmes externes</h2>
+      {actors_table}
+      {ext_table}
+    </section>
+    <section>
+      <h2>Applications & services ({len(metrics['applications'])})</h2>
+      {apps_table}
+    </section>
+    <section>
+      <h2>Écarts documentation / code, modes dégradés & hypothèses</h2>
+      <div class="vis-grid">
+        <div class="vis-card"><h4>Écarts documentation / code</h4>{_ul_html(doc_gaps, "Aucun écart signalé.")}</div>
+        <div class="vis-card"><h4>Comportements dégradés</h4>{_ul_html(degraded, "Aucun mode dégradé signalé.")}</div>
+        <div class="vis-card"><h4>Hypothèses à confirmer</h4>{_ul_html(hypotheses, "Aucune hypothèse en attente.")}</div>
+      </div>
+    </section>
+    """
 
     kpi_html = f"""
     <div class="kpi-grid">
@@ -189,7 +307,6 @@ def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
         ["ID", "Domaine", "Fonctionnalité", "Description", "Preuves"],
         metrics["feat_items"],
         table_id="specFeatTable",
-        semantic_col=0,
     )
     perm_table = _render_html_table(
         ["Acteur / Client", "Surface", "Droits / garde-fous", "Preuves"],
@@ -270,8 +387,13 @@ def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
 
     return {
         "metrics": metrics,
+        "overview_html": overview_html,
         "functional_html": functional_html,
-        "technical_html": technical_html,
+        "technical_html": technical_html + (
+            f'<section><h2>Exigences non fonctionnelles</h2>{_ul_html(nfrs_bullets, "Non renseignées.")}</section>'
+            if nfrs_bullets
+            else ""
+        ),
     }
 
 
@@ -299,11 +421,12 @@ _BASE_CSS = """
   header h1 {{ margin: 0; font-size: 1.45rem; }}
   header .sub {{ font-size: 0.9rem; opacity: 0.9; margin-top: 4px; }}
   .header-actions {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  .btn-print, .btn-toolbar {{ background: #fff; color: #1B365D; border: none; padding: 7px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.85rem; }}
+  .btn-print, .btn-toolbar {{ background: #fff; color: #1B365D; border: none; padding: 7px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.85rem; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), filter 140ms ease; }}
+  .btn-print:active, .btn-toolbar:active, .btn-sm:active {{ transform: scale(0.97); }}
   .btn-toolbar.btn-ghost {{ background: rgba(255, 255, 255, 0.16); color: #fff; border: 1px solid rgba(255, 255, 255, 0.35); }}
   .btn-toolbar.active {{ background: #FACC15; color: #0F172A; }}
-  .btn-sm {{ background: var(--card); color: var(--primary); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.8rem; }}
-  .btn-sm:hover {{ filter: brightness(0.96); }}
+  .btn-sm {{ background: var(--card); color: var(--primary); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.8rem; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), filter 140ms ease; }}
+  @media (hover: hover) and (pointer: fine) {{ .btn-sm:hover {{ filter: brightness(0.96); }} }}
   .btn-copy {{ margin-left: 8px; padding: 2px 8px; font-size: 0.74rem; border-radius: 4px; border: 1px solid var(--border); background: var(--card); color: var(--primary); cursor: pointer; }}
   .tab-bar {{ background: var(--card); border-bottom: 1px solid var(--border); padding: 0 32px; display: flex; gap: 8px; flex-wrap: wrap; }}
   .tab-btn {{ background: none; border: none; border-bottom: 3px solid transparent; padding: 12px 16px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.92rem; }}
@@ -384,8 +507,12 @@ _BASE_CSS = """
   #matrixTable tbody tr:focus-visible {{ outline: 2px solid var(--primary); outline-offset: -2px; }}
   .col-just {{ display: none; }}
   .req-detail[hidden] {{ display: none !important; }}
-  .drawer {{ position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18); z-index: 900; transform: translateX(105%); transition: transform 0.2s ease; display: flex; flex-direction: column; }}
+  .drawer-backdrop {{ position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 890; opacity: 0; pointer-events: none; transition: opacity 180ms ease; }}
+  .drawer-backdrop.open {{ opacity: 1; pointer-events: auto; }}
+  .drawer {{ position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18); z-index: 900; transform: translateX(105%); transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1); display: flex; flex-direction: column; }}
   .drawer.open {{ transform: none; }}
+  .cmd-item {{ padding: 8px 10px; border-bottom: 1px solid var(--border, #e2e8f0); cursor: pointer; border-radius: 6px; display: flex; align-items: center; gap: 8px; }}
+  .cmd-item.cmd-selected {{ background: var(--even, #f1f5f9); outline: 1px solid var(--primary, #1B365D); }}
   .drawer-head {{ padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }}
   .drawer-head h3 {{ margin: 0; font-size: 1rem; color: var(--primary); }}
   .drawer-body {{ padding: 14px 16px; overflow-y: auto; flex: 1; font-size: 0.88rem; }}
@@ -393,7 +520,7 @@ _BASE_CSS = """
   .drawer-body dd {{ margin: 2px 0 0 0; }}
   .drawer-body .review-controls {{ flex-direction: column; align-items: stretch; }}
   .drawer-body .review-note {{ min-height: 34px; }}
-  @media (prefers-reduced-motion: reduce) {{ .drawer {{ transition: none; }} }}
+  @media (prefers-reduced-motion: reduce) {{ .drawer, .drawer-backdrop, .btn-print, .btn-toolbar, .btn-sm {{ transition: none !important; }} }}
   .hbars {{ display: grid; gap: 6px; text-align: left; font-size: 0.8rem; }}
   .hbar {{ display: grid; grid-template-columns: minmax(100px, 48%) minmax(0, 1fr) 2.6em; gap: 8px; align-items: center; background: none; border: none; padding: 2px 4px; border-radius: 4px; cursor: pointer; color: var(--text); font: inherit; text-align: left; }}
   .hbar:hover, .hbar:focus-visible {{ background: var(--even); outline: none; }}
@@ -414,22 +541,24 @@ _BASE_CSS = """
   #lightbox {{ display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.85); z-index: 1000; justify-content: center; align-items: center; flex-direction: column; padding: 20px; }}
   #lightbox img {{ max-width: 92vw; max-height: 85vh; border-radius: 8px; background: #fff; }}
   #lightbox p {{ color: #fff; margin-top: 10px; }}
-  @media print {{
-    .filters, .btn-print, .btn-toolbar, .btn-sm, .btn-copy, .review-bar, .review-controls, .sidebar-nav, .tab-bar {{ display: none !important; }}
-    .layout-shell {{ display: block; }}
-    .col-just {{ display: table-cell; }}
-    .drawer {{ display: none !important; }}
-    .tab-panel {{ display: block !important; }}
-    section {{ break-inside: avoid; }}
-    details {{ open: true; }}
-  }}
+  #lightbox .lightbox-close {{ position: absolute; top: 16px; right: 20px; background: rgba(255,255,255,0.18); color: #fff; border: 1px solid rgba(255,255,255,0.4); border-radius: 6px; padding: 6px 12px; font-weight: 600; cursor: pointer; }}
+  .qbadge {{ display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }}
+  .b-decl {{ background: #DCFCE7; color: #166534; }} .b-obs {{ background: #DBEAFE; color: #1E40AF; }}
+  .b-inf {{ background: #FEF3C7; color: #92400E; }} .b-unk {{ background: #E2E8F0; color: #334155; }}
+  .b-stale {{ background: #FFEDD5; color: #9A3412; }} .b-conf {{ background: #FEE2E2; color: #991B1B; }}
 """
 
 _COMMON_JS = """
+function closeLightbox() {{
+  const lb = document.getElementById('lightbox');
+  if (lb) {{ lb.style.display = 'none'; lb.setAttribute('aria-hidden', 'true'); }}
+}}
 function openLightbox(src, caption) {{
+  const lb = document.getElementById('lightbox');
   document.getElementById('lightboxImg').src = src;
   document.getElementById('lightboxCaption').textContent = caption;
-  document.getElementById('lightbox').style.display = 'flex';
+  lb.style.display = 'flex';
+  lb.setAttribute('aria-hidden', 'false');
 }}
 function switchTab(panelId, btn) {{
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
@@ -1240,7 +1369,7 @@ def build_html_dashboard(
                 if pr.end_line is not None and pr.end_line != pr.start_line:
                     loc += f"-{pr.end_line}"
             proof_blocks.append(
-                f'<div class="proof"><strong>{_esc(loc)}</strong>'
+                f'<div class="proof"><strong><code>{_esc(loc)}</code></strong>'
                 + (f' · <code>{_esc(pr.symbol)}</code>' if pr.symbol else "")
                 + ' <button type="button" class="btn-copy" onclick="copyProof(this)">Copier extrait</button>'
                 + f"<pre><code>{_esc(pr.excerpt)}</code></pre></div>"
@@ -1343,6 +1472,41 @@ def build_html_dashboard(
         ensure_ascii=False,
     ).replace("</", "<\\/")
 
+    # Contexte AKM v2 & diagramme C4 SVG interactif (si dat-knowledge.json présent)
+    out_path = Path(output_dir)
+    dat_model_for_c4 = None
+    c4_interactive_html = ""
+    c4_svg_count = 0
+    for dat_cand in (out_path / "dat-knowledge.json", out_path / "dat" / "dat-knowledge.json"):
+        if dat_cand.is_file():
+            try:
+                from myarchitec.dat.c4_builder import render_c4_svg
+                from myarchitec.dat.models import ArchitectureKnowledgeModel
+
+                dat_model_for_c4 = ArchitectureKnowledgeModel.model_validate(
+                    json.loads(dat_cand.read_text(encoding="utf-8"))
+                )
+                svgs = [
+                    f'<div class="vis-card"><h4>{_esc(d.title)}</h4>{render_c4_svg(d)}</div>'
+                    for d in dat_model_for_c4.c4_diagrams
+                    if d.elements and d.syntax_valid
+                ]
+                c4_svg_count = len(svgs)
+                if svgs:
+                    c4_interactive_html = (
+                        '<div class="vis-grid" id="c4InteractiveGrid">'
+                        + "".join(svgs)
+                        + "</div>"
+                    )
+            except Exception:
+                dat_model_for_c4 = None
+            break
+
+    graph_ctx = build_component_context_index(out_path, dat_model=dat_model_for_c4)
+    graph_ctx_json = json.dumps(graph_ctx, ensure_ascii=False).replace("</", "<\\/")
+    cross_nav_html = render_portal_cross_nav("audit", target)
+    arch_diagram_total = len(diagram_cards) + c4_svg_count
+
     page = f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -1351,11 +1515,13 @@ def build_html_dashboard(
 <title>Audit d'architecture — {_esc(meta.project)}</title>
 <style>
 {css}
+{SHARED_DARK_AND_PRINT_CSS}
 </style>
 </head>
 <body>
 <header>
   <div>
+    {cross_nav_html}
     <h1>{'Portail Architecture & Spécifications' if specs_panel else "Audit d'architecture"} — {_esc(meta.project)}</h1>
     <div class="sub">
       Audit ID : {_esc(results.audit_id)} · Commit/Empreinte :
@@ -1365,6 +1531,7 @@ def build_html_dashboard(
     </div>
   </div>
   <div class="header-actions">
+    <button type="button" class="btn-toolbar btn-ghost" id="btnDashCmd" onclick="openDashCmd()" aria-label="Recherche rapide Ctrl+K">Recherche (Ctrl+K)</button>
     <button type="button" class="btn-toolbar btn-ghost" id="btnViewMode" onclick="toggleExecutiveMode(this)">Vue Exécutive</button>
     <button type="button" class="btn-toolbar btn-ghost" id="btnDarkMode" onclick="toggleDarkMode(this)">Mode sombre</button>
     <button type="button" class="btn-toolbar" id="btnExportReviewYaml" onclick="exportReviewYaml()">Exporter human-review.yml</button>
@@ -1379,7 +1546,7 @@ def build_html_dashboard(
   {'<a href="#sec-next">À traiter</a>' if next_steps_html else ''}
   <a href="#sec-strengths">Points forts</a>
   <a href="#sec-visuals">Indicateurs</a>
-  {'<a href="#sec-architecture">Architecture</a>' if diagram_cards else ''}
+  {'<a href="#sec-architecture">Architecture</a>' if (diagram_cards or c4_interactive_html) else ''}
   {'<a href="#sec-kafka">Flux Kafka</a>' if kafka_html else ''}
   <a href="#sec-matrix">Matrice ({stats.total})</a>
   <a href="#sec-findings" class="tech-only">Constats ({len(results.findings)})</a>
@@ -1421,9 +1588,10 @@ def build_html_dashboard(
       </div>
     </section>
     {f'''<section id="sec-architecture">
-      <h2>Architecture existante <span class="count-pill">{len(diagram_cards)} diagramme(s)</span></h2>
+      <h2>Architecture existante <span class="count-pill">{arch_diagram_total} diagramme(s)</span></h2>
+      {c4_interactive_html}
       <div class="vis-grid">{''.join(diagram_cards)}</div>
-    </section>''' if diagram_cards else ''}
+    </section>''' if (diagram_cards or c4_interactive_html) else ''}
     {kafka_html}
 
     <section id="sec-matrix">
@@ -1508,7 +1676,7 @@ def build_html_dashboard(
 </main>
 </div>
 
-<aside class="drawer" id="reqDrawer" role="dialog" aria-labelledby="reqDrawerTitle" aria-hidden="true">
+<aside class="drawer" id="reqDrawer" role="dialog" aria-modal="true" aria-labelledby="reqDrawerTitle" aria-hidden="true">
   <div class="drawer-head">
     <div><h3 id="reqDrawerTitle"></h3><div class="vis-hint" id="reqDrawerMeta"></div></div>
     <button type="button" class="btn-sm" onclick="closeReqDrawer()" aria-label="Fermer le détail">Fermer</button>
@@ -1516,14 +1684,130 @@ def build_html_dashboard(
   <div class="drawer-body" id="reqDrawerBody"></div>
 </aside>
 
-<div id="lightbox" onclick="this.style.display='none'">
+<div id="c4DrawerBackdrop" class="drawer-backdrop" onclick="closeC4Drawer()"></div>
+<aside class="drawer" id="c4ContextDrawer" role="dialog" aria-modal="true" aria-labelledby="c4DrawerTitle" aria-hidden="true">
+  <div class="drawer-head">
+    <div><h3 id="c4DrawerTitle">Composant C4</h3><div class="vis-hint" id="c4DrawerMeta"></div></div>
+    <button type="button" id="btnCloseC4Drawer" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le contexte composant">Fermer</button>
+  </div>
+  <div class="drawer-body" id="c4DrawerBody"></div>
+</aside>
+
+<div id="dashCmdModal" role="dialog" aria-modal="true" aria-label="Recherche rapide Ctrl+K" aria-hidden="true" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:920;align-items:flex-start;justify-content:center;padding-top:10vh;" onclick="if(event.target===this)closeDashCmd()">
+  <div style="background:var(--card,#fff);color:var(--text,#1e293b);width:min(640px,94vw);border-radius:10px;border:1px solid var(--border,#e2e8f0);padding:14px;box-shadow:0 18px 40px rgba(0,0,0,0.28);">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+      <input type="search" id="dashCmdInput" placeholder="Rechercher STD-*, F-*, RG-*, ADR-*, composant ou fichier..." style="flex:1;padding:8px 10px;border:1px solid var(--border,#cbd5e1);border-radius:6px;background:var(--bg,#fff);color:var(--text,#1e293b);" oninput="renderDashCmdResults()" />
+      <button type="button" class="btn-sm" onclick="closeDashCmd()" aria-label="Fermer">Échap</button>
+    </div>
+    <div id="dashCmdList" role="listbox" style="max-height:52vh;overflow-y:auto;font-size:0.86rem;"></div>
+  </div>
+</div>
+
+<div id="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Aperçu agrandi" onclick="if(event.target===this)closeLightbox()">
+  <button type="button" class="lightbox-close" onclick="closeLightbox()" aria-label="Fermer l'aperçu">Fermer (Échap)</button>
   <img id="lightboxImg" src="" alt="" />
   <p id="lightboxCaption"></p>
 </div>
 
 <script>
 window.__MYARCHITEC_AUDIT_META__ = {audit_meta_json};
+window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_ctx_json};
 {js}
+{SHARED_PRINT_DETAILS_JS}
+{SHARED_C4_DRAWER_JS}
+(function() {{
+  function _e(s) {{ return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}
+  let _cmdReturnFocus = null;
+  let _cmdMatches = [];
+  let _cmdSelected = 0;
+
+  function _activateCmdItem(it) {{
+    if (!it) return;
+    window.closeDashCmd();
+    if (it.kind === 'component') {{
+      window.openC4Drawer(it.id, it.label, 'component', it.status);
+    }} else if (it.kind === 'requirement') {{
+      const auditTab = document.querySelector('[aria-controls="tabAudit"]');
+      if (auditTab && typeof switchTab === 'function') switchTab('tabAudit', auditTab);
+      const ms = document.getElementById('matrixSearch');
+      if (ms) {{ ms.value = it.id; if (typeof filterMatrix === 'function') filterMatrix(); }}
+      document.getElementById('sec-matrix')?.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+    }} else if (it.kind === 'finding') {{
+      const auditTab = document.querySelector('[aria-controls="tabAudit"]');
+      if (auditTab && typeof switchTab === 'function') switchTab('tabAudit', auditTab);
+      const fs = document.getElementById('findingSearch');
+      if (fs) {{ fs.value = it.id; if (typeof filterFindings === 'function') filterFindings(); }}
+      document.getElementById('sec-findings')?.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+    }} else {{
+      window.openC4Drawer(it.component || it.id, it.component || it.label, it.kind, it.status);
+    }}
+  }}
+
+  function _syncCmdSelection() {{
+    const box = document.getElementById('dashCmdList');
+    if (!box) return;
+    box.querySelectorAll('[data-cmd-idx]').forEach((el, idx) => {{
+      const sel = idx === _cmdSelected;
+      el.classList.toggle('cmd-selected', sel);
+      el.setAttribute('aria-selected', String(sel));
+      if (sel) el.scrollIntoView({{ block: 'nearest' }});
+    }});
+  }}
+
+  window.openDashCmd = function() {{
+    const m = document.getElementById('dashCmdModal');
+    if (!m) return;
+    _cmdReturnFocus = document.activeElement;
+    m.style.display = 'flex';
+    m.setAttribute('aria-hidden', 'false');
+    const inp = document.getElementById('dashCmdInput');
+    if (inp) {{ inp.value = ''; inp.focus(); }}
+    window.renderDashCmdResults();
+  }};
+  window.closeDashCmd = function() {{
+    const m = document.getElementById('dashCmdModal');
+    if (m) {{ m.style.display = 'none'; m.setAttribute('aria-hidden', 'true'); }}
+    if (_cmdReturnFocus && typeof _cmdReturnFocus.focus === 'function') _cmdReturnFocus.focus();
+    _cmdReturnFocus = null;
+  }};
+  window.renderDashCmdResults = function() {{
+    const q = (document.getElementById('dashCmdInput')?.value || '').trim().toLowerCase();
+    _cmdMatches = (window.__MYARCHITEC_GRAPH_CONTEXT__?.search_index || []).filter(it => !q || (it.id + ' ' + it.label + ' ' + it.kind + ' ' + it.component).toLowerCase().includes(q)).slice(0, 30);
+    _cmdSelected = 0;
+    const box = document.getElementById('dashCmdList');
+    if (!box) return;
+    box.innerHTML = _cmdMatches.length
+      ? _cmdMatches.map((it, idx) => '<div class="cmd-item' + (idx === 0 ? ' cmd-selected' : '') + '" role="option" aria-selected="' + (idx === 0 ? 'true' : 'false') + '" data-cmd-idx="' + idx + '"><span class="badge badge-muted">' + _e(it.kind) + '</span> <strong>' + _e(it.id) + '</strong> — <span>' + _e(it.label) + '</span></div>').join('')
+      : '<p style="color:var(--muted);padding:8px;">Aucun résultat.</p>';
+  }};
+
+  document.getElementById('dashCmdList')?.addEventListener('click', ev => {{
+    const row = ev.target.closest('[data-cmd-idx]');
+    if (!row) return;
+    const idx = parseInt(row.dataset.cmdIdx || '-1', 10);
+    if (idx >= 0 && _cmdMatches[idx]) _activateCmdItem(_cmdMatches[idx]);
+  }});
+  document.getElementById('dashCmdList')?.addEventListener('mousemove', ev => {{
+    const row = ev.target.closest('[data-cmd-idx]');
+    if (!row) return;
+    const idx = parseInt(row.dataset.cmdIdx || '-1', 10);
+    if (idx >= 0 && idx !== _cmdSelected) {{ _cmdSelected = idx; _syncCmdSelection(); }}
+  }});
+  document.getElementById('dashCmdInput')?.addEventListener('keydown', ev => {{
+    if (!_cmdMatches.length) return;
+    if (ev.key === 'ArrowDown') {{ ev.preventDefault(); _cmdSelected = (_cmdSelected + 1) % _cmdMatches.length; _syncCmdSelection(); }}
+    else if (ev.key === 'ArrowUp') {{ ev.preventDefault(); _cmdSelected = (_cmdSelected - 1 + _cmdMatches.length) % _cmdMatches.length; _syncCmdSelection(); }}
+    else if (ev.key === 'Enter') {{ ev.preventDefault(); _activateCmdItem(_cmdMatches[_cmdSelected]); }}
+  }});
+  document.addEventListener('click', ev => {{
+    const node = ev.target.closest('.c4-node[data-component-id]');
+    if (node) openC4Drawer(node.dataset.componentId, node.dataset.componentName, node.dataset.componentKind, node.dataset.componentStatus);
+  }});
+  document.addEventListener('keydown', ev => {{
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {{ ev.preventDefault(); openDashCmd(); }}
+    if (ev.key === 'Escape') {{ closeC4Drawer(); closeDashCmd(); closeLightbox(); }}
+  }});
+}})();
 </script>
 </body>
 </html>
@@ -1538,6 +1822,8 @@ window.__MYARCHITEC_AUDIT_META__ = {audit_meta_json};
             f"Secret non masqué détecté dans audit-dashboard.html: {', '.join(leaked)}.",
         )
 
+    if project := current_project():
+        page = project.link_html(page)
     target.write_text(page, encoding="utf-8")
     return target
 
@@ -1563,8 +1849,63 @@ def build_specs_html_dashboard(
         ad = json.loads(audit_results_path.read_text(encoding="utf-8"))
         audit_info = f" · Audit lié : {ad.get('audit_id')}"
 
+    trace_path = resolved_dir / "spec-traceability.json"
+    trace_data = json.loads(trace_path.read_text(encoding="utf-8")) if trace_path.is_file() else {}
+    comp_status = str(trace_data.get("completeness_status") or "").strip().lower()
+    raw_dm = trace_data.get("draft_markers")
+    if isinstance(raw_dm, dict):
+        draft_markers = int(raw_dm.get("total")) if "total" in raw_dm else sum(
+            int(v) for v in raw_dm.values() if isinstance(v, (int, float))
+        )
+    else:
+        draft_markers = int(raw_dm or 0)
+    status_badge = ""
+    if comp_status == "draft":
+        status_badge = f' <span class="badge badge-warn">Brouillon ({draft_markers} à instruire)</span>'
+    elif comp_status == "instructed":
+        status_badge = ' <span class="badge badge-ok">Instruit</span>'
+
     css = _BASE_CSS.replace("{{", "{").replace("}}", "}")
-    js = _COMMON_JS.replace("{{", "{").replace("}}", "}")
+    specs_js = """
+function closeLightbox() {
+  const lb = document.getElementById('lightbox');
+  if (lb) { lb.style.display = 'none'; lb.setAttribute('aria-hidden', 'true'); }
+}
+function openLightbox(src, caption) {
+  const lb = document.getElementById('lightbox');
+  document.getElementById('lightboxImg').src = src;
+  document.getElementById('lightboxCaption').textContent = caption;
+  lb.style.display = 'flex';
+  lb.setAttribute('aria-hidden', 'false');
+}
+function switchTab(panelId, btn) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
+  const target = document.getElementById(panelId);
+  if (target) target.classList.add('active');
+  if (btn) { btn.classList.add('active'); btn.setAttribute('aria-selected', 'true'); }
+}
+function filterTable(inputId, tableId) {
+  const q = (document.getElementById(inputId)?.value || '').trim().toLowerCase();
+  document.querySelectorAll('#' + tableId + ' tbody tr').forEach(tr => {
+    tr.style.display = (!q || (tr.textContent || '').toLowerCase().includes(q)) ? '' : 'none';
+  });
+}
+function toggleDarkMode(btn) {
+  const isDark = document.body.classList.toggle('dark-mode');
+  if (btn) btn.textContent = isDark ? 'Mode clair' : 'Mode sombre';
+  try { localStorage.setItem('myarchitec-dark-mode', isDark ? '1' : '0'); } catch (e) {}
+}
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeLightbox(); });
+try {
+  if (localStorage.getItem('myarchitec-dark-mode') === '1') {
+    document.body.classList.add('dark-mode');
+    const b = document.getElementById('btnDarkMode');
+    if (b) b.textContent = 'Mode clair';
+  }
+} catch (e) {}
+"""
+    cross_nav_html = render_portal_cross_nav("specs", target)
 
     page = f"""<!DOCTYPE html>
 <html lang="fr">
@@ -1574,12 +1915,14 @@ def build_specs_html_dashboard(
 <title>Spécifications — {_esc(m['project_name'])}</title>
 <style>
 {css}
+{SHARED_DARK_AND_PRINT_CSS}
 </style>
 </head>
 <body>
 <header>
   <div>
-    <h1>Spécifications fonctionnelles & techniques — {_esc(m['project_name'])}</h1>
+    {cross_nav_html}
+    <h1>Spécifications fonctionnelles &amp; techniques — {_esc(m['project_name'])}{status_badge}</h1>
     <div class="sub">Topologie : {_esc(m['topology'])} · Date : {_esc(m['generated_at'])}{_esc(audit_info)}</div>
   </div>
   <div class="header-actions">
@@ -1588,19 +1931,34 @@ def build_specs_html_dashboard(
   </div>
 </header>
 <nav class="tab-bar" role="tablist">
-  <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabFunc" onclick="switchTab('tabFunc', this)">Spécifications fonctionnelles</button>
-  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTech" onclick="switchTab('tabTech', this)">Spécifications techniques & Figures</button>
+  <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabOverview" onclick="switchTab('tabOverview', this)">Vue d'ensemble (01)</button>
+  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFunc" onclick="switchTab('tabFunc', this)">Spécifications fonctionnelles (02)</button>
+  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTech" onclick="switchTab('tabTech', this)">Spécifications techniques &amp; Figures (03)</button>
 </nav>
-<main>
-  <div id="tabFunc" class="tab-panel active">{panel['functional_html']}</div>
-  <div id="tabTech" class="tab-panel">{panel['technical_html']}</div>
-</main>
-<div id="lightbox" onclick="this.style.display='none'">
+<div class="layout-shell">
+  <aside class="sidebar-nav" aria-label="Sommaire des spécifications">
+    <div class="nav-title">Navigation</div>
+    <a href="#tabOverview" onclick="switchTab('tabOverview', document.querySelector('[aria-controls=tabOverview]'))">Vue d'ensemble (01)</a>
+    <a href="#tabFunc" onclick="switchTab('tabFunc', document.querySelector('[aria-controls=tabFunc]'))">Fonctionnalités ({len(m['feat_items'])})</a>
+    <a href="#tabFunc" onclick="switchTab('tabFunc', document.querySelector('[aria-controls=tabFunc]'))">Cas d'usage ({len(m['use_cases'])})</a>
+    <a href="#tabFunc" onclick="switchTab('tabFunc', document.querySelector('[aria-controls=tabFunc]'))">Règles métier ({len(m['business_rules'])})</a>
+    <a href="#tabTech" onclick="switchTab('tabTech', document.querySelector('[aria-controls=tabTech]'))">Stack &amp; Interfaces</a>
+    <a href="#tabTech" onclick="switchTab('tabTech', document.querySelector('[aria-controls=tabTech]'))">Modèles &amp; Dettes</a>
+  </aside>
+  <main>
+    <div id="tabOverview" class="tab-panel active" role="tabpanel">{panel['overview_html']}</div>
+    <div id="tabFunc" class="tab-panel" role="tabpanel">{panel['functional_html']}</div>
+    <div id="tabTech" class="tab-panel" role="tabpanel">{panel['technical_html']}</div>
+  </main>
+</div>
+<div id="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Aperçu agrandi" onclick="if(event.target===this)closeLightbox()">
+  <button type="button" class="lightbox-close" onclick="closeLightbox()" aria-label="Fermer l'aperçu">Fermer (Échap)</button>
   <img id="lightboxImg" src="" alt="" />
   <p id="lightboxCaption"></p>
 </div>
 <script>
-{js}
+{specs_js}
+{SHARED_PRINT_DETAILS_JS}
 </script>
 </body>
 </html>
@@ -1615,5 +1973,7 @@ def build_specs_html_dashboard(
             f"Secret non masqué détecté dans specs-dashboard.html: {', '.join(leaked)}.",
         )
 
+    if project := current_project():
+        page = project.link_html(page)
     target.write_text(page, encoding="utf-8")
     return target

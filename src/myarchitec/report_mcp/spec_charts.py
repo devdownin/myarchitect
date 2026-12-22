@@ -208,6 +208,8 @@ def _parse_node_token(token: str) -> tuple[str, str | None]:
     if not tok:
         return "", None
     patterns = (
+        r'^([A-Za-z0-9_.\-]+)\[\["(.+?)"\]\]$',
+        r'^([A-Za-z0-9_.\-]+)\[\[(.+?)\]\]$',
         r'^([A-Za-z0-9_.\-]+)\[\("(.+?)"\)\]$',
         r'^([A-Za-z0-9_.\-]+)\(\("(.+?)"\)\)$',
         r'^([A-Za-z0-9_.\-]+)\["(.+?)"\]$',
@@ -535,31 +537,40 @@ def _render_state_diagram_png(src: str, output_path: Path, title: str | None) ->
         return _render_flowchart_png(src, output_path, title)
 
     n_states = len(states)
-    fig_w = max(9.8, n_states * 3.4 + 2.2)
-    fig_h = 5.4
+    multi_row = n_states > 4
+    per_row = (n_states + 1) // 2 if multi_row else n_states
+    fig_w = max(9.8, per_row * 3.4 + 2.2)
+    fig_h = 7.2 if multi_row else 5.4
     fig, ax = plt.subplots(figsize=(min(14.0, fig_w), fig_h))
-    total_w = n_states * 3.55 + 2.2
+    total_w = per_row * 3.55 + 2.2
     ax.set_xlim(0, total_w)
-    ax.set_ylim(0, 5.4)
+    ax.set_ylim(0, fig_h)
     ax.axis("off")
 
-    state_cy = 2.95
+    top_cy = 4.9 if multi_row else 2.95
+    bot_cy = 2.0
     pos: dict[str, tuple[float, float]] = {}
     has_start = any(u == "[*]" for u, _, _ in transitions)
     start_x = 0.85
     if has_start:
-        pos["[*]"] = (start_x, state_cy)
-        ax.add_patch(patches.Circle((start_x, state_cy), 0.17, facecolor=PRIMARY, edgecolor="white", linewidth=1.5, zorder=5))
+        pos["[*]"] = (start_x, top_cy)
+        ax.add_patch(patches.Circle((start_x, top_cy), 0.17, facecolor=PRIMARY, edgecolor="white", linewidth=1.5, zorder=5))
 
     x_offset = 2.95 if has_start else 2.0
     box_w = 2.05
     box_h = 0.90
     for idx, st in enumerate(states):
-        cx = x_offset + idx * 3.55
-        pos[st] = (cx, state_cy)
+        if multi_row and idx >= per_row:
+            col_i = idx - per_row
+            cy = bot_cy
+        else:
+            col_i = idx
+            cy = top_cy
+        cx = x_offset + col_i * 3.55
+        pos[st] = (cx, cy)
         bg, border, txt_col = _state_style(st)
         box = patches.FancyBboxPatch(
-            (cx - box_w / 2, state_cy - box_h / 2),
+            (cx - box_w / 2, cy - box_h / 2),
             box_w,
             box_h,
             boxstyle="round,pad=0.02,rounding_size=0.14",
@@ -569,7 +580,7 @@ def _render_state_diagram_png(src: str, output_path: Path, title: str | None) ->
             zorder=4,
         )
         ax.add_patch(box)
-        ax.text(cx, state_cy, st, ha="center", va="center", fontsize=9.5, fontweight="bold", color=txt_col, zorder=5)
+        ax.text(cx, cy, st, ha="center", va="center", fontsize=9.5, fontweight="bold", color=txt_col, zorder=5)
 
     back_seen = 0
     fwd_seen = 0
@@ -767,7 +778,13 @@ def parse_spec_metrics(
     applications = _match_table(t01, "application")
     feat_items = _match_table(t02, "domaine", "fonctionnalit")
     permissions = _match_table(t02, "surface") or _match_table(t02, "droits")
-    business_rules = _match_table(t02, "règle") or _match_table(t02, "id")
+    business_rules = _match_table(t02, "règle")
+    if not business_rules:
+        for tbl in t02:
+            rg_only = [r for r in tbl["rows"] if r and re.match(r"^RG-\d+$", _clean_md_inline(r[0]))]
+            if rg_only:
+                business_rules = rg_only
+                break
     tech_stack = _match_table(t03, "composant", "version") or _match_table(t03, "version")
     interfaces = (
         _match_table(t03, "type", "sécurité")
@@ -777,6 +794,17 @@ def parse_spec_metrics(
     )
     stores = _match_table(t03, "support", "store") or _match_table(t03, "persistance") or _match_table(t03, "support")
     risks = _match_table(t03, "sévérité") or _match_table(t03, "constat")
+    if not risks and audit_data:
+        for f in audit_data.get("findings") or []:
+            if isinstance(f, dict):
+                risks.append(
+                    [
+                        str(f.get("finding_id") or "-"),
+                        str(f.get("severity") or "medium"),
+                        str(f.get("title") or "-"),
+                        str(f.get("impact") or "-"),
+                    ]
+                )
 
     uc_matches = re.findall(r"^###\s+(UC-\d+)\s+[—-]\s+(.+)$", doc02, re.MULTILINE)
 
@@ -858,10 +886,18 @@ def render_spec_coverage_dashboard(metrics: dict[str, Any], output_path: Path) -
     # Panneau droit : anneau de vérification des preuves
     c_total = metrics["citations_total"]
     c_ver = metrics["citations_verified"]
-    ratio = (100.0 * c_ver / c_total) if c_total > 0 else 100.0
     ax_right.set_aspect("equal")
-    ring_vals = [max(c_ver, 0), max(c_total - c_ver, 0)] if c_total > 0 else [1, 0]
-    ring_colors = [GREEN if ratio >= 99.0 else AMBER, "#E2E8F0"]
+    if c_total > 0:
+        ratio = 100.0 * c_ver / c_total
+        ring_vals = [max(c_ver, 0), max(c_total - c_ver, 0)]
+        ring_colors = [GREEN if ratio >= 99.0 else AMBER, "#E2E8F0"]
+        center_txt = f"{ratio:.0f} %"
+        center_col = PRIMARY
+    else:
+        ring_vals = [1]
+        ring_colors = ["#94A3B8"]
+        center_txt = "N/A"
+        center_col = SLATE
     ax_right.pie(
         ring_vals,
         radius=0.88,
@@ -870,7 +906,7 @@ def render_spec_coverage_dashboard(metrics: dict[str, Any], output_path: Path) -
         colors=ring_colors,
         wedgeprops={"width": 0.24, "edgecolor": "white", "linewidth": 2},
     )
-    ax_right.text(0, 0.08, f"{ratio:.0f} %", ha="center", va="center", fontsize=19, fontweight="bold", color=PRIMARY)
+    ax_right.text(0, 0.08, center_txt, ha="center", va="center", fontsize=19, fontweight="bold", color=center_col)
     ax_right.text(0, -0.14, f"{c_ver}/{c_total} citations\nvérifiées", ha="center", va="center", fontsize=8.5, color=SLATE)
 
     by_doc = metrics["citations_by_doc"]
@@ -1015,9 +1051,37 @@ def render_functional_capability_map(metrics: dict[str, Any], output_path: Path)
 
 def _security_posture(rights_text: str) -> tuple[str, str, str, str]:
     low = rights_text.lower()
-    if any(k in low for k in ("non authentifi", "sans auth", "désactivé par défaut", "no auth")):
+    if any(
+        k in low
+        for k in (
+            "non authentifi",
+            "sans auth",
+            "aucune auth",
+            "désactivé par défaut",
+            "no auth",
+            "anonyme",
+            "permitall",
+            "allowanonymous",
+            "à préciser",
+        )
+    ):
         return "Sans auth native", "#FEE2E2", RED, DARK_RED
-    if any(k in low for k in ("oauth", "jwt", "bearer", "tls", "hmac", "scope", "approbation")):
+    if any(
+        k in low
+        for k in (
+            "oauth",
+            "jwt",
+            "bearer",
+            "tls",
+            "hmac",
+            "scope",
+            "approbation",
+            "preauthorize",
+            "authorize",
+            "hasrole",
+            "authenticated",
+        )
+    ):
         return "Auth / Garde-fou fort", "#DCFCE7", GREEN, "#166534"
     return "Accès restreint / mixte", "#FEF3C7", AMBER, "#92400E"
 
@@ -1039,8 +1103,8 @@ def render_actor_surface_matrix(metrics: dict[str, Any], output_path: Path) -> P
 
     for idx, row in enumerate(display):
         actor = textwrap.shorten(_clean_md_inline(row[0] if len(row) > 0 else "-"), width=26, placeholder="…")
-        surface = textwrap.shorten(_clean_md_inline(row[1] if len(row) > 1 else "-"), width=38, placeholder="…")
-        rights = textwrap.shorten(_clean_md_inline(row[2] if len(row) > 2 else "-"), width=62, placeholder="…")
+        surface = textwrap.shorten(_clean_md_inline(row[1] if len(row) > 1 else "-"), width=68, placeholder="…")
+        rights = textwrap.shorten(_clean_md_inline(row[2] if len(row) > 2 else "-"), width=72, placeholder="…")
         posture_lbl, p_bg, p_border, p_txt = _security_posture(rights + " " + surface)
 
         cy = total_h - 0.95 - idx * 0.90
@@ -1114,21 +1178,23 @@ def render_tech_landscape(metrics: dict[str, Any], output_path: Path) -> Path | 
     fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(10.6, 4.1), gridspec_kw={"width_ratios": [1.15, 1.0]})
 
     # Panneau gauche : synthèse des couches techniques recensées
-    l_labels = ["Apps / Services", "Stack & Libs", "Interfaces / APIs", "Supports données", "Règles métier (RG)"]
+    l_labels = ["Apps / Services", "Stack & Libs", "Interfaces / APIs", "Supports données"]
     l_vals = [
         len(metrics["applications"]),
         len(stack),
         len(metrics["interfaces"]),
         len(stores),
-        len(metrics["business_rules"]),
     ]
-    l_cols = [PRIMARY, SECONDARY, "#0284C7", TEAL, INDIGO]
+    l_cols = [PRIMARY, SECONDARY, "#0284C7", TEAL]
     y_l = np.arange(len(l_labels))
     bars_l = ax_l.barh(y_l, l_vals, color=l_cols, height=0.58, edgecolor="white")
     ax_l.set_yticks(y_l)
     ax_l.set_yticklabels(l_labels, fontsize=8.8, color="#1E293B")
     ax_l.invert_yaxis()
+    from matplotlib.ticker import MaxNLocator
+
     ax_l.set_xlim(0, max(4, int(max(l_vals or [1]) * 1.28)))
+    ax_l.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax_l.spines["top"].set_visible(False)
     ax_l.spines["right"].set_visible(False)
     ax_l.grid(axis="x", linestyle="--", alpha=0.3)
@@ -1155,20 +1221,57 @@ def render_tech_landscape(metrics: dict[str, Any], output_path: Path) -> Path | 
     sev_cols = [DARK_RED, RED, AMBER, "#64748B"]
     sev_vals = [len(sev_buckets[k]) for k in sev_keys]
 
-    y_r = np.arange(len(sev_labels))
-    bars_r = ax_r.barh(y_r, sev_vals, color=sev_cols, height=0.55, edgecolor="white")
-    ax_r.set_yticks(y_r)
-    ax_r.set_yticklabels(sev_labels, fontsize=8.8, color="#1E293B")
-    ax_r.invert_yaxis()
-    ax_r.set_xlim(0, max(3, int(max(sev_vals or [1]) * 1.45)))
-    ax_r.spines["top"].set_visible(False)
-    ax_r.spines["right"].set_visible(False)
-    ax_r.grid(axis="x", linestyle="--", alpha=0.3)
     ax_r.set_title("Dettes & risques techniques par sévérité", fontsize=10.5, fontweight="bold", color=PRIMARY, pad=8)
-    for bar, k, v in zip(bars_r, sev_keys, sev_vals):
-        ids_txt = ", ".join(sev_buckets[k][:4])
-        suffix = f" ({ids_txt})" if ids_txt else ""
-        ax_r.text(v + 0.12, bar.get_y() + bar.get_height() / 2.0, f"{v}{suffix}", va="center", fontsize=8.2, fontweight="bold", color="#1E293B")
+    if sum(sev_vals) == 0:
+        ax_r.axis("off")
+        ax_r.add_patch(
+            patches.FancyBboxPatch(
+                (0.06, 0.22),
+                0.88,
+                0.56,
+                boxstyle="round,pad=0.02,rounding_size=0.06",
+                facecolor=BG_LIGHT,
+                edgecolor=BORDER_GRAY,
+                linewidth=1.2,
+                transform=ax_r.transAxes,
+            )
+        )
+        ax_r.text(
+            0.50,
+            0.54,
+            "Aucune dette technique consolidée",
+            ha="center",
+            va="center",
+            fontsize=9.5,
+            fontweight="bold",
+            color=PRIMARY,
+            transform=ax_r.transAxes,
+        )
+        ax_r.text(
+            0.50,
+            0.39,
+            "(coupler un fichier audit-results.json)",
+            ha="center",
+            va="center",
+            fontsize=8.2,
+            color=SLATE,
+            transform=ax_r.transAxes,
+        )
+    else:
+        y_r = np.arange(len(sev_labels))
+        bars_r = ax_r.barh(y_r, sev_vals, color=sev_cols, height=0.55, edgecolor="white")
+        ax_r.set_yticks(y_r)
+        ax_r.set_yticklabels(sev_labels, fontsize=8.8, color="#1E293B")
+        ax_r.invert_yaxis()
+        ax_r.set_xlim(0, max(3, int(max(sev_vals) * 1.45)))
+        ax_r.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax_r.spines["top"].set_visible(False)
+        ax_r.spines["right"].set_visible(False)
+        ax_r.grid(axis="x", linestyle="--", alpha=0.3)
+        for bar, k, v in zip(bars_r, sev_keys, sev_vals):
+            ids_txt = ", ".join(sev_buckets[k][:4])
+            suffix = f" ({ids_txt})" if ids_txt else ""
+            ax_r.text(v + 0.12, bar.get_y() + bar.get_height() / 2.0, f"{v}{suffix}", va="center", fontsize=8.2, fontweight="bold", color="#1E293B")
 
     fig.suptitle(f"Paysage technique & dettes — {metrics['project_name']}", fontsize=12, fontweight="bold", color=PRIMARY, y=1.02)
     return _save_fig(fig, output_path)

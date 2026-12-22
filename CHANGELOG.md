@@ -1,0 +1,127 @@
+# Changelog
+
+Toutes les évolutions notables de **MyArchitec** sont documentées dans ce fichier.
+Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la numérotation [Semantic Versioning](https://semver.org/lang/fr/).
+
+---
+
+## [Non publié]
+
+### Ajouté
+- **Modèle de données** (`myarchitec data-model`, outil MCP `data_model_graph`) : entités, attributs, clés, relations et héritage lus dans le code JPA/Hibernate et EF Core (conventions, annotations, Fluent API), sans compilation, avec `erDiagram` Mermaid. Le modèle est comparé aux scripts SQL rejoués dans l'ordre et aux `ModelSnapshot` EF Core ; chaque écart cite ses deux preuves. `--fail-on-mismatch` sert de garde-fou en CI.
+- **Dossier d'architecture applicative** (`myarchitec daa`, outil MCP `generate_daa`) : `daa.md` et `daa-knowledge.json`, produits aussi par `myarchitec analyze` et liés depuis `dossier-index.md`. Une section sans matière n'est pas écrite ; l'inconnue devient une question avec son destinataire.
+- **Routes JAX-RS** : `@Path` (classe, interface, sous-ressource), `@ApplicationPath`, constantes et `@RolesAllowed` alimentent les surfaces, le DAA et les exports. Un préfixe connu seulement à l'exécution est noté `/{?}/…`.
+- **Déploiement déclaré dans le DAT** : Kubernetes, Kustomize, valeurs Helm et Docker Compose lus sans rien exécuter, avec diagramme, points d'exposition et points d'attention (secret en clair, image sans version, instance unique…).
+- **Questions ouvertes du DAT** (§ 11.3) : chaque inconnue devient une question avec son destinataire.
+- **Tables touchées par une PR** (`impact-pr`, `get_documentation_impact`) : tables créées, supprimées, renommées ou modifiées, dépôts d'accès touchés, cas d'usage concernés et risques de migration (perte de données, migration déjà appliquée modifiée, schéma oublié). `--fail-on-schema-risk` bloque la PR, `--no-data-impact` désactive la lecture.
+- **Graphe AKM `2.1`** : entités et bases de données, reliées aux spécifications et entre elles. Les graphes `2.0` restent lus ; `graph build|migrate --schema-version 2.0` en écrit un.
+- **DAA en Word** (`daa.docx`) : tout le contenu de `daa.md`, avec les diagrammes en images à taille d'impression, sans nom tronqué. `--formats` choisit les sorties.
+- **DAA en portail HTML** (`daa.html`) : fichier unique hors ligne, sans plafond de lignes, avec schémas vectoriels, recherche et une fiche par entité (attributs, relations, points d'entrée, écarts). Accessible depuis le Studio et `dossier-index.md`.
+- **Navigation entre les cinq portails** remise à jour quel que soit l'ordre de génération.
+- **Réponses humaines versionnées** (`myarchitec.answers.yml`) : signées et datées, elles alimentent l'audit, le DAA et le DAT à chaque analyse. Une réponse de plus d'un an est à reconfirmer. Une déclaration ne remplace pas un constat du code sans `override: true`.
+- **Liste unique des questions** (`questions.md`, `questions.docx`), sans doublon entre DAA et DAT, par destinataire, avec le fichier de réponses prêt à compléter.
+- **Synthèse d'une page** (`synthese.md`, `synthese.docx`) : objet de l'application, état de l'audit, trois risques, décisions attendues.
+- **Réglages du projet** (`myarchitec.yml`, créé par `myarchitec init`) : nom, profil, packs, exclusions, formats, logo. `myarchitec analyze` se lance sans argument.
+- **Preuves cliquables** vers GitHub, GitLab, Bitbucket et Azure DevOps, au commit analysé, dans les HTML et les Word. Aucun lien si le commit n'est pas publié ou si le fichier a changé localement.
+- **Modèles de CI** qui régénèrent le dossier à chaque fusion (GitHub, GitLab).
+- Les appels tracés d'un point d'entrée (`details.calls`) portent leur appelant (`from`).
+
+### Modifié
+- **`SL-SHARED-DB` descend à la table** : tables communes, entités de chaque application et application qui les crée. La gravité passe à « moyenne » si aucune table n'est commune.
+- **La spécification devient optionnelle.** `myarchitec analyze` et le dossier complet du Studio ne rédigent plus les documents 01 à 03 par défaut ; `--with-specs` (ou la case du Studio) les demande. `spec-registry.json` reste produit : `validate-dossier`, `impact-pr` et le graphe donnent les mêmes résultats. Une spécification déjà présente est conservée et signalée comme non régénérée.
+- Le dossier complet du Studio produit aussi le DAA.
+- Figures du DAA dessinées plus vite, à l'identique.
+- **Analyse plus rapide, sorties identiques** : le code n'est lu qu'une fois pour l'audit, le registre, le DAT et le DAA. `MYARCHITEC_NO_SCAN_CACHE=1` désactive cette reprise.
+- `dat-knowledge.json` passe au schéma `1.1.0` (`runtime`, `open_questions`, niveau de diagramme `deployment`). Les lignes `UNKNOWN` n'apparaissent plus dans `dat.md` et `dat.html`, mais restent dans le JSON.
+- Le DAT n'écrit plus les deux scénarios types « Flux synchrone nominal » et « Gestion des erreurs » : ils ne venaient pas du code.
+
+### Corrigé
+- **Une nouvelle analyse effaçait les saisies** (revues, justifications, risques, actions, ADR validées, divergences acquittées). Elles sont reprises, avec l'audit et le commit d'origine ; `--fresh` repart de zéro.
+- Le guide de lecture annonçait un « NO-GO CAT » pour une exigence sans preuve, là où le verdict est « NON STATUABLE CAT ».
+- Les diagrammes de séquence de l'audit montraient les premiers appels par ordre alphabétique, avec des noms tronqués. Ils montrent les flux qui traversent le plus de composants, un par contrôleur.
+- Modèle GitHub `impact-pr` : la commande passée au conteneur répétait `myarchitec` et échouait.
+- Le DAA demandait de choisir entre PostgreSQL et Redis, qui ne sont pas interchangeables.
+- Le DAA omettait sans le dire les entités d'un domaine au-delà de la huitième, les cycles au-delà du dixième et les flux au-delà du sixième. Ce qui manque est maintenant compté, et `daa-knowledge.json` contient tous les flux.
+- `SL-SHARED-DB` déclarait partagées les bases de deux applications utilisant simplement le même moteur (PostgreSQL, par exemple) ou la même base de test.
+- `impact-pr` et `commit_impact` partent de l'ancêtre commun avec la base fournie : ce que la base a gagné depuis n'est plus attribué à la PR.
+- `impact-pr` : dans une application à un seul composant, seules les spécifications réellement touchées passent `STALE`. Les autres sont « possiblement impactées ».
+- Modèle EF Core : `[JsonColumn]` et les variantes de `HasConversion` ne sont plus pris pour des relations.
+- `impact-pr` et `commit_impact` : pour Python et TypeScript, le site d'un appel affichait `call:fichier` au lieu de `fichier:ligne`.
+
+---
+
+## [0.7.0] — 2026-12-21
+
+### Ajouté
+- **UX-1 — Point d'entrée unique & Wizard Express** :
+  - Nouvelle commande CLI `myarchitec analyze <cible> [--profile auto|full|express|docs|portfolio] [--open]` détectant automatiquement un dépôt unique ou un dossier multi-dépôts (`inspect_source_target`), avec aide `--help` regroupée par parcours.
+  - Endpoint `POST /api/source/inspect` et nouveaux modes de job Studio **`all-in-one`** (Audit + Specs + Auto-DAT + Dossier) et **`portfolio`** (`kafka-landscape` + `system-landscape`).
+  - Refonte du Wizard Studio en **mode Express (4 cartes d'intention métier)** + bouton **`Détecter`** + accordéon **`Options avancées`** replié par défaut et calcul dynamique du nombre d'exigences (`60`).
+  - Écran d'accueil (*empty state*) épuré lorsque le dossier de rapports est vide.
+- **UX-2 — Navigation unifiée & Fiche Projet** :
+  - Barre de navigation Studio allégée (pôles métier courts à gauche + utilitaires `Packs` / `Connecter IA` à droite) et section *Tendances multi-audits* synchronisée dans *Portefeuille SI*.
+  - **Hub Projet Unifié** (`Ouvrir le dossier`) centralisant en sous-onglets Synthèse/Téléchargements, Portail Audit, Spécifications, Auto-DAT C4 et Flux Kafka, avec puce **Prochaine action recommandée** sur chaque carte.
+  - **Barre de navigation croisée offline** étendue aux **4 portails HTML** (`Audit`, `Spécifications`, `Auto-DAT`, `Flux Kafka`) avec indication visuelle de la page courante.
+
+---
+
+## [0.6.0] — 2026-12-21
+
+### Ajouté
+- **MyArchitec Studio — Onglet « Portefeuille SI » (`#portfolio`) & endpoint `GET /api/portfolio`** :
+  - Matrice consolidée multi-dépôts (maturité, verdict CAT, critiques/élevés, actions `P0`, taux hors code, statut Auto-DAT, statut Kafka et liens directs vers les livrables).
+  - Découverte automatique des cartographies transverses (`kafka-landscape.json` et `system-landscape.json`) avec aperçu interactif intégré de `kafka-landscape.html` (`#topo-svg` offline) et tableau des bases de données partagées.
+  - Autorisation de téléchargement des fichiers Graphviz `.dot` via `/reports/...`.
+- **Templates CI/CD « Gouvernance continue sur PR » (`docs/ci-templates/`)** :
+  - Templates prêts à l'emploi pour **GitLab CI** (`gitlab-ci-impact-pr.yml`) et **GitHub Actions** (`github-actions-impact-pr.yml`) exécutant `myarchitec impact-pr` sans LLM avec commentaire PR automatique et flags `--fail-on-stale` / `--fail-on-regression`.
+- **Qualité & Topologie Kafka (Lots 1 & 2)** :
+  - Sauvegarde résiliente `safe_save_docx` évitant les crashs sur fichier Word verrouillé sous Windows (repli horodaté + avertissement).
+  - Résolution des tables de routage Java indexées (`pjk.routage.<n>.topic`) et des options C# nommées (`Configure<T>("name", ...)`, `options.Get(...)`, `Produce(Topics.<Prop>, ...)`).
+  - Nouvelles règles d'audit Kafka : `KAFKA-008` (absence de clé de partitionnement) et `KAFKA-009` (groupe de consommateurs orphelin).
+
+### Corrigé
+- **Auto-DAT C4 L3** : correction de la sérialisation `repr()` dans les composants de la vue C4 L3 (`knowledge_builder.py`).
+- **Alignement pédagogique** : ajout de la section « À retenir & Guide de lecture » dans `architecture-overview.md` et `specifications-*.docx`.
+
+---
+
+## [0.5.1] — 2026-12-21
+
+### Ajouté
+- **Synthèses Kafka par dépôt** : génération systématique de `kafka-flow.md` et `kafka-flow.html` (offline) + section `## 5. Topologie & Flux Kafka` dans `dossier-index.md`.
+- **Refonte pédagogique des rapports Word d'audit** (`full` et `executive`) : synthèse exécutive narrative en 3 paragraphes, guide de lecture, narration de la stack technique, synthèse par 3 piliers (Section 6), tableaux par domaine (Section 5) et table des matières compactée.
+
+### Corrigé
+- **Identité unique du DOCX de spécifications** : normalisation ASCII du slug projet (`_slugify`) et réutilisation de `audit_data.metadata.project_slug` pour éviter les doublons de fichiers `.docx`.
+- **Extraction Kafka réelle (Java / Spring Boot & .NET)** : prise en charge des clés `topicLecture` / `topicEcriture`, `Kafka.ProducerTopics.*`, `*.listeners[*].group`, `getTopicLecture()` et des options nommées C#, avec repli d'arêtes `CONFIGURES` dans `kafka-landscape`.
+
+---
+
+## [0.5.0] — 2026-12-21
+
+### Ajouté
+- **Topologie Kafka v2 (`kafka-landscape` & `kafka-flow`)** :
+  - Extraction des schémas et contrats **Avro (`.avsc`)**, **Protobuf (`.proto`)** et **AsyncAPI**.
+  - Nœuds `CONSUMER_GROUP` et `STREAMS_APP`, traçage bout-en-bout au niveau méthode, clés de partitionnement et sérialiseurs.
+  - Fusion hybride *code × broker* pour détecter divergences, orphelins et lag.
+  - Exports **Graphviz (`.dot`)** et **graphe SVG interactif 100 % offline (`#topo-svg`)** dans `kafka-landscape.html`.
+- **Vitrine Docker Hub** : page de présentation dédiée (`docs/DOCKERHUB.md`) synchronisée par CI.
+
+---
+
+## [0.4.1] — 2026-12-21
+
+### Ajouté
+- Publication automatisée d'images Docker sur **GHCR** (`ghcr.io/devdownin/myarchitect`) et miroir **Docker Hub**.
+- Refonte marketing du `README.md` et de la vitrine GitHub Pages.
+
+---
+
+## [0.4.0] — 2026-12-21
+
+### Ajouté
+- **Auto-DAT Engine (arc42)** : génération de `dat.md`, `dat.html` (C4 interactif), `dat-knowledge.json`, ADR MADR et connecteur Octopus lecture seule.
+- **Graphe de connaissances unifié AKM v2** (`myarchitec-graph.json`) et validation croisée de cohérence (`validate-dossier`).
+- **Gouvernance PR déterministe** (`myarchitec impact-pr`) avec détection `STALE` sans LLM.
+- **MyArchitec Studio (`myarchitec ui`)** : interface web locale 100 % offline (galerie multi-projets, assistant 3 étapes, revue contradictoire par lot, palette `Ctrl+K`).
+- **Serveur MCP unifié (`myarchitec-mcp`)** : 59 outils uniques, 12 Resources, 11 Prompts et 13 Agent Skills.

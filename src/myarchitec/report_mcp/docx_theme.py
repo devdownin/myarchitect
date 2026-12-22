@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 import html
+from io import BytesIO
 from pathlib import Path
 import re
 import shutil
@@ -13,11 +15,14 @@ from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
+from PIL import Image
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 
 from .template_builder import PRIMARY_HEX
@@ -105,6 +110,35 @@ def set_table_borders(table) -> None:
 def mark_header_row(row) -> None:
     tr_pr = row._tr.get_or_add_trPr()
     tr_pr.append(OxmlElement("w:tblHeader"))
+    tr_pr.append(OxmlElement("w:cantSplit"))
+
+
+def mark_row_cant_split(row) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    if tr_pr.find(qn("w:cantSplit")) is None:
+        tr_pr.append(OxmlElement("w:cantSplit"))
+
+
+def set_header_text(section, text: str) -> None:
+    """Met à jour l'en-tête de section Word en préservant le style Segoe UI 8.5pt gris."""
+    hp = section.header.paragraphs[0]
+    hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    hp.clear()
+    hrun = hp.add_run(text)
+    hrun.font.name = "Segoe UI"
+    hrun.font.size = Pt(8.5)
+    hrun.font.color.rgb = RGBColor(0x55, 0x60, 0x70)
+
+
+def _soft_break_long_paths(text: str) -> str:
+    """Insère des points de césure invisibles (`\\u200b`) après `/` dans les chemins longs."""
+    def _brk(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if len(tok) > 28 and "/" in tok:
+            return tok.replace("/", "/\u200b")
+        return tok
+
+    return re.sub(r"[^\s]{29,}", _brk, text)
 
 
 def apply_run_shading(run, fill_hex: str = "F1F5F9") -> None:
@@ -114,6 +148,16 @@ def apply_run_shading(run, fill_hex: str = "F1F5F9") -> None:
     shd.set(qn("w:color"), "auto")
     shd.set(qn("w:fill"), fill_hex)
     r_pr.append(shd)
+
+
+def _make_clickable(paragraph, run, url: str | None) -> None:
+    """Place ``run`` dans un lien externe. Seules les adresses http(s) sont posées."""
+    if not url or not url.startswith(("https://", "http://")):
+        return
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True))
+    run._r.addprevious(link)
+    link.append(run._r)
 
 
 def add_rich_runs(
@@ -126,6 +170,8 @@ def add_rich_runs(
 ) -> None:
     """Rend le Markdown inline (`code`, **gras**, *italique*) sans marqueurs bruts."""
     decoded = html.unescape(str(text or ""))
+    project = current_project()
+    linker = project.linker if project else None
     pos = 0
     for m in _INLINE_TOKEN_RE.finditer(decoded):
         if m.start() > pos:
@@ -142,6 +188,9 @@ def add_rich_runs(
             r.font.size = Pt(max(7.5, font_size - 0.8))
             r.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
             apply_run_shading(r, "F1F5F9")
+            if linker is not None and (url := linker.url(tok[1:-1].replace("\u200b", ""))):
+                r.font.color.rgb = RGBColor(0x1D, 0x4E, 0xD8)
+                _make_clickable(paragraph, r, url)
         elif tok.startswith("[") and "](" in tok and tok.endswith(")"):
             lbl = tok[1 : tok.index("](")]
             r = paragraph.add_run(lbl)
@@ -149,6 +198,7 @@ def add_rich_runs(
             r.bold = base_bold
             r.font.color.rgb = RGBColor(0x1D, 0x4E, 0xD8)
             r.underline = True
+            _make_clickable(paragraph, r, tok[tok.index("](") + 2 : -1])
         elif tok.startswith("**") and tok.endswith("**"):
             r = paragraph.add_run(tok[2:-2])
             r.font.size = Pt(font_size)
@@ -172,30 +222,64 @@ def add_rich_runs(
             r.font.color.rgb = base_color
 
 
-def semantic_fill(text: str) -> tuple[str, RGBColor | None] | None:
+def semantic_fill(text: str, *, col_header: str = "") -> tuple[str, RGBColor | None] | None:
     """Retourne `(fill_hex, text_rgb)` unifié pour les statuts d'audit et de spécification."""
-    upper = text.upper()
-    cleaned_low = clean_md_inline(text).lower().strip()
-    if "[CONFORME]" in upper or upper.strip() == "CONFORME" or upper.strip() == "OUI":
-        return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
-    if "[PARTIELLEMENT CONFORME]" in upper or "PARTIELLEMENT CONFORME" in upper or "MOYENNE" in upper:
+    cleaned_low = clean_md_inline(text).strip("[] ").lower()
+    upper = cleaned_low.upper()
+    hdr_low = clean_md_inline(col_header).lower()
+
+    # Sur une colonne Confiance, ÉLEVÉE est positif (vert), FAIBLE est ambre (jamais rouge sévérité)
+    if "confiance" in hdr_low:
+        if cleaned_low in ("high", "elevee", "élevée"):
+            return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
+        if cleaned_low in ("medium", "moyenne"):
+            return "FEF3C7", RGBColor(0x92, 0x40, 0x0E)
+        if cleaned_low in ("low", "faible"):
+            return "FFEDD5", RGBColor(0x9A, 0x34, 0x12)
+        return None
+
+    # Priorités P0-P3
+    if upper == "P0":
+        return "FEE2E2", RGBColor(0x99, 0x1B, 0x1B)
+    if upper == "P1":
+        return "FFEDD5", RGBColor(0x9A, 0x34, 0x12)
+    if upper == "P2":
         return "FEF3C7", RGBColor(0x92, 0x40, 0x0E)
-    if "NON CONFORME" in upper or "CRITIQUE" in upper or "ÉLEVÉE" in upper or "CONTESTÉ" in upper:
+    if upper == "P3":
+        return "EFF6FF", RGBColor(0x1B, 0x36, 0x5D)
+
+    # Revue humaine
+    if "dérogation" in cleaned_low or "derogation" in cleaned_low or cleaned_low == "waived":
+        return "F3E8FF", RGBColor(0x6B, 0x21, 0xA8)
+    if "contesté" in cleaned_low or "conteste" in cleaned_low or cleaned_low == "contested":
+        return "FEE2E2", RGBColor(0x99, 0x1B, 0x1B)
+    if cleaned_low.startswith("validé") or cleaned_low.startswith("valide") or cleaned_low == "validated":
+        return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
+
+    # Statuts de conformité
+    if upper == "CONFORME" or upper == "OUI":
+        return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
+    if "PARTIELLEMENT CONFORME" in upper:
+        return "FEF3C7", RGBColor(0x92, 0x40, 0x0E)
+    if "NON CONFORME" in upper:
         return "FEE2E2", RGBColor(0x99, 0x1B, 0x1B)
     if "NON VÉRIFIABLE" in upper or "NON APPLICABLE" in upper:
         return "F3F4F6", RGBColor(0x47, 0x55, 0x69)
 
+    # Sévérités (CRITIQUE = rouge soutenu, ÉLEVÉE = orange soutenu)
     if cleaned_low in ("critical", "critique", "sans auth native") or "aucune auth" in cleaned_low:
         return "FEE2E2", RGBColor(0x99, 0x1B, 0x1B)
     if cleaned_low in ("high", "elevee", "élevée"):
-        return "FEE2E2", RGBColor(0xB9, 0x1C, 0x1C)
+        return "FFEDD5", RGBColor(0x9A, 0x34, 0x12)
     if cleaned_low in ("medium", "moyenne", "hypothesis") or "hypoth" in cleaned_low:
         return "FEF3C7", RGBColor(0x92, 0x40, 0x0E)
+    if cleaned_low in ("observation", "information", "info"):
+        return "DBEAFE", RGBColor(0x1E, 0x40, 0xAF)
     if cleaned_low in ("deduction",) or "déduction" in cleaned_low:
         return "EEF2FF", RGBColor(0x37, 0x30, 0xA3)
-    if cleaned_low in ("fact", "low", "faible"):
+    if cleaned_low in ("fact", "fait", "low", "faible"):
         return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
-    if re.fullmatch(r"(FEAT|UC|RG|NFR|APP|F|STD)-\d+", cleaned_low.upper()):
+    if re.fullmatch(r"(FEAT|UC|RG|NFR|APP|F|STD)-\d+", upper):
         return "EFF6FF", RGBColor(0x1B, 0x36, 0x5D)
     return None
 
@@ -204,12 +288,17 @@ def compute_col_widths_cm(headers: Sequence[str], rows: Sequence[Sequence[str]],
     n = len(headers)
     if n == 0:
         return []
+    narrow_headers = {
+        "id", "type", "sévérité", "severite", "niveau", "méthode", "branche",
+        "priorité", "quick win", "statut", "criticité", "probabilité", "impact",
+        "confiance", "nombre", "part", "lignes", "exécuté", "code retour", "version", "constats",
+    }
     weights: list[float] = []
     for idx, hdr in enumerate(headers):
         h_low = clean_md_inline(hdr).lower()
         sample_lens = [len(clean_md_inline(r[idx])) for r in rows[:25] if idx < len(r)]
         max_len = max([len(clean_md_inline(hdr))] + sample_lens)
-        if h_low in ("id", "type", "sévérité", "severite", "niveau", "méthode", "branche", "priorité", "quick win", "statut", "criticité"):
+        if h_low in narrow_headers:
             w = max(1.6, min(2.7, max_len * 0.14 + 0.8))
         elif "preuve" in h_low or "référence" in h_low:
             w = max(4.0, min(6.2, max_len * 0.11 + 1.4))
@@ -221,6 +310,45 @@ def compute_col_widths_cm(headers: Sequence[str], rows: Sequence[Sequence[str]],
     return [round(total_cm * w / total_w, 2) for w in weights]
 
 
+def _apply_fixed_table_layout(table, widths_cm: Sequence[float]) -> None:
+    """Verrouille les largeurs de colonnes OOXML (`w:tblLayout fixed`, `w:tblGrid`, `w:tcW`)."""
+    dxa_widths = [max(300, int(round(w * 566.929))) for w in widths_cm]
+    total_dxa = sum(dxa_widths)
+    tbl_pr = table._tbl.tblPr
+    for tag in ("w:tblLayout", "w:tblW"):
+        for existing in tbl_pr.findall(qn(tag)):
+            tbl_pr.remove(existing)
+    tbl_w = OxmlElement("w:tblW")
+    tbl_w.set(qn("w:w"), str(total_dxa))
+    tbl_w.set(qn("w:type"), "dxa")
+    tbl_pr.append(tbl_w)
+    layout = OxmlElement("w:tblLayout")
+    layout.set(qn("w:type"), "fixed")
+    tbl_pr.append(layout)
+
+    old_grid = table._tbl.find(qn("w:tblGrid"))
+    if old_grid is not None:
+        table._tbl.remove(old_grid)
+    grid = OxmlElement("w:tblGrid")
+    for w_dxa in dxa_widths:
+        gc = OxmlElement("w:gridCol")
+        gc.set(qn("w:w"), str(w_dxa))
+        grid.append(gc)
+    tbl_pr.addnext(grid)
+
+    for row in table.rows:
+        for col_idx, w_dxa in enumerate(dxa_widths):
+            if col_idx >= len(row.cells):
+                break
+            tc_pr = row.cells[col_idx]._tc.get_or_add_tcPr()
+            for existing in tc_pr.findall(qn("w:tcW")):
+                tc_pr.remove(existing)
+            tc_w = OxmlElement("w:tcW")
+            tc_w.set(qn("w:w"), str(w_dxa))
+            tc_w.set(qn("w:type"), "dxa")
+            tc_pr.append(tc_w)
+
+
 def add_styled_table(
     doc: Document,
     headers: Sequence[str],
@@ -230,15 +358,17 @@ def add_styled_table(
     auto_semantic: bool = False,
     landscape: bool = False,
     rich_inline: bool = True,
+    col_widths_cm: Sequence[float] | None = None,
 ) -> None:
-    """Tableau stylé uniforme à largeurs pondérées et coloration sémantique."""
+    """Tableau stylé uniforme à largeurs pondérées verrouillées et coloration sémantique."""
     table = doc.add_table(rows=1 + len(rows), cols=len(headers))
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
     set_table_borders(table)
 
     total_cm = 25.8 if landscape else 16.8
-    widths_cm = compute_col_widths_cm(headers, rows, total_cm)
+    widths_cm = list(col_widths_cm) if col_widths_cm is not None else compute_col_widths_cm(headers, rows, total_cm)
+    _apply_fixed_table_layout(table, widths_cm)
 
     hdr_row = table.rows[0]
     mark_header_row(hdr_row)
@@ -257,29 +387,32 @@ def add_styled_table(
 
     for row_idx, row_vals in enumerate(rows):
         row = table.rows[1 + row_idx]
+        mark_row_cant_split(row)
         default_bg = "F8FAFC" if row_idx % 2 == 1 else "FFFFFF"
         for col_idx, val in enumerate(row_vals):
             cell = row.cells[col_idx]
             if col_idx < len(widths_cm):
                 cell.width = Cm(widths_cm[col_idx])
             text_val = str(val)
+            col_hdr = headers[col_idx] if col_idx < len(headers) else ""
             use_sem = auto_semantic or bool(semantic_cols and col_idx in semantic_cols)
-            sem = semantic_fill(text_val) if use_sem else None
+            sem = semantic_fill(text_val, col_header=col_hdr) if use_sem else None
             set_cell_shading(cell, sem[0] if sem else default_bg)
             set_cell_margins(cell, top=75, bottom=75, left=105, right=105)
             p = cell.paragraphs[0]
             p.paragraph_format.space_after = Pt(0)
             p.paragraph_format.line_spacing = 1.08
+            display_val = _soft_break_long_paths(text_val)
             if rich_inline:
                 add_rich_runs(
                     p,
-                    text_val,
+                    display_val,
                     font_size=8.3,
                     base_color=(sem[1] if sem else None),
                     base_bold=bool(sem is not None),
                 )
             else:
-                run = p.add_run(text_val)
+                run = p.add_run(display_val)
                 run.font.size = Pt(8.5)
                 if sem and sem[1] is not None:
                     run.bold = True
@@ -292,8 +425,13 @@ def add_kpi_cards(doc: Document, cards: Sequence[tuple[str, str, str]]) -> None:
     """Ajoute une rangée de cartes KPI stylisées en Synthèse exécutive."""
     table = doc.add_table(rows=1, cols=len(cards))
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
     set_table_borders(table)
+    if cards:
+        equal_w = [round(16.8 / len(cards), 2)] * len(cards)
+        _apply_fixed_table_layout(table, equal_w)
     row = table.rows[0]
+    mark_row_cant_split(row)
     for idx, (value, label, accent_hex) in enumerate(cards):
         cell = row.cells[idx]
         set_cell_shading(cell, "F8FAFC")
@@ -362,6 +500,8 @@ def add_callout_box(
     r_title.font.size = Pt(9.5)
     r_title.font.color.rgb = RGBColor.from_string(border_hex)
     lines_body = [ln for ln in str(body or "").splitlines() if ln.strip()]
+    if len(lines_body) <= 6:
+        p.paragraph_format.keep_together = True
     for idx, line in enumerate(lines_body):
         if idx > 0:
             p.add_run("\n")
@@ -388,10 +528,11 @@ def switch_orientation(doc: Document, landscape: bool) -> None:
     new_sec = doc.add_section(WD_SECTION.NEW_PAGE)
     ensure_a4_section(new_sec, landscape=landscape)
     new_sec.different_first_page_header_footer = False
-    new_sec.top_margin = Cm(1.8)
-    new_sec.bottom_margin = Cm(1.8)
-    new_sec.left_margin = Cm(1.8)
-    new_sec.right_margin = Cm(1.8)
+    margin = Cm(1.8) if landscape else Cm(2.0)
+    new_sec.top_margin = margin
+    new_sec.bottom_margin = margin
+    new_sec.left_margin = margin
+    new_sec.right_margin = margin
 
 
 def ensure_orientation(doc: Document, landscape: bool) -> None:
@@ -406,7 +547,8 @@ def add_code_block(doc: Document, code_text: str) -> tuple[str, bool]:
     body = "\n".join(shown)
     if truncated:
         body += f"\n... [extrait tronqué à {MAX_EXCERPT_LINES} lignes — voir dossier evidence/]"
-    doc.add_paragraph(body, style="CodeBlock")
+    cp = doc.add_paragraph(body, style="CodeBlock")
+    cp.paragraph_format.keep_together = True
     return body, truncated
 
 
@@ -449,8 +591,8 @@ def _make_toc_text_run(
     run = OxmlElement("w:r")
     r_pr = OxmlElement("w:rPr")
     r_fonts = OxmlElement("w:rFonts")
-    r_fonts.set(qn("w:ascii"), "Calibri")
-    r_fonts.set(qn("w:hAnsi"), "Calibri")
+    r_fonts.set(qn("w:ascii"), "Segoe UI")
+    r_fonts.set(qn("w:hAnsi"), "Segoe UI")
     r_pr.append(r_fonts)
     if bold:
         r_pr.append(OxmlElement("w:b"))
@@ -560,7 +702,7 @@ def add_toc_block(doc: Document) -> None:
     hrun.font.color.rgb = RGBColor(0x64, 0x74, 0x8B)
 
 
-def populate_toc(doc: Document, max_level: int = 3) -> int:
+def populate_toc(doc: Document, max_level: int = 2) -> int:
     """Pré-remplit la table des matières OOXML avec les titres générés et active updateFields."""
     enable_update_fields_on_open(doc)
 
@@ -657,13 +799,33 @@ def embed_picture(
         return 0
     pic_p = doc.add_paragraph()
     pic_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pic_p.paragraph_format.keep_with_next = True
     run = pic_p.add_run()
     inline = run.add_picture(str(image_path), width=Inches(width_inches))
     set_picture_alt_text(inline, alt_text)
-    cap = doc.add_paragraph(f"Figure {figure_num} — {caption}")
+    cap = doc.add_paragraph()
     cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    cap.italic = True
+    cap.paragraph_format.space_before = Pt(2)
+    cap.paragraph_format.space_after = Pt(8)
+    cap_run = cap.add_run(f"Figure {figure_num} — {caption}")
+    cap_run.italic = True
+    cap_run.font.size = Pt(8.5)
+    cap_run.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
     return 1
+
+
+def add_logo(doc: Document, data: bytes, *, max_width_cm: float = 5.0, max_height_cm: float = 2.2) -> None:
+    """Logo du projet, à ses proportions, dans une zone fixe."""
+    try:
+        with Image.open(BytesIO(data)) as img:
+            ratio = img.width / img.height
+            clean = BytesIO()
+            img.convert("RGBA").save(clean, "PNG")  # une image re-encodée ne transporte ni métadonnée ni contenu inattendu
+    except (OSError, ValueError, Image.DecompressionBombError, ZeroDivisionError):
+        raise AuditError(ErrorCode.INVALID_INPUT, "Le `logo` de `myarchitec.yml` n'est pas une image lisible.") from None
+    clean.seek(0)
+    p = doc.add_paragraph()
+    set_picture_alt_text(p.add_run().add_picture(clean, width=Cm(min(max_width_cm, max_height_cm * ratio))), "Logo du projet")
 
 
 def add_cover_page(
@@ -674,7 +836,10 @@ def add_cover_page(
     meta_rows: Sequence[Sequence[str]],
     subtitle_badge: str | None = None,
 ) -> None:
-    """Page de garde standardisée commune aux dossiers d'audit et de spécifications."""
+    """Page de garde standardisée (Page 1) suivie d'une Table des matières dédiée (Page 2)."""
+    project = current_project()
+    if project is not None and project.logo:
+        add_logo(doc, project.logo)
     title_p = doc.add_paragraph()
     title_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     title_p.paragraph_format.space_before = Pt(36)
@@ -695,12 +860,14 @@ def add_cover_page(
         meta_rows,
         rich_inline=True,
     )
+    doc.add_page_break()
+
     toc_title_p = doc.add_paragraph()
-    toc_title_p.paragraph_format.space_before = Pt(14)
+    toc_title_p.paragraph_format.space_before = Pt(4)
     toc_title_p.paragraph_format.space_after = Pt(6)
     toc_title_p.paragraph_format.keep_with_next = True
     toc_title_run = toc_title_p.add_run("Table des matières")
-    toc_title_run.font.name = "Calibri"
+    toc_title_run.font.name = "Segoe UI"
     toc_title_run.font.size = Pt(13)
     toc_title_run.font.bold = True
     toc_title_run.font.color.rgb = RGBColor(0x2B, 0x4C, 0x7E)
@@ -725,6 +892,22 @@ def convert_docx_to_pdf(docx_path: Path, output_dir: Path) -> tuple[Path | None,
     if proc.returncode == 0 and pdf_path.exists():
         return pdf_path, None
     return None, f"Conversion PDF échouée: {proc.stderr.strip()}"
+
+
+def safe_save_docx(doc: Document, target_path: Path) -> tuple[Path, str | None]:
+    """Sauvegarde un DOCX ; si le fichier est verrouillé (ex. ouvert dans Word), écrit un fichier de secours horodaté."""
+    try:
+        doc.save(str(target_path))
+        return target_path, None
+    except PermissionError:
+        stamp = datetime.now().strftime("%H%M%S")
+        fallback = target_path.with_stem(f"{target_path.stem}-{stamp}")
+        doc.save(str(fallback))
+        warning = (
+            f"Fichier '{target_path.name}' verrouillé (ouvert dans Word) : "
+            f"livrable écrit dans '{fallback.name}'."
+        )
+        return fallback, warning
 
 
 def verify_docx_no_secrets(docx_path: Path, label: str = "DOCX") -> Document:

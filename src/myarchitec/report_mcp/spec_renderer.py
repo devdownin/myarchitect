@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import ExitStack
+import copy
 from datetime import date
 import json
 from pathlib import Path
@@ -10,13 +11,14 @@ import re
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.models import SourceKind, SpecTraceability
+from myarchitec.common.models import SpecTraceability
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
-from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, prepare_output_dir, resolve_source
-from myarchitec.repo_mcp.topology import WORKSPACE_MANIFEST_NAMES, _load_workspace_manifest
+from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.repo_mcp.spec_surfaces import scan_roots
 
 from .evidence import verify_source_slice
 from .spec_docx_generator import generate_spec_docx
+from .spec_registry import build_spec_registry_from_draft, load_spec_registry, save_spec_registry
 
 SPEC_FILENAMES = (
     "01-project-overview.md",
@@ -52,13 +54,24 @@ REQUIRED_SECTION_KEYWORDS: dict[str, list[tuple[str, tuple[str, ...]]]] = {
 }
 
 KNOWN_EXTENSIONS = (
-    "java|kt|cs|vb|fs|py|ts|tsx|js|jsx|go|yml|yaml|json|xml|sql|md|properties|csproj|sln|toml|sh|ps1"
+    "java|kt|kts|groovy|scala|cs|vb|fs|py|ts|tsx|js|jsx|mjs|cjs|vue|go|rs|rb|php|c|h|cpp|hpp|swift"
+    "|yml|yaml|json|xml|xsd|wsdl|sql|md|txt|rst|adoc|properties|csproj|vbproj|sln|props|targets|nuspec"
+    "|config|cshtml|razor|aspx|ascx|asmx|xaml|resx|settings|gradle|toml|ini|cfg"
+    "|html|css|scss|proto|avsc|graphql|tf|hcl|sh|bat|cmd|ps1|psm1|feature"
 )
-# Capture uniquement les références backtickées `path/to/file.ext:10` ou `path/to/file.ext:10-25` ou `Dockerfile:10`
+# Une référence backtickée `chemin/fichier.ext:10` ou `chemin/fichier.ext:10-25` (ou `Dockerfile:10`).
+# Les segments acceptent les espaces : « Mon Projet/Web.config » existe dans les dépôts .NET, et une
+# référence que la regex ne voit pas n'est jamais vérifiée. Une extension hors de la liste n'est
+# retenue que sous un dossier : `kafka.svc:9092` est un hôte, `Services/Commande.svc:3` un fichier.
+_SEG = r"[^`\n:/]+"
 CODE_REF_RE = re.compile(
-    rf"`((?:[A-Za-z0-9_.\-]+/)*(?:[A-Za-z0-9_.\-]+\.(?:{KNOWN_EXTENSIONS})|Dockerfile(?:\.[A-Za-z0-9_.\-]+)?)):(\d+)(?:-(\d+))?`"
+    rf"`((?:{_SEG}/)*(?:{_SEG}\.(?:{KNOWN_EXTENSIONS})|Dockerfile(?:\.{_SEG})?)"
+    rf"|(?:{_SEG}/)+{_SEG}\.[A-Za-z0-9]{{1,12}}):(\d+)(?:-(\d+))?`",
+    re.IGNORECASE,
 )
-SPEC_ID_RE = re.compile(r"\b(FEAT-\d+|UC-\d+|RG-\d+|NFR-\d+)\b")
+# Une preuve qui ne pointe que vers de la documentation ne prouve pas le code : une règle inventée
+# citant `README.md:1` passait la vérification, la ligne existant bel et bien.
+DOC_ONLY_SUFFIXES = (".md", ".txt", ".rst", ".adoc")
 
 
 def _strip_accents_lower(text: str) -> str:
@@ -81,6 +94,149 @@ def _strip_accents_lower(text: str) -> str:
     for a, b in repl:
         out = out.replace(a, b)
     return out
+
+
+DRAFT_MARKER_RE = re.compile(r"\b[àÀ] (?:compléter|détailler|préciser|vérifier)\b", re.IGNORECASE)
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+
+
+def count_draft_markers(md_text: str) -> int:
+    """Compte les marqueurs de brouillon (« à compléter », « à détailler »…) hors des zones d'ombre.
+
+    La section « Zones d'ombre & hypothèses » est le seul endroit où une question ouverte est attendue :
+    ses marqueurs ne comptent pas. Ailleurs, chaque marqueur signale un contenu non instruit.
+    """
+    count = 0
+    skip_level: int | None = None
+    for line in md_text.splitlines():
+        m = _HEADING_RE.match(line)
+        if m:
+            level = len(m.group(1))
+            if skip_level is not None and level <= skip_level:
+                skip_level = None
+            title = _strip_accents_lower(m.group(2))
+            if skip_level is None and ("zones d'ombre" in title or "zones d’ombre" in title):
+                skip_level = level
+            continue
+        if skip_level is None:
+            count += len(DRAFT_MARKER_RE.findall(line))
+    return count
+
+
+_ELEMENT_ID_RE = re.compile(r"^(FEAT|UC|RG|NFR)-\d+$")
+_ELEMENT_HEADING_RE = re.compile(r"^#{2,6}\s+[`*]*((?:FEAT|UC|RG|NFR)-\d+)[`*]*(?:\s|$)")
+# Éléments qui portent une affirmation fonctionnelle : chacun doit citer le code qui la fonde.
+EVIDENCE_REQUIRED_KINDS = ("FEAT", "UC", "RG")
+DRAFT_BANNER_PREFIX = "> **Brouillon non instruit**"
+
+
+def iter_spec_elements(md_text: str) -> list[dict[str, Any]]:
+    """Les éléments *définis* (pas seulement cités) : ligne de table dont la 1re cellule est un ID,
+    ou titre `### UC-001 — …` et son bloc jusqu'au titre suivant.
+
+    Une mention (« Fonctionnalité liée : FEAT-001 ») n'est pas une définition : compter les mentions
+    faisait afficher 1 FEAT, 1 UC et 1 RG pour un document vide.
+    """
+    elements: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    in_code = False
+    for idx, line in enumerate(md_text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        if stripped.startswith("#"):
+            current = None
+            m = _ELEMENT_HEADING_RE.match(stripped)
+            if m:
+                current = {"id": m.group(1), "kind": m.group(1).split("-", 1)[0], "line": idx, "text": line}
+                elements.append(current)
+            continue
+        if stripped.startswith("|"):
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            first = cells[0].strip("`* ") if cells else ""
+            if _ELEMENT_ID_RE.match(first):
+                elements.append({"id": first, "kind": first.split("-", 1)[0], "line": idx, "text": line})
+                continue
+        if current is not None:
+            current["text"] += "\n" + line
+    return elements
+
+
+def _structural_errors(docs_text: dict[str, str]) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """Doublons d'identifiants, éléments sans preuve ou prouvés par la seule documentation, document vide."""
+    errors: list[dict[str, Any]] = []
+    defined: dict[str, list[str]] = {"FEAT": [], "UC": [], "RG": [], "NFR": []}
+    seen: dict[str, tuple[str, int]] = {}
+    for fname, text in docs_text.items():
+        for el in iter_spec_elements(text):
+            where = f"{fname}:{el['line']}"
+            if el["id"] in seen:
+                first_doc, first_line = seen[el["id"]]
+                errors.append(
+                    {
+                        "code": ErrorCode.VALIDATION_FAILED.value,
+                        "message": f"Identifiant en double : {el['id']} ({where}, déjà défini en {first_doc}:{first_line}).",
+                        "context": {"file": fname, "line": el["line"], "id": el["id"]},
+                    }
+                )
+            else:
+                seen[el["id"]] = (fname, el["line"])
+                defined[el["kind"]].append(el["id"])
+            if el["kind"] not in EVIDENCE_REQUIRED_KINDS:
+                continue
+            refs = [m.group(1) for m in CODE_REF_RE.finditer(el["text"])]
+            if not refs:
+                errors.append(
+                    {
+                        "code": ErrorCode.VALIDATION_FAILED.value,
+                        "message": f"{el['id']} sans preuve `fichier:ligne` ({where}).",
+                        "context": {"file": fname, "line": el["line"], "id": el["id"]},
+                    }
+                )
+            elif all(r.lower().endswith(DOC_ONLY_SUFFIXES) for r in refs):
+                errors.append(
+                    {
+                        "code": ErrorCode.VALIDATION_FAILED.value,
+                        "message": (
+                            f"{el['id']} n'est prouvé que par de la documentation ({', '.join(refs)}, {where}) : "
+                            "une preuve doit citer le code ou la configuration."
+                        ),
+                        "context": {"file": fname, "line": el["line"], "id": el["id"]},
+                    }
+                )
+    if "02-functional-specifications.md" in docs_text and not defined["FEAT"] and not defined["UC"]:
+        errors.append(
+            {
+                "code": ErrorCode.VALIDATION_FAILED.value,
+                "message": "Spécification fonctionnelle vide : aucune fonctionnalité (FEAT) ni cas d'usage (UC) défini.",
+                "context": {"file": "02-functional-specifications.md"},
+            }
+        )
+    return errors, defined
+
+
+def apply_draft_banner(md_text: str, markers: int) -> str:
+    """Pose (ou retire) l'avertissement de brouillon sous le titre du document.
+
+    Le statut `draft` n'était lisible que dans `spec-traceability.json` : le document lui-même, celui
+    qu'on transmet, ne disait pas qu'il restait à instruire.
+    """
+    lines = [ln for ln in md_text.splitlines() if not ln.startswith(DRAFT_BANNER_PREFIX)]
+    # Le retrait laisse une ligne vide en double sous le titre : on la referme.
+    if len(lines) > 2 and lines[0].startswith("# ") and lines[1] == "" and lines[2] == "":
+        del lines[2]
+    if markers:
+        banner = (
+            f"{DRAFT_BANNER_PREFIX} : {markers} point(s) restent à instruire hors des zones d'ombre. "
+            "Ce document ne vaut pas spécification validée."
+        )
+        insert_at = 1 if lines and lines[0].startswith("# ") else 0
+        lines[insert_at:insert_at] = ["", banner] if insert_at else [banner, ""]
+    out = "\n".join(lines)
+    return out + "\n" if md_text.endswith("\n") else out
 
 
 def _extract_h2_headings(md_text: str) -> list[str]:
@@ -116,6 +272,176 @@ def _load_audit_summary(audit_results_path: str | Path | None) -> dict[str, Any]
         ) from exc
 
 
+def render_coverage(coverage: dict[str, Any] | None) -> str:
+    """Ce que le brouillon a trouvé et retenu, et ce qu'il a coupé : une coupe silencieuse se lisait
+    comme une couverture complète (12 points d'entrée sur 141, sans un mot)."""
+    if not coverage:
+        return ""
+    rows = [f"| {t['label']} | {t['found']} | {t['kept']} |" for t in coverage.get("triggers") or [] if t.get("found")]
+    for key, label in (("domains", "Domaines fonctionnels (FEAT)"), ("business_rules", "Indices de règles métier (RG)")):
+        if (coverage.get(key) or {}).get("found"):
+            rows.append(f"| {label} | {coverage[key]['found']} | {coverage[key]['kept']} |")
+    lines = ["", "### Couverture du brouillon", ""]
+    if rows:
+        lines += ["| Élément | Trouvés | Retenus |", "|---|---|---|", *rows]
+    else:
+        lines.append("*Aucun déclencheur trouvé (HTTP, MCP, WCF, message, tâche planifiée).*")
+    if coverage.get("extraction_capped") or coverage.get("ignored"):
+        lines.append("")
+    for cat, n in sorted((coverage.get("extraction_capped") or {}).items()):
+        lines.append(f"- Extraction plafonnée : `{cat}` {n['found']} trouvés, {n['read']} lus.")
+    for ign in coverage.get("ignored") or []:
+        lines.append(f"- Ignoré : `{ign['symbol']}` ({ign['reason']}).")
+    if coverage.get("partial"):
+        lines.append("")
+        lines.append("Couverture partielle : les éléments non retenus restent à spécifier.")
+    return "\n".join(lines) + "\n"
+
+
+def render_state_machines(machines: list[dict[str, Any]]) -> str:
+    """Un diagramme par énumération d'états, avec les seules transitions lues dans le code."""
+    out: list[str] = []
+    for sm in machines:
+        out += ["", f"### États de `{sm['name']}` ({sm['rule']})", ""]
+        transitions = sm.get("transitions") or []
+        if transitions:
+            out += ["```mermaid", "stateDiagram-v2"]
+            out += [f"    {t['from']} --> {t['to']} : {t['by'].rsplit('.', 1)[-1]}" for t in transitions]
+            out += ["```", ""]
+            out += [f"- `{t['from']}` → `{t['to']}` par `{t['by']}` (`{t['path']}:{t['line']}`)" for t in transitions]
+        else:
+            out.append(f"Valeurs : {', '.join(f'`{v}`' for v in sm.get('values') or [])}.")
+        assigned = sm.get("assigned") or {}
+        lone = [v for v in assigned if not any(t["to"] == v for t in transitions)]
+        if lone:
+            out.append("- Affectés sans état d'origine lisible : " + ", ".join(f"`{v}` (`{assigned[v]}`)" for v in lone) + ".")
+        unseen = [v for v in sm.get("values") or [] if v not in assigned]
+        if unseen:
+            out.append(f"- Non vus affectés dans le code lu : {', '.join(f'`{v}`' for v in unseen)}. Transitions à compléter.")
+    return "\n".join(out) + ("\n" if out else "")
+
+
+def render_nfr_candidates(candidates: list[dict[str, Any]]) -> str:
+    if not candidates:
+        return ""
+    rows = []
+    for c in candidates:
+        thr = c.get("threshold") or {}
+        seuil = f"{thr.get('comparator', '')} {thr.get('value')} {c.get('unit') or ''}".strip() if thr else "valeur de déploiement"
+        rows.append(f"| {c['id']} | {c.get('type', '-')} | {c.get('metric', '-')} | {seuil} | `{c['key']}` | `{c['source']}` |")
+    return "\n".join([
+        "", "### ENF candidates (seuils de configuration)", "",
+        "Des candidates, pas des exigences : seuil, fenêtre et criticité restent à valider par un responsable.", "",
+        "| Candidate | Type | Métrique | Seuil | Clé | Source |", "|---|---|---|---|---|---|", *rows, "",
+    ])
+
+
+def render_technical_settings(settings: list[dict[str, Any]]) -> str:
+    if not settings:
+        return ""
+    rows = [f"| `{t['name']}` | {t['value']} | {t['evidence']} |" for t in settings]
+    return "\n".join([
+        "", "### Réglages techniques relevés", "",
+        "Constantes du mécanisme (délais, reprises, tailles, paramètres de modèle) : elles ne sont pas des règles métier.",
+        "", "| Constante | Valeur | Preuve |", "|---|---|---|", *rows, "",
+    ])
+
+
+def coverage_warning(coverage: dict[str, Any] | None) -> str | None:
+    if not coverage or not coverage.get("partial"):
+        return None
+    parts = [f"{t['label']} {t['kept']}/{t['found']}" for t in coverage.get("triggers") or [] if t["kept"] < t["found"]]
+    for key, label in (("domains", "domaines"), ("business_rules", "règles")):
+        c = coverage.get(key) or {}
+        if c and c.get("kept", 0) < c.get("found", 0):
+            parts.append(f"{label} {c['kept']}/{c['found']}")
+    parts += [f"extraction `{k}` {v['read']}/{v['found']}" for k, v in sorted((coverage.get("extraction_capped") or {}).items())]
+    return "Couverture partielle du brouillon (retenus/trouvés) : " + ", ".join(parts) + "."
+
+
+def _md_cell(value: Any) -> str:
+    """Assainit une cellule de tableau Markdown (échappe `|` et supprime les retours à la ligne)."""
+    raw = "-" if value is None else str(value)
+    cleaned = re.sub(r"\r?\n+", " ", raw).strip()
+    if not cleaned:
+        return "-"
+    return re.sub(r"(?<!\\)\|", r"\\|", cleaned)
+
+
+def _md_row(*cells: Any) -> str:
+    return "| " + " | ".join(_md_cell(c) for c in cells) + " |"
+
+
+def _has_duplicate_explicit_ids(items: list[dict[str, Any]]) -> bool:
+    seen: set[str] = set()
+    for raw in items:
+        item_id = str(raw.get("id") or "").strip()
+        if item_id:
+            if item_id in seen:
+                return True
+            seen.add(item_id)
+    return False
+
+
+def _enrich_spec_data_from_registry(
+    spec_data: dict[str, Any],
+    registry_obj: Any,
+    *,
+    has_previous_registry: bool = False,
+) -> dict[str, Any]:
+    """Propage les IDs réconciliés, qualifications et revues humaines depuis `spec-registry.json`."""
+    enriched = copy.deepcopy(spec_data)
+    if registry_obj is None or not getattr(registry_obj, "items", None):
+        return enriched
+
+    by_type: dict[str, list[Any]] = {"feature": [], "use_case": [], "business_rule": []}
+    for item in registry_obj.items:
+        t_val = getattr(item.type, "value", str(item.type))
+        if t_val in by_type:
+            by_type[t_val].append(item)
+
+    feat_id_map: dict[str, str] = {}
+    domains = [d for d in (enriched.get("functional_domains") or []) if isinstance(d, dict)]
+    sync_feat_ids = has_previous_registry and not _has_duplicate_explicit_ids(domains)
+    for raw, rec in zip(domains, by_type["feature"]):
+        if sync_feat_ids:
+            old_id = str(raw.get("id") or "").strip()
+            if old_id and old_id != rec.id:
+                feat_id_map[old_id] = rec.id
+            raw["id"] = rec.id
+        raw["qualification"] = getattr(rec.qualification, "value", str(rec.qualification))
+        raw["human_review"] = rec.human_review.model_dump(mode="json")
+
+    use_cases = [u for u in (enriched.get("use_cases") or []) if isinstance(u, dict)]
+    sync_uc_ids = has_previous_registry and not _has_duplicate_explicit_ids(use_cases)
+    for raw, rec in zip(use_cases, by_type["use_case"]):
+        if sync_uc_ids:
+            raw["id"] = rec.id
+        raw["qualification"] = getattr(rec.qualification, "value", str(rec.qualification))
+        raw["human_review"] = rec.human_review.model_dump(mode="json")
+        if raw.get("feature") in feat_id_map:
+            raw["feature"] = feat_id_map[raw["feature"]]
+
+    rg_id_map: dict[str, str] = {}
+    rules = [r for r in (enriched.get("business_rules") or []) if isinstance(r, dict)]
+    sync_rg_ids = has_previous_registry and not _has_duplicate_explicit_ids(rules)
+    for raw, rec in zip(rules, by_type["business_rule"]):
+        if sync_rg_ids:
+            old_id = str(raw.get("id") or "").strip()
+            if old_id and old_id != rec.id:
+                rg_id_map[old_id] = rec.id
+            raw["id"] = rec.id
+        raw["qualification"] = getattr(rec.qualification, "value", str(rec.qualification))
+        raw["human_review"] = rec.human_review.model_dump(mode="json")
+
+    if rg_id_map:
+        for sm in enriched.get("state_machines") or []:
+            if isinstance(sm, dict) and sm.get("rule") in rg_id_map:
+                sm["rule"] = rg_id_map[sm["rule"]]
+
+    return enriched
+
+
 def _render_from_spec_data(
     spec_data: dict[str, Any],
     audit_data: dict[str, Any] | None,
@@ -124,9 +450,14 @@ def _render_from_spec_data(
     topology = str(spec_data.get("topology") or "single_repo_local")
     repo = str(spec_data.get("repository") or "N/A")
     branch = str(spec_data.get("branch") or "N/A")
-    commit = str(spec_data.get("commit") or "N/A")
+    commit_raw = str(spec_data.get("commit") or "N/A")
+    commit = commit_raw[:8] if re.fullmatch(r"[0-9a-fA-F]{16,64}", commit_raw) else commit_raw
     generated_at = str(spec_data.get("generated_at") or date.today().isoformat())
-    confidence = str(spec_data.get("overall_confidence") or "high")
+    # Sans indication, rien n'autorise « high » : la confiance se déclare, elle ne se présume pas.
+    _conf_map = {"high": "Élevée", "medium": "Moyenne", "low": "Faible"}
+    raw_conf = str(spec_data.get("overall_confidence") or "non évaluée").strip()
+    confidence = _conf_map.get(raw_conf.lower(), raw_conf)
+    nav_bar = "[01 Vue d'ensemble](01-project-overview.md) · [02 Spécifications fonctionnelles](02-functional-specifications.md) · [03 Spécifications techniques](03-technical-specifications.md)"
 
     purpose = str(spec_data.get("purpose") or "Synthèse extraite statiquement depuis le code et les configurations du projet.")
     in_scope = spec_data.get("in_scope") or ["Périmètre principal extrait des manifests et points d'entrée."]
@@ -168,6 +499,14 @@ def _render_from_spec_data(
                     }
                 )
 
+    def _table(header: str, rows: str, empty: str) -> str:
+        # Une table vide reste vide : une ligne fictive (« FEAT-001 Cœur applicatif », un acteur
+        # prouvé par `README.md:1`) faisait passer un document vide pour un document rempli.
+        if not rows:
+            return f"*{empty}*"
+        cols = header.count("|") - 1
+        return f"{header}\n|{'---|' * cols}\n{rows}"
+
     def _bullets(items: list[Any]) -> str:
         if not items:
             return "- *Aucun élément renseigné.*"
@@ -175,29 +514,34 @@ def _render_from_spec_data(
 
     # 01-project-overview.md
     actor_rows = "\n".join(
-        f"| {a.get('name', '-')} | {a.get('role', '-')} | {a.get('auth', '-')} | {a.get('evidence', '-')} |"
+        _md_row(a.get("name", "-"), a.get("role", "-"), a.get("auth", "-"), a.get("evidence", "-"))
         for a in actors
-    ) or "| Utilisateur / Opérateur | Usage applicatif | Selon config | `README.md:1` |"
+    )
     ext_rows = "\n".join(
-        f"| {e.get('name', '-')} | {e.get('protocol', '-')} | {e.get('purpose', '-')} | {e.get('evidence', '-')} |"
+        _md_row(e.get("name", "-"), e.get("protocol", "-"), e.get("purpose", "-"), e.get("evidence", "-"))
         for e in external_systems
-    ) or "| - | - | Aucun système externe détecté | - |"
+    )
     app_rows = "\n".join(
-        f"| {ap.get('id', '-')} | {ap.get('name', '-')} | {ap.get('role', '-')} | {ap.get('stack', '-')} | {ap.get('path', '.')} |"
+        _md_row(ap.get("id", "-"), ap.get("name", "-"), ap.get("role", "-"), ap.get("stack", "-"), ap.get("path", "."))
         for ap in applications
-    ) or f"| APP-01 | {project_name} | Application | - | `.` |"
+    )
     gloss_rows = "\n".join(
-        f"| {g.get('term', '-')} | {g.get('definition', '-')} | {g.get('evidence', '-')} |"
+        _md_row(g.get("term", "-"), g.get("definition", "-"), g.get("evidence", "-"))
         for g in glossary
-    ) or "| - | Aucun terme spécifique recensé | - |"
+    )
+
+    volumetry = f"{len(applications)} application(s) · {len(domains)} FEAT · {len(use_cases)} UC · {len(business_rules)} RG · {len(interfaces)} interface(s)"
 
     doc01 = f"""# 01 — Vue d'ensemble du projet : {project_name}
+
+> {nav_bar}
 
 ## 1. Fiche d'identité & périmètre
 
 - **Projet** : `{project_name}`
 - **Topologie détectée** : `{topology}`
 - **Source** : `{repo}` (branche `{branch}`, commit `{commit}`)
+- **Volumétrie** : {volumetry}
 - **Date d'analyse** : `{generated_at}` · **Confiance globale** : `{confidence}`
 {f"- **Audit d'architecture lié** : `{audit_data.get('audit_id')}` (score `{audit_data.get('summary', {}).get('overall_maturity', {}).get('score_0_100')}/100`)" if audit_data else ""}
 
@@ -214,14 +558,10 @@ def _render_from_spec_data(
 ## 3. Acteurs & systèmes externes
 
 ### Acteurs
-| Acteur | Rôle | Authentification / accès | Preuve |
-|---|---|---|---|
-{actor_rows}
+{_table("| Acteur | Rôle | Authentification / accès | Preuve |", actor_rows, "Aucun acteur extrait.")}
 
 ### Systèmes externes
-| Système | Protocole / intégration | Rôle | Preuve |
-|---|---|---|---|
-{ext_rows}
+{_table("| Système | Protocole / intégration | Rôle | Preuve |", ext_rows, "Aucun système externe détecté.")}
 
 ```mermaid
 {overview_diagram}
@@ -229,16 +569,12 @@ def _render_from_spec_data(
 
 ## 4. Cartographie applicative & flux
 
-| ID | Application / Service | Rôle | Stack | Emplacement |
-|---|---|---|---|---|
-{app_rows}
+{_table("| ID | Application / Service | Rôle | Stack | Emplacement |", app_rows, "Aucune application recensée.")}
 
 ## 5. Glossaire métier & écarts documentation / code
 
 ### Glossaire
-| Terme | Définition observée dans le code | Preuve |
-|---|---|---|
-{gloss_rows}
+{_table("| Terme | Définition observée dans le code | Preuve |", gloss_rows, "Aucun terme spécifique recensé.")}
 
 ### Écarts constatés entre documentation et implémentation
 {_bullets(doc_gaps)}
@@ -246,19 +582,38 @@ def _render_from_spec_data(
 
     # 02-functional-specifications.md
     feat_rows = "\n".join(
-        f"| {d.get('id', '-')} | {d.get('domain', '-')} | {d.get('name', '-')} | {d.get('summary', '-')} | {d.get('evidence', '-')} |"
+        _md_row(d.get("id", "-"), d.get("domain", "-"), d.get("name", "-"), d.get("summary", "-"), d.get("evidence", "-"))
         for d in domains
-    ) or "| FEAT-001 | Cœur applicatif | Fonctions principales | Extrait du code source | - |"
+    )
     perm_rows = "\n".join(
-        f"| {p.get('actor', '-')} | {p.get('surface', '-')} | {p.get('rights', '-')} | {p.get('evidence', '-')} |"
+        _md_row(p.get("actor", "-"), p.get("surface", "-"), p.get("rights", "-"), p.get("evidence", "-"))
         for p in permissions
-    ) or "| Opérateur | API / UI | Selon politique de sécurité | - |"
+    )
+
+    def _is_unvalidated_inferred(item: dict[str, Any], default_level: str = "fact") -> bool:
+        qual = str(item.get("qualification") or "").strip().upper()
+        level = str(item.get("info_level") or default_level).strip().lower()
+        inferred = qual == "INFERRED" or level in ("deduction", "hypothesis")
+        hr = item.get("human_review") if isinstance(item.get("human_review"), dict) else {}
+        hr_status = str(hr.get("status") or "pending").strip().lower()
+        return inferred and hr_status != "validated"
+
+    def _status_suffix(item: dict[str, Any], default_level: str, *, feminine: bool) -> str:
+        qual = str(item.get("qualification") or "").strip().upper()
+        parts: list[str] = []
+        if qual == "STALE":
+            parts.append(" *(obsolète — STALE)*")
+        if _is_unvalidated_inferred(item, default_level):
+            parts.append(" *(non validée)*" if feminine else " *(non validé)*")
+        return "".join(parts)
 
     uc_blocks: list[str] = []
     for uc in use_cases:
+        feature_line = f"- **Fonctionnalité liée** : {uc['feature']}\n" if uc.get("feature") else ""
+        badge = _status_suffix(uc, "hypothesis", feminine=False)
         uc_blocks.append(
-            f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}
-- **Niveau d'information** : `{uc.get('info_level', 'fact')}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
+            f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}{badge}
+{feature_line}- **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
 - **Acteurs** : {uc.get('actor', '-')}
 - **Déclencheur** : {uc.get('trigger', '-')}
 - **Préconditions** : {uc.get('preconditions', '-')}
@@ -266,26 +621,64 @@ def _render_from_spec_data(
 - **Flux alternatifs / erreurs** : {uc.get('error_flows', '-')}
 - **Postconditions** : {uc.get('postconditions', '-')}"""
         )
-    uc_section = "\n\n".join(uc_blocks) if uc_blocks else "### UC-001 — Flux principal\n- Aucun cas d'usage détaillé fourni."
+    uc_section = "\n\n".join(uc_blocks) if uc_blocks else "*Aucun cas d'usage extrait.*"
 
     rg_rows = "\n".join(
-        f"| {r.get('id', '-')} | {r.get('rule', '-')} | {r.get('values', '-')} | {r.get('info_level', 'fact')} | {r.get('evidence', '-')} |"
+        _md_row(
+            r.get("id", "-"),
+            f"{r.get('rule', '-')}{_status_suffix(r, 'hypothesis', feminine=True)}",
+            r.get("values", "-"),
+            r.get("info_level") or "hypothesis",
+            r.get("evidence", "-"),
+        )
         for r in business_rules
-    ) or "| RG-001 | Aucune règle métier explicite extraite | - | fact | - |"
+    )
+
+    gwt_scenarios = spec_data.get("gwt_scenarios") or []
+    decision_tables = spec_data.get("decision_tables") or []
+    extra_func_parts: list[str] = []
+    if gwt_scenarios:
+        gwt_rows = "\n".join(
+            _md_row(
+                s.get("id", "-"),
+                s.get("title", "-"),
+                f"Étant donné {s.get('given', '-')} / Quand {s.get('when', '-')} / Alors {s.get('then', '-')}",
+                s.get("evidence", "-"),
+            )
+            for s in gwt_scenarios
+        )
+        extra_func_parts.append(
+            "\n### Scénarios Given / When / Then candidats\n\n"
+            + _table("| ID | Scénario | Comportement attendu | Preuve |", gwt_rows, "Aucun scénario GWT.")
+        )
+    if decision_tables:
+        dt_rows = "\n".join(
+            _md_row(
+                d.get("id", "-"),
+                d.get("rule_symbol", "-"),
+                d.get("condition", "-"),
+                d.get("threshold_or_values", "-"),
+                d.get("evidence", "-"),
+            )
+            for d in decision_tables
+        )
+        extra_func_parts.append(
+            "\n### Tables de décision candidates\n\n"
+            + _table("| ID | Symbole | Condition | Seuils / Valeurs | Preuve |", dt_rows, "Aucune table de décision.")
+        )
+    extra_func_md = ("\n".join(extra_func_parts) + "\n") if extra_func_parts else ""
 
     doc02 = f"""# 02 — Spécifications fonctionnelles : {project_name}
 
+> {nav_bar}
+
 ## 1. Domaines fonctionnels & fonctionnalités (`FEAT-*`)
 
-| ID | Domaine | Fonctionnalité | Description | Preuves |
-|---|---|---|---|---|
-{feat_rows}
-
+{_table("| ID | Domaine | Fonctionnalité | Description | Preuves |", feat_rows, "Aucune fonctionnalité extraite.")}
+{render_coverage(spec_data.get("coverage"))}
 ## 2. Matrice acteurs, rôles & permissions
 
-| Acteur / Client | Surface | Droits / garde-fous constatés | Preuves |
-|---|---|---|---|
-{perm_rows}
+{_table("| Acteur / Client | Surface | Droits / garde-fous constatés | Preuves |", perm_rows, "Aucune permission relevée.")}
 
 ## 3. Cas d'usage détaillés (`UC-*`)
 
@@ -293,10 +686,8 @@ def _render_from_spec_data(
 
 ## 4. Règles métier (`RG-*`), seuils & états
 
-| ID | Règle métier | Paramètres / seuils | Niveau | Preuves |
-|---|---|---|---|---|
-{rg_rows}
-
+{_table("| ID | Règle métier | Paramètres / seuils | Niveau | Preuves |", rg_rows, "Aucune règle métier extraite.")}
+{render_state_machines(spec_data.get("state_machines") or [])}{extra_func_md}
 ## 5. Interfaces, comportements dégradés & hypothèses à valider
 
 ### Comportements dégradés & gestion d'erreurs fonctionnelles
@@ -308,23 +699,25 @@ def _render_from_spec_data(
 
     # 03-technical-specifications.md
     stack_rows = "\n".join(
-        f"| {s.get('component', '-')} | {s.get('version', '-')} | {s.get('role', '-')} | {s.get('evidence', '-')} |"
+        _md_row(s.get("component", "-"), s.get("version", "-"), s.get("role", "-"), s.get("evidence", "-"))
         for s in tech_stack
-    ) or "| Runtime | - | Détecté dans les manifests | - |"
+    )
     iface_rows = "\n".join(
-        f"| {i.get('kind', '-')} | {i.get('name', '-')} | {i.get('contract', '-')} | {i.get('auth', '-')} | {i.get('evidence', '-')} |"
+        _md_row(i.get("kind", "-"), i.get("name", "-"), i.get("contract", "-"), i.get("auth", "-"), i.get("evidence", "-"))
         for i in interfaces
-    ) or "| HTTP/API | - | Aucune interface recensée | - | - |"
+    )
     data_rows = "\n".join(
-        f"| {m.get('store', '-')} | {m.get('name', '-')} | {m.get('role', '-')} | {m.get('retention', '-')} | {m.get('evidence', '-')} |"
+        _md_row(m.get("store", "-"), m.get("name", "-"), m.get("role", "-"), m.get("retention", "-"), m.get("evidence", "-"))
         for m in data_models
-    ) or "| - | - | Aucun modèle de données recensé | - | - |"
+    )
     risk_rows = "\n".join(
-        f"| {r.get('id', '-')} | {r.get('severity', '-')} | {r.get('title', '-')} | {r.get('impact', '-')} |"
+        _md_row(r.get("id", "-"), r.get("severity", "-"), r.get("title", "-"), r.get("impact", "-"))
         for r in tech_risks
-    ) or "| - | info | Aucune dette ou risque technique renseigné | - |"
+    )
 
     doc03 = f"""# 03 — Spécifications techniques : {project_name}
+
+> {nav_bar}
 
 ## 1. Architecture logicielle & composants
 
@@ -332,28 +725,22 @@ def _render_from_spec_data(
 
 ## 2. Stack technique & versions
 
-| Composant / Librairie | Version | Rôle | Preuves |
-|---|---|---|---|
-{stack_rows}
+{_table("| Composant / Librairie | Version | Rôle | Preuves |", stack_rows, "Aucun composant recensé.")}
 
 ## 3. Interfaces, API & contrats d'événements
 
-| Type | Surface / Route / Topic | Contrat / Format | Sécurité | Preuves |
-|---|---|---|---|---|
-{iface_rows}
+{_table("| Type | Surface / Route / Topic | Contrat / Format | Sécurité | Preuves |", iface_rows, "Aucune interface recensée.")}
 
 ## 4. Modèle de données & persistance
 
-| Support / Store | Entité / Table / Fichier | Rôle | Rétention / Transaction | Preuves |
-|---|---|---|---|---|
-{data_rows}
+{_table("| Support / Store | Entité / Table / Fichier | Rôle | Rétention / Transaction | Preuves |", data_rows, "Aucun modèle de données recensé.")}
 
 ## 5. Exigences non fonctionnelles (sécurité, résilience, observabilité)
 
 - **Sécurité & authentification** : {nfrs.get('security', 'Non spécifié.')}
 - **Résilience, timeouts & limites** : {nfrs.get('resilience', 'Non spécifié.')}
 - **Observabilité (logs, métriques, probes)** : {nfrs.get('observability', 'Non spécifié.')}
-
+{render_nfr_candidates(spec_data.get("nfr_candidates") or [])}{render_technical_settings(spec_data.get("technical_settings") or [])}
 ## 6. Build, tests, CI/CD & déploiement
 
 - **Build & outillage** : {build_ci.get('build', 'Non spécifié.')}
@@ -362,9 +749,7 @@ def _render_from_spec_data(
 
 ## 7. Dettes & risques techniques
 
-| ID | Sévérité | Constat / Dette | Impact |
-|---|---|---|---|
-{risk_rows}
+{_table("| ID | Sévérité | Constat / Dette | Impact |", risk_rows, "Aucune dette ou risque technique renseigné.")}
 """
 
     return {
@@ -375,61 +760,29 @@ def _render_from_spec_data(
 
 
 def _build_source_roots(source_path: str | Path) -> tuple[dict[str, Path], list[Any]]:
-    """Ouvre un ou plusieurs workspaces lecture seule pour valider les citations `path:line`."""
-    raw_str = str(source_path).strip()
-    roots: dict[str, Path] = {}
-    cms: list[Any] = []
+    """Ouvre les racines lecture seule pour valider les citations `path:line`.
 
-    if not is_git_remote_url(raw_str):
-        local_candidate = Path(raw_str).expanduser()
-        manifest_path: Path | None = None
-        if local_candidate.is_file() and (
-            local_candidate.name in WORKSPACE_MANIFEST_NAMES
-            or local_candidate.suffix.lower() in (".yml", ".yaml", ".json")
-        ):
-            manifest_path = local_candidate
-        elif local_candidate.is_dir():
-            for mf in WORKSPACE_MANIFEST_NAMES:
-                if (local_candidate / mf).is_file():
-                    manifest_path = local_candidate / mf
-                    break
-
-        if manifest_path is not None:
-            manifest = _load_workspace_manifest(manifest_path)
-            assert manifest is not None
-            base_dir = manifest_path.parent.resolve()
-            for idx, svc in enumerate(manifest["services"], 1):
-                svc_name = str(svc.get("name") or f"service-{idx}")
-                raw_svc = str(svc["source"]).strip()
-                target = raw_svc if is_git_remote_url(raw_svc) else str((base_dir / raw_svc).resolve())
-                desc = resolve_source(target, ref=svc.get("ref"))
-                cm = (
-                    IsolatedWorkspace(desc)
-                    if desc.kind == SourceKind.GIT_REMOTE
-                    else nullcontext(Path(desc.resolved_root))
-                )
-                cms.append(cm)
-                svc_root = cm.__enter__()
-                assert svc_root is not None
-                roots[svc_name] = Path(svc_root)
-            return roots, cms
-
-    desc = resolve_source(source_path)
-    cm = IsolatedWorkspace(desc) if desc.kind == SourceKind.GIT_REMOTE else nullcontext(Path(desc.resolved_root))
-    cms.append(cm)
-    root = cm.__enter__()
-    assert root is not None
-    roots[""] = Path(root)
-    return roots, cms
+    Même découverte que l'extraction (`scan_roots`) : un dossier de dépôts rangés par domaine
+    (`gitlab/<domaine>/<dépôt>`) est cité `<dépôt>/fichier` par l'extraction, alors qu'une validation
+    qui ne lisait que le manifeste de workspace cherchait ce chemin sous la racine et rejetait tout.
+    """
+    stack = ExitStack()
+    try:
+        _topology, scanned = stack.enter_context(scan_roots(source_path))
+    except BaseException:
+        stack.close()
+        raise
+    roots = {prefix: Path(root) for root, prefix, _label in scanned}
+    return roots, [stack]
 
 
 def _resolve_ref_in_roots(rel_path: str, roots: dict[str, Path]) -> tuple[Path, str] | None:
     if "" in roots:
         return roots[""], rel_path
-    if "/" in rel_path:
-        svc, sub = rel_path.split("/", 1)
-        if svc in roots:
-            return roots[svc], sub
+    # Le préfixe le plus long d'abord : deux dépôts homonymes s'appellent `lapi/tapass` et `archive/tapass`.
+    for svc in sorted(roots, key=len, reverse=True):
+        if rel_path.startswith(svc + "/"):
+            return roots[svc], rel_path[len(svc) + 1 :]
     for r in roots.values():
         candidate = r / rel_path
         if candidate.is_file():
@@ -444,12 +797,19 @@ def validate_and_render_spec_bundle(
     audit_results_path: str | Path | None = None,
     verify_references: bool = True,
     generate_docx: bool = True,
+    require_instructed: bool = False,
 ) -> dict[str, Any]:
-    """Génère (si `spec_data` fourni), valide et trace les 3 documents de spécification."""
+    """Génère (si `spec_data` fourni), valide et trace les 3 documents de spécification.
+
+    `require_instructed=True` refuse un brouillon : les marqueurs « à compléter » hors des zones
+    d'ombre deviennent des erreurs. Par défaut ils ne font que passer le dossier en `draft`.
+    """
     out = prepare_output_dir(Path(output_dir), create_evidence=False)
     audit_data = _load_audit_summary(audit_results_path)
 
     rendered_paths: dict[str, str] = {}
+    registry_path = out / "spec-registry.json"
+    registry_obj = None
     if spec_data is not None:
         safe_data = spec_data
         # Bloque immédiatement si les données d'entrée contiennent un secret en clair
@@ -470,11 +830,23 @@ def validate_and_render_spec_bundle(
                 "traceability_path": None,
                 "stats": {},
             }
-        rendered = _render_from_spec_data(safe_data, audit_data)
+        prev_reg = load_spec_registry(registry_path) if registry_path.is_file() else None
+        registry_obj, _ = build_spec_registry_from_draft(safe_data, previous_registry=prev_reg)
+        save_spec_registry(registry_obj, registry_path)
+        rendered_paths["registry"] = str(registry_path)
+        enriched_data = _enrich_spec_data_from_registry(
+            safe_data,
+            registry_obj,
+            has_previous_registry=(prev_reg is not None),
+        )
+        rendered = _render_from_spec_data(enriched_data, audit_data)
         for fname, content in rendered.items():
             target = out / fname
             target.write_text(content, encoding="utf-8")
             rendered_paths[fname] = str(target)
+    elif registry_path.is_file():
+        registry_obj = load_spec_registry(registry_path)
+        rendered_paths["registry"] = str(registry_path)
 
     errors: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -527,14 +899,13 @@ def validate_and_render_spec_bundle(
                     }
                 )
 
-    # Extraction et vérification des citations `fichier:lignes` + IDs
+    # Contenu : doublons, éléments sans preuve, document vide. Les IDs comptés sont ceux *définis*.
+    structural, spec_ids = _structural_errors(docs_text)
+    errors.extend(structural)
+
+    # Extraction et vérification des citations `fichier:lignes`
     cited_refs: list[dict[str, Any]] = []
-    spec_ids: dict[str, list[str]] = {"FEAT": [], "UC": [], "RG": [], "NFR": []}
     for fname, text in docs_text.items():
-        for sid in SPEC_ID_RE.findall(text):
-            prefix = sid.split("-", 1)[0]
-            if prefix in spec_ids and sid not in spec_ids[prefix]:
-                spec_ids[prefix].append(sid)
         for m in CODE_REF_RE.finditer(text):
             ref_path = m.group(1)
             s_line = int(m.group(2))
@@ -549,8 +920,10 @@ def validate_and_render_spec_bundle(
                 }
             )
 
+    # Registre typé des spécifications (`spec-registry.json`) déjà synchronisé en amont du rendu
+
     verified_count = 0
-    if source_path is not None and verify_references and cited_refs:
+    if source_path is not None and verify_references and (cited_refs or (registry_obj and registry_obj.items)):
         roots, cms = _build_source_roots(source_path)
         try:
             for item in cited_refs:
@@ -577,6 +950,31 @@ def validate_and_render_spec_bundle(
                             "context": item,
                         }
                     )
+
+            if registry_obj is not None:
+                for reg_item in registry_obj.items:
+                    for anchor in reg_item.sources:
+                        resolved = _resolve_ref_in_roots(anchor.file, roots)
+                        if resolved is None:
+                            errors.append(
+                                {
+                                    "code": ErrorCode.VALIDATION_FAILED.value,
+                                    "message": f"Ancre source introuvable pour {reg_item.id}: '{anchor.file}:{anchor.start_line}'.",
+                                    "context": {"spec_id": reg_item.id, "file": anchor.file, "start_line": anchor.start_line},
+                                }
+                            )
+                            continue
+                        s_root, sub_rel = resolved
+                        try:
+                            verify_source_slice(s_root, sub_rel, anchor.start_line, anchor.end_line, None)
+                        except AuditError as exc:
+                            errors.append(
+                                {
+                                    "code": ErrorCode.VALIDATION_FAILED.value,
+                                    "message": f"Ancre source invalide pour {reg_item.id}: {exc.message}",
+                                    "context": {"spec_id": reg_item.id, "file": anchor.file, "start_line": anchor.start_line},
+                                }
+                            )
         finally:
             for cm in reversed(cms):
                 try:
@@ -585,6 +983,36 @@ def validate_and_render_spec_bundle(
                     pass
     elif verify_references and not cited_refs and docs_text:
         warnings.append("Aucune citation `fichier:ligne` n'a été détectée dans les spécifications.")
+
+    # Complétude : un brouillon peut être traçable (valid) sans être instruit.
+    draft_markers = {fname: count_draft_markers(text) for fname, text in docs_text.items()}
+    draft_markers = {k: v for k, v in draft_markers.items() if v}
+    completeness_status = "draft" if draft_markers else "instructed"
+    if draft_markers:
+        detail = ", ".join(f"{k} : {v}" for k, v in sorted(draft_markers.items()))
+        message = (
+            f"Brouillon non instruit : {sum(draft_markers.values())} marqueur(s) « à compléter / à détailler » "
+            f"hors des zones d'ombre ({detail})."
+        )
+        if require_instructed:
+            errors.append(
+                {
+                    "code": ErrorCode.VALIDATION_FAILED.value,
+                    "message": message,
+                    "context": {"draft_markers": draft_markers},
+                }
+            )
+        else:
+            warnings.append(message)
+    for fname, text in docs_text.items():
+        bannered = apply_draft_banner(text, draft_markers.get(fname, 0))
+        if bannered != text:
+            (out / fname).write_text(bannered, encoding="utf-8")
+
+    coverage = spec_data.get("coverage") if isinstance(spec_data, dict) else None
+    cov_warning = coverage_warning(coverage)
+    if cov_warning:
+        warnings.append(cov_warning)
 
     # Vérification additionnelle : si audit_results_path fourni, s'assurer que les identifiants audités ou constats sont cohérents
     linked_audit: dict[str, Any] | None = None
@@ -605,12 +1033,16 @@ def validate_and_render_spec_bundle(
             "valid": len(errors) == 0,
             "linked_audit": linked_audit,
             "files": {fname: rendered_paths.get(fname) for fname in SPEC_FILENAMES},
+            "registry_path": rendered_paths.get("registry"),
             "spec_ids": {k: sorted(v) for k, v in spec_ids.items()},
             "citations_total": len(cited_refs),
             "citations_verified": verified_count,
             "citations": cited_refs,
             "errors": errors,
             "warnings": warnings,
+            "completeness_status": completeness_status,
+            "draft_markers": draft_markers,
+            "coverage": coverage,
         }
     ).model_dump(mode="json")
     traceability_path.write_text(
@@ -648,6 +1080,9 @@ def validate_and_render_spec_bundle(
         "figures": docx_info["figures"] if docx_info else {},
         "images_embedded": docx_info["images_embedded"] if docx_info else 0,
         "traceability_path": str(traceability_path),
+        "completeness_status": completeness_status,
+        "draft_markers": draft_markers,
+        "registry_path": rendered_paths.get("registry"),
         "stats": {
             "feat_count": len(spec_ids["FEAT"]),
             "uc_count": len(spec_ids["UC"]),

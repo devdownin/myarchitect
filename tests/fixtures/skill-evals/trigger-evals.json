@@ -1,0 +1,27 @@
+{
+  "_doc": "Jeu d'évaluation du déclenchement des skills (format skill-creator : query / should_trigger). `expected` donne le skill attendu ; null = aucun des deux.",
+  "cases": [
+    {"query": "Fais un audit d'architecture de ce repo Spring Boot", "expected": "software-architecture-audit"},
+    {"query": "Lance un pré-audit sur ~/dev/spring-petclinic avec les packs auto", "expected": "software-architecture-audit"},
+    {"query": "Est-ce que ce service .NET passe la porte CAT ? Il me faut un Go/No-Go", "expected": "software-architecture-audit"},
+    {"query": "Évalue la conformité de ce dépôt à notre référentiel d'architecture STD", "expected": "software-architecture-audit"},
+    {"query": "Quelle est la dette technique de ce projet Java ? Je veux un rapport Word", "expected": "software-architecture-audit"},
+    {"query": "Reprends l'audit-results.json d'hier et instruis les indices F-AUTO restants", "expected": "software-architecture-audit"},
+    {"query": "Compare l'audit de ce mois avec celui de septembre", "expected": "software-architecture-audit"},
+    {"query": "Vérifie que le VAP et le DAT correspondent au code réel de l'application", "expected": "software-architecture-audit"},
+    {"query": "Génère les spécifications fonctionnelles et techniques de cette appli à partir du code", "expected": "software-specification-discovery"},
+    {"query": "On n'a aucune doc sur ce monorepo, rétro-documente-le", "expected": "software-specification-discovery"},
+    {"query": "Liste les cas d'usage et les règles métier implémentés dans ce backend", "expected": "software-specification-discovery"},
+    {"query": "Écris les 3 docs 01-project-overview, 02 et 03 pour nos microservices (spec-workspace.yml)", "expected": "software-specification-discovery"},
+    {"query": "Reverse engineering fonctionnel de cette application VB.NET legacy", "expected": "software-specification-discovery"},
+    {"query": "Produis un OpenAPI inféré et la spec technique des API exposées", "expected": "software-specification-discovery"},
+    {"query": "Documente le modèle de données et les topics Kafka de ce service pour l'équipe métier", "expected": "software-specification-discovery"},
+    {"query": "Relis ma PR #42 avant que je merge", "expected": null},
+    {"query": "Fais un pentest de l'API de staging", "expected": null},
+    {"query": "Corrige le test qui échoue dans OwnerControllerTests", "expected": null},
+    {"query": "Génère le DAT arc42 du dépôt", "expected": null},
+    {"query": "Explique-moi ce qu'est l'architecture hexagonale", "expected": null},
+    {"query": "Écris une spec pour une nouvelle fonctionnalité de paiement qu'on va développer", "expected": null},
+    {"query": "Dessine un diagramme C4 de notre architecture cible", "expected": null}
+  ]
+}

@@ -1,6 +1,23 @@
 """Socle commun : modèles, erreurs, libellés FR, rédaction de secrets, exclusions et workspace isolé."""
 
 from .errors import AuditError, ErrorCode
+from .graph_models import (
+    GRAPH_SCHEMA_VERSION,
+    SPEC_REGISTRY_SCHEMA_VERSION,
+    GraphEdge,
+    GraphEdgeKind,
+    GraphNode,
+    GraphNodeKind,
+    GraphSourceArtifact,
+    GraphStats,
+    SpecExtractionMeta,
+    SpecExtractionMethod,
+    SpecItemRecord,
+    SpecItemType,
+    SpecRegistry,
+    SpecSourceAnchor,
+    UnifiedArchitectureGraph,
+)
 from .labels import (
     COMPLIANCE_STATUS_FR,
     CONFIDENCE_FR,
@@ -55,6 +72,21 @@ from .models import (
 __all__ = [
     "AuditError",
     "ErrorCode",
+    "GRAPH_SCHEMA_VERSION",
+    "SPEC_REGISTRY_SCHEMA_VERSION",
+    "GraphEdge",
+    "GraphEdgeKind",
+    "GraphNode",
+    "GraphNodeKind",
+    "GraphSourceArtifact",
+    "GraphStats",
+    "SpecExtractionMeta",
+    "SpecExtractionMethod",
+    "SpecItemRecord",
+    "SpecItemType",
+    "SpecRegistry",
+    "SpecSourceAnchor",
+    "UnifiedArchitectureGraph",
     "COMPLIANCE_STATUS_FR",
     "CONFIDENCE_FR",
     "FINDING_STATUS_FR",

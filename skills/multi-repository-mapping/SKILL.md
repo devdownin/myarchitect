@@ -1,0 +1,29 @@
+---
+name: multi-repository-mapping
+description: Cartographie les dépendances inter-applications multi-dépôts (Kafka, HTTP/REST, bases de données partagées et catalog-info.yaml Backstage) et relève les couplages transverses.
+---
+
+# Skill : Cartographie Multi-Dépôts (`multi-repository-mapping`)
+
+## Entrées attendues
+- `sources[]` : un ou plusieurs dossiers parents ou chemins de dépôts Git.
+- `output_dir` (optionnel) : dossier de sortie pour `system-landscape.{json,md,mmd}`.
+
+## Procédure
+1. Appeler `system_landscape(sources=..., output_dir=..., summary_only=False)` (en lecture seule).
+2. Inspecter les relations consolidées :
+   - **Kafka** (producteurs → topics → consommateurs, groupes partagés `KL-*`).
+   - **HTTP / REST** (`@FeignClient`, `RestTemplate`, `WebClient`, `HttpClient`, `httpx`, `fetch`).
+   - **Bases partagées** (`SL-SHARED-DB` : couplage fort entre ≥ 2 applications).
+   - **Backstage** (`catalog-info.yaml` : `spec.dependsOn`, `providesApis`, `consumesApis`, écarts `SL-UNDECLARED-DEP`).
+3. Synthétiser les couplages à risque et proposer un plan de découplage (API dédiée, événementiel, alignement `catalog-info.yaml`).
+
+## Sorties attendues
+- Graphe Mermaid consolidé + table des dépendances inter-applications + constats `SL-*` / `KL-*`.
+
+## Critères de fin & limites
+- Fin : chaque dépôt analysé apparaît avec ses relations sourcées et ses constats transverses.
+- Limites : les URLs construites dynamiquement en runtime ou injectées exclusivement hors dépôt (Vault/Helm externe) peuvent ne pas être résolues statiquement.
+
+## Exemple
+> « Cartographie les dépendances Kafka, HTTP et BDD partagées sur les dépôts de `C:\repos` avec `multi-repository-mapping`. »

@@ -13,14 +13,16 @@ import yaml
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.paths import resolve_project_root
+from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
-from .knowledge_builder import build_architecture_knowledge
+from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
 from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
 
+MAX_WORKLOAD_ROWS = 40
 DEFAULT_TEMPLATE_REL = "templates/dat-arc42.v1.md.hbs"
 
 
@@ -28,8 +30,90 @@ def default_dat_template_path() -> Path:
     return resolve_project_root(__file__, 3) / DEFAULT_TEMPLATE_REL
 
 
+def _sanitize_md_table_cells(obj: Any) -> Any:
+    """Nettoie récursivement les retours à la ligne et `|` dans les cellules de tableaux DAT."""
+    if isinstance(obj, str):
+        cleaned = re.sub(r"\r?\n+", " ", obj).strip()
+        return re.sub(r"(?<!\\)\|", r"\\|", cleaned)
+    if isinstance(obj, list):
+        return [_sanitize_md_table_cells(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _sanitize_md_table_cells(v) for k, v in obj.items()}
+    return obj
+
+
+def _established_only(data: dict[str, Any]) -> dict[str, Any]:
+    """Lignes que le dépôt établit. Le reste est dans les questions ouvertes, et entier dans le JSON."""
+
+    def known(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [x for x in rows if x.get("qualification") != "UNKNOWN"]
+
+    dex = data["quality_dex"]
+    return {
+        "facts": known(data["facts"]), "constraints": known(data["constraints"]),
+        "architecture_strategy": known(data["architecture_strategy"]), "dynamics": known(data["dynamics"]),
+        "security": {**data["security"], "axes": known(data["security"]["axes"])},
+        "quality_dex": {**dex, "observed_metrics": known(dex["observed_metrics"])},
+        "criticality_known": (data.get("business_criticality") or {}).get("qualification") not in (None, "UNKNOWN"),
+    }
+
+
+def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
+    """Déploiement déclaré, prêt pour le gabarit : la cible d'exploitation d'abord, Compose résumé s'il y en a une autre."""
+    topo = model.runtime
+    if topo is None:
+        return None
+    severity = {"high": "élevée", "medium": "moyenne", "low": "faible"}
+    main = [w for w in topo.workloads if w.platform != "compose"] or topo.workloads
+    dev = [w for w in topo.workloads if w.platform == "compose"] if main is not topo.workloads else []
+    roles = {"application": "application", "database": "données", "broker": "messages", "platform": "outillage"}
+    rows = [{
+        "name": w.name, "kind": f"{w.kind}, {roles[w.role]}", "target": w.environment or w.namespace or "non précisé",
+        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "1 (défaut)"),
+        "probes": ", ".join(w.probes) or "aucune", "needs": ", ".join(d.target for d in w.depends_on) or "–",
+        "evidence": w.evidence, "qualification": w.qualification.value,
+    } for w in sorted(main, key=lambda w: (list(roles).index(w.role), w.environment or "", w.name))]
+    exposures = [{
+        "name": e.name, "kind": e.kind, "hosts": ", ".join(e.hosts) or ", ".join(e.ports) or "–", "tls": "oui" if e.tls else "non",
+        "targets": ", ".join(e.targets) or "–", "evidence": e.evidence} for e in topo.exposures if e.external]
+    findings = [{**f.model_dump(mode="json"), "severity": severity[f.severity], "evidence": ", ".join(f"`{x}`" for x in f.evidence[:3])}
+                for f in topo.findings]
+    names = list(dict.fromkeys(w.name for w in dev))
+    view = _sanitize_md_table_cells({"workloads": rows[:MAX_WORKLOAD_ROWS], "exposures": exposures, "findings": findings})
+    return {
+        **view, "diagrams": [d.model_dump(mode="json") for d in model.c4_diagrams if d.level == "deployment"],
+        "more": str(len(rows) - MAX_WORKLOAD_ROWS) if len(rows) > MAX_WORKLOAD_ROWS else "",
+        "compose_only": bool(topo.workloads) and all(w.platform == "compose" for w in topo.workloads),
+        "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
+        "limits": topo.limits,
+    }
+
+
 def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]:
     data = model.model_dump(mode="json")
+    for table_key in (
+        "facts",
+        "constraints",
+        "containers",
+        "dynamics",
+        "adrs_validated",
+        "adrs_proposed",
+        "divergences",
+        "risks",
+        "sources",
+        "glossary",
+    ):
+        if table_key in data and data[table_key]:
+            data[table_key] = _sanitize_md_table_cells(data[table_key])
+    if isinstance(data.get("security"), dict) and data["security"].get("axes"):
+        data["security"]["axes"] = _sanitize_md_table_cells(data["security"]["axes"])
+    data.update(_established_only(data))
+    data["runtime_view"] = _runtime_view(model)
+    data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
+    data["answered_questions"] = _sanitize_md_table_cells([
+        {**a, "date": a["date"] + (" (à reconfirmer)" if a["stale"] else ""), "evidence": a["evidence"] or "—"} for a in data["answered_questions"]])
+    data["missing_count"] = str(len(model.completeness.missing_items)) if model.completeness else "0"
+
     gen_meta_payload = {"generation_metadata": data["generation_metadata"]}
     data["generation_metadata_yaml"] = yaml.safe_dump(
         gen_meta_payload,
@@ -47,6 +131,13 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
         data["deployment_success_rate_label"] = f"{model.deployment.success_metrics.success_rate_pct:.1f} %"
     else:
         data["deployment_success_rate_label"] = ""
+
+    sens_cnt = int(getattr(model.security, "sensitive_variables_detected", 0) or 0)
+    red_ok = bool(getattr(model.security, "secrets_redaction_verified", True))
+    data["security_redaction_summary"] = (
+        f"{sens_cnt} variable(s) sensible(s) recensée(s) en métadonnées seules, "
+        f"masquage anti-secrets {'vérifié' if red_ok else 'à contrôler'}"
+    )
     return data
 
 
@@ -79,10 +170,29 @@ def _validate_rendered_dat_markdown(markdown_text: str, model: ArchitectureKnowl
         )
 
 
-def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) -> str:
+def _render_offline_html(
+    model: ArchitectureKnowledgeModel,
+    markdown_text: str,
+    *,
+    graph_context: dict[str, Any] | None = None,
+    portal_file: Path | None = None,
+) -> str:
     """Construit un portail DAT HTML interactif autonome offline (0 CDN, 0 script externe)."""
+    from myarchitec.report_mcp.portal_theme import (
+        SHARED_C4_DRAWER_JS,
+        SHARED_DARK_AND_PRINT_CSS,
+        SHARED_PRINT_DETAILS_JS,
+        render_portal_cross_nav,
+    )
+
     status = model.completeness.status.value if model.completeness else "PARTIAL"
     pill_cls = "pill-ok" if status == "COMPLETE" else ("pill-bad" if status == "NEEDS_REVIEW" else "pill-warn")
+
+    if graph_context is None:
+        from myarchitec.report_mcp.graph_view import build_component_context_index
+
+        graph_context = build_component_context_index(None, dat_model=model)
+    graph_context_json = json.dumps(graph_context, ensure_ascii=False).replace("</", "<\\/")
 
     c4_svg_by_code = {
         d.mermaid_code.strip(): render_c4_svg(d)
@@ -129,6 +239,12 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
     def _inline_md(raw: str) -> str:
         esc = html.escape(raw.strip())
         esc = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", esc)
+        esc = re.sub(r"(?<!\w)_([^_\n]+)_(?!\w)", r"<em>\1</em>", esc)
+        esc = re.sub(
+            r"\[([^\]\n]+)\]\(([^)\n]+)\)",
+            lambda m: f'<a href="{m.group(2)}" target="_blank" rel="noopener noreferrer">{m.group(1)}</a>',
+            esc,
+        )
         esc = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc)
         for badge, cls in (
             ("DECLARED", "b-decl"),
@@ -141,10 +257,19 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
             esc = esc.replace(f"<code>{badge}</code>", f'<span class="qbadge {cls}">{badge}</span>')
         return esc
 
+    in_list = False
+
+    def _flush_list() -> None:
+        nonlocal in_list
+        if in_list:
+            body_lines.append("</ul>")
+            in_list = False
+
     content = re.sub(r"^---\r?\n.*?\r?\n---\r?\n", "", markdown_text, count=1, flags=re.DOTALL)
     for line in content.splitlines():
         if line.startswith("```"):
             _flush_table()
+            _flush_list()
             if not in_code:
                 in_code = True
                 code_lang = line[3:].strip()
@@ -171,11 +296,21 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
             code_buf.append(line)
             continue
         if line.startswith("|") and line.endswith("|"):
+            _flush_list()
             in_table = True
             cells = [c.strip() for c in line.strip("|").split("|")]
             table_rows.append(cells)
             continue
         _flush_table()
+        if line.startswith("- "):
+            if not in_list:
+                body_lines.append("<ul>")
+                in_list = True
+            q_attr = _row_quals(line)
+            qa = f' data-quals="{q_attr}"' if q_attr else ""
+            body_lines.append(f"<li{qa}>{_inline_md(line[2:])}</li>")
+            continue
+        _flush_list()
         if line.startswith("# "):
             body_lines.append(f"<h1>{_inline_md(line[2:])}</h1>")
         elif line.startswith("## "):
@@ -190,15 +325,27 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
             body_lines.append(f"<h4>{_inline_md(line[5:])}</h4>")
         elif line.startswith("> "):
             body_lines.append(f"<blockquote>{_inline_md(line[2:])}</blockquote>")
-        elif line.startswith("- "):
-            q_attr = _row_quals(line)
-            qa = f' data-quals="{q_attr}"' if q_attr else ""
-            body_lines.append(f"<li{qa}>{_inline_md(line[2:])}</li>")
         elif line.strip() == "---":
             body_lines.append("<hr />")
         elif line.strip():
             body_lines.append(f"<p>{_inline_md(line)}</p>")
     _flush_table()
+    _flush_list()
+
+    git_meta = model.generation_metadata.git
+    git_bits: list[str] = []
+    if git_meta and git_meta.branch:
+        git_bits.append(f"Branche : {git_meta.branch}")
+    if git_meta and git_meta.commit_sha:
+        git_bits.append(f"Commit : {git_meta.commit_sha[:8]}")
+    if model.generation_metadata.generated_at:
+        git_bits.append(f"Généré : {model.generation_metadata.generated_at[:10]}")
+    meta_sub_html = (
+        f'<div style="font-size:0.78rem;opacity:0.86;margin-top:3px;">{html.escape(" · ".join(git_bits))}</div>'
+        if git_bits
+        else ""
+    )
+    cross_nav_html = render_portal_cross_nav("dat", portal_file) if portal_file is not None else ""
 
     toc_html = "".join(
         f'<a class="toc-link" href="#{sid}">{html.escape(stitle)}</a>'
@@ -253,19 +400,30 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
   .b-inf {{ background:#FEF3C7; color:#92400E; }} .b-unk {{ background:#E2E8F0; color:#334155; }}
   .b-stale {{ background:#FFEDD5; color:#9A3412; }} .b-conf {{ background:#FEE2E2; color:#991B1B; }}
   .hidden-row {{ display:none !important; }}
+  .btn-hdr:active, .btn-sm:active, .qchip:active {{ transform:scale(0.97); }}
+  .c4-node:focus rect {{ stroke-width:2.6; filter:drop-shadow(0 2px 5px rgba(27,54,93,0.22)); }}
+  @media (hover: hover) and (pointer: fine) {{ .c4-node:hover rect {{ stroke-width:2.6; filter:drop-shadow(0 2px 5px rgba(27,54,93,0.22)); }} }}
+  #c4DrawerBackdrop {{ position:fixed; inset:0; background:rgba(15,23,42,0.45); z-index:85; opacity:0; pointer-events:none; transition:opacity 180ms ease; }}
+  #c4DrawerBackdrop.open {{ opacity:1; pointer-events:auto; }}
+  #c4ContextDrawer {{ position:fixed; top:0; right:0; width:min(460px,95vw); height:100vh; background:var(--card); border-left:2px solid var(--border); box-shadow:-8px 0 28px rgba(15,23,42,0.18); z-index:90; display:flex; flex-direction:column; transform:translateX(100%); visibility:hidden; transition:transform 200ms cubic-bezier(0.32,0.72,0,1), visibility 0s linear 200ms; }}
+  #c4ContextDrawer.open {{ transform:translateX(0); visibility:visible; transition:transform 200ms cubic-bezier(0.32,0.72,0,1), visibility 0s; }}
+  @media (prefers-reduced-motion: reduce) {{ #c4ContextDrawer, #c4DrawerBackdrop, .btn-hdr, .btn-sm, .qchip {{ transition:none !important; }} }}
+  .drawer-head {{ padding:14px 18px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:8px; }}
+  .drawer-body {{ padding:14px 18px; overflow-y:auto; flex:1; font-size:0.86rem; }}
+  .drawer-sec {{ margin-bottom:14px; }}
+  .drawer-sec h4 {{ margin:0 0 6px 0; color:var(--primary); font-size:0.84rem; text-transform:uppercase; letter-spacing:0.03em; }}
+  .drawer-item {{ padding:6px 8px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; background:var(--bg); }}
   @media (max-width: 900px) {{ .shell {{ grid-template-columns:1fr; }} #datSidebar {{ position:static; max-height:none; }} }}
-  @media print {{
-    #datSidebar, #datQualFilters, .hdr-actions, .mermaid-src {{ display:none !important; }}
-    .shell {{ display:block; max-width:none; margin:0; padding:0; }}
-    main {{ border:none; padding:0; }}
-    h2 {{ page-break-before:auto; break-after:avoid; }}
-    table, .c4-card {{ break-inside:avoid; }}
-  }}
+  {SHARED_DARK_AND_PRINT_CSS}
 </style>
 </head>
 <body>
 <header>
-  <div><strong>MyArchitect Auto-DAT Engine</strong> · {html.escape(model.component_name)} (arc42 v{html.escape(model.template_version)})</div>
+  <div>
+    {cross_nav_html}
+    <div><strong>MyArchitec Auto-DAT Engine</strong> · {html.escape(model.component_name)} (arc42 v{html.escape(model.template_version)})</div>
+    {meta_sub_html}
+  </div>
   <div class="hdr-actions">
     <span class="pill {pill_cls}">Complétude : {html.escape(status)}</span>
     <button type="button" class="btn-hdr" id="btnDatDark" onclick="toggleDatDark()">Mode sombre</button>
@@ -274,7 +432,7 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
 </header>
 <div class="shell">
   <aside id="datSidebar" aria-label="Sommaire arc42">
-    <input type="text" id="datSearch" placeholder="Rechercher dans le DAT..." oninput="applyDatFilters()" />
+    <input type="text" id="datSearch" aria-label="Rechercher dans le DAT" placeholder="Rechercher dans le DAT..." oninput="applyDatFilters()" />
     <nav>{toc_html}</nav>
   </aside>
   <main>
@@ -282,8 +440,37 @@ def _render_offline_html(model: ArchitectureKnowledgeModel, markdown_text: str) 
     {"".join(body_lines)}
   </main>
 </div>
+<div id="c4DrawerBackdrop" onclick="closeC4Drawer()"></div>
+<aside id="c4ContextDrawer" role="dialog" aria-modal="true" aria-labelledby="c4DrawerTitle" aria-hidden="true">
+  <div class="drawer-head">
+    <div><strong id="c4DrawerTitle">Composant C4</strong><div id="c4DrawerMeta" style="font-size:0.78rem;color:var(--muted);"></div></div>
+    <button type="button" id="btnCloseC4Drawer" class="btn-sm" onclick="closeC4Drawer()" aria-label="Fermer le panneau composant">Fermer</button>
+  </div>
+  <div class="drawer-body" id="c4DrawerBody"></div>
+</aside>
 <script>
+window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_context_json};
 let DAT_QFILTER = 'ALL';
+{SHARED_PRINT_DETAILS_JS}
+{SHARED_C4_DRAWER_JS}
+document.addEventListener('click', ev => {{
+  const node = ev.target.closest('.c4-node[data-component-id]');
+  if (node) {{
+    openC4Drawer(node.dataset.componentId, node.dataset.componentName, node.dataset.componentKind, node.dataset.componentStatus);
+  }}
+}});
+document.addEventListener('keydown', ev => {{
+  if (ev.key === 'Escape') closeC4Drawer();
+  if (((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') || (ev.key === '/' && !['INPUT','TEXTAREA','SELECT'].includes((document.activeElement?.tagName || '').toUpperCase()))) {{
+    const search = document.getElementById('datSearch');
+    if (search) {{ ev.preventDefault(); search.focus(); search.select(); }}
+  }}
+  if ((ev.key === 'Enter' || ev.key === ' ') && document.activeElement && document.activeElement.classList.contains('c4-node')) {{
+    ev.preventDefault();
+    const n = document.activeElement;
+    openC4Drawer(n.dataset.componentId, n.dataset.componentName, n.dataset.componentKind, n.dataset.componentStatus);
+  }}
+}});
 function applyDatDark(isDark) {{
   document.body.classList.toggle('dark-mode', Boolean(isDark));
   const btn = document.getElementById('btnDatDark');
@@ -296,8 +483,9 @@ function toggleDatDark() {{
 }}
 function applyDatFilters() {{
   const q = (document.getElementById('datSearch')?.value || '').trim().toLowerCase();
-  document.querySelectorAll('main tr[data-quals], main li[data-quals]').forEach(el => {{
-    const quals = (el.getAttribute('data-quals') || '').split(',');
+  document.querySelectorAll('main tbody tr, main li').forEach(el => {{
+    const rawQuals = el.getAttribute('data-quals') || '';
+    const quals = rawQuals ? rawQuals.split(',') : [];
     const matchQ = DAT_QFILTER === 'ALL' || quals.includes(DAT_QFILTER);
     const matchTxt = !q || (el.textContent || '').toLowerCase().includes(q);
     el.classList.toggle('hidden-row', !(matchQ && matchTxt));
@@ -349,7 +537,7 @@ def render_dat_outputs(
     output_dir: str | Path,
     *,
     template_path: str | Path | None = None,
-    formats: Sequence[Literal["md", "html", "json"]] = ("md", "html", "json"),
+    formats: Sequence[Literal["md", "html", "json", "madr"]] = ("md", "html", "json"),
 ) -> dict[str, Any]:
     """Rend les livrables DAT (`dat.md`, `dat.html`, `dat-knowledge.json`) depuis un AKM."""
     out = prepare_output_dir(Path(output_dir))
@@ -364,6 +552,7 @@ def render_dat_outputs(
         forbid_residual_placeholders=True,
         forbid_secrets=True,
     )
+    rendered_md = re.sub(r"\n{3,}", "\n\n", rendered_md)
     _validate_rendered_dat_markdown(rendered_md, model)
 
     generated: dict[str, str] = {}
@@ -381,12 +570,27 @@ def render_dat_outputs(
         generated["md"] = str(md_path)
 
     if "html" in formats:
+        from myarchitec.report_mcp.graph_view import build_component_context_index
+        from myarchitec.report_mcp.portal_theme import refresh_portal_navs
+
         html_path = out / "dat.html"
-        html_text = _render_offline_html(model, rendered_md)
+        g_ctx = build_component_context_index(out, dat_model=model)
+        html_text = _render_offline_html(model, rendered_md, graph_context=g_ctx, portal_file=html_path)
+        if project := current_project():
+            html_text = project.link_html(html_text)
         if contains_unredacted_secret(html_text):
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dat.html.")
         html_path.write_text(html_text, encoding="utf-8")
+        refresh_portal_navs(out.parent if out.name == "dat" else out)
         generated["html"] = str(html_path)
+
+    if "madr" in formats:
+        from myarchitec.report_mcp.spec_exporters import export_madr_files
+
+        adr_dicts = [a.model_dump(mode="json") for a in [*model.adrs_validated, *model.adrs_proposed]]
+        madr_res = export_madr_files(adr_dicts, out / "adr")
+        generated["madr_dir"] = madr_res["output_dir"]
+        generated["madr_files"] = madr_res["files"]
 
     return {
         "component_id": model.component_id,
@@ -398,6 +602,34 @@ def render_dat_outputs(
         "generated_files": generated,
         "output_dir": str(out),
     }
+
+
+def carry_dat_decisions(model: ArchitectureKnowledgeModel, previous: Path) -> int:
+    """Reprend les ADR validées et les divergences acquittées du DAT précédent. Le rapprochement se fait sur le titre."""
+    if not previous.is_file():
+        return 0
+    try:
+        old = ArchitectureKnowledgeModel.model_validate(json.loads(previous.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return 0
+    if old.component_id != model.component_id:
+        return 0
+    count = 0
+    known = {a.title for a in model.adrs_validated}
+    for adr in old.adrs_validated:
+        if adr.title in known or not any(p.title == adr.title for p in model.adrs_proposed):
+            continue  # déjà lue dans le dépôt, ou sans objet dans le code actuel
+        model.adrs_proposed = [p for p in model.adrs_proposed if p.title != adr.title]
+        model.adrs_validated.append(adr)
+        count += 1
+    acks = {(d.title, d.description): d for d in old.divergences if "[Acquitté par" in d.recommendation}
+    if count:
+        reconcile_knowledge(model)
+    for d in model.divergences:
+        if (done := acks.get((d.title, d.description))) and d.requires_human_validation:
+            d.requires_human_validation, d.recommendation = False, done.recommendation
+            count += 1
+    return count
 
 
 def generate_dat(
@@ -419,18 +651,21 @@ def generate_dat(
     formats: Sequence[Literal["md", "html", "json"]] = ("md", "html", "json"),
 ) -> dict[str, Any]:
     """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé."""
-    model = build_architecture_knowledge(
-        source_path=source_path,
-        ref=ref,
-        component_id=component_id,
-        mapping_file=mapping_file,
-        octopus_url=octopus_url,
-        octopus_space=octopus_space,
-        octopus_project=octopus_project,
-        octopus_api_key=octopus_api_key,
-        octopus_api_key_env=octopus_api_key_env,
-        octopus_snapshot_path=octopus_snapshot_path,
-        stale_after_days=stale_after_days,
-        strict_mode=strict_mode,
-    )
-    return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)
+    out = Path(output_dir).expanduser()
+    with use_project(source_path, ref=ref, output_dirs=(out, out.parent)):
+        model = build_architecture_knowledge(
+            source_path=source_path,
+            ref=ref,
+            component_id=component_id,
+            mapping_file=mapping_file,
+            octopus_url=octopus_url,
+            octopus_space=octopus_space,
+            octopus_project=octopus_project,
+            octopus_api_key=octopus_api_key,
+            octopus_api_key_env=octopus_api_key_env,
+            octopus_snapshot_path=octopus_snapshot_path,
+            stale_after_days=stale_after_days,
+            strict_mode=strict_mode,
+        )
+        carry_dat_decisions(model, out / "dat-knowledge.json")
+        return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)

@@ -2,13 +2,13 @@
   "use strict";
 
   const MCP_TOOLS = [
-    // repo_mcp (18 tools, including server_info)
+    // repo_mcp (19 tools, including server_info)
     { name: "server_info", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos", "exec"], desc: "Métadonnées, version, profil d'autorisation et capacités du serveur MCP." },
     { name: "repository_inventory", server: "repo", toolsets: ["audit"], desc: "Inventaire technique, modules, langages, CI/K8s, hotspots Git et évaluation EOL (supporte summary_only)." },
     { name: "dependency_graph", server: "repo", toolsets: ["audit"], desc: "Graphe de dépendances Java/.NET, détection de cycles (Tarjan) et métriques de centralité." },
     { name: "architecture_map", server: "repo", toolsets: ["audit"], desc: "Cartographie C4, séquences critiques et flux Kafka en Mermaid/PNG haute résolution." },
     { name: "scan_heuristics", server: "repo", toolsets: ["audit"], desc: "Indices statiques géolocalisés par stack issus de heuristiques-detection.md (supporte summary_only)." },
-    { name: "analyze_ast", server: "repo", toolsets: ["audit"], desc: "Analyse AST tree-sitter (Java & C#) : complexité cyclomatique, God Classes, catch vides, @Transactional." },
+    { name: "analyze_ast", server: "repo", toolsets: ["audit"], desc: "Analyse AST polyglotte (Java, C#, Python & TypeScript) : complexité cyclomatique, God Classes, catch vides, @Transactional, AST-PY-001..005 et AST-TS-001..005." },
     { name: "analyze_debt_hotspots", server: "repo", toolsets: ["audit"], desc: "Classement des fichiers à risque (taille × churn Git × AST × couplage × couverture JaCoCo/Cobertura)." },
     { name: "analyze_context_signals", server: "repo", toolsets: ["audit"], desc: "Signaux transverses (ADR, OpenAPI/AsyncAPI, Flyway/Liquibase/EF Core, RGPD, Shared DB, VAP/DAT)." },
     { name: "analyze_vap_dat", server: "repo", toolsets: ["audit"], desc: "Extraction des tableaux/cases à cocher VAP & DAT (.docx/.md) et croisement déclaratif ↔ code." },
@@ -16,23 +16,25 @@
     { name: "extract_spec_surfaces", server: "repo", toolsets: ["specs"], desc: "Extraction déterministe des surfaces fonctionnelles/techniques (API, modèles, événements, jobs, sécurité)." },
     { name: "kafka_flow_graph", server: "repo", toolsets: ["kafka"], desc: "Graphe producteurs → topics → consommateurs, groupes et accès BDD par service." },
     { name: "kafka_landscape", server: "repo", toolsets: ["kafka"], desc: "Vue transverse Kafka multi-dépôts, groupes partagés et constats KL-* (supporte summary_only)." },
-    { name: "commit_impact", server: "repo", toolsets: ["argos"], desc: "Analyse d'impact d'un commit par composant via graphe d'appels tree-sitter Java/C#." },
+    { name: "data_model_graph", server: "repo", toolsets: ["specs"], desc: "Modèle de données JPA / EF Core lu dans le code, erDiagram Mermaid et écarts avec les scripts SQL et ModelSnapshot." },
+    { name: "commit_impact", server: "repo", toolsets: ["argos"], desc: "Analyse d'impact d'un commit par composant via graphe d'appels polyglotte Java/C#/Python/TS." },
     { name: "propose_nfr_candidates", server: "repo", toolsets: ["argos"], desc: "Proposition d'ENF candidates à partir des seuils chiffrés de configuration." },
     { name: "extract_nfr_specs", server: "repo", toolsets: ["argos"], desc: "Lecture et validation des ENF déclarées dans argos-supervision.yaml." },
     { name: "export_supervision_manifest", server: "repo", toolsets: ["argos"], desc: "Export du manifeste de supervision Argos avec empreinte JCS vérifiable." },
     { name: "read_source_slice", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Lecture bornée (≤ 200 lignes) en lecture seule avec blocage path traversal et masquage des secrets." },
+    { name: "system_landscape", server: "repo", toolsets: ["audit", "kafka"], desc: "Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées SL-SHARED-DB et Backstage catalog-info.yaml)." },
 
     // tools_mcp (3 unique tools beyond server_info)
     { name: "list_available_tools", server: "tools", toolsets: ["exec"], desc: "Détection des binaires externes (gitleaks, semgrep, trivy, syft, osv-scanner, hadolint, soffice…)." },
     { name: "run_static_analysis", server: "tools", toolsets: ["exec"], desc: "Exécution isolée (opt-in --allow-exec) de gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint." },
     { name: "run_architecture_rules", server: "tools", toolsets: ["exec"], desc: "Règles statiques ARCH-001..004 et exécution isolée ArchUnit / NetArchTest." },
 
-    // report_mcp (28 unique tools beyond server_info)
+    // report_mcp (37 unique tools beyond server_info)
     { name: "bootstrap_audit", server: "report", toolsets: ["audit"], desc: "Pré-collecte complète Phases 1–3, heuristiques, VAP/DAT et initialisation de audit-results.json." },
     { name: "run_pre_audit", server: "report", toolsets: ["audit"], desc: "Point d'entrée 1-appel : bootstrap_audit + fiche de revue + rapports Word/HTML/MD (+ DAT optionnel)." },
-    { name: "load_requirements", server: "report", toolsets: ["audit"], desc: "Chargement du référentiel modulaire (35 exigences défaut, jusqu'à 52 via 8 packs YAML)." },
+    { name: "load_requirements", server: "report", toolsets: ["audit"], desc: "Chargement du référentiel modulaire (35 exigences défaut, jusqu'à 60 via 10 packs YAML dont DORA & HDS)." },
     { name: "record_audit_evidence", server: "report", toolsets: ["audit"], desc: "Archivage d'une preuve vérifiée et masquée dans evidence-index.json." },
-    { name: "get_audit_evidence", server: "report", toolsets: ["audit"], desc: "Consultation filtrée des preuves archivées d'un audit." },
+    { name: "get_audit_evidence", server: "report", toolsets: ["audit"], desc: "Consultation filtrée et paginée (req_id, rule_id, cursor/limit) des preuves archivées d'un audit." },
     { name: "upsert_finding", server: "report", toolsets: ["audit"], desc: "Création/mise à jour d'un constat avec vérification verbatim et recalcul du score." },
     { name: "set_compliance_status", server: "report", toolsets: ["audit"], desc: "Mise à jour de la matrice de conformité selon les invariants v1.2." },
     { name: "upsert_risk", server: "report", toolsets: ["audit"], desc: "Ajout/édition d'un risque architectural (auto-numérotation R-NNN)." },
@@ -49,26 +51,46 @@
     { name: "generate_spec_report", server: "report", toolsets: ["specs"], desc: "Génération du dossier Word de spécifications, figures PNG et specs-dashboard.html." },
     { name: "build_project_dossier", server: "report", toolsets: ["audit", "specs"], desc: "Consolidation unifiée Audit + Spécifications (.docx, HTML à onglets, dossier-index.md)." },
     { name: "bootstrap_spec_workspace", server: "report", toolsets: ["specs"], desc: "Pré-remplissage déterministe de work/spec-data.draft.json avec preuves réelles." },
-    { name: "export_spec_artifacts", server: "report", toolsets: ["specs"], desc: "Export OpenAPI 3.1.0 inféré (openapi-inferred.yaml) et Structurizr DSL C4 (workspace.dsl)." },
+    { name: "export_spec_artifacts", server: "report", toolsets: ["specs"], desc: "Export OpenAPI 3.1.0, Structurizr DSL C4, FINOS CALM (calm.json), ADR MADR et Backstage TechDocs (mkdocs.yml)." },
+    { name: "generate_daa", server: "report", toolsets: ["specs"], desc: "Dossier d'architecture applicative : domaines, composants, modèle de données, interfaces, flux et questions ouvertes." },
     { name: "generate_dat", server: "report", toolsets: ["dat"], desc: "Génération du DAT arc42 qualifié (dat-knowledge.json, dat.md, dat.html avec C4 SVG/Mermaid)." },
     { name: "compare_dat", server: "report", toolsets: ["dat"], desc: "Comparaison dans le temps de deux instantanés dat-knowledge.json." },
     { name: "manage_dat_mapping", server: "report", toolsets: ["dat"], desc: "Gestion gouvernée du registre de mappings Git ↔ fournisseur de déploiement (Octopus)." },
     { name: "get_review_queue", server: "report", toolsets: ["audit"], desc: "File d'instruction priorisée (bloquantes CAT, non vérifiables, indices F-AUTO-*)." },
     { name: "export_remediation_issues", server: "report", toolsets: ["audit"], desc: "Export du plan de remédiation P0–P3 vers Jira CSV, CSV générique ou GitHub Issues Markdown." },
-    { name: "review_dat_decision", server: "report", toolsets: ["dat"], desc: "Validation/rejet d'ADR proposée ou acquittement de divergence + régénération dat.md/dat.html." }
+    { name: "review_dat_decision", server: "report", toolsets: ["dat"], desc: "Validation/rejet d'ADR proposée ou acquittement de divergence + régénération dat.md/dat.html." },
+    { name: "list_audits", server: "report", toolsets: ["audit"], desc: "Liste paginée (cursor/limit) des audits et dossiers disponibles dans un répertoire de livrables." },
+    { name: "get_audit_summary", server: "report", toolsets: ["audit"], desc: "Synthèse compacte et versionnée d'un audit-results.json (score, verdict CAT, top risques, limites)." },
+    { name: "get_component_context", server: "report", toolsets: ["audit", "specs"], desc: "Exploration d'un composant du graphe AKM v2 (exigences STD-*, règles RG-*, ADR, sources, STALE)." },
+    { name: "get_business_rules", server: "report", toolsets: ["specs"], desc: "Interrogation paginée des règles métier RG-* depuis spec-registry.json avec provenance et limites." },
+    { name: "get_documentation_impact", server: "report", toolsets: ["audit"], desc: "Calcul déterministe des éléments documentaires devenus STALE (RG-*, STD-*, ADR, arc42) sur une PR." },
+    { name: "validate_dossier_consistency", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Exécution des 5 contrôles de validation croisée inter-livrables (API, C4, preuves, Word/HTML/JSON, diff)." },
+    { name: "build_architecture_graph", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Construction ou migration non destructive d'un dossier vers le graphe canonique AKM v2 (myarchitec-graph.json)." },
+    { name: "get_audit_history", server: "report", toolsets: ["audit"], desc: "Historique et tendances multi-audits paginés (maturité, deltas P0/P1, taux non vérifiable, STALE)." },
+    { name: "apply_batch_review", server: "report", toolsets: ["audit", "specs"], desc: "Application par lot (jusqu'à 200 items) de décisions de revue humaine sur constats, exigences et règles métier." }
   ];
 
   const MCP_RESOURCES = [
     { uri: "myarchitec://skill/software-architecture-audit", desc: "Instructions complètes d'orchestration d'audit (SKILL.md)." },
     { uri: "myarchitec://skill/software-specification-discovery", desc: "Instructions maîtresses Software Specification Discovery." },
     { uri: "myarchitec://referential/standard", desc: "Référentiel standard par défaut (STD-001 à STD-035)." },
-    { uri: "myarchitec://referential/packs", desc: "Métadonnées des 8 packs YAML modulaires (52 exigences, tags, portes CAT)." },
+    { uri: "myarchitec://referential/packs", desc: "Métadonnées des 10 packs YAML modulaires (60 exigences dont DORA & HDS, tags, portes CAT)." },
     { uri: "myarchitec://heuristics/detection", desc: "Patterns et heuristiques de détection par stack." },
     { uri: "myarchitec://schemas/audit-results", desc: "JSON Schema canonique v1.2 (audit-results.schema.json)." },
     { uri: "myarchitec://schemas/dat-knowledge", desc: "JSON Schema du modèle Auto-DAT (dat-knowledge.schema.json)." },
     { uri: "myarchitec://schemas/supervision-manifest", desc: "JSON Schema du manifeste Argos (supervision-manifest.schema.json)." },
+    { uri: "myarchitec://schemas/myarchitec-graph", desc: "JSON Schema canonique AKM v2 (myarchitec-graph.schema.json)." },
+    { uri: "myarchitec://schemas/spec-registry", desc: "JSON Schema du registre typé des spécifications (spec-registry.schema.json)." },
     { uri: "myarchitec://templates/dat-arc42", desc: "Gabarit Handlebars arc42 utilisé par generate_dat." },
-    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (8 compétences ≤ 3 000 car. + skill://{name}/SKILL.md)." }
+    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (13 compétences ≤ 3 000 car. + templates dynamiques)." }
+  ];
+
+  const MCP_RESOURCE_TEMPLATES = [
+    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 13 Agent Skills condensés Kex (≤ 3 000 car., SHA-256)." },
+    { uri: "myarchitec://audits/{audit_id}", desc: "Lecture directe d'un audit-results.json par identifiant ou slug." },
+    { uri: "myarchitec://dossiers/{dossier_id}/graph", desc: "Lecture directe du graphe canonique AKM v2 (myarchitec-graph.json)." },
+    { uri: "myarchitec://dossiers/{dossier_id}/spec-registry", desc: "Lecture directe du registre typé des spécifications (spec-registry.json)." },
+    { uri: "myarchitec://standards/{version}", desc: "Consultation d'un référentiel ou pack YAML par version ou nom." }
   ];
 
   const MCP_PROMPTS = [
@@ -78,7 +100,11 @@
     { name: "spec-discovery", desc: "Guide pas-à-pas pour produire les spécifications 01/02/03 + Word." },
     { name: "dat-generate", desc: "Workflow guidé de génération et vérification d'un DAT arc42." },
     { name: "dat-review-divergences", desc: "Workflow guidé d'arbitrage des divergences et ADR proposées." },
-    { name: "kafka-and-argos-review", desc: "Revue transverse Kafka multi-dépôts et manifeste de supervision Argos." }
+    { name: "kafka-and-argos-review", desc: "Revue transverse Kafka multi-dépôts et manifeste de supervision Argos." },
+    { name: "explain-audit", desc: "Explication pédagogique d'un audit selon l'audience (technique ou CODIR)." },
+    { name: "prepare-architecture-review", desc: "Préparation d'une synthèse décisionnelle pour comité d'architecture (CAT)." },
+    { name: "architecture-impact-review", desc: "Analyse d'impact architectural et documentaire (STALE) d'une PR/release." },
+    { name: "system-landscape-review", desc: "Cartographie multi-dépôts (Kafka, REST, BDD partagées SL-SHARED-DB et Backstage)." }
   ];
 
   // Theme management
@@ -103,14 +129,32 @@
     });
   }
 
-  // Quickstart tabs
-  const tabBtns = document.querySelectorAll(".tab-btn");
+  // Quickstart tabs (with ARIA keyboard navigation: ArrowLeft / ArrowRight / Home / End)
+  const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
   const tabPanels = document.querySelectorAll(".tab-panel");
-  tabBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.getAttribute("data-tab");
-      tabBtns.forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
+  function activateTab(btn, moveFocus = false) {
+    const target = btn.getAttribute("data-tab");
+    tabBtns.forEach((b) => {
+      const selected = b === btn;
+      b.setAttribute("aria-selected", String(selected));
+      b.setAttribute("tabindex", selected ? "0" : "-1");
+    });
+    tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
+    if (moveFocus) btn.focus();
+  }
+  tabBtns.forEach((btn, idx) => {
+    btn.setAttribute("tabindex", btn.getAttribute("aria-selected") === "true" ? "0" : "-1");
+    btn.addEventListener("click", () => activateTab(btn, false));
+    btn.addEventListener("keydown", (e) => {
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabBtns.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabBtns.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        activateTab(tabBtns[nextIdx], true);
+      }
     });
   });
 
@@ -135,6 +179,7 @@
   const searchInput = document.getElementById("mcp-search");
   const serverSelect = document.getElementById("mcp-server-filter");
   const toolsetSelect = document.getElementById("mcp-toolset-filter");
+  const resetBtn = document.getElementById("mcp-reset");
 
   const SERVER_LABELS = {
     repo: { label: "repo-mcp (read_only)", cls: "pill-repo" },
@@ -157,8 +202,17 @@
       return true;
     });
 
+    if (resetBtn) {
+      resetBtn.hidden = !(q || srv !== "all" || ts !== "all");
+    }
+
     if (countEl) {
       countEl.textContent = `${filtered.length} / ${MCP_TOOLS.length} outils affichés`;
+    }
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="empty-row">Aucun outil MCP ne correspond aux filtres actuels.</td></tr>`;
+      return;
     }
 
     tbody.innerHTML = filtered.map((t) => {
@@ -177,6 +231,15 @@
     if (el) el.addEventListener("input", renderTools);
     if (el) el.addEventListener("change", renderTools);
   });
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      if (searchInput) searchInput.value = "";
+      if (serverSelect) serverSelect.value = "all";
+      if (toolsetSelect) toolsetSelect.value = "all";
+      renderTools();
+      searchInput?.focus();
+    });
+  }
   renderTools();
 
   // Render Resources & Prompts
@@ -188,6 +251,10 @@
   if (promptBody) {
     promptBody.innerHTML = MCP_PROMPTS.map((p) => `<tr><td><code>${p.name}</code></td><td>${p.desc}</td></tr>`).join("");
   }
+  const tplBody = document.getElementById("mcp-templates-body");
+  if (tplBody) {
+    tplBody.innerHTML = MCP_RESOURCE_TEMPLATES.map((t) => `<tr><td><code>${t.uri}</code></td><td>${t.desc}</td></tr>`).join("");
+  }
 
   // Command Palette (Ctrl+K)
   const paletteBackdrop = document.getElementById("palette-backdrop");
@@ -196,12 +263,21 @@
   const paletteBtn = document.getElementById("palette-trigger");
 
   const PALETTE_ITEMS = [
-    { label: "Section : 4 piliers produit", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
-    { label: "Section : Démarrage rapide (CLI, MCP, Docker, DAT)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 49 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
-    { label: "Section : 10 Resources & 7 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
+    { label: "Pourquoi MyArchitec ? (Avant / Avec & 6 forces)", meta: "#forces", action: () => { location.hash = "#forces"; } },
+    { label: "Parcours unifié : 6 étapes logiques", meta: "#parcours", action: () => { location.hash = "#parcours"; } },
+    { label: "Étape 1 : Découvrir & Spécifier (Specs, OpenAPI, CALM)", meta: "#etape-1", action: () => { location.hash = "#etape-1"; } },
+    { label: "Étape 2 : Documenter (Auto-DAT arc42 & C4 SVG)", meta: "#etape-2", action: () => { location.hash = "#etape-2"; } },
+    { label: "Étape 3 : Auditer & Prioriser (Go/No-Go CAT)", meta: "#etape-3", action: () => { location.hash = "#etape-3"; } },
+    { label: "Étape 4 : Unifier & Valider (Graphe AKM v2 & Studio)", meta: "#etape-4", action: () => { location.hash = "#etape-4"; } },
+    { label: "Étape 5 : Gouverner chaque PR (STALE sans LLM)", meta: "#etape-5", action: () => { location.hash = "#etape-5"; } },
+    { label: "Étape 6 : Piloter le SI & ARGOS (Multi-dépôts)", meta: "#etape-6", action: () => { location.hash = "#etape-6"; } },
+    { label: "Section : 5 piliers fonctionnels", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
+    { label: "Section : Démarrage rapide (IA, Studio, Docker)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
+    { label: "Section : Explorateur des 61 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : 12 Resources (+ 5 templates) & 11 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
-    { label: "Section : Documentation complète", meta: "#docs", action: () => { location.hash = "#docs"; } },
+    { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },
+    { label: "Section : Documentation pédagogique", meta: "#docs", action: () => { location.hash = "#docs"; } },
     ...MCP_TOOLS.map((t) => ({
       label: `Outil MCP : ${t.name}`,
       meta: t.server + "-mcp",
@@ -215,8 +291,24 @@
     }))
   ];
 
+  let paletteMatches = [];
+  let paletteSelected = 0;
+  let paletteReturnFocus = null;
+
+  function syncPaletteSelection() {
+    if (!paletteList) return;
+    const items = paletteList.querySelectorAll(".palette-item");
+    items.forEach((el, idx) => {
+      const sel = idx === paletteSelected;
+      el.classList.toggle("selected", sel);
+      el.setAttribute("aria-selected", String(sel));
+      if (sel) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   function openPalette() {
     if (!paletteBackdrop || !paletteInput) return;
+    paletteReturnFocus = document.activeElement;
     paletteBackdrop.classList.add("open");
     paletteInput.value = "";
     renderPalette("");
@@ -225,17 +317,37 @@
 
   function closePalette() {
     if (paletteBackdrop) paletteBackdrop.classList.remove("open");
+    if (paletteReturnFocus && typeof paletteReturnFocus.focus === "function") {
+      paletteReturnFocus.focus();
+    }
+    paletteReturnFocus = null;
   }
 
   function renderPalette(query) {
     if (!paletteList) return;
     const q = query.trim().toLowerCase();
-    const matches = PALETTE_ITEMS.filter((it) => !q || it.label.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q)).slice(0, 14);
+    paletteMatches = PALETTE_ITEMS.filter((it) => !q || it.label.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q)).slice(0, 14);
+    paletteSelected = 0;
     paletteList.innerHTML = "";
-    matches.forEach((it, idx) => {
+    if (!paletteMatches.length) {
+      const empty = document.createElement("li");
+      empty.className = "palette-item";
+      empty.textContent = "Aucun résultat.";
+      paletteList.appendChild(empty);
+      return;
+    }
+    paletteMatches.forEach((it, idx) => {
       const li = document.createElement("li");
       li.className = "palette-item" + (idx === 0 ? " selected" : "");
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(idx === 0));
       li.innerHTML = `<span>${it.label}</span><span class="palette-meta">${it.meta}</span>`;
+      li.addEventListener("mousemove", () => {
+        if (paletteSelected !== idx) {
+          paletteSelected = idx;
+          syncPaletteSelection();
+        }
+      });
       li.addEventListener("click", () => {
         it.action();
         closePalette();
@@ -253,10 +365,20 @@
   if (paletteInput) {
     paletteInput.addEventListener("input", () => renderPalette(paletteInput.value));
     paletteInput.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closePalette();
-      if (e.key === "Enter") {
-        const first = paletteList?.querySelector(".palette-item");
-        if (first) first.click();
+      if (e.key === "Escape") { closePalette(); return; }
+      if (!paletteMatches.length) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        paletteSelected = (paletteSelected + 1) % paletteMatches.length;
+        syncPaletteSelection();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        paletteSelected = (paletteSelected - 1 + paletteMatches.length) % paletteMatches.length;
+        syncPaletteSelection();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const item = paletteMatches[paletteSelected];
+        if (item) { item.action(); closePalette(); }
       }
     });
   }

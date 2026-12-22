@@ -7,6 +7,7 @@ __pycache__/
 .eggs/
 dist/
 build/
+.gradle/
 
 # Tests & QA
 .pytest_cache/

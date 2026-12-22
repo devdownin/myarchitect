@@ -1,0 +1,592 @@
+"""Générateur du dossier d'architecture applicative (DAA).
+
+Le DAA ne contient que ce que le dépôt permet d'établir. Une rubrique sans matière n'est pas imprimée :
+l'inconnue devient une question, avec la personne à qui la poser. Rien n'est rédigé par un LLM.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import current_project, use_project
+from myarchitec.common.redaction import redact_text
+from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.repo_mcp.architecture import build_architecture_map
+from myarchitec.repo_mcp.data_model import extract_data_model
+from myarchitec.repo_mcp.db_access import is_test_path
+from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.purpose import read_purpose
+from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
+
+SCHEMA_VERSION = "1.1"
+MAX_ROWS = 40
+MAX_NODES = 25
+MAX_FLOWS = 6
+MAX_DIAGRAMS = 6
+_TEST_NODE_RE = re.compile(r"(?:^|[._-])[Tt]ests?(?:$|[._-])|[a-z]Tests?$")
+_ROLE_RE = re.compile(r"(?:Service|Repository|Dao|Store|Client|Gateway|Facade|Manager|Provider|Handler|Adapter|Port|UseCase)(?:Impl)?$")
+_SEVERITY = {"high": "élevée", "medium": "moyenne", "low": "faible"}
+
+
+def _route(item: dict[str, Any]) -> str:
+    """Route lisible : ASP.NET remplace ``[action]`` par le nom de la méthode."""
+    route = str((item.get("details") or {}).get("route") or "")
+    action = str(item.get("symbol") or "").rpartition(".")[2].removesuffix("Async")
+    return "/" + route.replace("[action]", action).lstrip("/")
+
+
+def _handler(item: dict[str, Any]) -> str:
+    owner = str(item.get("symbol") or "").split(".")[0]
+    if owner.startswith("Map") and str(item.get("path") or "").endswith(".cs"):  # API minimale : le fichier regroupe
+        owner = Path(str(item["path"])).stem
+    return re.sub(r"(?:Rest)?(?:Controller|Resource|Endpoints?|Api)$", "", owner) or owner or "Cœur"
+
+
+def _domain_name(tagged: dict[str, Any]) -> str:
+    return re.sub(r"\.html?$", "", tagged["domain"])
+
+
+def _ref(item: dict[str, Any]) -> str:
+    return f"{item.get('path')}:{item.get('start_line') or item.get('line') or 1}"
+
+
+def _common_prefix(names: Sequence[str]) -> str:
+    """Préfixe de paquet commun à tous les noms, coupé sur un point : ``com.acme.shop.``."""
+    if len(names) < 2:
+        return ""
+    split = [n.split(".") for n in names]
+    out: list[str] = []
+    for parts in zip(*split, strict=False):
+        if len(set(parts)) > 1:
+            break
+        out.append(parts[0])
+    if out and any(len(s) == len(out) for s in split):  # le paquet racine doit garder un nom
+        out.pop()
+    return ".".join(out) + "." if out else ""
+
+
+def _components(deps: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
+    """Modules de build s'il y en a plusieurs, sinon paquets ou espaces de noms."""
+    modules, packages = deps.get("module_graph") or {}, deps.get("package_graph") or {}
+
+    def view(graph: dict[str, Any], level: str) -> dict[str, Any]:
+        nodes = [n for n in graph.get("nodes") or [] if not _TEST_NODE_RE.search(n)]
+        keep = set(nodes)
+        metrics = {m["node"]: m for m in graph.get("metrics") or []}
+        edges = [e for e in graph.get("edges") or [] if e["from"] in keep and e["to"] in keep]
+        prefix = _common_prefix(nodes) if level == "package" else ""
+        ranked = sorted(nodes, key=lambda n: (-(metrics.get(n, {}).get("fan_in", 0) + metrics.get(n, {}).get("fan_out", 0)), n))
+        entities = Counter(e["package"] for e in model["entities"]) if level == "package" else Counter()
+        return {
+            "level": level, "prefix": prefix.rstrip("."), "total": len(nodes),
+            "nodes": [{"id": n, "label": n.removeprefix(prefix) or n, "used_by": metrics.get(n, {}).get("fan_in", 0),
+                       "uses": metrics.get(n, {}).get("fan_out", 0), "entities": entities.get(n, 0)} for n in ranked],
+            "edges": edges, "cycles": graph.get("cycles") or [],
+        }
+
+    m, p = view(modules, "module"), view(packages, "package")
+    return m if m["total"] > 1 else p if p["total"] else m
+
+
+def _entities_reached(item: dict[str, Any], model: dict[str, Any]) -> list[str]:
+    """Entités atteintes par les appels d'un point d'entrée : l'entité elle-même, ou son dépôt d'accès."""
+    names = {e["name"] for e in model["entities"]}
+    typed = {r["name"]: r["entity"] for r in model.get("repositories") or []}
+    out = []
+    for call in (item.get("details") or {}).get("calls") or []:
+        owner = call["symbol"].split(".")[0]
+        bare = re.sub(r"^I(?=[A-Z])", "", owner)
+        hit = typed.get(owner) or next((n for n in (bare, re.sub(r"(?:Repository|Dao|Store)$", "", bare)) if n in names), None)
+        if hit:
+            out.append(hit)
+    return out
+
+
+def _domains(http: list[dict[str, Any]], model: dict[str, Any]) -> list[dict[str, Any]]:
+    """Domaines tirés des routes, avec les entités que leurs appels atteignent."""
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for t in http:
+        groups[_domain_name(t)].append(t["item"])
+    out = []
+    for name, items in groups.items():
+        touched: Counter[str] = Counter()
+        for it in items:
+            touched.update(_entities_reached(it, model))
+        methods = Counter(str((i.get("details") or {}).get("method") or "?").upper() for i in items)
+        handlers = sorted({str(i.get("symbol") or "").split(".")[0] for i in items} - {""})
+        out.append({"name": name, "endpoints": len(items), "writes": sum(n for m, n in methods.items() if m not in
+                    ("GET", "HEAD", "OPTIONS", "?")), "handlers": handlers, "entities": [n for n, _c in touched.most_common()],
+                    "evidence": _ref(items[0])})
+    return sorted(out, key=lambda d: (-d["endpoints"], d["name"]))
+
+
+def _flows(tagged: list[dict[str, Any]], model: dict[str, Any]) -> list[dict[str, Any]]:
+    """Une séquence par domaine : le point d'entrée dont les appels traversent le plus de classes.
+
+    Les appels viennent du graphe d'appels (deux niveaux, six appels au plus). Lire ou écrire un attribut
+    d'entité n'est pas une étape du flux : ces accesseurs sont retirés.
+    """
+    entities = {e["name"] for e in model["entities"]}
+    best: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
+    for t in tagged:
+        it, det = t["item"], t["item"].get("details") or {}
+        entry = str(it.get("symbol") or "")
+        children: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for c in det.get("calls") or []:
+            owner, _, name = c["symbol"].partition(".")
+            data = owner in entities or re.search(r"(?:Entity|Model|Message|Dto|DTO|Request|Response)$", owner)
+            accessor = re.match(r"(?:get|set|is)[A-Z]", name) and not _ROLE_RE.search(owner)
+            if owner == entry.split(".")[0] or not (data or accessor):
+                children[c.get("from") or entry].append(c)
+        steps: list[dict[str, Any]] = []
+
+        def walk(caller: str, seen: frozenset[str]) -> None:
+            for c in children.get(caller, []):
+                if c["symbol"] in seen:
+                    continue
+                steps.append({"from": caller.split(".")[0], "to": c["symbol"].split(".")[0],
+                              "label": f"{c['symbol'].partition('.')[2]}()", "evidence": f"{c['path']}:{c['line']}"})
+                walk(c["symbol"], seen | {c["symbol"]})
+
+        walk(entry, frozenset({entry}))
+        classes = list(dict.fromkeys([entry.split(".")[0], *(s["to"] for s in steps)]))
+        if len(classes) < 2:
+            continue
+        method, domain = str(det["method"]).upper(), _domain_name(t)
+        rank = (len(classes), int(method not in ("GET", "HEAD")), len(steps))
+        if domain not in best or rank > best[domain][0]:
+            lines = ["sequenceDiagram", '    participant Client as "Client"',
+                     *(f'    participant {re.sub(r"[^A-Za-z0-9_]", "_", c)} as "{c}"' for c in classes),
+                     f"    Client->>{re.sub(r'[^A-Za-z0-9_]', '_', classes[0])}: {method} {_route(it)}",
+                     *(f"    {re.sub(r'[^A-Za-z0-9_]', '_', s['from'])}->>{re.sub(r'[^A-Za-z0-9_]', '_', s['to'])}: {s['label']}"
+                       for s in steps)]
+            best[domain] = (rank, {"domain": domain, "title": f"{method} {_route(it)}", "entry_symbol": entry,
+                                   "evidence": _ref(it), "participants": classes, "steps": steps,
+                                   "mermaid": "\n".join(lines).replace(";", ",")})
+    return [f for _r, f in sorted(best.values(), key=lambda x: (tuple(-v for v in x[0]), x[1]["title"]))]
+
+
+def _outbound(arch: dict[str, Any]) -> list[dict[str, Any]]:
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for o in arch.get("outbound_integrations") or []:
+        if o["kind"] == "jpa_repository" or is_test_path(o["path"]):
+            continue
+        out.setdefault((o["kind"], o["path"]), {"kind": o["kind"], "component": Path(o["path"]).stem, "path": o["path"],
+                                                "line": o["line"]})
+    return list(out.values())
+
+
+def _datastores(arch: dict[str, Any]) -> list[dict[str, Any]]:
+    """Un moteur cité seulement dans un JSON d'outillage n'est pas une base de l'application."""
+    out = []
+    for d in arch.get("datastores") or []:
+        files = [f for f in d["evidence_files"] if not f.endswith(".json") or "appsettings" in f.lower()]
+        if files:
+            out.append({"name": d["name"], "evidence_files": files})
+    return out
+
+
+def _access(surfaces: dict[str, Any], http: list[dict[str, Any]]) -> dict[str, Any]:
+    keys = ("roles", "authorize", "access", "policy", "anonymous", "security", "auth")
+    guarded = [i for i in http if any((i.get("details") or {}).get(k) for k in keys)]
+    components = []
+    seen: set[str] = set()
+    for b in surfaces.get("security_boundaries") or []:
+        if b["path"] not in seen:
+            seen.add(b["path"])
+            det = b.get("details") or {}
+            components.append({"component": b.get("symbol"), "kind": b["kind"], "rule": det.get("rule") or "",
+                               "roles": det.get("roles") or [], "evidence": _ref(b)})
+    return {"guarded_endpoints": len(guarded), "endpoints": len(http), "components": components}
+
+
+def _questions(k: dict[str, Any], declared: bool = False) -> list[dict[str, str]]:
+    """Ce que le code ne dit pas, adressé à quelqu'un. Le sujet (``topic``) reste stable d'une analyse à l'autre."""
+    q: list[tuple[str, str, str, str]] = []
+    if not k["purpose"] or declared:
+        q.append(("application.objet", "À quoi sert l'application, et pour qui ?", "Responsable applicatif",
+                  "Ni le README ni le catalogue ne le disent."))
+    # Un cache ou un moteur de recherche s'ajoute à la base, il ne la remplace pas.
+    engines = [d["name"] for d in k["interfaces"]["datastores"]
+               if re.match(r"(?:PostgreSQL|MySQL|MariaDB|SQL Server|Oracle|H2|SQLite|DB2|MongoDB|HSQL|Derby)", d["name"], re.I)]
+    if len(engines) > 1:
+        names = ", ".join(engines)
+        q.append(("donnees.moteur", f"Quel moteur de base sert en production, parmi {names} ?", "Exploitation",
+                  "Plusieurs moteurs sont déclarés ; le code ne dit pas lequel est actif."))
+    if k["interfaces"]["endpoints"] and not k["access"]["components"] and not k["access"]["guarded_endpoints"]:
+        q.append(("acces.controle", "Qui a le droit d'appeler ces points d'entrée, et où est-ce contrôlé ?", "Sécurité",
+                  "Aucun contrôle d'accès n'a été lu dans le code : il est peut-être porté par une passerelle."))
+    floating = sum("{?}" in e["route"] for e in k["interfaces"]["endpoints"])
+    if floating:
+        q.append(("architecture.routes-montees", f"Sous quel chemin sont montés les {floating} points d'entrée notés `{{?}}` ?", "Équipe de développement",
+                  "Leur préfixe est fixé à l'exécution, par une extension ou une fabrique."))
+    high = [m for m in k["data_model"]["mismatches"] if m["severity"] == "high"]
+    if high:
+        q.append(("donnees.ecarts-schema", f"Les {len(high)} écarts élevés entre le code et les scripts sont-ils connus ?", "Équipe de développement",
+                  "Une migration peut manquer, ou un script lu n'être plus utilisé."))
+    if k["data_model"]["entities"]:
+        q.append(("donnees.sensibles", "Quelles données sont personnelles ou sensibles, et combien de temps sont-elles conservées ?",
+                  "Responsable des données", "Ni la classification ni la rétention ne se lisent dans le modèle."))
+    if any(lim["kind"] == "liquibase_unread" for lim in k["data_model"]["limits"]):
+        q.append(("donnees.liquibase", "Le schéma produit par Liquibase correspond-il au modèle du code ?", "Équipe de développement",
+                  "Les changelogs ne sont pas encore rejoués par l'outil."))
+    if k["interfaces"]["outbound"]:
+        q.append(("architecture.systemes-externes", "Quels systèmes sont appelés, avec quels engagements de disponibilité ?", "Architecte",
+                  "Le code montre des clients, pas toujours leur cible réelle."))
+    if not k["rules"]:
+        q.append(("metier.regles", "Où sont décrites les règles de gestion ?", "Métier", "Aucune règle explicite n'a été lue dans le code."))
+    q.append(("architecture.decisions", "Quelles décisions d'architecture ont été prises, et pourquoi ?", "Architecte",
+              "Le code montre le résultat d'un choix, jamais sa raison."))
+    return [{"id": f"Q-{i:02d}", "topic": t, "question": a, "recipient": b, "why": c} for i, (t, a, b, c) in enumerate(q, 1)]
+
+
+def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_excludes: Sequence[str] = (),
+                        project_name: str | None = None) -> dict[str, Any]:
+    """Les faits du DAA, chacun avec sa preuve ``fichier:ligne``."""
+    spec = extract_specification_surfaces(source_path, ref=ref, extra_excludes=extra_excludes, max_items_per_category=5000)
+    surfaces = spec["surfaces"]
+    arch = build_architecture_map(source_path, ref=ref, extra_excludes=extra_excludes)
+    deps = extract_dependency_graph(source_path, ref=ref, extra_excludes=extra_excludes)
+    model = extract_data_model(source_path, ref=ref, extra_excludes=extra_excludes)
+
+    endpoints = [e for e in surfaces["endpoints"] if not is_test_path(e["path"])]
+    http = [e for e in endpoints if (e.get("details") or {}).get("route") and (e.get("details") or {}).get("method")]
+    tagged = [{"item": e, "domain": ""} for e in http]
+    if tagged:
+        _assign_http_domains(tagged)
+        handlers = {_handler(t["item"]) for t in tagged}
+        if len({_domain_name(t) for t in tagged}) > max(8, len(handlers)):
+            # Les routes ne regroupent rien (une action par route) : le contrôleur est le meilleur regroupement lu.
+            for t in tagged:
+                t["domain"] = _handler(t["item"])
+    messages: dict[tuple[str, str], dict[str, Any]] = {}
+    for ev in surfaces["messaging_and_events"]:
+        topic = _topic_of(ev)
+        if topic and not is_test_path(ev["path"]):
+            messages.setdefault((topic, ev["kind"]), {"topic": topic, "kind": ev["kind"], "component": ev.get("symbol"),
+                                                      "evidence": _ref(ev)})
+    ranked, _technical = _split_rules([h for h in surfaces["business_rules_hints"] if not is_test_path(h["path"])], [])
+    source = spec["source"]
+    location = str(source.get("location") or source_path)
+    k: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "project_name": project_name or Path(location.rstrip("/")).name.removesuffix(".git") or "application",
+        "generated_at": date.today().isoformat(),
+        "source": {"location": location, "branch": source.get("branch"), "commit": source.get("commit")},
+        "purpose": read_purpose(source_path, ref=ref, extra_excludes=extra_excludes),
+        "topology": spec["topology"],
+        "style": arch.get("architectural_style_observation"),
+        "domains": _domains(tagged, model),
+        "components": _components(deps, model),
+        "data_model": model,
+        "interfaces": {
+            "endpoints": [{"method": str(t["item"]["details"]["method"]).upper(), "route": _route(t["item"]),
+                           "handler": t["item"].get("symbol"), "domain": _domain_name(t),
+                           "entities": list(dict.fromkeys(_entities_reached(t["item"], model))),
+                           "evidence": _ref(t["item"])} for t in tagged],
+            "messages": sorted(messages.values(), key=lambda m: (m["topic"], m["kind"])),
+            "jobs": [{"name": j.get("symbol"), "kind": j["kind"], "evidence": _ref(j)}
+                     for j in surfaces["scheduled_and_async_jobs"] if not is_test_path(j["path"])],
+            "outbound": _outbound(arch), "datastores": _datastores(arch),
+        },
+        "flows": _flows(tagged, model),
+        "rules": [r["row"] for r in ranked],
+        "state_machines": [r["states"] for r in ranked if r.get("states")],
+        "access": _access(surfaces, http),
+        "layer_leaks": [x for x in arch.get("layer_leak_signals") or [] if not is_test_path(x["path"])],
+    }
+    project = current_project()
+    # Une personne le dit mieux que le README : sa réponse est reprise même si la question ne se posait pas.
+    asked = _questions(k, declared=bool(project and project.answers.get("application.objet")))
+    k["questions"], k["answers"] = project.answers.split(asked) if project else (asked, [])
+    return k
+
+
+# --- Rendu Markdown ------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Caps:
+    """Longueurs maximales d'un rendu ; ``None`` : tout est écrit."""
+
+    rows: int | None = MAX_ROWS
+    long_rows: int | None = 2 * MAX_ROWS
+    components: int | None = MAX_NODES
+    nodes: int = MAX_NODES
+    diagrams: int | None = MAX_DIAGRAMS
+    flows: int | None = MAX_FLOWS
+    names: int | None = 8
+
+
+PAPER = Caps()
+SCREEN = Caps(rows=None, long_rows=None, components=None, nodes=60, diagrams=None, flows=None, names=None)
+
+
+def _few(names: Sequence[str], cap: int | None) -> str:
+    """Liste courte ; ce qui est omis est compté."""
+    left = len(names) - len(names[:cap])
+    return ", ".join(names[:cap]) + (f" et {left} autre{'s' if left > 1 else ''}" if left else "")
+
+
+def _cell(value: Any) -> str:
+    return re.sub(r"(?<!\\)\|", r"\\|", re.sub(r"\s*\n\s*", " ", str(value if value not in (None, "") else "–")))
+
+
+def _table(headers: Sequence[str], rows: Sequence[Sequence[Any]], total: int | None = None) -> list[str]:
+    out = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
+    out += ["| " + " | ".join(_cell(c) for c in r) + " |" for r in rows]
+    if total is not None and total > len(rows):
+        out += ["", f"_{len(rows)} lignes sur {total} ; la liste complète est dans `daa-knowledge.json`._"]
+    return [*out, ""]
+
+
+def _mmd(text: str) -> list[str]:
+    return ["```mermaid", text.rstrip(), "```", ""]
+
+
+def _component_diagram(comp: dict[str, Any], cap: int = MAX_NODES) -> str:
+    shown = comp["nodes"][:cap]
+    ids = {n["id"]: f"c{i}" for i, n in enumerate(shown)}
+    lines = ["flowchart LR", *(f'    {ids[n["id"]]}["{n["label"]}"]' for n in shown)]
+    lines += [f"    {ids[e['from']]} --> {ids[e['to']]}" for e in comp["edges"] if e["from"] in ids and e["to"] in ids]
+    return "\n".join(lines)
+
+
+def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    s, commit = k["data_model"]["summary"], k["source"]["commit"]
+    out = [f"- **Dépôt :** `{k['project_name']}`"
+           + (f", branche `{k['source']['branch']}`" if k["source"]["branch"] else "")
+           + (f", commit `{commit[:8]}`" if commit else ""),
+           f"- **Taille :** {k['components']['total']} composants, {len(k['interfaces']['endpoints'])} points d'entrée HTTP, "
+           f"{s['entities']} entités, {s['relations']} relations"]
+    said = next((a for a in k.get("answers", []) if a["topic"] == "application.objet"), None)
+    if said:
+        out.insert(0, f"- **Objet :** {said['answer']} ({said['author']}, {said['date']})")
+    elif k.get("purpose"):
+        out.insert(0, f"- **Objet déclaré :** « {k['purpose']['text']} » (`{k['purpose']['evidence']}`)")
+    if k["style"]:
+        out.append(f"- **Style observé :** {k['style']}")
+    out.append("")
+    if k["domains"]:
+        out += ["Les domaines viennent des routes, ou des contrôleurs quand les routes ne regroupent pas. Les entités sont celles que "
+                "leurs appels atteignent.", ""]
+        out += _table(["Domaine", "Points d'entrée", "Dont écritures", "Entités atteintes", "Preuve"],
+                      [[f"**{d['name']}**", d["endpoints"], d["writes"], _few(d["entities"], caps.names) or "–",
+                        f"`{d['evidence']}`"] for d in k["domains"][: caps.rows]], len(k["domains"]))
+    return out
+
+
+def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    c = k["components"]
+    if not c["total"]:
+        return []
+    what = "modules de build" if c["level"] == "module" else "paquets"
+    out = [f"{c['total']} {what}" + (f", sous `{c['prefix']}`" if c["prefix"] else "") + ". Une flèche va de l'utilisateur vers "
+           "l'utilisé." + (f" Le diagramme montre les {caps.nodes} plus reliés." if c["total"] > caps.nodes else ""), ""]
+    out += _mmd(_component_diagram(c, caps.nodes))
+    with_ent = any(n["entities"] for n in c["nodes"])
+    out += _table(["Composant", "Utilisé par", "Utilise", *(["Entités"] if with_ent else [])],
+                  [[f"`{n['label']}`", n["used_by"], n["uses"], *([n["entities"] or "–"] if with_ent else [])]
+                   for n in c["nodes"][: caps.components]], c["total"])
+    if c["cycles"]:
+        out += [f"**{len(c['cycles'])} cycle(s) de dépendances :**", "",
+                *(f"- {' → '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
+        if caps.rows is not None and len(c["cycles"]) > caps.rows:
+            out += [f"_{caps.rows} cycles sur {len(c['cycles'])} ; la liste complète est dans `daa-knowledge.json`._", ""]
+    return out
+
+
+def _render_model(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    m = k["data_model"]
+    if not m["entities"]:
+        return []
+    out: list[str] = []
+    shown = sorted(m["diagrams"], key=lambda d: -d["mermaid"].count("\n"))[: caps.diagrams]
+    if len(m["diagrams"]) > len(shown):
+        out += [f"{len(m['entities'])} entités, soit {len(m['diagrams'])} diagrammes par paquet. Les {len(shown)} plus grands sont "
+                "ici, tous sont dans `daa-knowledge.json`.", ""]
+    for d in sorted(shown, key=lambda d: d["title"]):
+        out += ([f"### {d['title']}", ""] if d["title"] else []) + _mmd(d["mermaid"])
+    rows = []
+    for e in m["entities"][: caps.long_rows]:
+        key = ", ".join(a["column"] for a in e["attributes"] if a["pk"]) or ("héritée" if e["extends"] else "–")
+        name = f"{e['schema']}.{e['table']}" if e["schema"] else e["table"]
+        rows.append([f"**{e['name']}**", f"`{name}`", key, len(e["attributes"]), {"DECLARED": "déclaré", "INFERRED": "convention",
+                     "UNKNOWN": "non résolu"}[e["table_qualification"]], f"`{e['path']}:{e['line']}`"])
+    out += _table(["Entité", "Table", "Clé", "Attributs", "Nom de table", "Preuve"], rows, len(m["entities"]))
+    owned = [(e, r) for e in m["entities"] for r in e["relations"] if r["owning"]]
+    if owned:
+        out += ["### Relations", ""]
+        out += _table(["De", "Vers", "Cardinalité", "Porté par", "Obligatoire", "Preuve"],
+                      [[e["name"] if r["field"].startswith("→") else f"{e['name']}.{r['field']}", r["target_name"], r["cardinality"],
+                        ", ".join(f"`{c['name']}`" for c in r["columns"]) or (f"table `{r['join_table']}`" if r["join_table"]
+                                                                            else "–"),
+                        "non" if r["optional"] else "oui", f"`{r['path']}:{r['line']}`"]
+                       for e, r in owned[: caps.long_rows]], len(owned))
+    read = [s for s in m["schemas"] if s["compared"]]
+    if read:
+        n = len(m["mismatches"])
+        out += [f"Le modèle a été comparé à {len(read)} schéma(s) lu(s) dans le dépôt ({', '.join('`' + s['id'] + '`' for s in read[:4])}"
+                + ("…" if len(read) > 4 else "") + ") : " + (f"**{n} écart(s)**, détaillés plus bas." if n else "**aucun écart**."), ""]
+    return out
+
+
+def _render_interfaces(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    i, out = k["interfaces"], []
+    if i["endpoints"]:
+        out += ["### API HTTP", "", *_table(["Méthode", "Route", "Traitement", "Preuve"],
+                [[e["method"], f"`{e['route']}`", f"`{e['handler']}`", f"`{e['evidence']}`"] for e in
+                 sorted(i["endpoints"], key=lambda e: (e["domain"], e["route"], e["method"]))[: caps.long_rows]],
+                len(i["endpoints"]))]
+    if i["messages"]:
+        out += ["### Événements", "", *_table(["Topic", "Rôle", "Composant", "Preuve"],
+                [[f"`{x['topic']}`", x["kind"], f"`{x['component']}`", f"`{x['evidence']}`"] for x in i["messages"][: caps.rows]],
+                len(i["messages"]))]
+    if i["jobs"]:
+        out += ["### Traitements planifiés et de fond", "", *_table(["Traitement", "Type", "Preuve"],
+                [[f"`{j['name']}`", j["kind"], f"`{j['evidence']}`"] for j in i["jobs"][: caps.rows]], len(i["jobs"]))]
+    ext = [[d["name"], "base de données", _few([f"`{f}`" for f in d["evidence_files"]], 3 if caps.names else None)] for d in i["datastores"]]
+    ext += [[f"via `{o['component']}`", o["kind"].replace("_", " "), f"`{o['path']}:{o['line']}`"] for o in i["outbound"]]
+    if ext:
+        out += ["### Systèmes externes", "", *_table(["Système", "Nature", "Preuve"], ext[: caps.rows], len(ext))]
+    return out
+
+
+def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    if not k["flows"]:
+        return []
+    shown = k["flows"][: caps.flows]
+    out = ["Un flux par domaine, celui qui traverse le plus de classes. Les appels sont suivis sur deux niveaux."
+           + (f" Les {len(shown)} plus étendus sont ici ; les {len(k['flows'])} sont dans `daa-knowledge.json`."
+              if len(shown) < len(k["flows"]) else ""), ""]
+    for f in shown:
+        out += [f"### {f['domain']} : `{f['title']}`", "", f"Traité par `{f['entry_symbol']}` (`{f['evidence']}`).", "",
+                *_mmd(f["mermaid"])]
+    return out
+
+
+def _render_rules(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    out: list[str] = []
+    if k["rules"]:
+        out += _table(["Règle lue dans le code", "Valeur", "Preuve"],
+                      [[r["rule"].replace(" (contenu à détailler)", ""), "à lire" if r["values"] == "-" else r["values"], f"`{str(r['evidence']).strip('`')}`"] for r in k["rules"][: caps.rows]], len(k["rules"]))
+    a = k["access"]
+    if a["components"] or a["guarded_endpoints"]:
+        out += ["### Contrôles d'accès", ""]
+        if a["guarded_endpoints"]:
+            out += [f"{a['guarded_endpoints']} points d'entrée sur {a['endpoints']} portent un contrôle lisible dans le code.", ""]
+        if a["components"]:
+            out += _table(["Composant", "Règle", "Rôles", "Preuve"],
+                          [[f"`{c['component']}`", c["rule"], ", ".join(map(str, c["roles"])), f"`{c['evidence']}`"]
+                           for c in a["components"][: caps.rows]], len(a["components"]))
+    return out
+
+
+def _render_gaps(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    m, out = k["data_model"], []
+    if m["mismatches"]:
+        main = [x for x in m["mismatches"] if x["severity"] != "low" or caps.rows is None] or m["mismatches"]
+        out += ["### Écarts entre le code et le schéma", ""]
+        low = len(m["mismatches"]) - len(main)
+        out += _table(["Gravité", "Table", "Colonne", "Constat", "Code", "Schéma"],
+                      [[_SEVERITY[x["severity"]], f"`{x['table']}`", f"`{x['column']}`" if x["column"] else "–", x["detail"],
+                        f"`{x['code_evidence']}`" if x["code_evidence"] else "–",
+                        f"`{x['schema_evidence']}`" if x["schema_evidence"] else "–"] for x in main[: caps.rows]], len(main))
+        if low:
+            out += [f"{low} écart(s) de gravité faible sont dans `daa-knowledge.json`.", ""]
+    if k["layer_leaks"]:
+        kinds = defaultdict(list)
+        for x in k["layer_leaks"]:
+            kinds[x["detail"]].append(x["path"])
+        out += ["### Couplages entre couches", "",
+                *(f"- {d} {len(p)} fichier(s), par exemple `{p[0]}`." for d, p in kinds.items()), ""]
+    limits = Counter(x["kind"] for x in m["limits"])
+    if limits:
+        first = {x["kind"]: x for x in reversed(m["limits"])}
+        out += ["### Limites de lecture du modèle de données", "",
+                *(f"- {first[kind]['detail']}" + (f" ({n} cas de ce type)" if n > 1 else "") for kind, n in limits.most_common()), ""]
+    return out
+
+
+def _render_answers(answers: list[dict[str, Any]]) -> list[str]:
+    if not answers:
+        return []
+    return ["Ces réponses sont déclarées par une personne, pas lues dans le code.", "",
+            *_table(["Question", "Réponse", "Répondu par", "Date", "Référence"],
+                    [[a["question"], a["answer"], a["author"], a["date"] + (" (à reconfirmer)" if a["stale"] else ""), a["evidence"] or "–"]
+                     for a in answers])]
+
+
+def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
+    """Le dossier en Markdown ; ``SCREEN`` lève les limites de longueur prévues pour le papier."""
+    sections = [
+        ("Périmètre et domaines", _scope(k, caps)),
+        ("Composants et dépendances", _render_components(k, caps)),
+        ("Modèle de données", _render_model(k, caps)),
+        ("Interfaces", _render_interfaces(k, caps)),
+        ("Flux principaux", _render_flows(k, caps)),
+        ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
+        ("Écarts et dettes", _render_gaps(k, caps)),
+        ("Réponses apportées", _render_answers(k.get("answers", []))),
+        ("Questions ouvertes", ["Le code ne répond pas à ces questions. Chacune a un destinataire.", "",
+                               *_table(["N°", "Question", "À poser à", "Pourquoi"],
+                                       [[q["id"], q["question"], q["recipient"], q["why"]] for q in k["questions"]])]
+         if k["questions"] else []),
+    ]
+    lines = [f"# Dossier d'architecture applicative : {k['project_name']}", "",
+             f"_Généré le {k['generated_at']} par lecture statique du code, sans LLM. Chaque ligne cite sa preuve._", ""]
+    for n, (title, body) in enumerate(((t, b) for t, b in sections if b), 1):
+        lines += [f"## {n}. {title}", "", *body]
+    return redact_text("\n".join(lines).rstrip() + "\n", code_context=True).text
+
+
+DAA_FORMATS = ("md", "json", "docx", "html")
+
+
+def generate_daa(source_path: str | Path, output_dir: str | Path, ref: str | None = None,
+                 extra_excludes: Sequence[str] = (), project_name: str | None = None,
+                 formats: Sequence[str] | None = None) -> dict[str, Any]:
+    """Écrit ``daa.md``, ``daa-knowledge.json``, ``daa.docx`` (avec ses ``figures/``) et ``daa.html`` dans ``output_dir``."""
+    if unknown := [f for f in formats or () if f not in DAA_FORMATS]:
+        raise AuditError(ErrorCode.INVALID_INPUT, f"Format(s) de DAA inconnu(s) : {', '.join(unknown)}. Attendu : {', '.join(DAA_FORMATS)}.")
+    if formats is not None and not formats:
+        raise AuditError(ErrorCode.INVALID_INPUT, "Aucun format de DAA demandé.")
+    local = Path(str(source_path)).expanduser()
+    out = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
+    with use_project(source_path, ref=ref, output_dirs=(out, out.parent)) as project:
+        return _write_daa(out, build_daa_knowledge(source_path, ref=ref, extra_excludes=extra_excludes,
+                                                   project_name=project_name or project.config.project_name),
+                          formats if formats is not None else project.config.daa_formats or DAA_FORMATS)
+
+
+def _write_daa(out: Path, k: dict[str, Any], formats: Sequence[str]) -> dict[str, Any]:
+    markdown = render_daa_markdown(k)
+    files: dict[str, str] = {}
+    warnings: list[str] = []
+    if "md" in formats:
+        (out / "daa.md").write_text(markdown, encoding="utf-8")
+        files["md"] = str(out / "daa.md")
+    if "json" in formats:
+        (out / "daa-knowledge.json").write_text(json.dumps(k, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+        files["json"] = str(out / "daa-knowledge.json")
+    if "docx" in formats:
+        from .docx import write_daa_docx
+
+        word = write_daa_docx(k, markdown, out)
+        files["docx"] = word["path"]
+        warnings += [word["warning"]] if word["warning"] else []
+    if "html" in formats:
+        from .html import write_daa_html
+
+        files["html"] = write_daa_html(k, out)
+    return {"project_name": k["project_name"], "generated_files": files, "warnings": warnings,
+            "summary": {"domains": len(k["domains"]), "components": k["components"]["total"],
+                        "endpoints": len(k["interfaces"]["endpoints"]), "flows": len(k["flows"]), "rules": len(k["rules"]),
+                        "questions": len(k["questions"]), **k["data_model"]["summary"]}}

@@ -1,0 +1,145 @@
+name: Architecture PR Impact
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_path:
+        description: "Chemin relatif du dépôt Git à analyser"
+        required: false
+        default: "."
+      baseline_dir:
+        description: "Dossier baseline contenant myarchitec-graph.json (ou livrables JSON)"
+        required: false
+        default: "./audit-output"
+      base_ref:
+        description: "Référence Git de base (vide = premier parent de head_ref)"
+        required: false
+        default: ""
+      head_ref:
+        description: "Référence Git cible"
+        required: false
+        default: "HEAD"
+      fail_on_regression:
+        description: "Échouer (code 2) si une régression d'audit est détectée"
+        type: boolean
+        required: false
+        default: false
+      fail_on_stale:
+        description: "Échouer (code 2) si au moins un élément documentaire devient STALE"
+        type: boolean
+        required: false
+        default: false
+      post_comment:
+        description: "Publier le résumé Markdown en commentaire sur la Pull Request"
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      target_path:
+        description: "Chemin relatif du dépôt Git à analyser"
+        type: string
+        required: false
+        default: "."
+      baseline_dir:
+        description: "Dossier baseline contenant myarchitec-graph.json (ou livrables JSON)"
+        type: string
+        required: false
+        default: "./audit-output"
+      base_ref:
+        description: "Référence Git de base (vide = premier parent de head_ref)"
+        type: string
+        required: false
+        default: ""
+      head_ref:
+        description: "Référence Git cible"
+        type: string
+        required: false
+        default: "HEAD"
+      fail_on_regression:
+        description: "Échouer (code 2) si une régression d'audit est détectée"
+        type: boolean
+        required: false
+        default: false
+      fail_on_stale:
+        description: "Échouer (code 2) si au moins un élément documentaire devient STALE"
+        type: boolean
+        required: false
+        default: false
+      post_comment:
+        description: "Publier le résumé Markdown en commentaire sur la Pull Request"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  pr-impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install MyArchitec
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Compute architectural & documentation impact
+        id: impact
+        run: |
+          ARGS=("${{ inputs.target_path }}" "--baseline" "${{ inputs.baseline_dir }}" "--head" "${{ inputs.head_ref }}" "--out" "./pr-impact")
+          if [ -n "${{ inputs.base_ref }}" ]; then ARGS+=("--base" "${{ inputs.base_ref }}"); fi
+          if [ "${{ inputs.fail_on_regression }}" = "true" ]; then ARGS+=("--fail-on-regression"); fi
+          if [ "${{ inputs.fail_on_stale }}" = "true" ]; then ARGS+=("--fail-on-stale"); fi
+          myarchitec impact-pr "${ARGS[@]}"
+
+      - name: Post PR impact comment
+        if: always() && inputs.post_comment == true && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            if (!fs.existsSync('pr-impact/pr-impact.md')) return;
+            const body = fs.readFileSync('pr-impact/pr-impact.md', 'utf8');
+            const marker = '<!-- myarchitec-pr-impact -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Upload PR impact artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: myarchitec-pr-impact
+          path: pr-impact/

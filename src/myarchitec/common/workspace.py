@@ -256,6 +256,38 @@ def resolve_source(
     )
 
 
+_GENERIC_CHECKOUT_DIRS = {"repo", "src", "code", "workspace", "checkout"}
+
+
+def _repo_name_from_url(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    tail = cleaned.rsplit("/", 1)[-1].rsplit(":", 1)[-1].strip()
+    return tail
+
+
+def infer_project_name(source: SourceDescriptor, *, fallback: str = "project") -> str:
+    """Infère un nom de projet cohérent depuis un SourceDescriptor (sans retomber sur `src` ou `repo`)."""
+    if source.kind == SourceKind.GIT_REMOTE:
+        name = _repo_name_from_url(source.location)
+        if name:
+            return name
+    if source.resolved_root:
+        root_path = Path(source.resolved_root)
+        dir_name = root_path.name.strip()
+        if dir_name.lower() in _GENERIC_CHECKOUT_DIRS and source.kind == SourceKind.GIT_LOCAL:
+            proc = _run_git(root_path, ["config", "--get", "remote.origin.url"], timeout_sec=5)
+            if proc.returncode == 0 and proc.stdout.strip():
+                remote_name = _repo_name_from_url(proc.stdout.strip())
+                if remote_name:
+                    return remote_name
+        if dir_name:
+            return dir_name
+    loc_name = _repo_name_from_url(source.location) if source.location else ""
+    return loc_name or fallback
+
+
 class IsolatedWorkspace:
     """Context manager fournissant une copie de travail isolée hors du dépôt audité."""
 
