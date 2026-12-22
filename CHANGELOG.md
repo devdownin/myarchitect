@@ -13,10 +13,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Routes JAX-RS** : `@Path` (classe, interface, sous-ressource), `@ApplicationPath`, constantes et `@RolesAllowed` alimentent les surfaces, le DAA et les exports. Un préfixe connu seulement à l'exécution est noté `/{?}/…`.
 - **Déploiement déclaré dans le DAT** : Kubernetes, Kustomize, valeurs Helm et Docker Compose lus sans rien exécuter, avec diagramme, points d'exposition et points d'attention (secret en clair, image sans version, instance unique…).
 - **Questions ouvertes du DAT** (§ 11.3) : chaque inconnue devient une question avec son destinataire.
+- **Tables touchées par une PR** (`impact-pr`, `get_documentation_impact`) : tables créées, supprimées, renommées ou modifiées, dépôts d'accès touchés, cas d'usage concernés et risques de migration (perte de données, migration déjà appliquée modifiée, schéma oublié). `--fail-on-schema-risk` bloque la PR, `--no-data-impact` désactive la lecture.
+- **Graphe AKM `2.1`** : entités et bases de données, reliées aux spécifications et entre elles. Les graphes `2.0` restent lus ; `graph build|migrate --schema-version 2.0` en écrit un.
 - **DAA en Word** (`daa.docx`) : tout le contenu de `daa.md`, avec les diagrammes en images à taille d'impression, sans nom tronqué. `--formats` choisit les sorties.
 - Les appels tracés d'un point d'entrée (`details.calls`) portent leur appelant (`from`).
 
 ### Modifié
+- **`SL-SHARED-DB` descend à la table** : tables communes, entités de chaque application et application qui les crée. La gravité passe à « moyenne » si aucune table n'est commune.
 - **La spécification devient optionnelle.** `myarchitec analyze` et le dossier complet du Studio ne rédigent plus les documents 01 à 03 par défaut ; `--with-specs` (ou la case du Studio) les demande. `spec-registry.json` reste produit : `validate-dossier`, `impact-pr` et le graphe donnent les mêmes résultats. Une spécification déjà présente est conservée et signalée comme non régénérée.
 - Le dossier complet du Studio produit aussi le DAA.
 - **Analyse plus rapide, sorties identiques** : le code n'est lu qu'une fois pour l'audit, le registre, le DAT et le DAA. `MYARCHITEC_NO_SCAN_CACHE=1` désactive cette reprise.
@@ -24,6 +27,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Le DAT n'écrit plus les deux scénarios types « Flux synchrone nominal » et « Gestion des erreurs » : ils ne venaient pas du code.
 
 ### Corrigé
+- `SL-SHARED-DB` déclarait partagées les bases de deux applications utilisant simplement le même moteur (PostgreSQL, par exemple) ou la même base de test.
+- `impact-pr` et `commit_impact` partent de l'ancêtre commun avec la base fournie : ce que la base a gagné depuis n'est plus attribué à la PR.
+- `impact-pr` : dans une application à un seul composant, seules les spécifications réellement touchées passent `STALE`. Les autres sont « possiblement impactées ».
+- Modèle EF Core : `[JsonColumn]` et les variantes de `HasConversion` ne sont plus pris pour des relations.
 - `impact-pr` et `commit_impact` : pour Python et TypeScript, le site d'un appel affichait `call:fichier` au lieu de `fichier:ligne`.
 
 ---

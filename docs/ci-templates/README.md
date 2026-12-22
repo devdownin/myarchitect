@@ -43,6 +43,7 @@ myarchitec dossier ./docs/architecture/baseline
 | Flag / Variable | Effet | Code retour |
 |---|---|---|
 | Mode informatif (défaut) | Publie `pr-impact.md` & `pr-impact.json` + commentaire PR sans bloquer le merge | `0` |
+| `--fail-on-schema-risk` | Bloque la PR sur un risque élevé pour les données (perte, migration déjà appliquée modifiée, écart code/base) | `2` |
 | `--fail-on-stale` (`MYARCHITEC_FAIL_ON_STALE=true`) | Bloque la PR dès qu'au moins un artefact DAT/Spec passe à `STALE` | `2` |
 | `--fail-on-regression` (`MYARCHITEC_FAIL_ON_REGRESSION=true`) | Bloque la PR en cas de régression sur `--current-audit` (nouveau constat bloquant ou baisse de score) | `2` |
 
