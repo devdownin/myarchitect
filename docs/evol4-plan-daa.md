@@ -1,7 +1,7 @@
 # MyArchitec : plan Evol 4, documents d'architecture
 
 **Date :** 22 décembre 2026
-**Statut :** lots 1 à 6 et 8 livrés, lot 9 livré pour le Word, lot 7 abandonné
+**Statut :** lots 1 à 6, 8 et 9 livrés, lot 7 abandonné
 
 ## Pourquoi
 
@@ -39,7 +39,7 @@ Un dépôt prouve comment une application est construite, rarement pourquoi elle
 | **6. Graphe AKM et PR** | Nœuds `data_entity` et `data_store`, tables touchées par une PR, `SL-SHARED-DB` à la table | Migration de schéma `2.0` testée dans les deux sens | Livré (graphe `2.1`) |
 | **7. Liquibase** | Rejeu des changelogs XML, YAML et SQL | Fineract comparé à son schéma | Abandonné : pas de besoin |
 | **8. JAX-RS** | Points d'entrée `@Path` | Fineract et openremote listent leurs routes | Livré |
-| **9. DAA HTML et Word** | Portail hors ligne et `.docx`, comme les autres livrables | Navigation croisée à 5 portails | Word livré, HTML à faire |
+| **9. DAA HTML et Word** | Portail hors ligne et `.docx`, comme les autres livrables | Navigation croisée à 5 portails | Livré |
 
 Hors ORM (Dapper, JDBC, MyBatis, NHibernate) : selon les besoins constatés.
 

@@ -1,10 +1,10 @@
-"""Socle visuel et interactif partagé entre les 3 portails HTML offline MyArchitec.
+"""Socle visuel et interactif partagé entre les 5 portails HTML offline MyArchitec.
 
 Centralise :
 - les tokens CSS light/dark conformes au contraste WCAG AA,
 - la feuille `@media print` propre (mode clair forcé, pas de coupure de grands tableaux),
 - les hooks JS `beforeprint`/`afterprint` pour déplier les `<details>` à l'impression PDF,
-- la barre de navigation inter-portails (Audit / Spécifications / DAT / Dossier),
+- la barre de navigation inter-portails (Audit / Spécifications / DAA / DAT / Kafka / Dossier), remise à jour quand un portail s'ajoute,
 - le tiroir contextuel C4 unifié (sans fallback trompeur sur les nœuds externes/acteurs/BDD).
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 import os
 from pathlib import Path
+import re
 from typing import Literal
 
 SHARED_DARK_AND_PRINT_CSS = """
@@ -23,7 +24,7 @@ SHARED_DARK_AND_PRINT_CSS = """
   .portal-cross-current { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; color: #1B365D; background: #FFFFFF; border: 1px solid #FFFFFF; }
   @media print {
     body, body.dark-mode { --primary: #1B365D !important; --secondary: #2B4C7E !important; --bg: #FFFFFF !important; --card: #FFFFFF !important; --border: #CBD5E1 !important; --text: #1E293B !important; --muted: #475569 !important; --even: #F8FAFC !important; --code-bg: #F1F5F9 !important; background: #FFFFFF !important; color: #1E293B !important; }
-    .portal-cross-nav, .filters, .btn-print, .btn-toolbar, .btn-hdr, .btn-sm, .btn-copy, .review-bar, .review-controls, .sidebar-nav, .tab-bar, #datSidebar, #datQualFilters, #c4ContextDrawer, #c4DrawerBackdrop, #dashCmdModal, .drawer, .drawer-backdrop, .mermaid-src, #lightbox { display: none !important; }
+    .portal-cross-nav, .filters, .btn-print, .btn-toolbar, .btn-hdr, .btn-sm, .btn-copy, .review-bar, .review-controls, .sidebar-nav, .tab-bar, #datSidebar, #datQualFilters, #daaSidebar, #c4ContextDrawer, #c4DrawerBackdrop, #dashCmdModal, .drawer, .drawer-backdrop, .mermaid-src, #lightbox { display: none !important; }
     .layout-shell, .shell { display: block !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }
     main { border: none !important; padding: 0 !important; background: #FFFFFF !important; }
     .col-just { display: table-cell !important; }
@@ -140,15 +141,43 @@ SHARED_C4_DRAWER_JS = """
 """
 
 
+Portal = Literal["audit", "specs", "daa", "dat", "kafka"]
+_NAV_RE = re.compile(r"<!--portal-nav:(audit|specs|daa|dat|kafka)-->.*?<!--/portal-nav-->", re.DOTALL)
+
+
 def render_portal_cross_nav(
-    current_portal: Literal["audit", "specs", "dat", "kafka"],
+    current_portal: Portal,
     portal_file: Path,
 ) -> str:
-    """Génère une barre discrète de navigation vers les portails voisins existants sur disque."""
+    """Barre de navigation vers les portails voisins présents sur le disque.
+
+    Elle est encadrée de repères, même vide : ``refresh_portal_navs`` la complète quand un autre portail est généré.
+    """
+    return f"<!--portal-nav:{current_portal}-->{_nav_links(current_portal, portal_file)}<!--/portal-nav-->"
+
+
+def refresh_portal_navs(output_dir: Path) -> list[Path]:
+    """Remet à jour la barre des portails d'un dossier, quel que soit leur ordre de génération."""
+    changed: list[Path] = []
+    for sub in ("", "specs", "daa", "dat"):
+        for name in ("audit-dashboard.html", "specs-dashboard.html", "daa.html", "dat.html", "kafka-flow.html"):
+            path = output_dir / sub / name
+            if not path.is_file():
+                continue
+            text = path.read_bytes().decode("utf-8")
+            new = _NAV_RE.sub(lambda m, p=path: render_portal_cross_nav(m[1], p), text, count=1)
+            if new != text:
+                path.write_bytes(new.encode("utf-8"))
+                changed.append(path)
+    return changed
+
+
+def _nav_links(current_portal: Portal, portal_file: Path) -> str:
     base_dir = portal_file.parent
     candidates: list[tuple[str, str, list[Path]]] = [
         ("audit", "Portail Audit", [base_dir / "audit-dashboard.html", base_dir.parent / "audit-dashboard.html"]),
         ("specs", "Portail Spécifications", [base_dir / "specs-dashboard.html", base_dir / "specs" / "specs-dashboard.html", base_dir.parent / "specs" / "specs-dashboard.html"]),
+        ("daa", "Architecture applicative", [base_dir / "daa.html", base_dir / "daa" / "daa.html", base_dir.parent / "daa" / "daa.html"]),
         ("dat", "Auto-DAT arc42", [base_dir / "dat.html", base_dir / "dat" / "dat.html", base_dir.parent / "dat" / "dat.html", base_dir.parent / "dat.html"]),
         ("kafka", "Flux Kafka", [base_dir / "kafka-flow.html", base_dir.parent / "kafka-flow.html"]),
         ("dossier", "Index Dossier", [base_dir / "dossier-index.md", base_dir.parent / "dossier-index.md"]),
@@ -156,6 +185,7 @@ def render_portal_cross_nav(
     current_labels = {
         "audit": "Portail Audit",
         "specs": "Portail Spécifications",
+        "daa": "Architecture applicative",
         "dat": "Auto-DAT arc42",
         "kafka": "Flux Kafka",
     }

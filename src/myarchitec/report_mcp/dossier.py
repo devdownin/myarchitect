@@ -209,6 +209,9 @@ def build_project_dossier(
     if daa_md is not None:
         lines.extend(["", "## 2. Architecture applicative (DAA)", "",
                       f"- **Dossier d'architecture applicative :** [`{_rel_link(daa_md)}`]({_rel_link(daa_md)})"])
+        daa_html = daa_md.with_name("daa.html")
+        if daa_html.is_file():
+            lines.append(f"- **Portail HTML (schémas, recherche, fiches des entités) :** [`{_rel_link(daa_html)}`]({_rel_link(daa_html)})")
         daa_docx = daa_md.with_name("daa.docx")
         if daa_docx.is_file():
             lines.append(f"- **Dossier Word (.docx) :** [`{_rel_link(daa_docx)}`]({_rel_link(daa_docx)})")
@@ -344,6 +347,9 @@ def build_project_dossier(
 
     index_path = out / "dossier-index.md"
     index_path.write_text(index_content, encoding="utf-8")
+    from myarchitec.report_mcp.portal_theme import refresh_portal_navs
+
+    refresh_portal_navs(out)
 
     return {
         "project_name": resolved_proj,

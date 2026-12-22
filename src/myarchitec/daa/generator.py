@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 import json
 from pathlib import Path
@@ -169,7 +170,7 @@ def _flows(tagged: list[dict[str, Any]], model: dict[str, Any]) -> list[dict[str
             best[domain] = (rank, {"domain": domain, "title": f"{method} {_route(it)}", "entry_symbol": entry,
                                    "evidence": _ref(it), "participants": classes, "steps": steps,
                                    "mermaid": "\n".join(lines).replace(";", ",")})
-    return [f for _r, f in sorted(best.values(), key=lambda x: (tuple(-v for v in x[0]), x[1]["title"]))][:MAX_FLOWS]
+    return [f for _r, f in sorted(best.values(), key=lambda x: (tuple(-v for v in x[0]), x[1]["title"]))]
 
 
 def _outbound(arch: dict[str, Any]) -> list[dict[str, Any]]:
@@ -299,6 +300,29 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
 
 
 # --- Rendu Markdown ------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Caps:
+    """Longueurs maximales d'un rendu ; ``None`` : tout est écrit."""
+
+    rows: int | None = MAX_ROWS
+    long_rows: int | None = 2 * MAX_ROWS
+    components: int | None = MAX_NODES
+    nodes: int = MAX_NODES
+    diagrams: int | None = MAX_DIAGRAMS
+    flows: int | None = MAX_FLOWS
+    names: int | None = 8
+
+
+PAPER = Caps()
+SCREEN = Caps(rows=None, long_rows=None, components=None, nodes=60, diagrams=None, flows=None, names=None)
+
+
+def _few(names: Sequence[str], cap: int | None) -> str:
+    """Liste courte ; ce qui est omis est compté."""
+    left = len(names) - len(names[:cap])
+    return ", ".join(names[:cap]) + (f" et {left} autre{'s' if left > 1 else ''}" if left else "")
+
+
 def _cell(value: Any) -> str:
     return re.sub(r"(?<!\\)\|", r"\\|", re.sub(r"\s*\n\s*", " ", str(value if value not in (None, "") else "–")))
 
@@ -315,15 +339,15 @@ def _mmd(text: str) -> list[str]:
     return ["```mermaid", text.rstrip(), "```", ""]
 
 
-def _component_diagram(comp: dict[str, Any]) -> str:
-    shown = comp["nodes"][:MAX_NODES]
+def _component_diagram(comp: dict[str, Any], cap: int = MAX_NODES) -> str:
+    shown = comp["nodes"][:cap]
     ids = {n["id"]: f"c{i}" for i, n in enumerate(shown)}
     lines = ["flowchart LR", *(f'    {ids[n["id"]]}["{n["label"]}"]' for n in shown)]
     lines += [f"    {ids[e['from']]} --> {ids[e['to']]}" for e in comp["edges"] if e["from"] in ids and e["to"] in ids]
     return "\n".join(lines)
 
 
-def _scope(k: dict[str, Any]) -> list[str]:
+def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     s, commit = k["data_model"]["summary"], k["source"]["commit"]
     out = [f"- **Dépôt :** `{k['project_name']}`"
            + (f", branche `{k['source']['branch']}`" if k["source"]["branch"] else "")
@@ -337,42 +361,44 @@ def _scope(k: dict[str, Any]) -> list[str]:
         out += ["Les domaines viennent des routes, ou des contrôleurs quand les routes ne regroupent pas. Les entités sont celles que "
                 "leurs appels atteignent.", ""]
         out += _table(["Domaine", "Points d'entrée", "Dont écritures", "Entités atteintes", "Preuve"],
-                      [[f"**{d['name']}**", d["endpoints"], d["writes"], ", ".join(d["entities"][:8]) or "–",
-                        f"`{d['evidence']}`"] for d in k["domains"][:MAX_ROWS]], len(k["domains"]))
+                      [[f"**{d['name']}**", d["endpoints"], d["writes"], _few(d["entities"], caps.names) or "–",
+                        f"`{d['evidence']}`"] for d in k["domains"][: caps.rows]], len(k["domains"]))
     return out
 
 
-def _render_components(k: dict[str, Any]) -> list[str]:
+def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     c = k["components"]
     if not c["total"]:
         return []
     what = "modules de build" if c["level"] == "module" else "paquets"
     out = [f"{c['total']} {what}" + (f", sous `{c['prefix']}`" if c["prefix"] else "") + ". Une flèche va de l'utilisateur vers "
-           "l'utilisé." + (f" Le diagramme montre les {MAX_NODES} plus reliés." if c["total"] > MAX_NODES else ""), ""]
-    out += _mmd(_component_diagram(c))
+           "l'utilisé." + (f" Le diagramme montre les {caps.nodes} plus reliés." if c["total"] > caps.nodes else ""), ""]
+    out += _mmd(_component_diagram(c, caps.nodes))
     with_ent = any(n["entities"] for n in c["nodes"])
     out += _table(["Composant", "Utilisé par", "Utilise", *(["Entités"] if with_ent else [])],
                   [[f"`{n['label']}`", n["used_by"], n["uses"], *([n["entities"] or "–"] if with_ent else [])]
-                   for n in c["nodes"][:MAX_NODES]], c["total"])
+                   for n in c["nodes"][: caps.components]], c["total"])
     if c["cycles"]:
         out += [f"**{len(c['cycles'])} cycle(s) de dépendances :**", "",
-                *(f"- {' → '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][:10]), ""]
+                *(f"- {' → '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
+        if caps.rows is not None and len(c["cycles"]) > caps.rows:
+            out += [f"_{caps.rows} cycles sur {len(c['cycles'])} ; la liste complète est dans `daa-knowledge.json`._", ""]
     return out
 
 
-def _render_model(k: dict[str, Any]) -> list[str]:
+def _render_model(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     m = k["data_model"]
     if not m["entities"]:
         return []
     out: list[str] = []
-    shown = sorted(m["diagrams"], key=lambda d: -d["mermaid"].count("\n"))[:MAX_DIAGRAMS]
+    shown = sorted(m["diagrams"], key=lambda d: -d["mermaid"].count("\n"))[: caps.diagrams]
     if len(m["diagrams"]) > len(shown):
         out += [f"{len(m['entities'])} entités, soit {len(m['diagrams'])} diagrammes par paquet. Les {len(shown)} plus grands sont "
                 "ici, tous sont dans `daa-knowledge.json`.", ""]
     for d in sorted(shown, key=lambda d: d["title"]):
         out += ([f"### {d['title']}", ""] if d["title"] else []) + _mmd(d["mermaid"])
     rows = []
-    for e in m["entities"][: 2 * MAX_ROWS]:
+    for e in m["entities"][: caps.long_rows]:
         key = ", ".join(a["column"] for a in e["attributes"] if a["pk"]) or ("héritée" if e["extends"] else "–")
         name = f"{e['schema']}.{e['table']}" if e["schema"] else e["table"]
         rows.append([f"**{e['name']}**", f"`{name}`", key, len(e["attributes"]), {"DECLARED": "déclaré", "INFERRED": "convention",
@@ -386,7 +412,7 @@ def _render_model(k: dict[str, Any]) -> list[str]:
                         ", ".join(f"`{c['name']}`" for c in r["columns"]) or (f"table `{r['join_table']}`" if r["join_table"]
                                                                             else "–"),
                         "non" if r["optional"] else "oui", f"`{r['path']}:{r['line']}`"]
-                       for e, r in owned[: 2 * MAX_ROWS]], len(owned))
+                       for e, r in owned[: caps.long_rows]], len(owned))
     read = [s for s in m["schemas"] if s["compared"]]
     if read:
         n = len(m["mismatches"])
@@ -395,42 +421,45 @@ def _render_model(k: dict[str, Any]) -> list[str]:
     return out
 
 
-def _render_interfaces(k: dict[str, Any]) -> list[str]:
+def _render_interfaces(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     i, out = k["interfaces"], []
     if i["endpoints"]:
         out += ["### API HTTP", "", *_table(["Méthode", "Route", "Traitement", "Preuve"],
                 [[e["method"], f"`{e['route']}`", f"`{e['handler']}`", f"`{e['evidence']}`"] for e in
-                 sorted(i["endpoints"], key=lambda e: (e["domain"], e["route"], e["method"]))[: 2 * MAX_ROWS]],
+                 sorted(i["endpoints"], key=lambda e: (e["domain"], e["route"], e["method"]))[: caps.long_rows]],
                 len(i["endpoints"]))]
     if i["messages"]:
         out += ["### Événements", "", *_table(["Topic", "Rôle", "Composant", "Preuve"],
-                [[f"`{x['topic']}`", x["kind"], f"`{x['component']}`", f"`{x['evidence']}`"] for x in i["messages"][:MAX_ROWS]],
+                [[f"`{x['topic']}`", x["kind"], f"`{x['component']}`", f"`{x['evidence']}`"] for x in i["messages"][: caps.rows]],
                 len(i["messages"]))]
     if i["jobs"]:
         out += ["### Traitements planifiés et de fond", "", *_table(["Traitement", "Type", "Preuve"],
-                [[f"`{j['name']}`", j["kind"], f"`{j['evidence']}`"] for j in i["jobs"][:MAX_ROWS]], len(i["jobs"]))]
-    ext = [[d["name"], "base de données", ", ".join(f"`{f}`" for f in d["evidence_files"][:3])] for d in i["datastores"]]
+                [[f"`{j['name']}`", j["kind"], f"`{j['evidence']}`"] for j in i["jobs"][: caps.rows]], len(i["jobs"]))]
+    ext = [[d["name"], "base de données", _few([f"`{f}`" for f in d["evidence_files"]], 3 if caps.names else None)] for d in i["datastores"]]
     ext += [[f"via `{o['component']}`", o["kind"].replace("_", " "), f"`{o['path']}:{o['line']}`"] for o in i["outbound"]]
     if ext:
-        out += ["### Systèmes externes", "", *_table(["Système", "Nature", "Preuve"], ext[:MAX_ROWS], len(ext))]
+        out += ["### Systèmes externes", "", *_table(["Système", "Nature", "Preuve"], ext[: caps.rows], len(ext))]
     return out
 
 
-def _render_flows(k: dict[str, Any]) -> list[str]:
-    out: list[str] = ["Un flux par domaine, celui qui traverse le plus de classes. Les appels sont suivis sur deux niveaux.", ""]
+def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     if not k["flows"]:
         return []
-    for f in k["flows"]:
+    shown = k["flows"][: caps.flows]
+    out = ["Un flux par domaine, celui qui traverse le plus de classes. Les appels sont suivis sur deux niveaux."
+           + (f" Les {len(shown)} plus étendus sont ici ; les {len(k['flows'])} sont dans `daa-knowledge.json`."
+              if len(shown) < len(k["flows"]) else ""), ""]
+    for f in shown:
         out += [f"### {f['domain']} : `{f['title']}`", "", f"Traité par `{f['entry_symbol']}` (`{f['evidence']}`).", "",
                 *_mmd(f["mermaid"])]
     return out
 
 
-def _render_rules(k: dict[str, Any]) -> list[str]:
+def _render_rules(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     out: list[str] = []
     if k["rules"]:
         out += _table(["Règle lue dans le code", "Valeur", "Preuve"],
-                      [[r["rule"].replace(" (contenu à détailler)", ""), "à lire" if r["values"] == "-" else r["values"], f"`{str(r['evidence']).strip('`')}`"] for r in k["rules"][:MAX_ROWS]], len(k["rules"]))
+                      [[r["rule"].replace(" (contenu à détailler)", ""), "à lire" if r["values"] == "-" else r["values"], f"`{str(r['evidence']).strip('`')}`"] for r in k["rules"][: caps.rows]], len(k["rules"]))
     a = k["access"]
     if a["components"] or a["guarded_endpoints"]:
         out += ["### Contrôles d'accès", ""]
@@ -439,20 +468,20 @@ def _render_rules(k: dict[str, Any]) -> list[str]:
         if a["components"]:
             out += _table(["Composant", "Règle", "Rôles", "Preuve"],
                           [[f"`{c['component']}`", c["rule"], ", ".join(map(str, c["roles"])), f"`{c['evidence']}`"]
-                           for c in a["components"][:MAX_ROWS]], len(a["components"]))
+                           for c in a["components"][: caps.rows]], len(a["components"]))
     return out
 
 
-def _render_gaps(k: dict[str, Any]) -> list[str]:
+def _render_gaps(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     m, out = k["data_model"], []
     if m["mismatches"]:
-        main = [x for x in m["mismatches"] if x["severity"] != "low"] or m["mismatches"]
+        main = [x for x in m["mismatches"] if x["severity"] != "low" or caps.rows is None] or m["mismatches"]
         out += ["### Écarts entre le code et le schéma", ""]
         low = len(m["mismatches"]) - len(main)
         out += _table(["Gravité", "Table", "Colonne", "Constat", "Code", "Schéma"],
                       [[_SEVERITY[x["severity"]], f"`{x['table']}`", f"`{x['column']}`" if x["column"] else "–", x["detail"],
                         f"`{x['code_evidence']}`" if x["code_evidence"] else "–",
-                        f"`{x['schema_evidence']}`" if x["schema_evidence"] else "–"] for x in main[:MAX_ROWS]], len(main))
+                        f"`{x['schema_evidence']}`" if x["schema_evidence"] else "–"] for x in main[: caps.rows]], len(main))
         if low:
             out += [f"{low} écart(s) de gravité faible sont dans `daa-knowledge.json`.", ""]
     if k["layer_leaks"]:
@@ -469,15 +498,16 @@ def _render_gaps(k: dict[str, Any]) -> list[str]:
     return out
 
 
-def render_daa_markdown(k: dict[str, Any]) -> str:
+def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
+    """Le dossier en Markdown ; ``SCREEN`` lève les limites de longueur prévues pour le papier."""
     sections = [
-        ("Périmètre et domaines", _scope(k)),
-        ("Composants et dépendances", _render_components(k)),
-        ("Modèle de données", _render_model(k)),
-        ("Interfaces", _render_interfaces(k)),
-        ("Flux principaux", _render_flows(k)),
-        ("Règles de gestion et contrôles d'accès", _render_rules(k)),
-        ("Écarts et dettes", _render_gaps(k)),
+        ("Périmètre et domaines", _scope(k, caps)),
+        ("Composants et dépendances", _render_components(k, caps)),
+        ("Modèle de données", _render_model(k, caps)),
+        ("Interfaces", _render_interfaces(k, caps)),
+        ("Flux principaux", _render_flows(k, caps)),
+        ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
+        ("Écarts et dettes", _render_gaps(k, caps)),
         ("Questions ouvertes", ["Le code ne répond pas à ces questions. Chacune a un destinataire.", "",
                                *_table(["N°", "Question", "À poser à", "Pourquoi"],
                                        [[q["id"], q["question"], q["recipient"], q["why"]] for q in k["questions"]])]),
@@ -489,13 +519,13 @@ def render_daa_markdown(k: dict[str, Any]) -> str:
     return redact_text("\n".join(lines).rstrip() + "\n", code_context=True).text
 
 
-DAA_FORMATS = ("md", "json", "docx")
+DAA_FORMATS = ("md", "json", "docx", "html")
 
 
 def generate_daa(source_path: str | Path, output_dir: str | Path, ref: str | None = None,
                  extra_excludes: Sequence[str] = (), project_name: str | None = None,
                  formats: Sequence[str] = DAA_FORMATS) -> dict[str, Any]:
-    """Écrit ``daa.md``, ``daa-knowledge.json`` et ``daa.docx`` (avec ses ``figures/``) dans ``output_dir``."""
+    """Écrit ``daa.md``, ``daa-knowledge.json``, ``daa.docx`` (avec ses ``figures/``) et ``daa.html`` dans ``output_dir``."""
     if unknown := [f for f in formats if f not in DAA_FORMATS]:
         raise AuditError(ErrorCode.INVALID_INPUT, f"Format(s) de DAA inconnu(s) : {', '.join(unknown)}. Attendu : {', '.join(DAA_FORMATS)}.")
     if not formats:
@@ -518,6 +548,10 @@ def generate_daa(source_path: str | Path, output_dir: str | Path, ref: str | Non
         word = write_daa_docx(k, markdown, out)
         files["docx"] = word["path"]
         warnings += [word["warning"]] if word["warning"] else []
+    if "html" in formats:
+        from .html import write_daa_html
+
+        files["html"] = write_daa_html(k, out)
     return {"project_name": k["project_name"], "generated_files": files, "warnings": warnings,
             "summary": {"domains": len(k["domains"]), "components": k["components"]["total"],
                         "endpoints": len(k["interfaces"]["endpoints"]), "flows": len(k["flows"]), "rules": len(k["rules"]),

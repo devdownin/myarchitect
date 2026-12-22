@@ -852,6 +852,8 @@ function applyGalleryFilters() {
     }
     const secondary = [];
     if (p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">' + (p.kind === 'dat' ? 'Ouvrir DAT (nouvel onglet)' : 'Portail HTML (nouvel onglet)') + '</a>');
+    if (p.daa_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.daa_html_rel) + '">Architecture applicative</a>');
+    if (p.daa_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
     if (p.dat_html_rel && p.dat_html_rel !== p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.dat_html_rel) + '">Auto-DAT HTML</a>');
     if (p.kafka_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.kafka_html_rel) + '">Flux Kafka HTML</a>');
     if (p.docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet (.docx)</a>');
@@ -867,6 +869,7 @@ function applyGalleryFilters() {
     const artifacts = [];
     if (p.kind === 'audit') artifacts.push('Audit');
     if (p.specs_html_rel) artifacts.push('Specs');
+    if (p.daa_html_rel) artifacts.push('DAA');
     if (p.dat_html_rel || p.dat_json_rel) artifacts.push('DAT arc42' + (p.dat_completeness ? ' · ' + p.dat_completeness : ''));
     if (p.kafka_present) artifacts.push('Kafka');
     if (p.argos_present) artifacts.push('ARGOS');
@@ -1325,6 +1328,7 @@ function openProjectHub(key) {
   const tabs = [{ id: 'summary', label: 'Synthèse & Téléchargements' }];
   if (p.html_rel && p.kind === 'audit') tabs.push({ id: 'audit', label: 'Portail Audit', url: '/reports/' + encodeURI(p.html_rel) });
   if (p.specs_html_rel) tabs.push({ id: 'specs', label: 'Spécifications', url: '/reports/' + encodeURI(p.specs_html_rel) });
+  if (p.daa_html_rel) tabs.push({ id: 'daa', label: 'Architecture applicative', url: '/reports/' + encodeURI(p.daa_html_rel) });
   if (p.dat_html_rel) tabs.push({ id: 'dat', label: 'Auto-DAT C4', url: '/reports/' + encodeURI(p.dat_html_rel) });
   if (p.kafka_html_rel) tabs.push({ id: 'kafka', label: 'Flux Kafka', url: '/reports/' + encodeURI(p.kafka_html_rel) });
   window._HUB_TABS = tabs;
@@ -1352,6 +1356,7 @@ function renderHubTab(tabId) {
   const dl = [];
   if (p.exec_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
   if (p.docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Rapport Audit complet (.docx)</a>');
+  if (p.daa_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
   if (p.specs_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.specs_docx_rel) + '">Spécifications (.docx)</a>');
   if (p.index_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.index_rel) + '">Index Dossier (.md)</a>');
   if (p.md_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.md_rel) + '">Vue d’ensemble (.md)</a>');
@@ -2314,6 +2319,7 @@ def create_studio_app(
             (next(iter(sorted(target_dir.glob("audit-architecture-*.docx"), reverse=True)), None), "Rapport Word (.docx)"),
             (target_dir / "specs" / "specs-dashboard.html", "Portail Spécifications"),
             (next(iter(sorted((target_dir / "specs").glob("specifications-*.docx"), reverse=True)), None) if (target_dir / "specs").is_dir() else None, "Specs Word (.docx)"),
+            (target_dir / "daa" / "daa.html", "Architecture applicative"),
             (target_dir / "daa" / "daa.docx", "Architecture applicative (.docx)"),
             (target_dir / "dat.html", "Ouvrir DAT arc42"),
             (target_dir / "dat" / "dat.html", "Ouvrir DAT arc42"),
