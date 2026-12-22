@@ -209,6 +209,19 @@ jobs:
           path: ${{ runner.temp }}/myarchitec-ci-security-audit/
           if-no-files-found: ignore
 
+      - name: Lint Dockerfile with Hadolint
+        run: docker run --rm --entrypoint hadolint -i myarchitec:ci --failure-threshold error - < Dockerfile
+
+      - name: Scan Docker image for vulnerabilities (Trivy)
+        run: |
+          TAR_PATH="${{ runner.temp }}/myarchitec-ci.tar"
+          trap 'rm -f "$TAR_PATH"' EXIT
+          docker save myarchitec:ci -o "$TAR_PATH"
+          chmod a+r "$TAR_PATH"
+          docker run --rm --entrypoint trivy -v "${{ runner.temp }}:/scan:ro" myarchitec:ci \
+            image --input /scan/myarchitec-ci.tar --cache-dir /tmp/trivy-cache \
+            --severity CRITICAL,HIGH --ignore-unfixed --vuln-type os,library --exit-code 0 --format table
+
       - name: Validate Docker Compose manifests
         run: |
           docker compose -f docker-compose.audit.yml config --quiet
