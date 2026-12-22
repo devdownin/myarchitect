@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 
 import pytest
 
 from myarchitec.cli import main
+from myarchitec.common.errors import AuditError
 from myarchitec.daa import generate_daa
 
 CONTROLLER = """package com.acme.order;
@@ -97,3 +99,26 @@ def test_cli_daa_et_data_model(repo: Path, tmp_path: Path, capsys: pytest.Captur
     order = repo / "src/main/java/com/acme/order/Order.java"
     order.write_text(ENTITY.replace("private String ref", '@Column(name = "ref") private String ref'), encoding="utf-8")
     assert main(["data-model", str(repo), "--out", str(tmp_path / "dm"), "--fail-on-mismatch"]) == 2
+
+
+def test_daa_word_reprend_tout_le_contenu_sans_tronquer(repo: Path, tmp_path: Path) -> None:
+    from docx import Document
+
+    res = generate_daa(repo, tmp_path / "out")
+    md = Path(res["generated_files"]["md"]).read_text(encoding="utf-8")
+    doc = Document(res["generated_files"]["docx"])
+    text = "\n".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells]).replace("\u200b", "")
+    # Chaque preuve, route et titre du Markdown se retrouve dans le Word.
+    prose = re.sub(r"```mermaid.*?```", "", md, flags=re.S)
+    codes = [c for c in re.findall(r"`([^`\n]+)`", prose)]
+    assert codes and [c for c in codes if c not in text] == []
+    assert [h for h in re.findall(r"^## (.+)$", md, re.M) if h not in text] == []
+    assert len(doc.inline_shapes) == md.count("```mermaid")
+    assert "```" not in text and "**" not in text
+
+
+def test_daa_formats_choisis(repo: Path, tmp_path: Path) -> None:
+    assert set(generate_daa(repo, tmp_path / "a", formats=["md"])["generated_files"]) == {"md"}
+    assert not (tmp_path / "a" / "daa.docx").exists()
+    with pytest.raises(AuditError):
+        generate_daa(repo, tmp_path / "b", formats=["pdf"])

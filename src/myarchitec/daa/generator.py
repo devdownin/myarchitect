@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.architecture import build_architecture_map
@@ -479,16 +480,36 @@ def render_daa_markdown(k: dict[str, Any]) -> str:
     return redact_text("\n".join(lines).rstrip() + "\n", code_context=True).text
 
 
+DAA_FORMATS = ("md", "json", "docx")
+
+
 def generate_daa(source_path: str | Path, output_dir: str | Path, ref: str | None = None,
-                 extra_excludes: Sequence[str] = (), project_name: str | None = None) -> dict[str, Any]:
-    """Écrit ``daa.md`` et ``daa-knowledge.json`` dans ``output_dir``."""
+                 extra_excludes: Sequence[str] = (), project_name: str | None = None,
+                 formats: Sequence[str] = DAA_FORMATS) -> dict[str, Any]:
+    """Écrit ``daa.md``, ``daa-knowledge.json`` et ``daa.docx`` (avec ses ``figures/``) dans ``output_dir``."""
+    if unknown := [f for f in formats if f not in DAA_FORMATS]:
+        raise AuditError(ErrorCode.INVALID_INPUT, f"Format(s) de DAA inconnu(s) : {', '.join(unknown)}. Attendu : {', '.join(DAA_FORMATS)}.")
+    if not formats:
+        raise AuditError(ErrorCode.INVALID_INPUT, "Aucun format de DAA demandé.")
     local = Path(str(source_path)).expanduser()
     out = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
     k = build_daa_knowledge(source_path, ref=ref, extra_excludes=extra_excludes, project_name=project_name)
-    md, js = out / "daa.md", out / "daa-knowledge.json"
-    md.write_text(render_daa_markdown(k), encoding="utf-8")
-    js.write_text(json.dumps(k, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
-    return {"project_name": k["project_name"], "generated_files": {"md": str(md), "json": str(js)},
+    markdown = render_daa_markdown(k)
+    files: dict[str, str] = {}
+    warnings: list[str] = []
+    if "md" in formats:
+        (out / "daa.md").write_text(markdown, encoding="utf-8")
+        files["md"] = str(out / "daa.md")
+    if "json" in formats:
+        (out / "daa-knowledge.json").write_text(json.dumps(k, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+        files["json"] = str(out / "daa-knowledge.json")
+    if "docx" in formats:
+        from .docx import write_daa_docx
+
+        word = write_daa_docx(k, markdown, out)
+        files["docx"] = word["path"]
+        warnings += [word["warning"]] if word["warning"] else []
+    return {"project_name": k["project_name"], "generated_files": files, "warnings": warnings,
             "summary": {"domains": len(k["domains"]), "components": k["components"]["total"],
                         "endpoints": len(k["interfaces"]["endpoints"]), "flows": len(k["flows"]), "rules": len(k["rules"]),
                         "questions": len(k["questions"]), **k["data_model"]["summary"]}}
