@@ -162,3 +162,27 @@ def test_cross_nav_includes_kafka_portal_and_current_indicator(tmp_path: Path) -
     )
     assert "portal-cross-nav" in kf_html
     assert "audit-dashboard.html" in kf_html
+
+
+def test_analyze_sans_specification_garde_registre_et_controles(tmp_path: Path) -> None:
+    repo = tmp_path / "orders"
+    _create_mini_java_repo(repo)
+    plain, full = tmp_path / "plain", tmp_path / "full"
+    res = run_analyze(str(repo), output_dir=plain, profile="full")
+    run_analyze(str(repo), output_dir=full, profile="full", with_specs=True)
+
+    assert not list((plain / "specs").glob("*.md")) and (full / "specs" / "01-project-overview.md").is_file()
+    assert Path(res["artifacts"]["daa_docx"]).is_file()
+
+    def items(out: Path) -> list[dict]:
+        return json.loads((out / "specs" / "spec-registry.json").read_text(encoding="utf-8"))["items"]
+
+    assert items(plain) == items(full)
+    assert cli_main(["validate-dossier", str(plain), "--source", str(repo)]) == 0
+    index = (plain / "dossier-index.md").read_text(encoding="utf-8")
+    assert "spec-registry.json" in index and "daa/daa.docx" in index
+    assert [ln[3:5] for ln in index.splitlines() if ln.startswith("## ")][:3] == ["1.", "2.", "3."]
+
+    # Une spécification déjà rédigée n'est ni effacée ni présentée comme à jour.
+    again = run_analyze(str(repo), output_dir=full, profile="full")
+    assert "--with-specs" in again["notes"][0] and (full / "specs" / "01-project-overview.md").is_file()

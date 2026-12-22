@@ -13,11 +13,18 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Routes JAX-RS** : `@Path` (classe, interface, sous-ressource), `@ApplicationPath`, constantes et `@RolesAllowed` alimentent les surfaces, le DAA et les exports. Un préfixe connu seulement à l'exécution est noté `/{?}/…`.
 - **Déploiement déclaré dans le DAT** : Kubernetes, Kustomize, valeurs Helm et Docker Compose lus sans rien exécuter, avec diagramme, points d'exposition et points d'attention (secret en clair, image sans version, instance unique…).
 - **Questions ouvertes du DAT** (§ 11.3) : chaque inconnue devient une question avec son destinataire.
+- **DAA en Word** (`daa.docx`) : tout le contenu de `daa.md`, avec les diagrammes en images à taille d'impression, sans nom tronqué. `--formats` choisit les sorties.
 - Les appels tracés d'un point d'entrée (`details.calls`) portent leur appelant (`from`).
 
 ### Modifié
+- **La spécification devient optionnelle.** `myarchitec analyze` et le dossier complet du Studio ne rédigent plus les documents 01 à 03 par défaut ; `--with-specs` (ou la case du Studio) les demande. `spec-registry.json` reste produit : `validate-dossier`, `impact-pr` et le graphe donnent les mêmes résultats. Une spécification déjà présente est conservée et signalée comme non régénérée.
+- Le dossier complet du Studio produit aussi le DAA.
+- **Analyse plus rapide, sorties identiques** : le code n'est lu qu'une fois pour l'audit, le registre, le DAT et le DAA. `MYARCHITEC_NO_SCAN_CACHE=1` désactive cette reprise.
 - `dat-knowledge.json` passe au schéma `1.1.0` (`runtime`, `open_questions`, niveau de diagramme `deployment`). Les lignes `UNKNOWN` n'apparaissent plus dans `dat.md` et `dat.html`, mais restent dans le JSON.
 - Le DAT n'écrit plus les deux scénarios types « Flux synchrone nominal » et « Gestion des erreurs » : ils ne venaient pas du code.
+
+### Corrigé
+- `impact-pr` et `commit_impact` : pour Python et TypeScript, le site d'un appel affichait `call:fichier` au lieu de `fichier:ligne`.
 
 ---
 

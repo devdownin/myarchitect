@@ -55,6 +55,7 @@ from myarchitec.report_mcp.requirements import (
     recommend_packs_for_inventory,
 )
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
+from myarchitec.report_mcp.spec_docx_generator import SPEC_FILENAMES
 from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
 from myarchitec.report_mcp.spec_exporters import export_spec_artifacts
 from myarchitec.report_mcp.template_builder import default_template_path
@@ -648,8 +649,13 @@ def run_analyze(
     allow_exec: bool = False,
     strict: bool = False,
     open_browser: bool = False,
+    with_specs: bool = False,
 ) -> dict[str, Any]:
-    """Point d'entrée unique simplifié (`myarchitec analyze`) adaptant le parcours à la cible."""
+    """Point d'entrée unique simplifié (`myarchitec analyze`) adaptant le parcours à la cible.
+
+    ``with_specs`` rédige aussi les documents de spécification (01 à 03). Sans lui, seul le registre
+    ``specs/spec-registry.json`` est tenu à jour : le graphe et la détection ``STALE`` en dépendent.
+    """
     from myarchitec.daa import generate_daa
     from myarchitec.dat import generate_dat
     from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
@@ -673,6 +679,7 @@ def run_analyze(
         out = (Path("./audit-output") / diag["suggested_subdir"]).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
+    stale_specs = not with_specs and any((out / "specs" / name).is_file() for name in SPEC_FILENAMES)
     pack_list = [p.strip() for p in packs.split(",") if p.strip()] if packs else ["auto"]
     result: dict[str, Any] = {
         "source": source_path,
@@ -725,7 +732,7 @@ def run_analyze(
             source_path=source_path,
             output_dir=out / "specs",
             ref=ref,
-            render_initial_docs=True,
+            render_initial_docs=with_specs,
         )
         dat_res = generate_dat(
             source_path=source_path,
@@ -741,6 +748,7 @@ def run_analyze(
             "specs_html": (spec.get("rendered") or {}).get("html_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
             "daa_md": daa_res["generated_files"]["md"],
+            "daa_docx": daa_res["generated_files"]["docx"],
         }
         result["primary_html"] = (dat_res.get("generated_files") or {}).get("html") or (
             spec.get("rendered") or {}
@@ -759,7 +767,7 @@ def run_analyze(
             output_dir=out / "specs",
             ref=ref,
             audit_results_path=boot["files"]["audit_results"],
-            render_initial_docs=True,
+            render_initial_docs=with_specs,
         )
         dat_res = generate_dat(
             source_path=source_path,
@@ -784,11 +792,15 @@ def run_analyze(
             "specs_docx": (dos.get("specs") or {}).get("docx_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
             "daa_md": daa_res["generated_files"]["md"],
+            "daa_docx": daa_res["generated_files"]["docx"],
             "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
             "index": dos.get("index_path"),
         }
         result["primary_html"] = result["artifacts"].get("audit_html") or result["artifacts"].get("dat_html")
 
+    if stale_specs and effective_profile in ("full", "docs"):
+        result["notes"] = ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
+                           "Relancez avec --with-specs pour la mettre à jour."]
     if open_browser and result.get("primary_html"):
         _open_in_browser(Path(result["primary_html"]))
     return result
@@ -819,13 +831,15 @@ def main(argv: list[str] | None = None) -> int:
         "--profile",
         choices=["auto", "full", "express", "docs", "portfolio"],
         default="auto",
-        help="auto (défaut), full (Audit+Specs+DAT+Dossier), express (CODIR rapide), docs (Specs+DAT), portfolio (multi-dépôts).",
+        help="auto (défaut), full (Audit+DAA+DAT+Dossier), express (CODIR rapide), docs (DAA+DAT), portfolio (multi-dépôts).",
     )
     p_an.add_argument("--audience", choices=["full", "executive"], default="full", help="Format du Word d'audit.")
     p_an.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_an.add_argument("--packs", default=None, help="Packs YAML (défaut: auto).")
     p_an.add_argument("--allow-exec", action="store_true", help="Active les outils externes isolés.")
     p_an.add_argument("--strict", action="store_true", help="Active le mode strict Auto-DAT.")
+    p_an.add_argument("--with-specs", action="store_true",
+                      help="Rédige aussi la spécification fonctionnelle et technique (01 à 03, Word, HTML).")
     p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
     p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -1086,9 +1100,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Dossier d'architecture applicative : domaines, composants, modèle de données, interfaces, flux et questions.",
     )
     p_daa.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
-    p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.md, daa-knowledge.json).")
+    p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.md, daa.docx, daa-knowledge.json).")
     p_daa.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_daa.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
+    p_daa.add_argument("--formats", default="md,json,docx", help="Formats à écrire (défaut : md,json,docx).")
     p_daa.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_kland = sub.add_parser(
@@ -1320,6 +1335,7 @@ def main(argv: list[str] | None = None) -> int:
                 allow_exec=args.allow_exec,
                 strict=args.strict,
                 open_browser=args.open,
+                with_specs=args.with_specs,
             )
         except AuditError as exc:
             if args.json:
@@ -1339,6 +1355,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- Portail principal : {res_an['primary_html']}")
             if res_an.get("index_path"):
                 print(f"- Index dossier : {res_an['index_path']}")
+            for note in res_an.get("notes") or []:
+                print(f"- Attention : {note}")
             print(f"- Ouvrir dans Studio : myarchitec ui --reports-dir \"{Path(res_an['output_dir']).parent}\" --open")
         return 0
 
@@ -1848,7 +1866,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "daa":
                 from myarchitec.daa import generate_daa
 
-                daa = generate_daa(args.source, args.out, ref=args.ref, project_name=args.project_name)
+                daa = generate_daa(args.source, args.out, ref=args.ref, project_name=args.project_name,
+                                   formats=[f.strip() for f in args.formats.split(",") if f.strip()])
             else:
                 from myarchitec.repo_mcp.data_model import extract_data_model
 
@@ -1864,7 +1883,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(daa, indent=2, ensure_ascii=False))
                 return 0
             s = daa["summary"]
-            print(f"Dossier d'architecture applicative -> {daa['generated_files']['md']}")
+            print(f"Dossier d'architecture applicative -> {', '.join(daa['generated_files'].values())}")
             print(f"- {s['domains']} domaine(s), {s['components']} composant(s), {s['endpoints']} point(s) d'entrée")
             print(f"- {s['entities']} entité(s), {s['mismatches']} écart(s) avec le schéma, {s['questions']} question(s) ouverte(s)")
             return 0

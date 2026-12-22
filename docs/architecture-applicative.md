@@ -3,7 +3,8 @@
 Le **DAA** répond à une question : comment l'application est-elle construite ? Il ne contient que ce que le code permet d'établir. Le DAT traite l'exploitation, l'audit traite la conformité.
 
 ```bash
-myarchitec daa <source> --out ./audit-output/daa          # daa.md, daa-knowledge.json
+myarchitec daa <source> --out ./audit-output/daa          # daa.md, daa.docx, daa-knowledge.json
+myarchitec daa <source> --formats md,json                 # sans le Word
 myarchitec data-model <source> --out ./audit-output       # work/data-model.json, evidence/diagrams/data-model.mmd
 myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'il reste un écart élevé
 ```
@@ -24,6 +25,15 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 Une section sans matière n'est pas écrite.
 
 Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+
+### Version Word
+
+`daa.docx` reprend tout `daa.md`, avec page de garde, sommaire et diagrammes en images (dossier `figures/`).
+
+- Les figures sont posées à l'échelle 1 : la police n'y descend pas sous 6 pt et aucun nom n'est tronqué.
+- Au-delà de 28 dépendances, le graphe des composants devient une matrice : la ligne utilise la colonne.
+- Un modèle de données trop grand pour une page ne montre que ses clés, puis que ses noms. La légende le dit. S'il ne tient toujours pas, le Word renvoie à `daa.md`.
+- À l'ouverture, Word propose de mettre à jour les champs : acceptez pour obtenir les numéros de page du sommaire.
 
 ## Ce que lit le modèle de données
 

@@ -376,7 +376,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       <div id="wizIntentCards" class="intent-grid" role="group" aria-label="Choisir le type d'analyse">
         <button type="button" class="intent-card active" data-intent="all-in-one" onclick="selectWizardIntent('all-in-one')">
           <strong>Dossier complet <span class="pill pill-ok">Recommandé</span></strong>
-          <span class="muted">Audit CAT + Spécifications + Auto-DAT C4 + Flux Kafka + Word &amp; HTML</span>
+          <span class="muted">Audit CAT + Architecture applicative (DAA) + Auto-DAT C4 + Flux Kafka + Word &amp; HTML</span>
         </button>
         <button type="button" class="intent-card" data-intent="express" onclick="selectWizardIntent('express')">
           <strong>Synthèse CODIR / CAT</strong>
@@ -414,7 +414,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
             <textarea id="wizVapDocs" rows="2" placeholder="C:\\docs\\VAP-projet.docx"></textarea>
             <label class="fld" for="wizMode">Workflow technique</label>
             <select id="wizMode" onchange="toggleWizardModeOpts()">
-              <option value="all-in-one">Dossier complet : Audit + Specs + Auto-DAT + Kafka (recommandé)</option>
+              <option value="all-in-one">Dossier complet : Audit + DAA + Auto-DAT + Kafka (recommandé)</option>
               <option value="pre-audit+specs">Audit + Spécifications + Dossier unifié</option>
               <option value="pre-audit">Pré-audit d'architecture (Phases 1–3 + DOCX/HTML)</option>
               <option value="pre-audit+dat">Pré-audit + DAT arc42 qualifié (Auto-DAT)</option>
@@ -422,6 +422,9 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
               <option value="spec-discover">Découverte Spécifications fonctionnelles &amp; techniques</option>
               <option value="portfolio">Portefeuille SI multi-dépôts (Kafka + System Landscape)</option>
             </select>
+            <label id="wizSpecsWrap" style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:0.82rem;">
+              <input type="checkbox" id="wizWithSpecs" /> Rédiger aussi la spécification (dossier complet seulement)
+            </label>
             <div id="wizDatOpts" style="display:none;margin-top:8px;padding:8px;border:1px dashed var(--border);border-radius:6px;">
               <label class="fld" for="wizOctopusSnap" style="margin-top:0;">Snapshot Octopus JSON/YAML (optionnel, offline)</label>
               <input type="text" id="wizOctopusSnap" placeholder="C:\\snapshots\\octopus.json" />
@@ -808,7 +811,7 @@ function applyGalleryFilters() {
   if (secKf) secKf.style.display = GALLERY_PROJECTS.length ? '' : 'none';
   if (!GALLERY_PROJECTS.length) {
     grid.innerHTML = '<div class="empty-guide">'
-      + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un dossier complet (Audit CAT + Spécifications + Auto-DAT + Kafka) en 1 clic depuis un chemin local ou une URL Git.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'all-in-one\\')">Analyser un dépôt</button></div>'
+      + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un dossier complet (Audit CAT + DAA + Auto-DAT + Kafka) en 1 clic depuis un chemin local ou une URL Git.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'all-in-one\\')">Analyser un dépôt</button></div>'
       + '<div class="step-box"><h3>2. Cartographier un portefeuille SI</h3><p class="muted">Pointez un dossier contenant plusieurs dépôts pour générer Kafka Transverse et System Landscape (bases partagées).</p><button type="button" class="btn" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'portfolio\\')">Cartographier le SI</button></div>'
       + '<div class="step-box"><h3>3. Connecter un assistant IA</h3><p class="muted">Configurez Gemini CLI, Claude Code, Codex ou ChatGPT sur ce serveur MCP en une commande.</p><button type="button" class="btn" onclick="showTab(\\'panelIntegrations\\')">Connecter IA</button></div>'
       + '</div>';
@@ -1405,7 +1408,8 @@ async function startAuditJob() {
       arch_doc_paths: vapLines,
       run_tools: runTools,
       octopus_snapshot_path: octopusSnap,
-      strict_mode: strictMode
+      strict_mode: strictMode,
+      with_specs: Boolean(document.getElementById('wizWithSpecs')?.checked)
     })
   });
   const data = await resp.json();
@@ -2310,6 +2314,7 @@ def create_studio_app(
             (next(iter(sorted(target_dir.glob("audit-architecture-*.docx"), reverse=True)), None), "Rapport Word (.docx)"),
             (target_dir / "specs" / "specs-dashboard.html", "Portail Spécifications"),
             (next(iter(sorted((target_dir / "specs").glob("specifications-*.docx"), reverse=True)), None) if (target_dir / "specs").is_dir() else None, "Specs Word (.docx)"),
+            (target_dir / "daa" / "daa.docx", "Architecture applicative (.docx)"),
             (target_dir / "dat.html", "Ouvrir DAT arc42"),
             (target_dir / "dat" / "dat.html", "Ouvrir DAT arc42"),
             (target_dir / "kafka-flow.html", "Flux Kafka HTML"),
@@ -2439,6 +2444,7 @@ def create_studio_app(
                     stale_after_days=int(params.get("stale_after_days") or 7),
                 )
             elif mode == "all-in-one":
+                from myarchitec.daa import generate_daa
                 from myarchitec.dat import generate_dat
 
                 _update_job(job_id, phase="Phase 1/4 — Pré-audit d'architecture", progress=20, log="Lancement bootstrap_audit...")
@@ -2451,14 +2457,15 @@ def create_studio_app(
                     run_tools=run_tools,
                     allow_exec=run_tools,
                 )
-                _update_job(job_id, phase="Phase 2/4 — Spécifications fonctionnelles & techniques", progress=45, log="Extraction des spécifications...")
+                _update_job(job_id, phase="Phase 2/4 — Architecture applicative (DAA)", progress=45, log="Lecture des surfaces, du modèle de données et des flux...")
                 bootstrap_spec_workspace(
                     source_path=source_path,
                     output_dir=target_dir / "specs",
                     ref=ref,
                     audit_results_path=boot["files"]["audit_results"],
-                    render_initial_docs=True,
+                    render_initial_docs=bool(params.get("with_specs")),
                 )
+                generate_daa(source_path, target_dir / "daa", ref=ref)
                 _update_job(job_id, phase="Phase 3/4 — Génération Auto-DAT arc42 (C4)", progress=70, log="Lancement generate_dat...")
                 default_map = root / ".myarchitec-studio" / "deployment-mappings.yml"
                 map_arg = params.get("mapping_file") or (str(default_map) if default_map.is_file() else None)
@@ -2649,6 +2656,7 @@ def create_studio_app(
             "mapping_file": str(data.get("mapping_file") or "").strip() or None,
             "octopus_snapshot_path": str(data.get("octopus_snapshot_path") or "").strip() or None,
             "strict_mode": bool(data.get("strict_mode", False)),
+            "with_specs": bool(data.get("with_specs", False)),
             "stale_after_days": int(data.get("stale_after_days") or 7),
         }
         thread = threading.Thread(target=_run_job_worker, args=(job_id, worker_params), daemon=True)
