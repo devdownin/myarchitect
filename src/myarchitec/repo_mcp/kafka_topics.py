@@ -67,6 +67,11 @@ IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
 
 MAX_ARGS_SCAN = 4000
+# Chaînes d'abord : un « // » dans une chaîne n'ouvre pas un commentaire. Quantificateurs possessifs, sans retour arrière.
+_STRING_OR_COMMENT_RE = re.compile(
+    r'''"(?:\\.?|[^"\\\n])*+["\n]?|'(?:\\.?|[^'\\\n])*+['\n]?|//[^\n]*+|/\*.*?(?:\*/|\Z)''', re.DOTALL
+)
+_NOT_NEWLINE_RE = re.compile(r"[^\n]")
 
 
 def blank_java_comments(text: str) -> str:
@@ -75,30 +80,8 @@ def blank_java_comments(text: str) -> str:
     Un ``template.send("x", …)`` commenté n'envoie rien : le lire comme un producteur inventerait un
     topic.
     """
-    out = list(text)
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c in "\"'":
-            q = c
-            i += 1
-            while i < n and text[i] != q and text[i] != "\n":
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-        elif text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                out[i] = " "
-                i += 1
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            for k in range(i, end):
-                if out[k] != "\n":
-                    out[k] = " "
-            i = end
-        else:
-            i += 1
-    return "".join(out)
+    return _STRING_OR_COMMENT_RE.sub(
+        lambda m: _NOT_NEWLINE_RE.sub(" ", m.group()) if m.group().startswith("/") else m.group(), text)
 
 
 def split_call_args(text: str, open_idx: int) -> list[str] | None:

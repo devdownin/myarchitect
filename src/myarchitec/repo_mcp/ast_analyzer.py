@@ -65,9 +65,11 @@ def _excerpt_line(text_lines: list[str], start_line: int, end_line: int | None =
 
 
 def _walk(node: Node):
-    yield node
-    for child in node.children:
-        yield from _walk(child)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.children))
 
 
 def _cyclomatic_complexity(node: Node, src_bytes: bytes, branch_types: frozenset[str]) -> int:

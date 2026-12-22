@@ -93,9 +93,12 @@ def _node_text(node: Node, raw: bytes) -> str:
 
 
 def _walk(node: Node):
-    yield node
-    for ch in node.children:
-        yield from _walk(ch)
+    """Parcours préfixe. Itératif : un générateur récursif repasse par tous ses ancêtres à chaque nœud."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.children))
 
 
 # --- Ce que dit une méthode d'entrée sur elle-même : titre, droits d'accès, erreurs (lot 3) -------------
@@ -1301,7 +1304,8 @@ def link_state_transitions(buckets: dict[str, list[dict[str, Any]]], graph: Any)
     enums = [h for h in buckets["business_rules_hints"] if h.get("kind") == "state_enum" and (h.get("details") or {}).get("values")]
     if not enums:
         return
-    members = [(m, parsed.ctx.path) for parsed in graph.files.values() for m in parsed.members]
+    members = [(m, parsed.ctx.path, m.src[m.node.start_byte : m.node.end_byte].decode("utf-8", errors="replace"))
+               for parsed in graph.files.values() for m in parsed.members]
     for hint in enums:
         name = str(hint["symbol"])
         values = set(hint["details"]["values"])
@@ -1317,8 +1321,7 @@ def link_state_transitions(buckets: dict[str, list[dict[str, Any]]], graph: Any)
         )
         transitions: list[dict[str, Any]] = []
         assigned: dict[str, str] = {}
-        for member, path in members:
-            body = member.src[member.node.start_byte : member.node.end_byte].decode("utf-8", errors="replace")
+        for member, path, body in members:
             if name not in body:
                 continue
             base_line = member.node.start_point[0] + 1

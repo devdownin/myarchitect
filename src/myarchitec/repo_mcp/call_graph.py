@@ -787,8 +787,9 @@ class _MemberWalker:
         self._active_cs_nodes: set[tuple[int, int, str]] = set()
 
     def run(self) -> None:
-        self._collect_locals()
-        for n in _walk(self.node):
+        nodes = list(_walk(self.node))
+        self._collect_locals(nodes)
+        for n in nodes:
             if self.lang == "java":
                 self._java_node(n)
             else:
@@ -798,9 +799,9 @@ class _MemberWalker:
         return n.start_point[0] + 1
 
     # Variables locales et paramètres, sans gestion du masquage : un nom, un type par membre.
-    def _collect_locals(self) -> None:
+    def _collect_locals(self, nodes: Iterable[Node]) -> None:
         src = self.src
-        for n in _walk(self.node):
+        for n in nodes:
             t = n.type
             if t in ("lambda_expression", "simple_lambda_expression", "parenthesized_lambda_expression"):
                 params = n.child_by_field_name("parameters") or (n.named_children[0] if n.named_children else None)
