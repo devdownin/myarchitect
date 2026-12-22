@@ -45,6 +45,7 @@ from .kafka_topics import (
     resolve_code_topics,
 )
 from .call_graph import CONSTRUCTOR, build_call_graph, innermost_spans
+from .jaxrs import extract_jaxrs_endpoints
 from .topology import discover_project_topology
 
 JAVA_LANGUAGE = Language(ts_java.language())
@@ -1182,7 +1183,7 @@ def resolve_messaging(buckets: dict[str, list[dict[str, Any]]], constants: Any =
 
 # Déclencheurs dont on suit les appels vers le code du dépôt.
 CALL_TRACED_KINDS = frozenset(
-    {"spring_http", "aspnet_controller", "mcp_tool", "wcf_operation", "kafka_listener", "kafka_consumer",
+    {"spring_http", "jaxrs_http", "aspnet_controller", "mcp_tool", "wcf_operation", "kafka_listener", "kafka_consumer",
      "scs_stream_listener", "spring_scheduled", "quartz_job", "dotnet_hosted_service"}
 )
 CALL_DEPTH = 2
@@ -1213,7 +1214,7 @@ def apply_path_rules(buckets: dict[str, list[dict[str, Any]]], prefixes: Sequenc
 
     for ep in buckets["endpoints"]:
         det = ep.get("details") or {}
-        if ep.get("kind") != "spring_http" or det.get("access"):
+        if ep.get("kind") not in ("spring_http", "jaxrs_http") or det.get("access"):
             continue
         for rule in rules:
             rd = rule["details"]
@@ -1370,6 +1371,7 @@ def extract_specification_surfaces(
         for root, prefix, label in roots:
             files_scanned += _scan_root(root, prefix, extra_excludes, buckets, label=label, on_file=keep_code)
         prefixes = [prefix for _root, prefix, _label in roots]
+    buckets["endpoints"] += extract_jaxrs_endpoints(code_files, prefixes, java_method_meta)
     resolve_messaging(buckets)
     apply_path_rules(buckets, prefixes)
     if code_files:

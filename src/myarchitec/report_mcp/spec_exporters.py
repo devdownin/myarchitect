@@ -24,6 +24,7 @@ from .calm_exporter import export_calm_architecture
 
 HTTP_KINDS = {
     "spring_http",
+    "jaxrs_http",
     "aspnet_controller",
     "aspnet_minimal_api",
     "csharp_http",
