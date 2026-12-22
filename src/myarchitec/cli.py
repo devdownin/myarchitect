@@ -650,6 +650,7 @@ def run_analyze(
     open_browser: bool = False,
 ) -> dict[str, Any]:
     """Point d'entrée unique simplifié (`myarchitec analyze`) adaptant le parcours à la cible."""
+    from myarchitec.daa import generate_daa
     from myarchitec.dat import generate_dat
     from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
     from myarchitec.repo_mcp.system_landscape import extract_system_landscape
@@ -732,11 +733,14 @@ def run_analyze(
             ref=ref,
             strict_mode=strict,
         )
+        daa_res = generate_daa(source_path, out / "daa", ref=ref)
+        result["daa"] = daa_res["generated_files"]
         result["specs"] = spec.get("rendered") or spec.get("files")
         result["dat"] = dat_res.get("generated_files")
         result["artifacts"] = {
             "specs_html": (spec.get("rendered") or {}).get("html_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            "daa_md": daa_res["generated_files"]["md"],
         }
         result["primary_html"] = (dat_res.get("generated_files") or {}).get("html") or (
             spec.get("rendered") or {}
@@ -763,6 +767,7 @@ def run_analyze(
             ref=ref,
             strict_mode=strict,
         )
+        daa_res = generate_daa(source_path, out / "daa", ref=ref)
         dos = build_project_dossier(
             output_dir=out,
             audience=audience,
@@ -778,6 +783,7 @@ def run_analyze(
             "specs_html": (dos.get("specs") or {}).get("html_path"),
             "specs_docx": (dos.get("specs") or {}).get("docx_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            "daa_md": daa_res["generated_files"]["md"],
             "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
             "index": dos.get("index_path"),
         }
@@ -1064,6 +1070,26 @@ def main(argv: list[str] | None = None) -> int:
     p_kflow.add_argument("--hide-internal", action="store_true", help="Masque les topics techniques (retry, DLT/DLQ, Streams internes) dans les diagrammes.")
     p_kflow.add_argument("--dot", action="store_true", help="Exporte aussi evidence/diagrams/kafka-flow.dot (Graphviz DOT).")
     p_kflow.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_dm = sub.add_parser(
+        "data-model",
+        help="Modèle de données lu dans le code (JPA, EF Core) et comparé aux scripts SQL et ModelSnapshot.",
+    )
+    p_dm.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_dm.add_argument("--out", default="./audit-output", help="Dossier de sortie (evidence/diagrams, work).")
+    p_dm.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_dm.add_argument("--fail-on-mismatch", action="store_true", help="Code de sortie 2 s'il reste un écart de gravité élevée.")
+    p_dm.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_daa = sub.add_parser(
+        "daa",
+        help="Dossier d'architecture applicative : domaines, composants, modèle de données, interfaces, flux et questions.",
+    )
+    p_daa.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.md, daa-knowledge.json).")
+    p_daa.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_daa.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
+    p_daa.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_kland = sub.add_parser(
         "kafka-landscape",
@@ -1816,6 +1842,47 @@ def main(argv: list[str] | None = None) -> int:
             )
         print("Fichiers : " + ", ".join(land["artifacts"].values()))
         return 0
+
+    if args.command in ("data-model", "daa"):
+        try:
+            if args.command == "daa":
+                from myarchitec.daa import generate_daa
+
+                daa = generate_daa(args.source, args.out, ref=args.ref, project_name=args.project_name)
+            else:
+                from myarchitec.repo_mcp.data_model import extract_data_model
+
+                model = extract_data_model(args.source, ref=args.ref, output_dir=args.out)
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.command == "daa":
+            if args.json:
+                print(json.dumps(daa, indent=2, ensure_ascii=False))
+                return 0
+            s = daa["summary"]
+            print(f"Dossier d'architecture applicative -> {daa['generated_files']['md']}")
+            print(f"- {s['domains']} domaine(s), {s['components']} composant(s), {s['endpoints']} point(s) d'entrée")
+            print(f"- {s['entities']} entité(s), {s['mismatches']} écart(s) avec le schéma, {s['questions']} question(s) ouverte(s)")
+            return 0
+        s = model["summary"]
+        failed = args.fail_on_mismatch and s["mismatches_high"] > 0
+        if args.json:
+            print(json.dumps(model, indent=2, ensure_ascii=False, default=str))
+            return 2 if failed else 0
+        print(f"Modèle de données -> {s['entities']} entité(s), {s['relations']} relation(s), {s['schemas']} schéma(s) lu(s)")
+        for m in model["mismatches"][:20]:
+            print(f"- [{m['severity']}] {m['label']} : {m['table']}{'.' + m['column'] if m['column'] else ''}"
+                  f" ({m['code_evidence'] or m['schema_evidence']})")
+        if s["mismatches"] > 20:
+            print(f"- … {s['mismatches'] - 20} autre(s) écart(s) dans le JSON")
+        if s["limits"]:
+            print(f"Relevé partiel : {s['limits']} élément(s) non résolu(s), listés dans le JSON")
+        print("Fichiers : " + ", ".join([*model["artifacts"]["mmd_files"], model["artifacts"]["json"]]))
+        return 2 if failed else 0
 
     if args.command == "kafka-flow":
         from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow

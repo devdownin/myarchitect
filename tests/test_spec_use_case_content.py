@@ -140,7 +140,8 @@ def test_extraction_java_titre_droits_erreurs_appels(tmp_path: Path) -> None:
     assert create["summary"] == "Créer une commande"
     assert create["errors"] == ["409 Commande en double", "IllegalArgumentException"]
     assert [c["symbol"] for c in create["calls"]] == ["OrderService.create", "OrderRepository.save"]
-    assert create["calls"][0] == {"symbol": "OrderService.create", "path": f"{PKG}/OrderService.java", "line": 5}
+    assert create["calls"][0] == {"symbol": "OrderService.create", "path": f"{PKG}/OrderService.java", "line": 5,
+                                  "from": "OrderController.create"}
     # La règle de chemin s'applique quand la méthode n'en porte pas ; la première qui couvre gagne.
     assert create["access"]["rule"] == 'hasAnyRole("SELLER", "ADMIN")'
     assert create["access"]["scope"] == "config"
