@@ -354,8 +354,8 @@ def build_c4_diagrams(
                 mermaid_code="",
                 syntax_valid=True,
                 omitted_reason=(
-                    "Décomposition en composants internes omise : moins de 2 modules distincts "
-                    "identifiés de manière fiable par l'analyse statique."
+                    "Moins de 2 modules de build distincts. Les composants internes (paquets, dépendances) "
+                    "sont dans le dossier d'architecture applicative (DAA)."
                 ),
             )
         )
@@ -411,6 +411,15 @@ def _semantic_svg_columns(spec: C4DiagramSpec) -> list[tuple[str | None, list[C4
             cols.append(("Brokers & Externes", rest))
         return cols
 
+    if spec.level == "deployment":
+        cols = []
+        for label, kinds in (("Exposition", ("external_system",)), ("Charges", ("container",)),
+                             ("Données et messages", ("database", "broker"))):
+            els = [e for e in spec.elements if e.kind in kinds]
+            for i in range(0, len(els), 8):
+                cols.append((label if i == 0 else f"{label} (suite)", els[i : i + 8]))
+        return cols
+
     # Component : grille multi-colonnes (max 5 éléments par colonne)
     cols = []
     chunk = 5
@@ -428,8 +437,9 @@ def render_c4_svg(spec: C4DiagramSpec) -> str:
         return ""
 
     columns = _semantic_svg_columns(spec)
-    marker_solid_id = f"arrow-solid-{spec.level}"
-    marker_dashed_id = f"arrow-dashed-{spec.level}"
+    uid = sanitize_mermaid_id(spec.title) if spec.level == "deployment" else spec.level
+    marker_solid_id = f"arrow-solid-{uid}"
+    marker_dashed_id = f"arrow-dashed-{uid}"
 
     box_w = 210
     box_h = 62
@@ -484,7 +494,8 @@ def render_c4_svg(spec: C4DiagramSpec) -> str:
         stroke = "#1B365D" if confirmed else "#B45309"
         dash = "" if confirmed else ' stroke-dasharray="5 4"'
         marker = f"url(#{marker_solid_id})" if confirmed else f"url(#{marker_dashed_id})"
-        lbl = f"{rel.label} [{rel.status}]"
+        # Vue de déploiement : colonnes et trait pointillé disent déjà le sens et le statut.
+        lbl = "" if spec.level == "deployment" else f"{rel.label} [{rel.status}]"
         short_lbl = lbl if len(lbl) <= 32 else lbl[:31] + "…"
         if sx == tx:
             # Relation intra-colonne : courbe Bézier latérale droite pour éviter de traverser les boîtes

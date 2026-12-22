@@ -54,16 +54,19 @@ from .models import (
     QualityDexItem,
     QualityDexPosture,
     RiskItemDat,
+    RuntimeTopology,
     SecurityAxisItem,
     SecurityPosture,
     SourceSyncRecord,
 )
+from .open_questions import build_open_questions
 from .octopus import (
     OctopusReadOnlyClient,
     load_deployment_mappings,
     load_deployment_snapshot,
     resolve_component_mapping,
 )
+from .runtime_topology import build_runtime_topology
 
 
 def _now_iso() -> str:
@@ -202,7 +205,14 @@ def _build_security_posture(
     inventory: dict[str, Any],
     deployment: DeploymentSnapshot | None,
     security_boundaries: list[dict[str, Any]] | None = None,
+    runtime: RuntimeTopology | None = None,
 ) -> SecurityPosture:
+    workloads = [w for w in runtime.workloads if w.platform != "compose"] if runtime else []
+    accounts = sorted({w.service_account for w in workloads if w.service_account})
+    with_secrets = [w for w in workloads if w.secrets]
+    exposed = [e for e in runtime.exposures if e.external] if runtime else []
+    with_tls = [e for e in exposed if e.tls]
+    policies = runtime.network_policies if runtime else []
     hits = heuristics.get("heuristics", [])
     by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
     deps = inventory.get("dependencies", [])
@@ -288,9 +298,11 @@ def _build_security_posture(
         ),
         _axis(
             "Identités techniques & comptes de service",
-            "Comptes de service (Kubernetes ServiceAccount, Managed Identity, IAM Role) non observés.",
-            FactQualification.UNKNOWN,
-            ConfidenceLevel.NONE,
+            f"Comptes de service Kubernetes déclarés : {', '.join(accounts[:6])}." if accounts
+            else "Comptes de service (Kubernetes ServiceAccount, Managed Identity, IAM Role) non observés.",
+            FactQualification.DECLARED if accounts else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if accounts else ConfidenceLevel.NONE,
+            refs=[w.evidence for w in workloads if w.service_account][:5],
             gaps=["Recenser les identités techniques et vérifier le principe de moindre privilège."],
         ),
         _axis(
@@ -299,11 +311,15 @@ def _build_security_posture(
                 f"{len(sens_vars)} variable(s) sensible(s) référencée(s) dans le fournisseur de déploiement "
                 "(noms uniquement, valeurs filtrées)."
                 if sens_vars
+                else f"{len(with_secrets)} charge(s) lisent leurs secrets dans des objets Kubernetes ("
+                f"{', '.join(sorted({s for w in with_secrets for s in w.secrets})[:6])}). Rotation non documentée."
+                if with_secrets
                 else "Gestion et politique de rotation des secrets non documentées."
             )
             + (f" ATTENTION : {sec_hits} alerte(s) SEC-001 dans le dépôt." if sec_hits else ""),
-            FactQualification.CONFLICT if sec_hits else (FactQualification.DECLARED if sens_vars else FactQualification.UNKNOWN),
-            ConfidenceLevel.HIGH if (sec_hits or sens_vars) else ConfidenceLevel.NONE,
+            FactQualification.CONFLICT if sec_hits else (FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.UNKNOWN),
+            ConfidenceLevel.HIGH if (sec_hits or sens_vars or with_secrets) else ConfidenceLevel.NONE,
+            refs=[w.evidence for w in with_secrets][:5],
             gaps=(["Supprimer tout secret en dur détecté par SEC-001."] if sec_hits else [])
             + ["Documenter le coffre de secrets (Vault/KeyVault/KMS) et la fréquence de rotation."],
         ),
@@ -316,16 +332,22 @@ def _build_security_posture(
         ),
         _axis(
             "Chiffrement au repos et en transit",
-            "Indices TLS/HTTPS détectés en transit ; chiffrement au repos non vérifiable par analyse statique." if has_tls else "Chiffrement en transit et au repos non prouvé.",
-            FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
-            ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            f"TLS déclaré sur {len(with_tls)} exposition(s) externe(s) sur {len(exposed)} ; chiffrement au repos non vérifiable ici." if exposed
+            else "Indices TLS/HTTPS détectés en transit ; chiffrement au repos non vérifiable par analyse statique." if has_tls
+            else "Chiffrement en transit et au repos non prouvé.",
+            FactQualification.DECLARED if exposed else FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if exposed else ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            refs=[e.evidence for e in exposed][:5],
             gaps=["Confirmer TLS 1.2+/1.3 sur tous les flux et le chiffrement au repos des stockages."],
         ),
         _axis(
             "Exposition réseau & segmentation",
-            "Exposition réseau partiellement inférée depuis les manifestes ; règles pare-feu/NetworkPolicy non observées.",
-            FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
-            ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            f"Exposé hors du cluster : {', '.join(f'{e.name} ({e.kind})' for e in exposed[:6]) or 'rien de déclaré'} ; "
+            f"{len(policies)} NetworkPolicy déclarée(s)." if exposed or policies
+            else "Exposition réseau et règles de filtrage non déclarées dans le dépôt.",
+            FactQualification.DECLARED if exposed or policies else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if exposed or policies else ConfidenceLevel.NONE,
+            refs=[*(e.evidence for e in exposed), *policies][:5],
             gaps=["Documenter la zone réseau (DMZ/interne), les Ingress et les NetworkPolicies."],
         ),
         _axis(
@@ -446,6 +468,10 @@ def _build_quality_dex_posture(
         observed_metrics=observations,
         missing_items=missing,
     )
+
+
+# Un nom de répertoire de sources n'est pas un composant.
+_DIRECTORY_NAMES = frozenset({"src", "app", "source", "sources", "main", "code", "."})
 
 
 def reconcile_knowledge(
@@ -631,7 +657,7 @@ def reconcile_knowledge(
     conflicts_count = sum(1 for d in divergences if d.category in ("git_vs_deployment", "security_gap") or d.severity == "critical")
     has_mapping_problem = bool(model.mapping_issues)
     covered_sections = 12
-    if model.deployment is None:
+    if model.deployment is None and model.runtime is None:
         covered_sections -= 1
     if not model.adrs_validated and not model.adrs_proposed:
         covered_sections -= 1
@@ -660,6 +686,8 @@ def reconcile_knowledge(
             "Toute déduction algorithmique ou IA est marquée `INFERRED` et ne constitue jamais un fait établi sans validation humaine.",
         ],
     )
+
+    model.open_questions = build_open_questions(model)
 
     # Mode strict : interdit toute affirmation DECLARED/OBSERVED sans preuve et tout diagramme invalide
     if strict_mode:
@@ -738,6 +766,8 @@ def build_architecture_knowledge(
                     )
         except Exception:  # noqa: BLE001
             sec_surfaces = []
+
+        runtime, runtime_diagrams = build_runtime_topology(root)
 
         # Identité déclarée (catalog-info.yaml) vs inférée
         resolver = IdentityResolver(root)
@@ -901,6 +931,8 @@ def build_architecture_knowledge(
         raw_containers: list[ContainerBlock] = []
         for comp in selected_comps[:14]:
             cname = str(comp.get("name") or comp.get("id") or resolved_cid)
+            if len(selected_comps) == 1 and cname.lower() in _DIRECTORY_NAMES:
+                cname = resolved_cid
             cpath = str(comp.get("path") or ".")
             comp_fws = [str(x) for x in (comp.get("frameworks") or []) if str(x).strip()]
             comp_tech = ", ".join(comp_fws[:3]) if comp_fws else (", ".join(stacks[:3]) if stacks else "Application")
@@ -969,6 +1001,14 @@ def build_architecture_knowledge(
             if kw in dep_names_low:
                 _add_ds(label)
 
+        # Un cluster qui déploie un moteur relationnel tranche entre ceux que le code sait utiliser.
+        deployed = {engine for w in (runtime.workloads if runtime else []) if w.platform != "compose" for i in w.images
+                    for token, engine in (("postgres", "PostgreSQL"), ("mysql", "MySQL"), ("mariadb", "MySQL"),
+                                          ("mssql", "SQL Server"), ("oracle", "Oracle DB")) if token in i.lower()}
+        if deployed & set(datastores):
+            relational = {"PostgreSQL", "MySQL", "SQL Server", "Oracle DB", "H2"}
+            datastores = [d for d in datastores if d not in relational or d in deployed]
+
         brokers: list[str] = []
 
         def _add_broker(raw_label: str) -> None:
@@ -1017,25 +1057,15 @@ def build_architecture_knowledge(
             brokers=brokers,
             external_systems=external_systems,
             has_oidc_or_ingress=has_oidc_or_ingress,
-            modules_for_components=modules,
-        )
+            modules_for_components=[m for m in modules if m.lower() not in _DIRECTORY_NAMES],
+        ) + runtime_diagrams
 
         # Scénarios dynamiques
+        # Aucun scénario type : les flux lus dans le code sont dans le DAA.
         dynamics: list[FlowScenario] = [
-            FlowScenario(
-                name="Flux synchrone nominal",
-                kind="nominal",
-                description="Requête entrante traitée par les conteneurs applicatifs (détails fonctionnels à confirmer).",
-                participants=[c.name for c in raw_containers[:3]],
-                qualification=FactQualification.INFERRED,
-            ),
-            FlowScenario(
-                name="Gestion des erreurs & mode dégradé",
-                kind="error",
-                description="Stratégie retry / circuit-breaker / fallback non observée en exécution.",
-                participants=[c.name for c in raw_containers[:2]],
-                qualification=FactQualification.UNKNOWN,
-            ),
+            FlowScenario(name=f"Traitement planifié {w.name}", kind="async", description=f"CronJob `{w.schedule}`.",
+                         participants=[w.name], qualification=FactQualification.DECLARED, evidence_refs=[w.evidence])
+            for w in (runtime.workloads if runtime else []) if w.schedule
         ]
         if brokers:
             dynamics.append(
@@ -1137,7 +1167,7 @@ def build_architecture_knowledge(
             )
         ]
 
-        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces)
+        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime)
         quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
 
         mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"
@@ -1189,6 +1219,7 @@ def build_architecture_knowledge(
             mapping=resolved_mapping,
             mapping_issues=mapping_issues,
             deployment=deployment_snap,
+            runtime=runtime,
             facts=facts,
             constraints=constraints,
             architecture_strategy=strategy,

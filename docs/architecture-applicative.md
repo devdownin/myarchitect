@@ -23,6 +23,8 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 
 Une section sans matière n'est pas écrite.
 
+Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+
 ## Ce que lit le modèle de données
 
 | Source | Lu | Non lu |

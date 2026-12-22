@@ -7,8 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-DAT_SCHEMA_VERSION = "1.0.0"
-DAT_TEMPLATE_VERSION = "1.0.0"
+DAT_SCHEMA_VERSION = "1.1.0"
+DAT_TEMPLATE_VERSION = "1.1.0"
 DAT_GENERATOR_NAME = "MyArchitec Auto-DAT Engine"
 
 
@@ -245,7 +245,7 @@ class C4Relation(DatBaseModel):
 
 
 class C4DiagramSpec(DatBaseModel):
-    level: Literal["context", "container", "component"]
+    level: Literal["context", "container", "component", "deployment"]
     title: str
     elements: list[C4Element] = Field(default_factory=list)
     relations: list[C4Relation] = Field(default_factory=list)
@@ -253,6 +253,77 @@ class C4DiagramSpec(DatBaseModel):
     syntax_valid: bool = True
     syntax_errors: list[str] = Field(default_factory=list)
     omitted_reason: str | None = None
+
+
+class RuntimeLink(DatBaseModel):
+    target: str
+    reason: str
+    qualification: FactQualification = FactQualification.INFERRED
+
+
+class RuntimeWorkload(DatBaseModel):
+    """Charge déployée, telle que le dépôt la déclare. Ne porte aucune valeur de variable ou de secret."""
+
+    name: str
+    kind: str
+    platform: Literal["kubernetes", "helm", "compose"]
+    environment: str | None = None
+    namespace: str | None = None
+    role: Literal["application", "database", "broker", "platform"] = "application"
+    images: list[str] = Field(default_factory=list)
+    replicas: int | None = None
+    autoscaling: str | None = None
+    schedule: str | None = None
+    ports: list[str] = Field(default_factory=list)
+    probes: list[str] = Field(default_factory=list)
+    resources: str | None = None
+    secrets: list[str] = Field(default_factory=list)
+    configs: list[str] = Field(default_factory=list)
+    service_account: str | None = None
+    volumes: list[str] = Field(default_factory=list)
+    depends_on: list[RuntimeLink] = Field(default_factory=list)
+    qualification: FactQualification = FactQualification.DECLARED
+    evidence: str
+
+
+class RuntimeExposure(DatBaseModel):
+    name: str
+    kind: str
+    platform: Literal["kubernetes", "helm", "compose"]
+    environment: str | None = None
+    namespace: str | None = None
+    hosts: list[str] = Field(default_factory=list)
+    ports: list[str] = Field(default_factory=list)
+    tls: bool = False
+    external: bool = False
+    targets: list[str] = Field(default_factory=list)
+    evidence: str
+
+
+class RuntimeFinding(DatBaseModel):
+    finding_id: str
+    severity: Literal["high", "medium", "low"]
+    title: str
+    detail: str
+    advice: str
+    evidence: list[str] = Field(default_factory=list)
+
+
+class RuntimeTopology(DatBaseModel):
+    workloads: list[RuntimeWorkload] = Field(default_factory=list)
+    exposures: list[RuntimeExposure] = Field(default_factory=list)
+    findings: list[RuntimeFinding] = Field(default_factory=list)
+    network_policies: list[str] = Field(default_factory=list)
+    limits: list[str] = Field(default_factory=list)
+
+
+class OpenQuestion(DatBaseModel):
+    """Ce que le dépôt n'établit pas, adressé à la personne qui peut répondre."""
+
+    question_id: str
+    question: str
+    recipient: str
+    why: str
 
 
 class ContainerBlock(DatBaseModel):
@@ -391,6 +462,8 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     mapping: DeploymentMapping | None = None
     mapping_issues: list[str] = Field(default_factory=list)
     deployment: DeploymentSnapshot | None = None
+    runtime: RuntimeTopology | None = None
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
     facts: list[QualifiedFact] = Field(default_factory=list)
     constraints: list[QualifiedFact] = Field(default_factory=list)
     architecture_strategy: list[QualifiedFact] = Field(default_factory=list)

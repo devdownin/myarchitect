@@ -10,7 +10,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ### Ajouté
 - **Modèle de données** (`myarchitec data-model`, outil MCP `data_model_graph`) : entités, attributs, clés, relations et héritage lus dans le code JPA/Hibernate et EF Core (conventions, annotations, Fluent API), sans compilation, avec `erDiagram` Mermaid. Le modèle est comparé aux scripts SQL rejoués dans l'ordre et aux `ModelSnapshot` EF Core ; chaque écart cite ses deux preuves. `--fail-on-mismatch` sert de garde-fou en CI.
 - **Dossier d'architecture applicative** (`myarchitec daa`, outil MCP `generate_daa`) : `daa.md` et `daa-knowledge.json`, produits aussi par `myarchitec analyze` et liés depuis `dossier-index.md`. Une section sans matière n'est pas écrite ; l'inconnue devient une question avec son destinataire.
+- **Routes JAX-RS** : `@Path` (classe, interface, sous-ressource), `@ApplicationPath`, constantes et `@RolesAllowed` alimentent les surfaces, le DAA et les exports. Un préfixe connu seulement à l'exécution est noté `/{?}/…`.
+- **Déploiement déclaré dans le DAT** : Kubernetes, Kustomize, valeurs Helm et Docker Compose lus sans rien exécuter, avec diagramme, points d'exposition et points d'attention (secret en clair, image sans version, instance unique…).
+- **Questions ouvertes du DAT** (§ 11.3) : chaque inconnue devient une question avec son destinataire.
 - Les appels tracés d'un point d'entrée (`details.calls`) portent leur appelant (`from`).
+
+### Modifié
+- `dat-knowledge.json` passe au schéma `1.1.0` (`runtime`, `open_questions`, niveau de diagramme `deployment`). Les lignes `UNKNOWN` n'apparaissent plus dans `dat.md` et `dat.html`, mais restent dans le JSON.
+- Le DAT n'écrit plus les deux scénarios types « Flux synchrone nominal » et « Gestion des erreurs » : ils ne venaient pas du code.
 
 ---
 
