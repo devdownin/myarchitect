@@ -15,8 +15,8 @@
 | Composant | `{{component_id}}` | `{{identity_qualification}}` |
 | Système parent | {{#if system}}{{system}}{{else}}Non déclaré (`UNKNOWN`){{/if}} | `{{identity_qualification}}` |
 | Équipe responsable (`owner`) | {{#if owner}}{{owner}}{{else}}Non déclaré (`UNKNOWN`){{/if}} | `{{identity_qualification}}` |
-| Criticité applicative métier | {{#if business_criticality}}{{business_criticality.value}}{{else}}Non déclarée (`UNKNOWN`){{/if}} | {{#if business_criticality}}`{{business_criticality.qualification}}`{{else}}`UNKNOWN`{{/if}} |
-
+{{#if criticality_known}}| Criticité applicative métier | {{business_criticality.value}} | `{{business_criticality.qualification}}` |
+{{/if}}
 ### Faits clés qualifiés
 
 | ID | Libellé | Valeur | Qualification | Confiance | Source |
@@ -29,11 +29,14 @@
 
 ## 2. Contraintes d'architecture
 
+{{#if constraints}}
 | ID | Contrainte | Valeur | Qualification | Source |
 |---|---|---|---|---|
 {{#each constraints}}| `{{fact_id}}` | {{label}} | {{value}} | `{{qualification}}` | {{provenance.source}} |
-{{else}}| — | Aucune contrainte déclarée | — | `UNKNOWN` | — |
 {{/each}}
+{{else}}
+_Rien d'établi par le dépôt : voir les questions ouvertes (§ 11.3)._
+{{/if}}
 
 ---
 
@@ -91,15 +94,77 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 ## 6. Vue dynamique et flux
 
+Les flux applicatifs, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
+
+{{#if dynamics}}
 | Scénario | Type | Participants | Description | Qualification |
 |---|---|---|---|---|
 {{#each dynamics}}| {{name}} | `{{kind}}` | {{participants}} | {{description}} | `{{qualification}}` |
-{{else}}| — | — | — | Aucun scénario dynamique identifié | `UNKNOWN` |
 {{/each}}
+{{/if}}
 
 ---
 
 ## 7. Vue de déploiement et réalité opérationnelle
+
+### 7.0 Déploiement déclaré dans le dépôt
+
+{{#if runtime_view}}
+{{#if runtime_view.compose_only}}
+Le dépôt ne décrit qu'un environnement Docker Compose. Rien ne prouve qu'il serve en production.
+{{else}}
+Ce que les manifestes demandent, pas ce qui tourne réellement.
+{{/if}}
+
+{{#each runtime_view.diagrams}}
+#### {{title}}
+
+```mermaid
+{{{mermaid_code}}}
+```
+
+{{/each}}
+{{#if runtime_view.workloads}}
+| Charge | Nature | Cible | Image | Instances | Sondes | Dépend de | Preuve |
+|---|---|---|---|---|---|---|---|
+{{#each runtime_view.workloads}}| **{{name}}** | {{kind}} | {{target}} | `{{image}}` | {{count}} | {{probes}} | {{needs}} | `{{evidence}}` |
+{{/each}}
+{{/if}}
+{{#if runtime_view.more}}
+_{{runtime_view.more}} charge(s) de plus dans `dat-knowledge.json`._
+{{/if}}
+
+{{#if runtime_view.exposures}}
+#### Points d'exposition
+
+| Nom | Nature | Hôtes ou ports | TLS | Vers | Preuve |
+|---|---|---|---|---|---|
+{{#each runtime_view.exposures}}| `{{name}}` | {{kind}} | {{hosts}} | {{tls}} | {{targets}} | `{{evidence}}` |
+{{/each}}
+{{/if}}
+
+{{#if runtime_view.findings}}
+#### Points d'attention
+
+| ID | Gravité | Constat | Concerne | Conseil | Preuve |
+|---|---|---|---|---|---|
+{{#each runtime_view.findings}}| `{{finding_id}}` | {{severity}} | {{title}} | {{detail}} | {{advice}} | {{{evidence}}} |
+{{/each}}
+{{/if}}
+
+{{#if runtime_view.dev_summary}}
+Docker Compose décrit par ailleurs {{runtime_view.dev_summary}}
+{{/if}}
+
+{{#if runtime_view.limits}}
+**Limites de lecture :**
+
+{{#each runtime_view.limits}}- {{this}}
+{{/each}}
+{{/if}}
+{{else}}
+_Aucun manifeste Kubernetes, Helm ou Docker Compose dans le dépôt : voir les questions ouvertes (§ 11.3)._
+{{/if}}
 
 ### 7.1 Mapping Git ↔ Fournisseur de déploiement
 
@@ -114,7 +179,7 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 | Statut du mapping | **`{{mapping.status}}`** |
 | Validé par / le | {{#if mapping.validated_by}}{{mapping.validated_by}} ({{mapping.validated_at}}){{else}}Non validé humainement{{/if}} |
 {{else}}
-> **Mapping absent (`UNKNOWN`)** : aucune correspondance Git ↔ fournisseur de déploiement validée.
+_Aucun outil de déploiement raccordé._
 {{/if}}
 
 {{#if mapping_issues}}
@@ -149,7 +214,7 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 - **Taux de succès :** {{#if deployment_success_rate_label}}{{deployment_success_rate_label}}{{else}}Non calculable (`UNKNOWN`){{/if}}
 - **Méthode de calcul :** {{deployment.success_metrics.calculation_method}}
 {{else}}
-> **Section partielle (`UNKNOWN`)** : données de déploiement non disponibles ou connecteur non configuré. La génération du DAT s'est poursuivie sans bloquer.
+_Aucune donnée de déploiement observée : voir les questions ouvertes (§ 11.3)._
 {{/if}}
 
 ---
@@ -158,11 +223,14 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 > **Règle de sécurité :** aucune valeur de variable sensible (Octopus ou dépôt) n'est jamais stockée ni exposée dans ce document — {{security_redaction_summary}}.
 
+{{#if security.axes}}
 | Axe de sécurité | Constat / Posture | Qualification | Confiance | Lacunes à traiter |
 |---|---|---|---|---|
 {{#each security.axes}}| **{{axis}}** | {{summary}} | `{{qualification}}` | `{{confidence}}` | {{#if gaps}}{{gaps}}{{else}}—{{/if}} |
-{{else}}| — | Aucun axe évalué | `UNKNOWN` | `NONE` | — |
 {{/each}}
+{{/if}}
+
+Les axes absents ne sont pas établis par le dépôt : ils figurent dans les questions ouvertes (§ 11.3).
 
 ---
 
@@ -173,7 +241,7 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 | ID | Titre | Décision | Qualification | Source |
 |---|---|---|---|---|
 {{#each adrs_validated}}| `{{adr_id}}` | {{title}} | {{decision}} | `{{qualification}}` | {{source_ref}} |
-{{else}}| — | Aucune ADR validée détectée dans le dépôt | — | `UNKNOWN` | — |
+{{else}}| — | Aucune ADR validée détectée dans le dépôt | — | — | — |
 {{/each}}
 
 ### 9.2 Propositions de décisions à confirmer
@@ -195,7 +263,7 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 | Métrique / ENF | Objectif | Qualification | Preuves | Notes |
 |---|---|---|---|---|
 {{#each quality_dex.declared_objectives}}| {{metric}} | `{{value}}` | `{{qualification}}` | {{evidence_refs}} | {{notes}} |
-{{else}}| — | Aucun objectif SLO/RTO/RPO déclaré | `UNKNOWN` | — | À formaliser avec l'exploitation |
+{{else}}| — | Aucun objectif déclaré, voir § 11.3 | — | — | — |
 {{/each}}
 
 ### 10.2 Configurations d'exploitation déclarées / inférées
@@ -203,13 +271,13 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 | Paramètre / Capacité | Valeur / État | Qualification | Notes |
 |---|---|---|---|
 {{#each quality_dex.declared_configurations}}| {{metric}} | {{value}} | `{{qualification}}` | {{notes}} |
-{{else}}| — | Aucune configuration d'exploitation détectée | `UNKNOWN` | — |
+{{else}}| — | Aucune configuration d'exploitation détectée | — | — |
 {{/each}}
 
 ### 10.3 Observations d'exploitation
 
 {{#each quality_dex.observed_metrics}}- **{{metric}}** (`{{qualification}}`) : {{value}}
-{{else}}- Aucune observation runtime disponible (`UNKNOWN`).
+{{else}}- Aucune source de supervision raccordée.
 {{/each}}
 
 ---
@@ -230,6 +298,16 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 |---|---|---|---|---|---|
 {{#each risks}}| `{{risk_id}}` | {{title}} | `{{criticality}}` | `{{probability}}` | {{impact}} | {{recommendation}} |
 {{else}}| — | Aucun risque critique ou élevé consolidé | — | — | — | — |
+{{/each}}
+
+### 11.3 Questions ouvertes
+
+Le dépôt ne répond pas à ces questions. Chacune a un destinataire.
+
+| N° | Question | À poser à | Pourquoi |
+|---|---|---|---|
+{{#each open_questions}}| `{{question_id}}` | {{question}} | {{recipient}} | {{why}} |
+{{else}}| — | Aucune question ouverte | — | — |
 {{/each}}
 
 ---
@@ -260,9 +338,7 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 ### Informations manquantes
 
-{{#each completeness.missing_items}}- {{this}}
-{{else}}- Aucune information manquante critique relevée.
-{{/each}}
+{{missing_count}} information(s) manquante(s), détaillées dans `dat-knowledge.json` et formulées en questions au § 11.3.
 
 ### Éléments nécessitant une validation humaine
 

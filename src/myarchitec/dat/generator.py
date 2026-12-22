@@ -21,6 +21,7 @@ from .knowledge_builder import build_architecture_knowledge
 from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
 
+MAX_WORKLOAD_ROWS = 40
 DEFAULT_TEMPLATE_REL = "templates/dat-arc42.v1.md.hbs"
 
 
@@ -38,6 +39,53 @@ def _sanitize_md_table_cells(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {k: _sanitize_md_table_cells(v) for k, v in obj.items()}
     return obj
+
+
+def _established_only(data: dict[str, Any]) -> dict[str, Any]:
+    """Lignes que le dépôt établit. Le reste est dans les questions ouvertes, et entier dans le JSON."""
+
+    def known(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [x for x in rows if x.get("qualification") != "UNKNOWN"]
+
+    dex = data["quality_dex"]
+    return {
+        "facts": known(data["facts"]), "constraints": known(data["constraints"]),
+        "architecture_strategy": known(data["architecture_strategy"]), "dynamics": known(data["dynamics"]),
+        "security": {**data["security"], "axes": known(data["security"]["axes"])},
+        "quality_dex": {**dex, "observed_metrics": known(dex["observed_metrics"])},
+        "criticality_known": (data.get("business_criticality") or {}).get("qualification") not in (None, "UNKNOWN"),
+    }
+
+
+def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
+    """Déploiement déclaré, prêt pour le gabarit : la cible d'exploitation d'abord, Compose résumé s'il y en a une autre."""
+    topo = model.runtime
+    if topo is None:
+        return None
+    severity = {"high": "élevée", "medium": "moyenne", "low": "faible"}
+    main = [w for w in topo.workloads if w.platform != "compose"] or topo.workloads
+    dev = [w for w in topo.workloads if w.platform == "compose"] if main is not topo.workloads else []
+    roles = {"application": "application", "database": "données", "broker": "messages", "platform": "outillage"}
+    rows = [{
+        "name": w.name, "kind": f"{w.kind}, {roles[w.role]}", "target": w.environment or w.namespace or "non précisé",
+        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "1 (défaut)"),
+        "probes": ", ".join(w.probes) or "aucune", "needs": ", ".join(d.target for d in w.depends_on) or "–",
+        "evidence": w.evidence, "qualification": w.qualification.value,
+    } for w in sorted(main, key=lambda w: (list(roles).index(w.role), w.environment or "", w.name))]
+    exposures = [{
+        "name": e.name, "kind": e.kind, "hosts": ", ".join(e.hosts) or ", ".join(e.ports) or "–", "tls": "oui" if e.tls else "non",
+        "targets": ", ".join(e.targets) or "–", "evidence": e.evidence} for e in topo.exposures if e.external]
+    findings = [{**f.model_dump(mode="json"), "severity": severity[f.severity], "evidence": ", ".join(f"`{x}`" for x in f.evidence[:3])}
+                for f in topo.findings]
+    names = list(dict.fromkeys(w.name for w in dev))
+    view = _sanitize_md_table_cells({"workloads": rows[:MAX_WORKLOAD_ROWS], "exposures": exposures, "findings": findings})
+    return {
+        **view, "diagrams": [d.model_dump(mode="json") for d in model.c4_diagrams if d.level == "deployment"],
+        "more": str(len(rows) - MAX_WORKLOAD_ROWS) if len(rows) > MAX_WORKLOAD_ROWS else "",
+        "compose_only": bool(topo.workloads) and all(w.platform == "compose" for w in topo.workloads),
+        "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
+        "limits": topo.limits,
+    }
 
 
 def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]:
@@ -58,6 +106,11 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
             data[table_key] = _sanitize_md_table_cells(data[table_key])
     if isinstance(data.get("security"), dict) and data["security"].get("axes"):
         data["security"]["axes"] = _sanitize_md_table_cells(data["security"]["axes"])
+    data.update(_established_only(data))
+    data["runtime_view"] = _runtime_view(model)
+    data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
+    data["missing_count"] = str(len(model.completeness.missing_items)) if model.completeness else "0"
+
     gen_meta_payload = {"generation_metadata": data["generation_metadata"]}
     data["generation_metadata_yaml"] = yaml.safe_dump(
         gen_meta_payload,
@@ -496,6 +549,7 @@ def render_dat_outputs(
         forbid_residual_placeholders=True,
         forbid_secrets=True,
     )
+    rendered_md = re.sub(r"\n{3,}", "\n\n", rendered_md)
     _validate_rendered_dat_markdown(rendered_md, model)
 
     generated: dict[str, str] = {}

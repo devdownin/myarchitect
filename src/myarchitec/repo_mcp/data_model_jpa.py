@@ -12,6 +12,8 @@ from typing import Any
 from tree_sitter import Language, Node, Parser
 import tree_sitter_java as ts_java
 
+from .java_constants import JavaConstants
+
 _LANG = Language(ts_java.language())
 RELATIONS = {"ManyToOne": "N-1", "OneToOne": "1-1", "OneToMany": "1-N", "ManyToMany": "N-N"}
 _TYPE_DECLS = ("class_declaration", "record_declaration")
@@ -95,7 +97,7 @@ class JpaReader:
     def __init__(self, spring_naming: dict[str, bool] | None = None, custom_naming: set[str] | None = None) -> None:
         self._parser = Parser(_LANG)
         self.classes: dict[tuple[str, str], dict[str, Any]] = {}
-        self.constants: dict[str, set[tuple[str, str]]] = {}  # nom -> (expression, classe)
+        self.constants = JavaConstants()
         self.spring_naming = spring_naming or {}
         self.custom_naming = custom_naming or set()
         self.limits: list[dict[str, Any]] = []
@@ -123,11 +125,11 @@ class JpaReader:
             nested = f"{outer}.{name}" if outer else name
             body = c.child_by_field_name("body")
             if body is not None:
-                self._constants(body, name)
+                self.constants.index(body, name)
                 self._visit(body, service, rel, package, imports, nested)
                 for sub in body.children:
                     if sub.type == "enum_body_declarations":
-                        self._constants(sub, name)
+                        self.constants.index(sub, name)
             if c.type not in _TYPE_DECLS:
                 continue
             anns, words, ann_list = _modifiers(c)
@@ -144,17 +146,6 @@ class JpaReader:
                 "overrides": _overrides(ann_list), "super": sup_name, "imports": imports,
                 "members": self._members(c, body),
             }
-
-    def _constants(self, body: Node, owner: str) -> None:
-        for c in body.children:
-            if c.type not in ("field_declaration", "constant_declaration"):
-                continue
-            for d in c.children_by_field_name("declarator"):
-                val = d.child_by_field_name("value")
-                if val is not None and _text(c.child_by_field_name("type")).endswith("String"):
-                    n = _text(d.child_by_field_name("name"))
-                    for key in (n, f"{owner}.{n}"):
-                        self.constants.setdefault(key, set()).add((_text(val), owner))
 
     @staticmethod
     def _members(decl: Node, body: Node | None) -> list[dict[str, Any]]:
@@ -203,24 +194,6 @@ class JpaReader:
         hits = [c for c in self.classes.values() if c["name"] == simple and c["kind"] != "Plain"]
         return hits[0] if len(hits) == 1 else None
 
-    def _constant(self, expr: str, owner: str, depth: int = 0) -> str | None:
-        """Littéral, constante, alias de constante ou concaténation ; ``None`` si une seule partie échappe."""
-        if depth > 6:
-            return None
-        parts = re.findall(r'"(?:[^"\\]|\\.)*"|[^+\s"]+', expr)
-        out = ""
-        for part in parts:
-            if part.startswith('"'):
-                out += part[1:-1]
-                continue
-            hits = (self.constants.get(f"{owner}.{part}") or self.constants.get(".".join(part.split(".")[-2:]))
-                    or self.constants.get(part) or set())
-            values = {self._constant(e, o, depth + 1) for e, o in hits}
-            if len(values) != 1 or None in values:
-                return None
-            out += str(next(iter(values)))
-        return out if parts else None
-
     def _string(self, value: Any, ctx: dict[str, Any], what: str) -> tuple[str | None, bool]:
         """``(valeur, lisible)`` ; une constante du dépôt se résout si son nom n'a qu'une valeur."""
         if value is None or value == "":
@@ -228,7 +201,7 @@ class JpaReader:
         if isinstance(value, str):
             return value.strip('`"'), True
         expr = value.get("$expr", "") if isinstance(value, dict) else ""
-        resolved = self._constant(expr, ctx["name"])
+        resolved = self.constants.resolve(expr, ctx["name"])
         if resolved is not None:
             return resolved, True
         self.limits.append({"kind": "unresolved_name", "path": ctx["path"], "line": ctx["line"],

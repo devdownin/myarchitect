@@ -126,7 +126,7 @@ MAX_USE_CASES = 30
 MAX_RULES = 25
 
 # Points d'entrée côté serveur. Une route d'écran ou un appel client n'est pas un déclencheur.
-SERVER_ENDPOINT_KINDS = ("spring_http", "aspnet_controller", "aspnet_minimal_api", "python_http")
+SERVER_ENDPOINT_KINDS = ("spring_http", "jaxrs_http", "aspnet_controller", "aspnet_minimal_api", "python_http")
 CONSUMER_KINDS = ("kafka_listener", "kafka_consumer", "scs_stream_listener")
 # @Async exécute en arrière-plan ce qu'un autre appelle : ce n'est pas un déclencheur.
 JOB_KINDS = ("spring_scheduled", "dotnet_hosted_service", "quartz_job")

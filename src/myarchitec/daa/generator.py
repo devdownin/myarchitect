@@ -24,7 +24,6 @@ from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
 SCHEMA_VERSION = "1.0"
-HTTP_KINDS = ("spring_http", "aspnet_controller", "aspnet_minimal_api", "python_http")
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
@@ -208,6 +207,10 @@ def _questions(k: dict[str, Any]) -> list[dict[str, str]]:
     if k["interfaces"]["endpoints"] and not k["access"]["components"] and not k["access"]["guarded_endpoints"]:
         q.append(("Qui a le droit d'appeler ces points d'entrée, et où est-ce contrôlé ?", "Sécurité",
                   "Aucun contrôle d'accès n'a été lu dans le code : il est peut-être porté par une passerelle."))
+    floating = sum("{?}" in e["route"] for e in k["interfaces"]["endpoints"])
+    if floating:
+        q.append((f"Sous quel chemin sont montés les {floating} points d'entrée notés `{{?}}` ?", "Équipe de développement",
+                  "Leur préfixe est fixé à l'exécution, par une extension ou une fabrique."))
     high = [m for m in k["data_model"]["mismatches"] if m["severity"] == "high"]
     if high:
         q.append((f"Les {len(high)} écarts élevés entre le code et les scripts sont-ils connus ?", "Équipe de développement",

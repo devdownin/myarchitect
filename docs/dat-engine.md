@@ -33,6 +33,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
 
 1. **Collecte lecture seule** (`knowledge_builder.py`) :
    - Inventaire, topologie, dépendances, surfaces API/événements, flux Kafka, signaux de contexte et ADR du dépôt (`IsolatedWorkspace`, zéro modification de la cible).
+   - **Déploiement déclaré** (`runtime_topology.py`) : manifestes Kubernetes, surcouches Kustomize, valeurs Helm et fichiers Docker Compose (voir § 2.1).
    - Collecteur optionnel **Octopus Deploy** (`octopus.py`) strictement lecture seule (`GET` uniquement) pour relever les environnements, cibles, variables non sensibles et releases.
 2. **Registre de mappings validés** (`manage_dat_mapping` / `myarchitec dat mapping`) :
    - Associe de façon explicite un `component_id` Git à un espace/projet externe (ex. Octopus Deploy) avec traçabilité de l'acteur et des notes.
@@ -40,11 +41,26 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
    - Croise les faits observés, déclarés et de déploiement pour faire ressortir les divergences (`divergences[]`), les ADR proposées (`adrs_proposed[]`) et les avertissements (`generation_warnings[]`).
 4. **Rendu multi-formats** (`template_engine.py`, `c4_builder.py`, `generator.py`) :
    - Gabarit Handlebars `arc42` (exposé aussi en Resource MCP `myarchitec://templates/dat-arc42`).
-   - Diagrammes **C4** (Contexte & Conteneurs) en Mermaid et SVG interactif.
+   - Diagrammes **C4** (Contexte, Conteneurs, Déploiement) en Mermaid et SVG interactif.
    - Livrables produits :
      - `dat-knowledge.json` (source de vérité validée par `schemas/dat-knowledge.schema.json`) ;
      - `dat.md` (dossier Markdown arc42 prêt pour Git / Confluence / GitLab) ;
      - `dat.html` (portail HTML autonome 100 % offline : diagrammes C4 SVG zoom/pan, mode sombre, filtrage, badges ADR & divergences, revue interactive).
+
+### 2.1 Déploiement déclaré et questions ouvertes
+
+La section 7 du DAT montre ce que le dépôt demande : charges, images, instances, sondes, dépendances, points d'exposition et points d'attention, chacun avec sa preuve `fichier:ligne`. Elle ne dit pas ce qui tourne réellement.
+
+| Source | Lu | Non lu |
+|---|---|---|
+| **Kubernetes** | Charges, CronJob, Service, Ingress, HPA, NetworkPolicy, comptes de service, noms des secrets | Ressources d'opérateurs (CRD) |
+| **Kustomize** | Namespace, réplicas et images des surcouches | Correctifs (`patches`) |
+| **Helm** | `Chart.yaml` et fichiers de valeurs, en `INFERRED` | Gabarits : la charte n'est pas rendue |
+| **Docker Compose** | Services, dépendances, ports, tests de santé | Ne prouve pas la production : aucun point d'attention n'en est tiré |
+
+- L'environnement vient du chemin du fichier (`overlays/prod`, `values-staging.yaml`). Les fichiers de test sont ignorés.
+- Une valeur de secret n'est jamais conservée : seuls le nom de la charge et celui de la variable sont cités.
+- Les lignes `UNKNOWN` ne sont plus écrites dans `dat.md` et `dat.html`. Elles deviennent des questions avec destinataire (§ 11.3 du DAT) et restent entières dans `dat-knowledge.json`.
 
 ---
 
