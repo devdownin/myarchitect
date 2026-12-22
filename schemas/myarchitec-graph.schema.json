@@ -74,7 +74,10 @@
         "impacts",
         "decided_by",
         "evidenced_by",
-        "derived_from"
+        "derived_from",
+        "accesses",
+        "stored_in",
+        "relates_to"
       ],
       "title": "GraphEdgeKind",
       "type": "string"
@@ -187,7 +190,9 @@
         "spec_item",
         "finding",
         "adr",
-        "evidence"
+        "evidence",
+        "data_entity",
+        "data_store"
       ],
       "title": "GraphNodeKind",
       "type": "string"
@@ -202,7 +207,8 @@
             "dat_knowledge",
             "spec_registry",
             "spec_traceability",
-            "evidence_index"
+            "evidence_index",
+            "daa_knowledge"
           ],
           "title": "Kind",
           "type": "string"
@@ -419,8 +425,11 @@
   "description": "Modèle canonique AKM v2 (`myarchitec-graph.json`) unifiant Audit, DAT, Spécifications et Preuves.",
   "properties": {
     "schema_version": {
-      "const": "2.0",
-      "default": "2.0",
+      "default": "2.1",
+      "enum": [
+        "2.0",
+        "2.1"
+      ],
       "title": "Schema Version",
       "type": "string"
     },

@@ -13,6 +13,7 @@ from myarchitec.common.graph_models import GraphEdgeKind, GraphNodeKind, Unified
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.dat.models import FactQualification
 from myarchitec.repo_mcp.commit_impact import analyze_commit_impact
+from myarchitec.repo_mcp.data_model_diff import analyze_data_impact
 
 from .compare import compare_audit_results
 from .graph_builder import build_unified_graph
@@ -99,6 +100,29 @@ def _paths_match(a: str, b: str) -> bool:
     return na == nb or na.endswith("/" + nb) or nb.endswith("/" + na)
 
 
+def _data_impact(repo: Path, commit_res: dict[str, Any], changed_files: list[str]) -> dict[str, Any]:
+    """Tables touchées par le commit. Une lecture en échec est dite, elle ne bloque pas le reste de l'impact."""
+    types = {str(s).split("#")[0].rsplit(".", 1)[-1] for c in commit_res.get("components") or [] for s in c.get("changed_symbols") or []}
+    try:
+        data = analyze_data_impact(repo.expanduser().resolve(), str(commit_res["base"]), str(commit_res["commit"]), changed_files, types)
+        if "sans ancêtre commun" in str(commit_res.get("base_rule") or ""):
+            data["limits"].insert(0, "Aucun ancêtre commun entre la base et la PR (historique tronqué ?) : une suppression affichée peut venir de la base.")
+        return data
+    except (AuditError, OSError, ValueError, KeyError) as exc:
+        return {"tables": [], "introduced_mismatches": [], "resolved_mismatches": [], "migrations": [], "analyzed": False,
+                "limits": [f"Modèle de données non comparé : {redact_text(str(exc)).text[:200]}"], "note": ""}
+
+
+def _data_summary(data: dict[str, Any] | None) -> dict[str, Any]:
+    if data is None:
+        return {}
+    risks = [*(r for t in data["tables"] for r in t["risks"]), *data["migrations"], *data["introduced_mismatches"]]
+    return {"tables_changed_count": sum(t["change"] != "access" for t in data["tables"]),
+            "tables_accessed_count": sum(t["change"] == "access" for t in data["tables"]),
+            "introduced_mismatches_count": len(data["introduced_mismatches"]),
+            "schema_risks_high": sum(r["severity"] == "high" for r in risks)}
+
+
 def compute_documentation_impact(
     repo_path: str | Path,
     baseline_dir: str | Path,
@@ -110,6 +134,7 @@ def compute_documentation_impact(
     apply_stale: bool = False,
     output_dir: str | Path | None = None,
     max_depth: int = 3,
+    data_impact: bool = True,
 ) -> dict[str, Any]:
     """Chaîne `commit_impact` avec le graphe AKM v2 baseline pour calculer les éléments documentaires `STALE`."""
     base_root = Path(baseline_dir).expanduser().resolve()
@@ -212,8 +237,10 @@ def compute_documentation_impact(
         return sorted(set(hits))
 
     # 2. Détection STALE sur specs (RG-*, UC-*, FEAT-*, NFR-*)
+    # Les composants qui portent des spécifications : un constat d'audit peut nommer un fichier, ce n'en est pas un.
     comp_nodes = [n for n in graph.nodes if n.kind == GraphNodeKind.COMPONENT]
-    is_single_comp = len(comp_nodes) <= 1
+    implementing = {e.source_id for e in graph.edges if e.kind == GraphEdgeKind.IMPLEMENTS}
+    is_single_comp = len(comp_nodes) <= 1 or len(implementing) == 1
 
     stale_spec_reasons: dict[str, list[str]] = {}
     possible_spec_reasons: dict[str, list[str]] = {}
@@ -283,6 +310,39 @@ def compute_documentation_impact(
         for nid, reasons in sorted(possible_spec_reasons.items())
         if nid not in stale_spec_reasons
     ]
+
+    # 2 bis. Tables touchées : entités du graphe concernées, et spécifications qui les atteignent
+    data = _data_impact(Path(repo_path), commit_res, changed_files) if data_impact else None
+    touched_entities: dict[str, str] = {}
+    if data is not None:
+        entity_nodes: dict[str, list[Any]] = {}
+        for node in graph.nodes:
+            if node.kind == GraphNodeKind.DATA_ENTITY:
+                entity_nodes.setdefault(node.external_id or node.id, []).append(node)
+        listed = {s["node_id"]: s for s in possibly_impacted_specs}
+        for table in data["tables"]:
+            linked: list[str] = []
+            for eid in table["entity_ids"]:
+                found = entity_nodes.get(eid, [])
+                same = [n for n in found if n.attributes.get("service") == table["service"]] or found
+                if len(same) != 1:
+                    continue
+                if table["change"] != "access":
+                    touched_entities[same[0].id] = table["table"]
+                for e in edges_by_target.get(same[0].id, []):
+                    if e.kind == GraphEdgeKind.ACCESSES:
+                        linked.append(e.source_id)
+            table["spec_items"] = sorted({nodes_by_id[n].external_id or n for n in linked})
+            if table["change"] == "access":
+                continue
+            for nid in sorted(set(linked) - set(stale_spec_reasons)):
+                reason = f"table touchée : {table['table']}"
+                if nid in listed:
+                    listed[nid]["reasons"] = sorted({*listed[nid]["reasons"], reason})
+                else:
+                    listed[nid] = {"id": nodes_by_id[nid].external_id or nid, "node_id": nid, "title": nodes_by_id[nid].label,
+                                   "spec_type": nodes_by_id[nid].attributes.get("spec_type"), "reasons": [reason]}
+        possibly_impacted_specs = [listed[k] for k in sorted(listed)]
 
     # 3. Constats (F-*) & Preuves (EV-*) touchés
     touched_evidence_ids: set[str] = set()
@@ -440,6 +500,8 @@ def compute_documentation_impact(
         "stale_adrs": [a["id"] for a in stale_adrs],
         "stale_arc42_sections": [s["section"] for s in stale_arc42_sections],
     }
+    if data is not None and (data["tables"] or data["introduced_mismatches"] or data["migrations"]):
+        deterministic_core["data"] = {k: data[k] for k in ("tables", "introduced_mismatches", "migrations")}
     impact_hash = "sha256:" + hashlib.sha256(
         json.dumps(deterministic_core, sort_keys=True, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -449,7 +511,7 @@ def compute_documentation_impact(
     if apply_stale and output_dir is not None:
         out = Path(output_dir).expanduser().resolve()
         out.mkdir(parents=True, exist_ok=True)
-        stale_node_ids = set(stale_spec_reasons) | stale_req_ids | stale_adr_ids
+        stale_node_ids = set(stale_spec_reasons) | stale_req_ids | stale_adr_ids | set(touched_entities)
         updated_nodes = [
             (
                 n.model_copy(update={"qualification": FactQualification.STALE})
@@ -515,7 +577,9 @@ def compute_documentation_impact(
             "stale_arc42_sections_count": len(stale_arc42_sections),
             "unresolved_calls": total_unresolved_calls,
             "has_audit_regression": has_regression,
+            **_data_summary(data),
         },
+        "data_impact": data,
         "components": commit_res["components"],
         "stale_specs": stale_specs,
         "possibly_impacted_specs": possibly_impacted_specs,
@@ -549,6 +613,50 @@ def _append_capped_bullets(lines: list[str], heading: str, items: list[str], *, 
         )
 
 
+_TABLE_CHANGES = {"created": "créée", "dropped": "supprimée", "renamed": "renommée", "modified": "modifiée", "access": "accès modifié"}
+_CHANGE_LABELS = {
+    "table_added": "table ajoutée", "table_removed": "table retirée", "table_renamed": "table renommée", "table_created": "table créée",
+    "table_dropped": "table supprimée", "table_recreated": "table recréée", "column_recreated": "colonne recréée", "column_added": "colonne ajoutée", "column_removed": "colonne retirée", "column_renamed": "colonne renommée",
+    "column_created": "colonne créée", "column_dropped": "colonne supprimée", "type_changed": "type modifié", "length_changed": "longueur modifiée",
+    "nullability_changed": "obligation modifiée"}
+_SEVERITY_ICONS = {"high": "🔴", "medium": "🟠", "low": "⚪"}
+
+
+def _render_data_impact(lines: list[str], data: dict[str, Any]) -> None:
+    """Risques d'abord, puis tables touchées avec leurs preuves."""
+    risks = [(m["severity"], f"{m['detail']} (`{m['evidence']}`)") for m in data["migrations"]]
+    risks += [(r["severity"], f"{r['detail']} (`{r['evidence']}`)") for t in data["tables"] for r in t["risks"]]
+    risks += [(m["severity"], f"Écart introduit entre le code et les scripts, table `{m['table']}` : {m['detail']} "
+               f"(`{m['code_evidence'] or m['schema_evidence']}`)") for m in data["introduced_mismatches"] if m["severity"] != "low"]
+    order = {"high": 0, "medium": 1, "low": 2}
+    _append_capped_bullets(lines, "### Risques sur les données", [f"- {_SEVERITY_ICONS[sev]} {text}" for sev, text in sorted(risks, key=lambda r: order[r[0]])])
+    rows = []
+    for t in data["tables"]:
+        name = f"`{t['before']}` → `{t['table']}`" if t.get("before") else f"`{t['table']}`"
+        entities = f" ({', '.join(t['entities'])})" if t["entities"] else ""
+        rows.append(f"- **{name}**{entities} — {_TABLE_CHANGES[t['change']]}")
+        for side, label in (("code", "Code"), ("database", "Base")):
+            changes = t[side]
+            for c in changes[:8]:
+                column = f" `{c['column']}`" if c["column"] else ""
+                where = " avant la PR" if c.get("side") == "base" else ""
+                rows[-1] += f"\n  - {label} : {_CHANGE_LABELS[c['kind']]}{column}, {c['detail']} (`{c['evidence']}`{where})"
+            if len(changes) > 8:
+                rows[-1] += f"\n  - {label} : {len(changes) - 8} autre(s) changement(s), dans `pr-impact.json`"
+        if t["access"]:
+            rows[-1] += "\n  - Accès : " + ", ".join(f"`{a['component']}` (`{a['evidence']}`)" for a in t["access"][:5])
+        if t.get("spec_items"):
+            rows[-1] += "\n  - Utilisée par : " + ", ".join(f"`{x}`" for x in t["spec_items"][:10]) + ("…" if len(t["spec_items"]) > 10 else "")
+    _append_capped_bullets(lines, "### Tables touchées", rows)
+    low = sum(m["severity"] == "low" for m in data["introduced_mismatches"])
+    if low:
+        lines.extend(["", f"{low} écart(s) mineur(s) entre le code et les scripts introduit(s) par cette PR, dans `pr-impact.json`."])
+    if data["resolved_mismatches"]:
+        lines.extend(["", f"{len(data['resolved_mismatches'])} écart(s) code/base résolu(s) par cette PR."])
+    if data["limits"]:
+        _append_capped_bullets(lines, "### Limites de lecture des données", [f"- {x}" for x in data["limits"]], cap=5)
+
+
 def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
     """Formate un résumé Markdown concis prêt pour commentaire PR GitHub/GitLab."""
     s = impact["summary"]
@@ -560,7 +668,11 @@ def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
         + int(s.get("stale_requirements_count") or 0)
         + int(s.get("stale_adrs_count") or 0)
     )
-    if s.get("has_audit_regression"):
+    if s.get("schema_risks_high"):
+        verdict = f"🔴 **RISQUE SUR LES DONNÉES** — {s['schema_risks_high']} point(s) à traiter avant fusion"
+        if s.get("has_audit_regression"):
+            verdict += ", et régression d'audit détectée"
+    elif s.get("has_audit_regression"):
         verdict = "🔴 **RÉGRESSION D'AUDIT DÉTECTÉE** — action requise avant fusion"
     elif stale_total > 0:
         verdict = f"🟠 **RÉVISION DOCUMENTAIRE REQUISE** — {stale_total} élément(s) marqué(s) `STALE`"
@@ -585,6 +697,10 @@ def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
         f"| Sections arc42 / C4 impactées | {s['stale_arc42_sections_count']} |",
         f"| Appels non résolus (`unresolved_calls`) | {s['unresolved_calls']} |",
     ]
+    if "tables_changed_count" in s:
+        lines.insert(-1, f"| Tables modifiées / seulement accédées | {s['tables_changed_count']} / {s['tables_accessed_count']} |")
+    if impact.get("data_impact"):
+        _render_data_impact(lines, impact["data_impact"])
 
     touched_comps = [
         c for c in (impact.get("components") or [])

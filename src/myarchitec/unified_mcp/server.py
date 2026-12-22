@@ -10,6 +10,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
+from myarchitec.common.graph_models import GRAPH_SCHEMA_VERSION
 from myarchitec.common.mcp_transport import (
     add_transport_args,
     register_health_route,
@@ -194,7 +195,7 @@ def get_unified_server_info(
         "implemented_tools": tools,
         "planned_tools": [],
         "schema_version": "1.2",
-        "graph_schema_version": "2.0",
+        "graph_schema_version": GRAPH_SCHEMA_VERSION,
         "served_reports_enabled": bool(getattr(server, "_served_reports_root", None)),
     }
 

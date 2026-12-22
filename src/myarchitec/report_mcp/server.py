@@ -1235,7 +1235,7 @@ def register_tools(
 
     @server.tool(
         name="get_documentation_impact",
-        description="Calcule de façon déterministe les règles métier, exigences STD-*, ADR et sections arc42 devenus `STALE` sur un commit/PR.",
+        description="Calcule de façon déterministe les règles métier, exigences STD-*, ADR et sections arc42 devenus `STALE` sur un commit/PR, ainsi que les tables touchées et les risques sur les données (`data_impact`).",
         annotations=READ_ONLY_ANNOTATIONS,
     )
     async def get_documentation_impact_tool(
@@ -1295,7 +1295,8 @@ def register_tools(
         name="build_architecture_graph",
         description=(
             "Construit (ou migre avec `migrate=True`) le graphe de connaissances unifié AKM v2 "
-            "(`myarchitec-graph.json`) à partir d'un dossier d'audit/DAT/spécifications."
+            "(`myarchitec-graph.json`) à partir d'un dossier d'audit/DAA/DAT/spécifications. "
+            "`schema_version=2.0` écrit un graphe sans entités ni bases, pour un outil antérieur."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -1303,15 +1304,16 @@ def register_tools(
         output_dir: str,
         output_path: str | None = None,
         migrate: bool = False,
+        schema_version: Literal["2.0", "2.1"] = "2.1",
         ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
             action = "Migration" if migrate else "Construction"
             await emit_mcp_progress(ctx, 1, 2, f"{action} du graphe canonique AKM v2...")
             res = (
-                migrate_dossier_to_graph(output_dir, output_path=output_path)
+                migrate_dossier_to_graph(output_dir, output_path=output_path, schema_version=schema_version)
                 if migrate
-                else build_unified_graph(output_dir, output_path=output_path, write_file=True)
+                else build_unified_graph(output_dir, output_path=output_path, write_file=True, schema_version=schema_version)
             )
             urls = build_served_report_urls(server, {"graph": res.get("graph_path")})
             if urls:

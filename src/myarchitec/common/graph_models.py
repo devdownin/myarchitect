@@ -10,7 +10,7 @@ from pydantic import Field, model_validator
 from myarchitec.common.models import Confidence, HumanReview, HumanReviewStatus, StrictModel
 from myarchitec.dat.models import FactQualification
 
-GRAPH_SCHEMA_VERSION = "2.0"
+GRAPH_SCHEMA_VERSION = "2.1"
 SPEC_REGISTRY_SCHEMA_VERSION = "1.0"
 
 
@@ -22,6 +22,8 @@ class GraphNodeKind(StrEnum):
     FINDING = "finding"
     ADR = "adr"
     EVIDENCE = "evidence"
+    DATA_ENTITY = "data_entity"  # 2.1
+    DATA_STORE = "data_store"  # 2.1
 
 
 class GraphEdgeKind(StrEnum):
@@ -34,6 +36,9 @@ class GraphEdgeKind(StrEnum):
     DECIDED_BY = "decided_by"
     EVIDENCED_BY = "evidenced_by"
     DERIVED_FROM = "derived_from"
+    ACCESSES = "accesses"  # 2.1 : spécification -> entité
+    STORED_IN = "stored_in"  # 2.1 : entité -> base
+    RELATES_TO = "relates_to"  # 2.1 : entité -> entité
 
 
 class SpecItemType(StrEnum):
@@ -173,6 +178,7 @@ class GraphSourceArtifact(StrictModel):
         "spec_registry",
         "spec_traceability",
         "evidence_index",
+        "daa_knowledge",
     ]
     path: str = Field(min_length=1)
     schema_version: str | None = None
@@ -192,7 +198,7 @@ class GraphStats(StrictModel):
 class UnifiedArchitectureGraph(StrictModel):
     """Modèle canonique AKM v2 (`myarchitec-graph.json`) unifiant Audit, DAT, Spécifications et Preuves."""
 
-    schema_version: Literal["2.0"] = "2.0"
+    schema_version: Literal["2.0", "2.1"] = "2.1"
     graph_id: str = Field(min_length=1)
     project_name: str = Field(min_length=1)
     project_slug: str = Field(min_length=1)

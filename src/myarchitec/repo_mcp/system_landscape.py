@@ -16,6 +16,8 @@ from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
+from .data_model import TOOL_TABLES, expected_tables, extract_data_model
+from .db_access import is_test_path
 from .kafka_landscape import discover_repositories, extract_kafka_landscape
 from .topology import discover_project_topology
 
@@ -85,6 +87,7 @@ def _read_catalog_info(repo_root: Path) -> dict[str, Any]:
 def _scan_http_and_db_signals(repo_root: Path, extra_excludes: Sequence[str]) -> tuple[set[str], set[str]]:
     http_targets: set[str] = set()
     db_schemas: set[str] = set()
+    base = repo_root.resolve()
     for path in iter_audit_files(repo_root, extra_excludes=extra_excludes):
         if path.suffix.lower() not in (".java", ".cs", ".py", ".ts", ".tsx", ".js", ".yml", ".yaml", ".properties", ".json", ".config"):
             continue
@@ -100,11 +103,63 @@ def _scan_http_and_db_signals(repo_root: Path, extra_excludes: Sequence[str]) ->
             short = target.split(".")[0]
             if short and short not in _SKIP_HOSTS:
                 http_targets.add(short)
+        if is_test_path(path.relative_to(base).as_posix()):
+            continue  # une base de test ne se partage pas entre applications
         for m in _DB_URL_RE.finditer(text):
             db_name = (m.group(1) or m.group(2) or m.group(3) or "").strip().lower()
             if db_name:
                 db_schemas.add(db_name)
     return http_targets, db_schemas
+
+
+_DEFAULT_SCHEMA_RE = re.compile(
+    r"(?:default[_-]schema|currentSchema|flyway\.(?:schemas|default-?schema))[\"']?\s*[:=]\s*[\"']?([A-Za-z_][\w$]*)", re.I)
+
+
+def _default_schema(repo_root: Path, extra_excludes: Sequence[str]) -> str | None:
+    """Schéma par défaut écrit dans la configuration, s'il n'y en a qu'un."""
+    base, found = repo_root.resolve(), set()
+    for path in iter_audit_files(repo_root, extra_excludes=extra_excludes):
+        if path.suffix.lower() in (".properties", ".yml", ".yaml", ".json", ".config") and not is_test_path(path.relative_to(base).as_posix()):
+            found |= {m.group(1).casefold() for m in _DEFAULT_SCHEMA_RE.finditer(path.read_text(encoding="utf-8", errors="replace"))}
+    return found.pop() if len(found) == 1 else None
+
+
+def _app_tables(repo_root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
+    """Tables qu'une application lit ou crée : ``{nom replié: {name, schema, entities, created, evidence}}``."""
+    model = extract_data_model(repo_root, extra_excludes=extra_excludes)
+    tables: dict[str, dict[str, Any]] = {}
+    for (_svc, key), t in expected_tables(model["entities"]).items():
+        if t["qualification"] != "UNKNOWN":
+            item = tables.setdefault(key, {"name": t["name"], "schema": t["schema"], "entities": [], "created": None, "evidence": f"{t['path']}:{t['line']}"})
+            item["entities"] += t["entities"]
+    for s in model["schemas"]:
+        for t in s["tables"] if s["origin"] == "sql" else []:
+            key = t["name"].casefold()
+            if TOOL_TABLES.match(t["name"]):
+                continue
+            item = tables.setdefault(key, {"name": t["name"], "schema": t["schema"], "entities": [], "created": None, "evidence": f"{t['path']}:{t['line']}"})
+            item["created"] = item["created"] or f"{t['path']}:{t['line']}"
+    default = _default_schema(repo_root, extra_excludes) if tables else None
+    for item in tables.values():
+        item["schema"] = item["schema"] or default
+    return tables
+
+
+def _shared_tables(apps: Sequence[str], tables: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tables portées par au moins deux applications ; deux schémas écrits et différents désignent deux tables."""
+    out = []
+    for key in sorted({k for a in apps for k in tables[a]}):
+        holders = [(a, tables[a][key]) for a in sorted(apps) if key in tables[a]]
+        schemas = {str(t["schema"]).casefold() for _a, t in holders if t["schema"]}
+        groups = [[(a, t) for a, t in holders if not t["schema"] or str(t["schema"]).casefold() == s] for s in sorted(schemas)] if len(schemas) > 1 else [holders]
+        for group in groups:
+            if len(group) < 2:
+                continue
+            out.append({"table": group[0][1]["name"], "schema": next((t["schema"] for _a, t in group if t["schema"]), None),
+                        "applications": [{"name": a, "entities": t["entities"], "creates": bool(t["created"]), "evidence": t["created"] or t["evidence"]}
+                                         for a, t in group]})
+    return out
 
 
 def extract_system_landscape(
@@ -158,13 +213,9 @@ def extract_system_landscape(
         http_targets, db_schemas = _scan_http_and_db_signals(rp, extra_excludes)
 
         app_name = cat["component_id"] or rp.name
-        topo_dbs = {
-            str(ds).strip().lower()
-            for a in (topo.get("applications") or [])
-            for ds in (a.get("datastores") or [])
-            if str(ds).strip()
-        }
-        all_dbs = sorted(db_schemas | topo_dbs)
+        # Deux applications sur PostgreSQL n'ont pas la même base : le moteur est noté à part, seul un nom de base se partage.
+        engines = sorted({str(ds).strip() for a in (topo.get("applications") or []) for ds in (a.get("datastores") or []) if str(ds).strip()})
+        all_dbs = sorted(db_schemas)
         for db in all_dbs:
             if app_name not in db_to_apps[db]:
                 db_to_apps[db].append(app_name)
@@ -180,6 +231,7 @@ def extract_system_landscape(
                 "provides_apis": cat["provides_apis"],
                 "consumes_apis": cat["consumes_apis"],
                 "datastores": all_dbs,
+                "engines": engines,
                 "http_targets_raw": sorted(http_targets),
             }
         )
@@ -250,17 +302,37 @@ def extract_system_landscape(
 
     # Bases de données partagées (`SL-SHARED-DB`)
     shared_datastores: list[dict[str, Any]] = []
+    app_tables: dict[str, dict[str, Any]] = {}
     for db, sharing_apps in sorted(db_to_apps.items()):
         if len(sharing_apps) >= 2:
-            shared_datastores.append({"datastore": db, "applications": sorted(sharing_apps)})
+            for app_name in sharing_apps:
+                if app_name not in app_tables:
+                    app_tables[app_name] = {}
+                    for app in (a for a in apps if a["name"] == app_name):
+                        app_tables[app_name].update(_app_tables(Path(app["path"]), extra_excludes))
+            shared = _shared_tables(sharing_apps, app_tables)
+            unread = sorted(a for a in sharing_apps if not app_tables[a])
+            shared_datastores.append({"datastore": db, "applications": sorted(sharing_apps), "tables": shared, "applications_without_tables_read": unread})
             for app_name in sharing_apps:
                 _add_edge(app_name, f"db:{db}", "shared_db", db)
+            message = f"Base/schéma '{db}' partagé directement par {len(sharing_apps)} applications : {', '.join(sorted(sharing_apps))}."
+            if shared:
+                message += f" {len(shared)} table(s) commune(s) : {', '.join(t['table'] for t in shared[:8])}{'…' if len(shared) > 8 else ''}."
+                rivals = [t["table"] for t in shared if sum(a["creates"] for a in t["applications"]) > 1]
+                if rivals:
+                    message += f" Créée(s) par plusieurs applications : {', '.join(rivals[:5])}{'…' if len(rivals) > 5 else ''}."
+            elif not unread:
+                message += " Aucune table commune parmi celles lues."
+            if unread:
+                message += f" Tables non lues pour {', '.join(unread)} : le partage n'y est pas vérifié."
             findings.append(
                 {
                     "code": "SL-SHARED-DB",
-                    "severity": "élevée",
+                    # Sans table commune alors que toutes ont été lues, le couplage passe par le serveur, pas par les données.
+                    "severity": "élevée" if shared or unread else "moyenne",
                     "subject": db,
-                    "message": f"Base/schéma '{db}' partagé directement par {len(sharing_apps)} applications : {', '.join(sorted(sharing_apps))}.",
+                    "message": message,
+                    "tables": [t["table"] for t in shared],
                 }
             )
 
@@ -287,6 +359,7 @@ def extract_system_landscape(
             for k in sorted({e["kind"] for e in edges})
         },
         "shared_datastores_count": len(shared_datastores),
+        "shared_tables_count": sum(len(d["tables"]) for d in shared_datastores),
         "findings_count": len(findings),
     }
 
@@ -312,6 +385,13 @@ def extract_system_landscape(
                 md_lines.extend(["", "## Constats transverses", ""])
                 for fl in findings:
                     md_lines.append(f"- **`{fl['code']}`** ({fl['severity']}) — {fl['message']}")
+            shared_rows = [(d["datastore"], t) for d in shared_datastores for t in d["tables"]]
+            if shared_rows:
+                md_lines.extend(["", "## Tables partagées", "", "| Base | Table | Application | Entités | Crée la table | Preuve |", "|---|---|---|---|---|---|"])
+                for db, t in shared_rows:
+                    table = f"{t['schema']}.{t['table']}" if t["schema"] else t["table"]
+                    for a in t["applications"]:
+                        md_lines.append(f"| `{db}` | `{table}` | {a['name']} | {', '.join(a['entities']) or '–'} | {'oui' if a['creates'] else 'non'} | `{a['evidence']}` |")
             md_txt = "\n".join(md_lines) + "\n"
             if contains_unredacted_secret(md_txt):
                 raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans system-landscape.md.")

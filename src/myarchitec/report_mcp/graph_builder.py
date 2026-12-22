@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -67,6 +68,116 @@ def _load_json(path: Path) -> Any:
         ) from exc
 
 
+def _stats(nodes: list[GraphNode], edges: list[GraphEdge]) -> GraphStats:
+    return GraphStats(
+        nodes_total=len(nodes),
+        edges_total=len(edges),
+        nodes_by_kind=dict(sorted(Counter(n.kind.value for n in nodes).items())),
+        edges_by_kind=dict(sorted(Counter(e.kind.value for e in edges).items())),
+        nodes_by_qualification=dict(sorted(Counter(n.qualification.value for n in nodes).items())),
+    )
+
+
+def downgrade_graph(graph: UnifiedArchitectureGraph) -> UnifiedArchitectureGraph:
+    """Graphe 2.1 ramené au schéma 2.0 : entités, bases et leurs relations sont retirées, le reste est intact."""
+    nodes = [n for n in graph.nodes if n.kind not in (GraphNodeKind.DATA_ENTITY, GraphNodeKind.DATA_STORE)]
+    kept = {n.id for n in nodes}
+    new_kinds = (GraphEdgeKind.ACCESSES, GraphEdgeKind.STORED_IN, GraphEdgeKind.RELATES_TO)
+    edges = [e for e in graph.edges if e.kind not in new_kinds and e.source_id in kept and e.target_id in kept]
+    return graph.model_copy(update={
+        "schema_version": "2.0", "nodes": nodes, "edges": edges, "stats": _stats(nodes, edges),
+        "source_artifacts": [a for a in graph.source_artifacts if a.kind != "daa_knowledge"]})
+
+
+_STORE_VENDORS = {"h2": "h2", "hsqldb": "hsqldb", "mysql": "mysql", "mariadb": "mariadb", "postgres": "postgresql", "postgresql": "postgresql",
+                  "oracle": "oracle", "sqlserver": "sql-server", "mssql": "sql-server", "sqlite": "sqlite", "db2": "db2"}
+_STORE_LABELS = {"h2": "H2", "hsqldb": "HSQLDB", "mysql": "MySQL", "mariadb": "MariaDB", "postgresql": "PostgreSQL", "oracle": "Oracle",
+                 "sql-server": "SQL Server", "sqlite": "SQLite", "db2": "DB2"}
+_RELATIONAL_STORES = frozenset(_STORE_LABELS)
+
+
+def _store_key(name: str) -> str:
+    key = _norm_id(name)
+    return {"oracle-db": "oracle", "sqlserver": "sql-server", "postgres": "postgresql"}.get(key, key)
+
+
+def _add_data_model(daa: dict[str, Any], app_id: str, commit: str | None, nodes: dict[str, GraphNode], add_node: Callable[..., None],
+                    add_edge: Callable[..., None], warnings: list[str]) -> None:
+    """Entités, bases et liens du DAA. Une entité n'est rattachée à une base que sur preuve, ou s'il n'y en a qu'une."""
+    model = daa.get("data_model") or {}
+    interfaces = daa.get("interfaces") or {}
+    daa_commit = str((daa.get("source") or {}).get("commit") or "")
+    if commit and daa_commit and not (commit.startswith(daa_commit) or daa_commit.startswith(commit)):
+        warnings.append(f"Le DAA porte sur le commit {daa_commit[:8]}, le reste du dossier sur {commit[:8]} : entités et tables peuvent être décalées.")
+
+    def anchor(path: str, line: int, symbol: str | None = None) -> SpecSourceAnchor:
+        n = max(1, int(line or 1))
+        return SpecSourceAnchor(file=path.replace("\\", "/"), symbol=symbol, start_line=n, end_line=n, commit=daa_commit or commit)
+
+    stores: dict[str, str] = {}
+
+    def store(name: str, files: list[str], qualification: FactQualification) -> str:
+        key = _store_key(name)
+        sid = f"store:{key}"
+        add_node(GraphNode(id=sid, kind=GraphNodeKind.DATA_STORE, label=_STORE_LABELS.get(key, name), external_id=key, qualification=qualification,
+                           sources=[anchor(f, 1) for f in files[:5]], attributes={"relational": key in _RELATIONAL_STORES}))
+        add_edge(app_id, sid, GraphEdgeKind.DEPENDS_ON, qualification=qualification, evidence_refs=files[:5])
+        stores[key] = sid
+        return sid
+
+    for ds in interfaces.get("datastores") or []:
+        store(str(ds["name"]), [str(f) for f in ds.get("evidence_files") or []], FactQualification.INFERRED)
+    located: dict[str, list[tuple[str, str]]] = {}
+    for schema in model.get("schemas") or []:
+        vendor = _STORE_VENDORS.get(str(schema.get("vendor") or "").lower())
+        if vendor is None:
+            continue
+        sid = store(vendor, schema.get("scripts") or [], FactQualification.DECLARED) if vendor not in stores else stores[vendor]
+        for t in schema.get("tables") or []:
+            located.setdefault(t["name"].casefold(), []).append((sid, f"{t['path']}:{t['line']}"))
+    relational = [sid for key, sid in stores.items() if key in _RELATIONAL_STORES]
+
+    ids: dict[tuple[str, str], str] = {}
+    names: dict[str, list[str]] = {}
+    entities = model.get("entities") or []
+    for e in entities:
+        nid = f"entity:{_norm_id(e['service'])}/{_norm_id(e['id'])}"
+        if nid in nodes:  # noms ne différant que par la casse
+            nid = f"{nid}~{hashlib.sha256(e['id'].encode()).hexdigest()[:6]}"
+        ids[(e["service"], e["id"])] = nid
+        names.setdefault(e["name"], []).append(nid)
+        add_node(GraphNode(
+            id=nid, kind=GraphNodeKind.DATA_ENTITY, label=e["name"], external_id=e["id"],
+            qualification=FactQualification(e["table_qualification"]), sources=[anchor(e["path"], e["line"], e["name"])],
+            attributes={"service": e["service"], "table": e["table"], "schema": e["schema"], "view": bool(e.get("view")),
+                        "columns": [{"name": a["column"], "type": a["type"], "pk": a["pk"]} for a in e["attributes"] if not a["computed"]]}))
+        add_edge(app_id, nid, GraphEdgeKind.CONTAINS, qualification=FactQualification.OBSERVED)
+        proofs = located.get(e["table"].casefold(), []) if e["table_qualification"] != "UNKNOWN" else []
+        for sid, proof in proofs:
+            add_edge(nid, sid, GraphEdgeKind.STORED_IN, qualification=FactQualification.DECLARED, evidence_refs=[proof])
+        if not proofs and len(relational) == 1:
+            add_edge(nid, relational[0], GraphEdgeKind.STORED_IN, qualification=FactQualification.INFERRED)
+    for e in entities:
+        me = ids[(e["service"], e["id"])]
+        for r in e["relations"]:
+            target = ids.get((e["service"], r["target"]))
+            if target and r["owning"]:
+                add_edge(me, target, GraphEdgeKind.RELATES_TO, qualification=FactQualification.DECLARED, evidence_refs=[f"{r['path']}:{r['line']}"],
+                         attributes={"field": r["field"], "cardinality": r["cardinality"], "join_table": r["join_table"]})
+
+    # Une spécification touche une entité quand le point d'entrée qu'elle cite l'atteint.
+    reached: dict[tuple[str, int], list[str]] = {}
+    for ep in interfaces.get("endpoints") or []:
+        path, _, line = str(ep["evidence"]).rpartition(":")
+        reached.setdefault((path, int(line)), []).extend(ep.get("entities") or [])
+    for node in [n for n in nodes.values() if n.kind == GraphNodeKind.SPEC_ITEM]:
+        for src in node.sources:
+            for name in reached.get((src.file, src.start_line), []):
+                if len(names.get(name, [])) == 1:  # deux entités homonymes : le lien serait deviné
+                    add_edge(node.id, names[name][0], GraphEdgeKind.ACCESSES, qualification=FactQualification.INFERRED,
+                             evidence_refs=[f"{src.file}:{src.start_line}"])
+
+
 def build_unified_graph(
     output_dir: str | Path,
     *,
@@ -75,11 +186,18 @@ def build_unified_graph(
     spec_registry_path: str | Path | None = None,
     spec_traceability_path: str | Path | None = None,
     evidence_index_path: str | Path | None = None,
+    daa_knowledge_path: str | Path | None = None,
     output_path: str | Path | None = None,
     write_file: bool = True,
     return_graph: bool = False,
+    schema_version: str = GRAPH_SCHEMA_VERSION,
 ) -> dict[str, Any]:
-    """Agrège en lecture seule Audit, Auto-DAT, Spécifications et Preuves en `myarchitec-graph.json` (AKM v2)."""
+    """Agrège en lecture seule Audit, DAA, Auto-DAT, Spécifications et Preuves en `myarchitec-graph.json` (AKM v2).
+
+    ``schema_version="2.0"`` écrit un graphe lisible par les versions antérieures, sans entités ni bases.
+    """
+    if schema_version not in (GRAPH_SCHEMA_VERSION, "2.0"):
+        raise AuditError(ErrorCode.INVALID_INPUT, f"Version de graphe inconnue : {schema_version} (attendu : 2.0 ou {GRAPH_SCHEMA_VERSION}).")
     root = Path(output_dir).expanduser().resolve()
     if not root.is_dir():
         raise AuditError(
@@ -109,7 +227,12 @@ def build_unified_graph(
         [root / "evidence" / "evidence-index.json"],
     )
 
-    if not any([audit_file, dat_file, spec_reg_file, spec_trace_file, evidence_file]):
+    daa_file = _resolve_optional(
+        daa_knowledge_path,
+        [root / "daa" / "daa-knowledge.json", root / "daa-knowledge.json"],
+    )
+
+    if not any([audit_file, dat_file, spec_reg_file, spec_trace_file, evidence_file, daa_file]):
         raise AuditError(
             ErrorCode.VALIDATION_FAILED,
             f"Aucun artefact MyArchitec trouvé dans '{root}' (audit-results.json, dat-knowledge.json, spec-registry.json ou spec-traceability.json).",
@@ -121,6 +244,7 @@ def build_unified_graph(
     spec_reg = load_spec_registry(spec_reg_file) if spec_reg_file else None
     spec_trace_data = _load_json(spec_trace_file) if spec_trace_file else None
     evidence_list = _load_json(evidence_file) if evidence_file else None
+    daa_data = _load_json(daa_file) if daa_file else None
 
     source_artifacts: list[GraphSourceArtifact] = []
     if audit_file and isinstance(audit_data, dict):
@@ -166,6 +290,16 @@ def build_unified_graph(
                 path=str(evidence_file),
                 schema_version="1.2",
                 sha256=_sha256_file(evidence_file),
+            )
+        )
+
+    if daa_file and isinstance(daa_data, dict):
+        source_artifacts.append(
+            GraphSourceArtifact(
+                kind="daa_knowledge",
+                path=str(daa_file),
+                schema_version=str(daa_data.get("schema_version") or "1.0"),
+                sha256=_sha256_file(daa_file),
             )
         )
 
@@ -563,14 +697,12 @@ def build_unified_graph(
                 if f_nid in nodes:
                     add_edge(adr_nid, f_nid, GraphEdgeKind.IMPACTS, qualification=adr_node.qualification)
 
+    # 6. Entités et bases (`daa-knowledge.json`)
+    if isinstance(daa_data, dict):
+        _add_data_model(daa_data, app_id, commit, nodes, add_node, add_edge, warnings)
+
     node_list = sorted(nodes.values(), key=lambda n: (n.kind.value, n.id))
-    stats = GraphStats(
-        nodes_total=len(node_list),
-        edges_total=len(edges),
-        nodes_by_kind=dict(sorted(Counter(n.kind.value for n in node_list).items())),
-        edges_by_kind=dict(sorted(Counter(e.kind.value for e in edges).items())),
-        nodes_by_qualification=dict(sorted(Counter(n.qualification.value for n in node_list).items())),
-    )
+    stats = _stats(node_list, edges)
 
     graph = UnifiedArchitectureGraph(
         schema_version=GRAPH_SCHEMA_VERSION,
@@ -587,6 +719,9 @@ def build_unified_graph(
         stats=stats,
         warnings=warnings,
     )
+    if schema_version == "2.0":
+        graph = downgrade_graph(graph)
+        stats, source_artifacts = graph.stats, graph.source_artifacts
 
     serialized = json.dumps(graph.model_dump(mode="json"), indent=2, ensure_ascii=False)
     leaked = contains_unredacted_secret(serialized)
@@ -623,8 +758,9 @@ def migrate_dossier_to_graph(
     output_dir: str | Path,
     *,
     output_path: str | Path | None = None,
+    schema_version: str = GRAPH_SCHEMA_VERSION,
 ) -> dict[str, Any]:
     """Migre de manière non destructive un dossier existant (v1.2 / DAT v1.0 / Specs) vers `myarchitec-graph.json`."""
-    res = build_unified_graph(output_dir, output_path=output_path, write_file=True)
+    res = build_unified_graph(output_dir, output_path=output_path, write_file=True, schema_version=schema_version)
     res["migrated"] = True
     return res

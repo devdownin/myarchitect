@@ -210,6 +210,12 @@ def analyze_commit_impact(
         if base_sha is None:
             raise AuditError(ErrorCode.COMMIT_NOT_FOUND, f"Base '{base}' introuvable.", {"base": base})
         base_rule = "fournie"
+        # Une PR se compare au point de départ de sa branche : sinon, ce que la base a gagné depuis passerait pour retiré.
+        common = _git(git_root, ["merge-base", base_sha, sha]).stdout.strip()
+        if common and common != base_sha:
+            base_sha, base_rule = common, "ancêtre commun avec la base fournie"
+        elif not common:
+            base_rule = "fournie, sans ancêtre commun dans cet historique"
     elif parents:
         base_sha, base_rule = parents[0], "premier parent"
     else:
