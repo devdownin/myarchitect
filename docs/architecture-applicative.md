@@ -1,0 +1,71 @@
+# Architecture applicative (DAA) et modèle de données
+
+Le **DAA** répond à une question : comment l'application est-elle construite ? Il ne contient que ce que le code permet d'établir. Le DAT traite l'exploitation, l'audit traite la conformité.
+
+```bash
+myarchitec daa <source> --out ./audit-output/daa          # daa.md, daa-knowledge.json
+myarchitec data-model <source> --out ./audit-output       # work/data-model.json, evidence/diagrams/data-model.mmd
+myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'il reste un écart élevé
+```
+
+`myarchitec analyze` produit aussi le DAA, sauf en profil `express` ou `portfolio`.
+
+## Contenu du DAA
+
+1. Périmètre et domaines, avec les entités atteintes par chaque domaine
+2. Composants et dépendances
+3. Modèle de données
+4. Interfaces : API, événements, traitements planifiés, systèmes externes
+5. Flux principaux, un par domaine
+6. Règles de gestion et contrôles d'accès lus dans le code
+7. Écarts et dettes
+8. Questions ouvertes, chacune avec son destinataire
+
+Une section sans matière n'est pas écrite.
+
+## Ce que lit le modèle de données
+
+| Source | Lu | Non lu |
+|---|---|---|
+| **JPA / Hibernate** | `@Entity`, `@Table`, `@Column`, relations, `@JoinColumn`, `@JoinTable`, `@MappedSuperclass`, `@Embedded`, `@AttributeOverride`, héritage, constantes, nommage Spring Boot | mapping XML, Kotlin, stratégie de nommage propre au projet |
+| **EF Core** | `DbSet`, annotations, Fluent API, `IEntityTypeConfiguration`, conventions, clés fantômes, types embarqués, JSON, TPH/TPT/TPC | noms recalculés par une boucle, effets des extensions tierces |
+| **Schéma** | `CREATE`/`ALTER`/`DROP`/`RENAME` rejoués dans l'ordre (Flyway, `schema.sql`), vues, `ModelSnapshot` | Liquibase, procédures, SQL construit à l'exécution |
+
+Dapper, JDBC, MyBatis et NHibernate ne sont pas lus.
+
+## Qualification et écarts
+
+- `DECLARED` : le nom est écrit dans le code. `INFERRED` : il vient d'une convention. `UNKNOWN` : il n'a pas pu être résolu.
+- Aucun écart n'est affirmé sur un nom `UNKNOWN`, sur une table dont un `ALTER` n'a pas été compris, ni quand un changelog Liquibase n'a pas été rejoué.
+- Une entité dont la classe de base est hors du code lu est dite incomplète : ses colonnes en trop en base ne sont pas signalées.
+
+| Écart | Gravité |
+|---|---|
+| Table ou colonne attendue par le code, absente du schéma | élevée si le nom est déclaré, moyenne s'il vient d'une convention, faible si un autre schéma lu est conforme |
+| Colonne obligatoire en base, sans valeur par défaut, inconnue du code | élevée |
+| Colonne ou table en base non lue par le code, obligation différente | faible |
+
+## Exactitude mesurée
+
+Colonnes attendues par le code, comparées au schéma du dépôt. Pour EF Core, ce schéma est le `ModelSnapshot` écrit par EF lui-même. La mesure porte sur les tables présentes des deux côtés et exclut les entités incomplètes.
+
+**Premier passage, sur des dépôts jamais ouverts pendant la mise au point** (décembre 2026) :
+
+| Dépôt | Langage | Tables | Colonnes communes | Précision | Rappel |
+|---|---|---|---|---|---|
+| BTCPay Server | C# | 52 | 337 | 1,000 | 1,000 |
+| ccd-definition-store-api | Java | 41 | 388 | 0,987 | 0,980 |
+| openremote | Java | 13 | 108 | 0,956 | 0,964 |
+| Ombi (`OmbiContext`) | C# | 35 | 251 | 0,890 | 0,988 |
+
+L'instantané `OmbiContext` est ancien : une partie de l'écart est réelle. Les défauts révélés par ce passage ont été corrigés ensuite.
+
+**Dépôts ayant servi à la mise au point**, à lire comme un contrôle de non-régression :
+
+| Dépôt | Langage | Tables | Colonnes communes | Précision | Rappel |
+|---|---|---|---|---|---|
+| Bitwarden (3 instantanés à jour) | C# | 71 | 775 | 1,000 | 1,000 |
+| ThingsBoard | Java | 89 | 940 | 1,000 | 0,998 |
+| Kavita | C# | 58 | 657 | 1,000 | 0,997 |
+| Jellyfin | C# | 31 | 312 | 1,000 | 1,000 |
+| Spring PetClinic | Java | 7 | 24 | 1,000 | 1,000 |

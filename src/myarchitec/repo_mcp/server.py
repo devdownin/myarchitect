@@ -35,6 +35,7 @@ from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
 from .supervision_export import export_supervision_manifests
 from .spec_surfaces import extract_specification_surfaces
+from .data_model import extract_data_model
 from .system_landscape import extract_system_landscape
 from .topology import discover_project_topology
 from .vap_dat import analyze_vap_dat_documents
@@ -60,6 +61,7 @@ IMPLEMENTED_TOOLS = [
     "extract_spec_surfaces",
     "kafka_flow_graph",
     "kafka_landscape",
+    "data_model_graph",
     "commit_impact",
     "propose_nfr_candidates",
     "extract_nfr_specs",
@@ -476,6 +478,36 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             return exc.to_dict()
         except ValueError as exc:
             return AuditError(ErrorCode.VALIDATION_FAILED, str(exc)).to_dict()
+
+    @server.tool(
+        name="data_model_graph",
+        description=(
+            "Modèle de données lu dans le code Java (JPA/Hibernate) et C# (EF Core : conventions, annotations, "
+            "Fluent API) : entités, attributs, clés, relations et cardinalités, avec un erDiagram Mermaid. Le modèle "
+            "est comparé aux scripts SQL (Flyway, schema.sql) et aux ModelSnapshot EF : chaque écart cite ses deux "
+            "preuves. Un nom de convention est INFERRED, un nom non résolu UNKNOWN et jamais compté comme écart."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def data_model_graph(
+        source_path: str,
+        ref: str | None = None,
+        output_dir: str | None = None,
+        extra_excludes: list[str] | None = None,
+        summary_only: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            res = extract_data_model(source_path, ref=ref, extra_excludes=extra_excludes or (), output_dir=output_dir)
+            if summary_only:
+                return {
+                    "summary_only": True, "summary": res["summary"], "coverage": res["coverage"],
+                    "entities": [{"name": e["name"], "table": e["table"], "path": e["path"], "line": e["line"]}
+                                 for e in res["entities"][:200]],
+                    "mismatches": res["mismatches"][:20], "artifacts": res["artifacts"],
+                }
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
 
     @server.tool(
         name="commit_impact",

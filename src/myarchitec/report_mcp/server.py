@@ -86,6 +86,7 @@ IMPLEMENTED_TOOLS = [
     "import_kafka_crosscheck",
     "validate_and_render_specs",
     "generate_spec_report",
+    "generate_daa",
     "build_project_dossier",
     "bootstrap_spec_workspace",
     "export_spec_artifacts",
@@ -725,6 +726,30 @@ def register_tools(
             if urls:
                 res["report_urls"] = urls
             return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="generate_daa",
+        description=(
+            "Génère le dossier d'architecture applicative (daa.md, daa-knowledge.json) : domaines, composants, modèle "
+            "de données, interfaces, flux, règles, écarts, puis les questions que le code laisse ouvertes, chacune "
+            "avec son destinataire. Déterministe, sans LLM ; aucune section vide n'est écrite."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def generate_daa_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        project_name: str | None = None,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.daa import generate_daa
+
+        try:
+            return generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
+                                extra_excludes=extra_excludes or ())
         except AuditError as exc:
             return exc.to_dict()
 

@@ -85,6 +85,8 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "read_source_slice",
         "discover_topology",
         "extract_spec_surfaces",
+        "data_model_graph",
+        "generate_daa",
         "bootstrap_spec_workspace",
         "validate_and_render_specs",
         "generate_spec_report",

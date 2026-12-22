@@ -5,7 +5,7 @@ description: "Skill spécialisé d'analyse des données et de la persistance : e
 
 # Skill Spécialisé : Modèle de Données & Persistance (`spec-data-analyst`)
 
-Documente l'ensemble des stockages réels, entités/contrats de données et cycles de vie de rétention à partir de `extract_spec_surfaces` (`data_models`) et `analyze_context_signals` (`database`).
+Documente l'ensemble des stockages réels, entités/contrats de données et cycles de vie de rétention à partir de `data_model_graph` (entités, clés, relations et écarts avec les scripts, déjà prouvés), de `extract_spec_surfaces` (`data_models`) et `analyze_context_signals` (`database`).
 
 ## Méthode d'extraction
 1. **Inventorier tous les supports de persistance** :

@@ -1281,7 +1281,7 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
                     seen.add(target)
                     nxt.append(target)
                     t_path, t_start, _t_end, _kind = graph.symbol_loc[target]
-                    calls.append({"symbol": short(target), "path": t_path, "line": t_start})
+                    calls.append({"symbol": short(target), "path": t_path, "line": t_start, "from": short(key)})
             frontier = nxt
         if calls:
             item.setdefault("details", {})["calls"] = calls[:MAX_CALLS]

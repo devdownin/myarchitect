@@ -203,6 +203,15 @@ def build_project_dossier(
             if cand_exp is not None:
                 lines.append(f"- **{lbl} :** [`{_rel_link(cand_exp)}`]({_rel_link(cand_exp)})")
 
+    # Architecture applicative (DAA), si elle a été générée
+    daa_md = next((p for p in (out / "daa" / "daa.md", out / "daa.md") if p.is_file()), None)
+    if daa_md is not None:
+        lines.extend(["", "## Architecture applicative (DAA)", "",
+                      f"- **Dossier d'architecture applicative :** [`{_rel_link(daa_md)}`]({_rel_link(daa_md)})"])
+        daa_json = daa_md.with_name("daa-knowledge.json")
+        if daa_json.is_file():
+            lines.append(f"- **Faits et preuves (JSON) :** [`{_rel_link(daa_json)}`]({_rel_link(daa_json)})")
+
     # Étape 2 — Auto-DAT arc42 (détection automatique)
     dat_links: list[str] = []
     for lbl, cands in (
