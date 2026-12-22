@@ -8,7 +8,7 @@ on:
         required: false
         default: "."
       allow_exec:
-        description: "Autoriser les outils statiques isolés"
+        description: "Autoriser les outils statiques isolés (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
         type: boolean
         required: false
         default: false
@@ -22,6 +22,11 @@ on:
         type: boolean
         required: false
         default: true
+      docker_image:
+        description: "Image Docker MyArchitec embarquant les scanners (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
+        type: string
+        required: false
+        default: "ghcr.io/devdownin/myarchitect:latest"
   workflow_call:
     inputs:
       target_path:
@@ -30,7 +35,7 @@ on:
         required: false
         default: "."
       allow_exec:
-        description: "Autoriser les outils statiques isolés"
+        description: "Autoriser les outils statiques isolés (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
         type: boolean
         required: false
         default: false
@@ -44,6 +49,11 @@ on:
         type: boolean
         required: false
         default: true
+      docker_image:
+        description: "Image Docker MyArchitec embarquant les scanners (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
+        type: string
+        required: false
+        default: "ghcr.io/devdownin/myarchitect:latest"
 
 permissions:
   contents: read
@@ -56,25 +66,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-
-      - name: Install MyArchitec
+      - name: Run deterministic pre-audit in Docker container
         run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-
-      - name: Run deterministic pre-audit
-        run: |
-          ARGS=("${{ inputs.target_path }}" "--out" "./audit-output")
+          mkdir -p "${{ github.workspace }}/audit-output"
+          ARGS=("${{ inputs.target_path }}" "--out" "/audit-output")
           if [ "${{ inputs.allow_exec }}" = "true" ]; then ARGS+=("--allow-exec"); fi
           if [ "${{ inputs.fail_on_cycles }}" = "true" ]; then ARGS+=("--fail-on-cycles"); fi
           if [ "${{ inputs.fail_on_secrets }}" = "true" ]; then ARGS+=("--fail-on-secrets"); fi
-          myarchitec pre-audit "${ARGS[@]}"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "${{ github.workspace }}:/workspace:ro" \
+            -v "${{ github.workspace }}/audit-output:/audit-output" \
+            -w /workspace \
+            "${{ inputs.docker_image }}" \
+            pre-audit "${ARGS[@]}"
 
       - name: Upload pre-audit artifacts
         if: always()

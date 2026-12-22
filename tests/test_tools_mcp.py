@@ -256,3 +256,35 @@ def test_architecture_rules_static_and_native_adapters(tmp_path: Path) -> None:
     )
     assert res_dotnet_build["native_executions"][0]["adapter"] == "NetArchTest"
     assert res_dotnet_build["native_executions"][0]["passed"] is True
+
+
+def test_static_analysis_records_silent_tool_errors_in_limitations(tmp_path: Path) -> None:
+    """A2 : un scanner sortant avec exit_code != 0 et sortie vide expose stderr (masqué) dans limitations."""
+    repo = _create_sample_git_repo(tmp_path)
+    out = tmp_path / "out-err"
+
+    def fake_which(name: str) -> str | None:
+        return "/usr/local/bin/trivy" if name == "trivy" else None
+
+    def fake_exec(cmd: list[str], cwd: Path, timeout: int) -> CommandExecution:
+        return CommandExecution(
+            command=" ".join(cmd),
+            exit_code=1,
+            stdout="",
+            stderr="FATAL failed to resolve pom.xml parent: 401 token=ghp_123456789012345678901234567890123456",
+            duration_ms=15,
+        )
+
+    res = execute_static_analysis(
+        source_path=repo,
+        output_dir=out,
+        tools=("trivy",),
+        allow_exec=True,
+        which_fn=fake_which,
+        exec_fn=fake_exec,
+    )
+    trivy_exec = res["tool_executions"][0]
+    assert trivy_exec["exit_code"] == 1
+    assert "error" in trivy_exec
+    assert "ghp_123456789012345678901234567890123456" not in trivy_exec["error"]
+    assert any("trivy" in lim and "code 1" in lim for lim in res["limitations"])

@@ -531,7 +531,7 @@ def _detect_dir_stacks(folder: Path) -> list[str]:
     stacks: list[str] = []
     if (folder / "pom.xml").is_file() or (folder / "build.gradle").is_file() or (folder / "build.gradle.kts").is_file():
         stacks.append("Java / Spring")
-    if any(folder.glob("*.sln")) or any(folder.glob("*.csproj")):
+    if any(folder.glob("*.sln")) or any(folder.glob("*.slnx")) or any(folder.glob("*.csproj")):
         stacks.append(".NET / C#")
     if (folder / "package.json").is_file() or (folder / "tsconfig.json").is_file():
         stacks.append("TypeScript / Node")
@@ -549,7 +549,7 @@ def _is_project_dir(folder: Path) -> bool:
         return True
     if any((folder / m).is_file() for m in _ROOT_PROJECT_MARKERS):
         return True
-    if any(folder.glob("*.sln")) or any(folder.glob("*.csproj")):
+    if any(folder.glob("*.sln")) or any(folder.glob("*.slnx")) or any(folder.glob("*.csproj")):
         return True
     return False
 
@@ -1166,7 +1166,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Formats écrits, séparés par des virgules (md, html, docx, json, dot).",
     )
     p_kland.add_argument("--trace", default=None, help="Trace les chemins bout-en-bout multi-dépôts depuis ce topic.")
-    p_kland.add_argument("--cluster-snapshot", default=None, help="Snapshot JSON cluster (topics/partitions/lag) pour fusion hybride code × broker.")
+    p_kland.add_argument("--cluster-snapshot", default=None, help="Snapshot JSON cluster (topics/partitions/lag) ou liste texte .txt (kafka-topics --list) pour fusion hybride code × broker.")
     p_kland.add_argument("--no-discover", action="store_true", help="Chaque source est un dépôt, sans découverte.")
     p_kland.add_argument("--exclude", action="append", default=[], help="Motif d'exclusion supplémentaire (répétable).")
     p_kland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")

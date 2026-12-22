@@ -330,3 +330,65 @@ def test_cli_kafka_landscape(tmp_path: Path, capsys) -> None:
     assert "3 dépôt(s)" in out and "KL-GROUP-SHARED-TOPIC" in out
     assert (tmp_path / "o" / "kafka-landscape.md").is_file()
     assert not (tmp_path / "o" / "kafka-landscape.docx").exists()
+
+
+def test_discover_repositories_supports_slnx_pro_and_gitlab_ci(tmp_path: Path) -> None:
+    """A3 : découverte automatique des dépôts .slnx (.NET 9), .pro (Qt) et .gitlab-ci.yml sans .git."""
+    from myarchitec.repo_mcp.kafka_landscape import discover_repositories
+
+    (tmp_path / "DomainA" / "svc-slnx").mkdir(parents=True)
+    (tmp_path / "DomainA" / "svc-slnx" / "App.slnx").write_text("<Solution />\n", encoding="utf-8")
+    (tmp_path / "DomainA" / "svc-qt").mkdir(parents=True)
+    (tmp_path / "DomainA" / "svc-qt" / "App.pro").write_text("TEMPLATE = app\n", encoding="utf-8")
+    (tmp_path / "DomainB" / "svc-xslt").mkdir(parents=True)
+    (tmp_path / "DomainB" / "svc-xslt" / ".gitlab-ci.yml").write_text("stages: [build]\n", encoding="utf-8")
+
+    found = sorted(p.name for p in discover_repositories(tmp_path))
+    assert found == ["svc-qt", "svc-slnx", "svc-xslt"]
+
+
+def test_enrich_landscape_with_plain_text_topics_list(tmp_path: Path) -> None:
+    """A4 : enrich_landscape_with_cluster accepte une liste brute .txt (kafka-topics --list)."""
+    from myarchitec.repo_mcp.kafka_landscape import build_kafka_landscape, enrich_landscape_with_cluster
+
+    landscape = build_kafka_landscape(
+        [
+            (
+                "svc-a",
+                {
+                    "has_kafka": True,
+                    "services": [
+                        {
+                            "name": "svc-a",
+                            "produces": [],
+                            "consumes": ["orders.created", "ghost.topic"],
+                            "configures": [],
+                            "consumer_groups": [{"group": "grp-a"}],
+                            "unresolved": 0,
+                        }
+                    ],
+                    "topics": ["orders.created", "ghost.topic"],
+                    "edges": [
+                        {"kind": "consumes", "service": "svc-a", "topic": "orders.created", "sites": ["A.java:1"], "groups": ["grp-a"]},
+                        {"kind": "consumes", "service": "svc-a", "topic": "ghost.topic", "sites": ["A.java:2"], "groups": ["grp-a"]},
+                    ],
+                    "unresolved": [],
+                    "coverage": {"complete": True, "reasons": []},
+                },
+            )
+        ]
+    )
+    txt = tmp_path / "topics.txt"
+    txt.write_text("# comment\norders.created\n__consumer_offsets\nexternal.topic\n", encoding="utf-8")
+
+    enrich_landscape_with_cluster(landscape, txt)
+    cr = landscape["cluster_runtime"]
+    assert cr["source_format"] == "topic_list_txt"
+    assert cr["broker_topics_count"] == 3
+    assert cr["matched_code_topics_count"] == 1
+    assert cr["code_only_topics"] == ["ghost.topic"]
+    no_prod = {f["subject"]: f for f in landscape["findings"] if f["code"] == "KL-NO-PRODUCER"}
+    assert no_prod["orders.created"]["broker_present"] is True
+    assert "[présent sur le broker]" in no_prod["orders.created"]["message"]
+    assert no_prod["ghost.topic"]["broker_present"] is False
+    assert "[absent du snapshot broker]" in no_prod["ghost.topic"]["message"]

@@ -57,6 +57,7 @@ _PROJECT_ROOT_MARKERS = (
     "pyproject.toml",
     "go.mod",
     "catalog-info.yaml",
+    ".gitlab-ci.yml",
 )
 
 
@@ -64,7 +65,7 @@ def _is_project_root(d: Path) -> bool:
     if any((d / m).is_file() for m in _PROJECT_ROOT_MARKERS):
         return True
     try:
-        return any(d.glob("*.sln"))
+        return any(d.glob("*.sln")) or any(d.glob("*.slnx")) or any(d.glob("*.pro"))
     except OSError:
         return False
 
@@ -557,16 +558,45 @@ def build_landscape_topology_graph(landscape: dict[str, Any]) -> dict[str, Any]:
     return {"nodes": list(nodes.values()), "edges": edges_out}
 
 
+def _load_cluster_snapshot(path: Path) -> dict[str, Any]:
+    """Charge un snapshot broker JSON ou une liste texte brute (`kafka-topics --list`, 1 topic par ligne)."""
+    raw = path.read_text(encoding="utf-8-sig", errors="replace")
+    stripped = raw.lstrip()
+    if path.suffix.lower() == ".json" or stripped.startswith(("{", "[")):
+        loaded = json.loads(raw)
+        if isinstance(loaded, list):
+            names = [str(item).strip() for item in loaded if str(item).strip()]
+            return {
+                "topics": [{"name": n} for n in dict.fromkeys(names)],
+                "consumer_groups": [],
+                "source_format": "topic_list_json",
+            }
+        if isinstance(loaded, dict):
+            return loaded
+    names: list[str] = []
+    for line in raw.splitlines():
+        item = line.strip()
+        if not item or item.startswith("#"):
+            continue
+        names.append(item)
+    return {
+        "topics": [{"name": n} for n in dict.fromkeys(names)],
+        "consumer_groups": [],
+        "source_format": "topic_list_txt",
+    }
+
+
 def enrich_landscape_with_cluster(
     landscape: dict[str, Any],
     cluster_snapshot: dict[str, Any] | str | Path,
     high_lag_threshold: int = 10_000,
 ) -> dict[str, Any]:
-    """Fusionne les métadonnées runtime du broker (partitions, messages, lag, offsets) dans le paysage statique."""
+    """Fusionne les métadonnées runtime du broker (JSON structuré ou liste `.txt`) dans le paysage statique."""
     if isinstance(cluster_snapshot, (str, Path)):
-        snap = json.loads(Path(cluster_snapshot).read_text(encoding="utf-8"))
+        snap = _load_cluster_snapshot(Path(cluster_snapshot))
     else:
         snap = cluster_snapshot
+    source_format = str(snap.get("source_format") or "json")
 
     broker_topics = {
         str(t["name"]): t for t in (snap.get("topics") or []) if isinstance(t, dict) and t.get("name")
@@ -621,6 +651,14 @@ def enrich_landscape_with_cluster(
 
     # 3. Constats hybrides code × cluster
     findings = list(landscape.get("findings", []))
+    for f in findings:
+        if f.get("code") in ("KL-NO-PRODUCER", "KL-UNUSED-DLT"):
+            subj = str(f.get("subject") or "")
+            tag = "[présent sur le broker]" if subj in broker_topics else "[absent du snapshot broker]"
+            if tag not in str(f.get("message") or ""):
+                f["message"] = f"{f.get('message', '')} {tag}".strip()
+            f["broker_present"] = subj in broker_topics
+
     for app in landscape.get("applications", []):
         app_topics = set(app.get("produces", [])) | set(app.get("consumes", [])) | set(app.get("configures", []))
         app_groups = set(app.get("groups", []))
@@ -630,8 +668,20 @@ def enrich_landscape_with_cluster(
                 f"Aucun topic ni groupe de l'application « {app['application']} » n'existe dans le snapshot cluster "
                 "(service décommissionné, autre environnement ou noms divergents).",
             ))
-    for tname, bt in sorted(broker_topics.items()):
-        if tname not in known_topic_names and classify_topic_role(tname) == "business":
+    broker_only_business = [
+        (tname, bt)
+        for tname, bt in sorted(broker_topics.items())
+        if tname not in known_topic_names and classify_topic_role(tname) == "business"
+    ]
+    if source_format in ("topic_list_txt", "topic_list_json") and len(broker_only_business) > 30:
+        sample_names = ", ".join(tname for tname, _ in broker_only_business[:10])
+        findings.append(_finding(
+            "KL-BROKER-ONLY-TOPICS-SUMMARY", "info", f"{len(broker_only_business)} topics broker",
+            f"{len(broker_only_business)} topic(s) métier observé(s) sur le broker mais absents des dépôts analysés "
+            f"(ex. {sample_names}…).",
+        ))
+    else:
+        for tname, bt in broker_only_business:
             findings.append(_finding(
                 "KL-BROKER-ONLY-TOPIC", "info", tname,
                 f"Topic métier « {tname} » observé sur le cluster (partitions={bt.get('partitions')}, "
@@ -647,6 +697,17 @@ def enrich_landscape_with_cluster(
                 f"(seuil : {high_lag_threshold}).",
                 lag=int(lag), topic=tname, group=gname,
             ))
+
+    matched_code_topics = sorted(known_topic_names & set(broker_topics))
+    code_only_topics = sorted(known_topic_names - set(broker_topics))
+    landscape["cluster_runtime"] = {
+        "source_format": source_format,
+        "broker_topics_count": len(broker_topics),
+        "matched_code_topics_count": len(matched_code_topics),
+        "code_only_topics_count": len(code_only_topics),
+        "code_only_topics": code_only_topics,
+        "broker_only_business_topics_count": len(broker_only_business),
+    }
 
     findings.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]], f["code"], f["subject"]))
     landscape["findings"] = findings

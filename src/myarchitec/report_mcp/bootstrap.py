@@ -264,6 +264,7 @@ def _bootstrap_audit(
         static_results = execute_static_analysis(
             source_path=source_path,
             output_dir=out,
+            tools=("all",),
             ref=ref,
             allow_exec=True,
             extra_excludes=extra_excludes,
@@ -405,6 +406,7 @@ def _bootstrap_audit(
             dep_graph=dep_graph,
             kafka_flow=arch_map.get("kafka_flow"),
             eol_assessment=inventory.get("eol_assessment"),
+            static_analysis=static_results,
         )
 
     tool_state = (list(initial_matrix), list(candidate_findings))

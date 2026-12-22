@@ -22,6 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MYARCHITEC_OUT_DIR: audit-output/dossier
+      # Active les scanners embarqués (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint).
+      # Passer à "false" sur un runner totalement air-gapped sans accès aux bases CVE/règles.
+      MYARCHITEC_ALLOW_EXEC: "true"
 
     steps:
       - name: Checkout repository (historique complet)
@@ -32,12 +35,14 @@ jobs:
       - name: Générer le dossier (conteneur GHCR sans LLM)
         run: |
           mkdir -p "${MYARCHITEC_OUT_DIR}"
+          EXTRA_ARGS=()
+          if [ "${MYARCHITEC_ALLOW_EXEC}" = "true" ]; then EXTRA_ARGS+=("--allow-exec"); fi
           docker run --rm \
             --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             ghcr.io/devdownin/myarchitect:latest \
-            analyze . --out "${MYARCHITEC_OUT_DIR}"
+            analyze . --out "${MYARCHITEC_OUT_DIR}" "${EXTRA_ARGS[@]}"
 
       - name: Afficher la synthèse sur la page du workflow
         run: cat "${MYARCHITEC_OUT_DIR}/synthese.md" >> "${GITHUB_STEP_SUMMARY}"

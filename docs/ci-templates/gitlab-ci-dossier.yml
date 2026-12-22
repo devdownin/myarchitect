@@ -13,12 +13,18 @@ myarchitec:dossier:
   variables:
     GIT_DEPTH: "0"
     MYARCHITEC_OUT_DIR: "audit-output/dossier"
+    # Active les scanners embarqués (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint).
+    # Passer à "false" sur un runner totalement air-gapped.
+    MYARCHITEC_ALLOW_EXEC: "true"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"'
   script:
     # Le dépôt appartient au compte du runner, pas à celui du conteneur.
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
-    - myarchitec analyze . --out "$MYARCHITEC_OUT_DIR"
+    - |
+      EXTRA_ARGS=""
+      if [ "${MYARCHITEC_ALLOW_EXEC}" = "true" ]; then EXTRA_ARGS="--allow-exec"; fi
+      myarchitec analyze . --out "$MYARCHITEC_OUT_DIR" $EXTRA_ARGS
   artifacts:
     expose_as: "Dossier architecture"
     expire_in: 90 days

@@ -298,11 +298,13 @@ def test_docker_and_github_workflows_are_valid() -> None:
     win_ruff = next(s for s in ci_yml["jobs"]["test-windows"]["steps"] if "ruff check" in str(s.get("run", "")))
     assert "matrix.python-version" not in str(win_ruff.get("if", ""))
 
-    # Lot 3 : docker-validate exécute hadolint + trivy depuis l'image construite (pas de trivy-action tiers)
+    # Lot 3 : docker-validate exécute hadolint + trivy + vérification des 7 scanners + pre-audit --allow-exec depuis l'image construite
     dv_steps = ci_yml["jobs"]["docker-validate"]["steps"]
     assert not any("aquasecurity/trivy-action" in str(s.get("uses", "")) for s in dv_steps)
+    assert any("doctor --json" in str(s.get("run", "")) and "osv-scanner" in str(s.get("run", "")) for s in dv_steps)
     assert any("hadolint" in str(s.get("run", "")) and "myarchitec:ci" in str(s.get("run", "")) for s in dv_steps)
     assert any("trivy" in str(s.get("run", "")) and "myarchitec:ci" in str(s.get("run", "")) for s in dv_steps)
+    assert any("pre-audit" in str(s.get("run", "")) and "--allow-exec" in str(s.get("run", "")) and "myarchitec:ci" in str(s.get("run", "")) for s in dv_steps)
 
     pub = ci_yml["jobs"]["docker-publish"]
     assert {"test-linux", "test-windows", "docker-validate"} <= set(pub["needs"])
@@ -358,6 +360,21 @@ def test_docker_and_github_workflows_are_valid() -> None:
     assert "jobs" in pre_yml
     triggers = pre_yml.get("on") or pre_yml.get(True) or {}
     assert {"workflow_dispatch", "workflow_call"} <= set(triggers.keys())
+    for trig in ("workflow_dispatch", "workflow_call"):
+        assert "docker_image" in ((triggers.get(trig) or {}).get("inputs") or {})
+        assert (
+            (triggers[trig]["inputs"]["docker_image"]).get("default")
+            == "ghcr.io/devdownin/myarchitect:latest"
+        )
+    pre_steps = pre_yml["jobs"]["pre-audit"]["steps"]
+    assert any("docker run" in str(s.get("run", "")) and "pre-audit" in str(s.get("run", "")) for s in pre_steps)
+
+    for tpl_name in ("github-actions-dossier.yml", "gitlab-ci-dossier.yml"):
+        tpl_text = (root / "docs" / "ci-templates" / tpl_name).read_text(encoding="utf-8")
+        tpl_data = yaml.safe_load(tpl_text)
+        assert isinstance(tpl_data, dict)
+        assert "MYARCHITEC_ALLOW_EXEC" in tpl_text
+        assert "--allow-exec" in tpl_text
 
 
 def test_ci_docker_image_version_resolution(tmp_path: Path) -> None:
@@ -464,3 +481,40 @@ def test_ci_docker_image_version_resolution(tmp_path: Path) -> None:
     # 5. Version invalide -> erreur explicite
     proc, _ = _run_resolver({"INPUT_IMAGE_VERSION": "invalid version!"}, "out_invalid.txt")
     assert proc.returncode != 0
+
+
+def test_bootstrap_allow_exec_requests_all_static_tools(tmp_path: Path, monkeypatch) -> None:
+    from myarchitec.report_mcp import bootstrap as boot_mod
+
+    repo = tmp_path / "mini-repo"
+    repo.mkdir()
+    (repo / "README.md").write_text("# Mini\n", encoding="utf-8")
+    out = tmp_path / "audit-out"
+
+    captured: dict[str, object] = {}
+
+    def fake_static(**kwargs):
+        captured.update(kwargs)
+        return {
+            "tool_executions": [],
+            "normalized_findings": [],
+            "artifacts": [],
+            "limitations": [],
+        }
+
+    def fake_arch_rules(**kwargs):
+        return {"native_executions": [], "limitations": []}
+
+    monkeypatch.setattr("myarchitec.tools_mcp.static_analysis.execute_static_analysis", fake_static)
+    monkeypatch.setattr("myarchitec.tools_mcp.arch_rules.execute_architecture_rules", fake_arch_rules)
+
+    boot_mod.bootstrap_audit_workspace(
+        source_path=repo,
+        output_dir=out,
+        run_tools=True,
+        allow_exec=True,
+        render_png=False,
+        pre_evaluate=False,
+    )
+    assert captured.get("allow_exec") is True
+    assert captured.get("tools") == ("all",)

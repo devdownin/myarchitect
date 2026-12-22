@@ -389,6 +389,27 @@ def _python_secrets_fallback(workdir: Path) -> list[dict[str, Any]]:
     return findings
 
 
+def _record_tool_error(
+    tool_name: str,
+    res: CommandExecution,
+    parsed_count: int,
+    limitations: list[str],
+    exec_entry: dict[str, Any],
+) -> None:
+    """Journalise dans `exec_entry` et `limitations` tout échec silencieux d'un scanner (rc != 0 sans résultat)."""
+    if not res.timed_out and (res.exit_code == 0 or parsed_count > 0):
+        return
+    err_excerpt = redact_text((res.stderr or "").strip()).text[:300]
+    if err_excerpt:
+        exec_entry["error"] = err_excerpt
+    if res.timed_out:
+        exec_entry["timed_out"] = True
+    suffix = f" : {err_excerpt}" if err_excerpt else "."
+    limitations.append(
+        f"Scanner `{tool_name}` terminé avec le code {res.exit_code} sans résultat exploitable{suffix}"
+    )
+
+
 def execute_static_analysis(
     source_path: str | Path,
     output_dir: str | Path,
@@ -466,16 +487,16 @@ def execute_static_analysis(
                     parsed = parse_gitleaks_json(raw_report, workdir)
                     art = save_tool_artifact(out, "gitleaks.json", raw_report)
                     artifacts.append(str(art))
-                    executions.append(
-                        {
-                            "name": "gitleaks",
-                            "executed": True,
-                            "fallback_used": False,
-                            "command": res.command,
-                            "exit_code": res.exit_code,
-                            "findings_count": len(parsed),
-                        }
-                    )
+                    exec_entry: dict[str, Any] = {
+                        "name": "gitleaks",
+                        "executed": True,
+                        "fallback_used": False,
+                        "command": res.command,
+                        "exit_code": res.exit_code,
+                        "findings_count": len(parsed),
+                    }
+                    _record_tool_error("gitleaks", res, len(parsed), limitations, exec_entry)
+                    executions.append(exec_entry)
                     normalized_findings.extend(parsed)
                 else:
                     parsed = _python_secrets_fallback(workdir)
@@ -527,15 +548,15 @@ def execute_static_analysis(
                 parsed = parse_semgrep_json(res.stdout, workdir)
                 art = save_tool_artifact(out, "semgrep.json", res.stdout or "{}")
                 artifacts.append(str(art))
-                executions.append(
-                    {
-                        "name": "semgrep",
-                        "executed": True,
-                        "command": res.command,
-                        "exit_code": res.exit_code,
-                        "findings_count": len(parsed),
-                    }
-                )
+                exec_entry = {
+                    "name": "semgrep",
+                    "executed": True,
+                    "command": res.command,
+                    "exit_code": res.exit_code,
+                    "findings_count": len(parsed),
+                }
+                _record_tool_error("semgrep", res, len(parsed), limitations, exec_entry)
+                executions.append(exec_entry)
                 normalized_findings.extend(parsed)
                 record_evidence(
                     output_dir=out,
@@ -573,15 +594,15 @@ def execute_static_analysis(
                 parsed = parse_trivy_json(res.stdout, scan_date=scan_date)
                 art = save_tool_artifact(out, "trivy.json", res.stdout or "{}")
                 artifacts.append(str(art))
-                executions.append(
-                    {
-                        "name": "trivy",
-                        "executed": True,
-                        "command": res.command,
-                        "exit_code": res.exit_code,
-                        "findings_count": len(parsed),
-                    }
-                )
+                exec_entry = {
+                    "name": "trivy",
+                    "executed": True,
+                    "command": res.command,
+                    "exit_code": res.exit_code,
+                    "findings_count": len(parsed),
+                }
+                _record_tool_error("trivy", res, len(parsed), limitations, exec_entry)
+                executions.append(exec_entry)
                 normalized_findings.extend(parsed)
                 record_evidence(
                     output_dir=out,
@@ -610,15 +631,15 @@ def execute_static_analysis(
                 parsed = parse_osv_scanner_json(res.stdout, scan_date=scan_date)
                 art = save_tool_artifact(out, "osv-scanner.json", res.stdout or "{}")
                 artifacts.append(str(art))
-                executions.append(
-                    {
-                        "name": "osv-scanner",
-                        "executed": True,
-                        "command": res.command,
-                        "exit_code": res.exit_code,
-                        "findings_count": len(parsed),
-                    }
-                )
+                exec_entry = {
+                    "name": "osv-scanner",
+                    "executed": True,
+                    "command": res.command,
+                    "exit_code": res.exit_code,
+                    "findings_count": len(parsed),
+                }
+                _record_tool_error("osv-scanner", res, len(parsed), limitations, exec_entry)
+                executions.append(exec_entry)
                 normalized_findings.extend(parsed)
                 record_evidence(
                     output_dir=out,
@@ -647,15 +668,15 @@ def execute_static_analysis(
                 sbom_summary = parse_syft_cyclonedx_json(res.stdout)
                 art = save_tool_artifact(out, "sbom-cyclonedx.json", res.stdout or "{}")
                 artifacts.append(str(art))
-                executions.append(
-                    {
-                        "name": "syft",
-                        "executed": True,
-                        "command": res.command,
-                        "exit_code": res.exit_code,
-                        "components_count": sbom_summary["components_count"],
-                    }
-                )
+                exec_entry = {
+                    "name": "syft",
+                    "executed": True,
+                    "command": res.command,
+                    "exit_code": res.exit_code,
+                    "components_count": sbom_summary["components_count"],
+                }
+                _record_tool_error("syft", res, sbom_summary["components_count"], limitations, exec_entry)
+                executions.append(exec_entry)
                 record_evidence(
                     output_dir=out,
                     verify_source=False,
@@ -693,15 +714,15 @@ def execute_static_analysis(
                 parsed = parse_hadolint_json(res.stdout, workdir)
                 art = save_tool_artifact(out, "hadolint.json", res.stdout or "[]")
                 artifacts.append(str(art))
-                executions.append(
-                    {
-                        "name": "hadolint",
-                        "executed": True,
-                        "command": res.command,
-                        "exit_code": res.exit_code,
-                        "findings_count": len(parsed),
-                    }
-                )
+                exec_entry = {
+                    "name": "hadolint",
+                    "executed": True,
+                    "command": res.command,
+                    "exit_code": res.exit_code,
+                    "findings_count": len(parsed),
+                }
+                _record_tool_error("hadolint", res, len(parsed), limitations, exec_entry)
+                executions.append(exec_entry)
                 normalized_findings.extend(parsed)
                 record_evidence(
                     output_dir=out,
@@ -737,15 +758,15 @@ def execute_static_analysis(
                     json.dumps(parsed, indent=2, ensure_ascii=False),
                 )
                 artifacts.append(str(art))
-                executions.append(
-                    {
-                        "name": "trufflehog",
-                        "executed": True,
-                        "command": res.command,
-                        "exit_code": res.exit_code,
-                        "findings_count": len(parsed),
-                    }
-                )
+                exec_entry = {
+                    "name": "trufflehog",
+                    "executed": True,
+                    "command": res.command,
+                    "exit_code": res.exit_code,
+                    "findings_count": len(parsed),
+                }
+                _record_tool_error("trufflehog", res, len(parsed), limitations, exec_entry)
+                executions.append(exec_entry)
                 normalized_findings.extend(parsed)
                 record_evidence(
                     output_dir=out,

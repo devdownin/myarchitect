@@ -153,8 +153,61 @@ jobs:
           cache-from: type=gha
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
 
-      - name: Smoke-test Docker container
-        run: docker run --rm myarchitec:ci doctor
+      - name: Smoke-test Docker container & verify embedded scanners
+        run: |
+          docker run --rm myarchitec:ci doctor
+          docker run --rm myarchitec:ci doctor --json | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          avail = set(data.get("available_external_tools") or [])
+          required = {"git", "gitleaks", "trufflehog", "semgrep", "trivy", "osv-scanner", "syft", "hadolint", "soffice"}
+          missing = sorted(required - avail)
+          assert data.get("core_ok") is True, f"doctor core_ok != True: {data}"
+          assert not missing, f"Scanners manquants dans image Docker: {missing}"
+          print("All embedded CI tools verified:", sorted(required))
+          '
+
+      - name: Lint Dockerfile with Hadolint
+        run: docker run --rm --entrypoint hadolint -i myarchitec:ci --failure-threshold error - < Dockerfile
+
+      - name: Scan Docker image for vulnerabilities (Trivy)
+        run: |
+          TAR_PATH="${{ runner.temp }}/myarchitec-ci.tar"
+          trap 'rm -f "$TAR_PATH"' EXIT
+          docker save myarchitec:ci -o "$TAR_PATH"
+          chmod a+r "$TAR_PATH"
+          docker run --rm --entrypoint trivy -v "${{ runner.temp }}:/scan:ro" myarchitec:ci \
+            image --input /scan/myarchitec-ci.tar --cache-dir /tmp/trivy-cache \
+            --severity CRITICAL,HIGH --ignore-unfixed --vuln-type os,library --exit-code 0 --format table
+
+      - name: Run containerized security & supply-chain pre-audit
+        run: |
+          OUT_DIR="${{ runner.temp }}/myarchitec-ci-security-audit"
+          mkdir -p "$OUT_DIR"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "${{ github.workspace }}:/target:ro" \
+            -v "${OUT_DIR}:/audit-output" \
+            myarchitec:ci \
+            pre-audit /target --out /audit-output --allow-exec --fail-on-cycles --json
+          python3 - "$OUT_DIR/audit-results.json" <<'EOF'
+          import json, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          executed = {t["name"] for t in (data.get("metadata") or {}).get("tools_executed") or [] if t.get("executed")}
+          expected = {"gitleaks", "trufflehog", "semgrep", "trivy", "osv-scanner", "syft", "hadolint"}
+          missing = sorted(expected - executed)
+          assert not missing, f"Outils non exécutés dans pre-audit --allow-exec: {missing} (exécutés: {sorted(executed)})"
+          print("Executed scanners verified:", sorted(executed))
+          EOF
+
+      - name: Upload containerized security audit & SBOM artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: myarchitec-ci-security-audit
+          path: ${{ runner.temp }}/myarchitec-ci-security-audit/
+          if-no-files-found: ignore
 
       - name: Lint Dockerfile with Hadolint
         run: docker run --rm --entrypoint hadolint -i myarchitec:ci --failure-threshold error - < Dockerfile
