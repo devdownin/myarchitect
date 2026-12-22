@@ -7,7 +7,15 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ## [Non publié]
 
+---
+
+## [0.8.0] — 2026-12-22
+
 ### Ajouté
+- **CI complétée avec les 7 scanners embarqués** : `ci.yml` vérifie `doctor --json` (`gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `soffice`) et exécute `pre-audit --allow-exec` dans `myarchitec:ci` ; `architecture-pre-audit.yml` s'exécute dans le conteneur officiel ; `docs/ci-templates/` active `MYARCHITEC_ALLOW_EXEC` par défaut.
+- **Ingestion des scanners externes dans `audit-results.json`** (`pre_evaluation.py`, `bootstrap.py`) : `bootstrap_audit_workspace(..., allow_exec=True)` active `tools=("all",)` et intègre les constats normalisés (`gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `hadolint`) dans la matrice `compliance_matrix` avec preuves vérifiées et masquées.
+- **Diagnostic explicite des erreurs outils (`stderr`)** (`static_analysis.py`) : tout échec silencieux d'un scanner (`exit_code != 0` sans résultat) est journalisé (extrait masqué) dans `tool_executions` et `metadata.limitations`.
+- **Découverte multi-dépôts étendue & croisement Kafka `.txt`** (`kafka_landscape.py`, `cli.py`) : détection automatique des solutions `.NET 9` (`*.slnx`), projets Qt (`*.pro`) et dépôts `.gitlab-ci.yml`, plus support des listes brutes `kafka-topics --list` (`.txt`) dans `--cluster-snapshot` avec annotation `[présent sur le broker]` / `[absent du snapshot broker]`.
 - **Modèle de données** (`myarchitec data-model`, outil MCP `data_model_graph`) : entités, attributs, clés, relations et héritage lus dans le code JPA/Hibernate et EF Core (conventions, annotations, Fluent API), sans compilation, avec `erDiagram` Mermaid. Le modèle est comparé aux scripts SQL rejoués dans l'ordre et aux `ModelSnapshot` EF Core ; chaque écart cite ses deux preuves. `--fail-on-mismatch` sert de garde-fou en CI.
 - **Dossier d'architecture applicative** (`myarchitec daa`, outil MCP `generate_daa`) : `daa.md` et `daa-knowledge.json`, produits aussi par `myarchitec analyze` et liés depuis `dossier-index.md`. Une section sans matière n'est pas écrite ; l'inconnue devient une question avec son destinataire.
 - **Routes JAX-RS** : `@Path` (classe, interface, sous-ressource), `@ApplicationPath`, constantes et `@RolesAllowed` alimentent les surfaces, le DAA et les exports. Un préfixe connu seulement à l'exécution est noté `/{?}/…`.
