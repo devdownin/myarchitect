@@ -326,7 +326,7 @@ def _mmd_word(text: str) -> str:
     return f"_{word}" if word[0].isdigit() else word
 
 
-def _display_names(entities: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
+def display_names(entities: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
     count: dict[str, int] = {}
     for e in entities:
         count[e["name"]] = count.get(e["name"], 0) + 1
@@ -336,7 +336,7 @@ def _display_names(entities: list[dict[str, Any]]) -> dict[tuple[str, str], str]
 
 def render_mermaid(entities: list[dict[str, Any]], *, attributes: bool = True) -> str:
     """``erDiagram`` du modèle ; une relation bidirectionnelle n'est tracée qu'une fois, côté propriétaire."""
-    names = _display_names(entities)
+    names = display_names(entities)
     lines = ["erDiagram"]
     for e in entities:
         me = names[_entity_key(e)]

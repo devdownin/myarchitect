@@ -181,6 +181,14 @@ def test_analyze_sans_specification_garde_registre_et_controles(tmp_path: Path) 
     assert cli_main(["validate-dossier", str(plain), "--source", str(repo)]) == 0
     index = (plain / "dossier-index.md").read_text(encoding="utf-8")
     assert "spec-registry.json" in index and "daa/daa.docx" in index
+    # Chaque portail mène aux autres, y compris à ceux générés après lui.
+    assert Path(res["artifacts"]["daa_html"]).is_file() and "daa/daa.html" in index
+    for portal, others in (("audit-dashboard.html", ("specs/specs-dashboard.html", "daa/daa.html", "dat/dat.html")),
+                           ("specs/specs-dashboard.html", ("../audit-dashboard.html", "../daa/daa.html", "../dat/dat.html")),
+                           ("daa/daa.html", ("../audit-dashboard.html", "../specs/specs-dashboard.html", "../dat/dat.html")),
+                           ("dat/dat.html", ("../audit-dashboard.html", "../specs/specs-dashboard.html", "../daa/daa.html"))):
+        page = (full / portal).read_text(encoding="utf-8")
+        assert all(f'class="portal-cross-link" href="{o}"' in page for o in others), portal
     assert [ln[3:5] for ln in index.splitlines() if ln.startswith("## ")][:3] == ["1.", "2.", "3."]
 
     # Une spécification déjà rédigée n'est ni effacée ni présentée comme à jour.

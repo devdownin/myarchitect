@@ -568,6 +568,7 @@ def render_dat_outputs(
 
     if "html" in formats:
         from myarchitec.report_mcp.graph_view import build_component_context_index
+        from myarchitec.report_mcp.portal_theme import refresh_portal_navs
 
         html_path = out / "dat.html"
         g_ctx = build_component_context_index(out, dat_model=model)
@@ -575,6 +576,7 @@ def render_dat_outputs(
         if contains_unredacted_secret(html_text):
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dat.html.")
         html_path.write_text(html_text, encoding="utf-8")
+        refresh_portal_navs(out.parent if out.name == "dat" else out)
         generated["html"] = str(html_path)
 
     if "madr" in formats:

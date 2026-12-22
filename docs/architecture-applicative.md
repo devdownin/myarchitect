@@ -3,7 +3,7 @@
 Le **DAA** répond à une question : comment l'application est-elle construite ? Il ne contient que ce que le code permet d'établir. Le DAT traite l'exploitation, l'audit traite la conformité.
 
 ```bash
-myarchitec daa <source> --out ./audit-output/daa          # daa.md, daa.docx, daa-knowledge.json
+myarchitec daa <source> --out ./audit-output/daa          # daa.html, daa.md, daa.docx, daa-knowledge.json
 myarchitec daa <source> --formats md,json                 # sans le Word
 myarchitec data-model <source> --out ./audit-output       # work/data-model.json, evidence/diagrams/data-model.mmd
 myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'il reste un écart élevé
@@ -25,6 +25,18 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 Une section sans matière n'est pas écrite.
 
 Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+
+### Portail HTML
+
+`daa.html` est un fichier unique, lisible hors ligne : aucune ressource externe n'est chargée.
+
+- **Rien n'est plafonné.** Le Markdown et le Word s'arrêtent à 40 ou 80 lignes par tableau et à 6 flux ; le portail donne toutes les lignes et tous les flux. Au-delà de 40 lignes, un bouton ouvre la suite.
+- **Une fiche par entité** : tous ses attributs, ses relations, les entités qui la référencent, les points d'entrée qui l'atteignent et ses écarts avec le schéma. Les schémas et les tableaux y mènent. Un nom porté par deux entités ne reçoit pas de lien : il serait arbitraire.
+- **Schémas vectoriels** à taille lisible, qui défilent s'ils sont larges. Toucher un composant isole ses dépendances. Une matrice remplace le graphe au-delà de 28 dépendances.
+- **Preuve de chaque appel** sous chaque flux.
+- **Recherche** dans les lignes, les puces et les fiches ; `/` ou `Ctrl+K` y place le curseur.
+
+La barre du haut relie les cinq portails : audit, spécifications, architecture applicative, DAT et Kafka. Elle est remise à jour dans chacun quand un portail s'ajoute, quel que soit l'ordre de génération.
 
 ### Version Word
 

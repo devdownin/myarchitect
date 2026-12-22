@@ -747,6 +747,7 @@ def run_analyze(
         result["artifacts"] = {
             "specs_html": (spec.get("rendered") or {}).get("html_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            "daa_html": daa_res["generated_files"]["html"],
             "daa_md": daa_res["generated_files"]["md"],
             "daa_docx": daa_res["generated_files"]["docx"],
         }
@@ -791,6 +792,7 @@ def run_analyze(
             "specs_html": (dos.get("specs") or {}).get("html_path"),
             "specs_docx": (dos.get("specs") or {}).get("docx_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            "daa_html": daa_res["generated_files"]["html"],
             "daa_md": daa_res["generated_files"]["md"],
             "daa_docx": daa_res["generated_files"]["docx"],
             "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
@@ -1100,10 +1102,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Dossier d'architecture applicative : domaines, composants, modèle de données, interfaces, flux et questions.",
     )
     p_daa.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
-    p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.md, daa.docx, daa-knowledge.json).")
+    p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.html, daa.md, daa.docx, daa-knowledge.json).")
     p_daa.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_daa.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
-    p_daa.add_argument("--formats", default="md,json,docx", help="Formats à écrire (défaut : md,json,docx).")
+    p_daa.add_argument("--formats", default="md,json,docx,html", help="Formats à écrire (défaut : md,json,docx,html).")
     p_daa.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_kland = sub.add_parser(

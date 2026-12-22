@@ -16,17 +16,21 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Tables touchées par une PR** (`impact-pr`, `get_documentation_impact`) : tables créées, supprimées, renommées ou modifiées, dépôts d'accès touchés, cas d'usage concernés et risques de migration (perte de données, migration déjà appliquée modifiée, schéma oublié). `--fail-on-schema-risk` bloque la PR, `--no-data-impact` désactive la lecture.
 - **Graphe AKM `2.1`** : entités et bases de données, reliées aux spécifications et entre elles. Les graphes `2.0` restent lus ; `graph build|migrate --schema-version 2.0` en écrit un.
 - **DAA en Word** (`daa.docx`) : tout le contenu de `daa.md`, avec les diagrammes en images à taille d'impression, sans nom tronqué. `--formats` choisit les sorties.
+- **DAA en portail HTML** (`daa.html`) : fichier unique hors ligne, sans plafond de lignes, avec schémas vectoriels, recherche et une fiche par entité (attributs, relations, points d'entrée, écarts). Accessible depuis le Studio et `dossier-index.md`.
+- **Navigation entre les cinq portails** remise à jour quel que soit l'ordre de génération.
 - Les appels tracés d'un point d'entrée (`details.calls`) portent leur appelant (`from`).
 
 ### Modifié
 - **`SL-SHARED-DB` descend à la table** : tables communes, entités de chaque application et application qui les crée. La gravité passe à « moyenne » si aucune table n'est commune.
 - **La spécification devient optionnelle.** `myarchitec analyze` et le dossier complet du Studio ne rédigent plus les documents 01 à 03 par défaut ; `--with-specs` (ou la case du Studio) les demande. `spec-registry.json` reste produit : `validate-dossier`, `impact-pr` et le graphe donnent les mêmes résultats. Une spécification déjà présente est conservée et signalée comme non régénérée.
 - Le dossier complet du Studio produit aussi le DAA.
+- Figures du DAA dessinées plus vite, à l'identique.
 - **Analyse plus rapide, sorties identiques** : le code n'est lu qu'une fois pour l'audit, le registre, le DAT et le DAA. `MYARCHITEC_NO_SCAN_CACHE=1` désactive cette reprise.
 - `dat-knowledge.json` passe au schéma `1.1.0` (`runtime`, `open_questions`, niveau de diagramme `deployment`). Les lignes `UNKNOWN` n'apparaissent plus dans `dat.md` et `dat.html`, mais restent dans le JSON.
 - Le DAT n'écrit plus les deux scénarios types « Flux synchrone nominal » et « Gestion des erreurs » : ils ne venaient pas du code.
 
 ### Corrigé
+- Le DAA omettait sans le dire les entités d'un domaine au-delà de la huitième, les cycles au-delà du dixième et les flux au-delà du sixième. Ce qui manque est maintenant compté, et `daa-knowledge.json` contient tous les flux.
 - `SL-SHARED-DB` déclarait partagées les bases de deux applications utilisant simplement le même moteur (PostgreSQL, par exemple) ou la même base de test.
 - `impact-pr` et `commit_impact` partent de l'ancêtre commun avec la base fournie : ce que la base a gagné depuis n'est plus attribué à la PR.
 - `impact-pr` : dans une application à un seul composant, seules les spécifications réellement touchées passent `STALE`. Les autres sont « possiblement impactées ».

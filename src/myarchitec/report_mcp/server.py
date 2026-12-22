@@ -732,7 +732,7 @@ def register_tools(
     @server.tool(
         name="generate_daa",
         description=(
-            "Génère le dossier d'architecture applicative (daa.md, daa.docx, daa-knowledge.json) : domaines, composants, modèle "
+            "Génère le dossier d'architecture applicative (daa.html, daa.md, daa.docx, daa-knowledge.json) : domaines, composants, modèle "
             "de données, interfaces, flux, règles, écarts, puis les questions que le code laisse ouvertes, chacune "
             "avec son destinataire. Déterministe, sans LLM ; aucune section vide n'est écrite."
         ),
@@ -744,13 +744,13 @@ def register_tools(
         ref: str | None = None,
         project_name: str | None = None,
         extra_excludes: list[str] | None = None,
-        formats: list[Literal["md", "json", "docx"]] | None = None,
+        formats: list[Literal["md", "json", "docx", "html"]] | None = None,
     ) -> dict[str, Any]:
-        from myarchitec.daa import generate_daa
+        from myarchitec.daa import DAA_FORMATS, generate_daa
 
         try:
             return generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
-                                extra_excludes=extra_excludes or (), formats=formats or ("md", "json", "docx"))
+                                extra_excludes=extra_excludes or (), formats=formats or DAA_FORMATS)
         except AuditError as exc:
             return exc.to_dict()
 
