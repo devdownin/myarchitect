@@ -311,7 +311,7 @@ def _build_reading_guide_text() -> str:
     return "\n".join(
         [
             "• **Score de maturité (0–100)** : moyenne pondérée des exigences évaluées (Conforme = 100 %, Partiel = 50 %, Non conforme = 0 %), plafonnée à « Moyenne » tant qu'un constat Critique reste ouvert.",
-            "• **Verdict CAT (Comité d'Architecture Technique)** : porte de validation Go / No-Go calculée sur les exigences marquées [CAT] ; une seule exigence bloquante non conforme ou non vérifiable déclenche un NO-GO CAT.",
+            "• **Verdict CAT (Comité d'Architecture Technique)** : porte de validation Go / No-Go calculée sur les exigences marquées [CAT] ; une seule exigence bloquante non conforme donne un NO-GO CAT ; une exigence bloquante sans preuve donne « NON STATUABLE CAT » : la preuve reste à fournir.",
             "• **Non vérifiable ≠ Non conforme** : signale qu'aucune preuve n'existe dans le code source (ex. sauvegardes, PRA, déploiement, SLO) ; ces points sont regroupés dans la section « À instruire ».",
             "• **Priorités P0 à P3 & Quick Wins** : P0 = urgence critique, P1 = consolidation court terme, P2 = industrialisation moyen terme, P3 = amélioration continue. Un Quick Win offre un gain de sécurité ou de fiabilité rapide pour un faible effort.",
         ]
@@ -1058,7 +1058,8 @@ def _build_docx(
                 loc += f":{proof.start_line}"
                 if proof.end_line is not None and proof.end_line != proof.start_line:
                     loc += f"-{proof.end_line}"
-            p_pr = doc.add_paragraph(f"Preuve ({loc}{f' · {proof.symbol}' if proof.symbol else ''}) :")
+            p_pr = doc.add_paragraph()
+            _add_rich_runs(p_pr, f"Preuve (`{loc}`{f' · {proof.symbol}' if proof.symbol else ''}) :", font_size=10)
             p_pr.paragraph_format.keep_with_next = True
             _add_code_block(doc, proof.excerpt)
 

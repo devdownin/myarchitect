@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import date
 import json
 import os
@@ -11,10 +12,12 @@ from typing import Any, Literal
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import format_score
+from myarchitec.common.project import use_project
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
 from .cross_validator import validate_dossier_consistency
+from .dossier_front import write_dossier_front
 from .graph_builder import build_unified_graph
 from .report_generator import generate_report
 from .spec_docx_generator import SPEC_FILENAMES, generate_spec_docx
@@ -57,6 +60,23 @@ def build_project_dossier(
     strict_cross_validation: bool = True,
 ) -> dict[str, Any]:
     """Synchronise, valide et regénère un dossier unifié Audit + Spécifications + Portail HTML + Index."""
+    with use_project(source_path, output_dirs=(Path(output_dir),)) if source_path is not None else nullcontext():
+        return _build_project_dossier(output_dir, specs_dir=specs_dir, audit_results_path=audit_results_path,
+                                      project_name=project_name, convert_pdf=convert_pdf, audience=audience, source_path=source_path,
+                                      baseline_dir=baseline_dir, strict_cross_validation=strict_cross_validation)
+
+
+def _build_project_dossier(
+    output_dir: str | Path,
+    specs_dir: str | Path | None = None,
+    audit_results_path: str | Path | None = None,
+    project_name: str | None = None,
+    convert_pdf: bool = False,
+    audience: Literal["full", "executive"] = "full",
+    source_path: str | Path | None = None,
+    baseline_dir: str | Path | None = None,
+    strict_cross_validation: bool = True,
+) -> dict[str, Any]:
     out = prepare_output_dir(Path(output_dir), create_evidence=False, create_work=False)
 
     resolved_audit: Path | None = None
@@ -337,6 +357,16 @@ def build_project_dossier(
         if re.match(r"## \d+\. ", line):
             rank += 1
             lines[i] = re.sub(r"^## \d+\. ", f"## {rank}. ", line)
+    front = write_dossier_front(out, resolved_proj)
+    if front:
+        at = next(i for i, line in enumerate(lines) if line.startswith("## "))
+        intro = ["## À lire d'abord", ""]
+        for key, label in (("synthesis", "Synthèse d'une page"), ("questions", "Questions ouvertes, par destinataire")):
+            links = " · ".join(f"[`{_rel_link(Path(front[k]))}`]({_rel_link(Path(front[k]))})" for k in (f"{key}_docx", f"{key}_md") if k in front)
+            intro.append(f"- **{label} :** {links}")
+        if "answers" in front:
+            intro.append(f"- **Réponses à compléter :** [`{Path(front['answers']).name}`]({Path(front['answers']).name})")
+        lines[at:at] = [*intro, ""]
     index_content = "\n".join(lines) + "\n"
     leaked = contains_unredacted_secret(index_content)
     if leaked:
@@ -356,6 +386,7 @@ def build_project_dossier(
         "project_slug": resolved_slug,
         "output_dir": str(out),
         "index_path": str(index_path),
+        "front": front,
         "graph_path": graph_res.get("graph_path"),
         "graph_stats": graph_res.get("stats"),
         "cross_validation": cross_val,

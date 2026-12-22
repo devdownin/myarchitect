@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from contextvars import ContextVar
 import fnmatch
 from functools import lru_cache
 import hashlib
@@ -50,7 +51,13 @@ DEFAULT_EXCLUDED_FILE_GLOBS: tuple[str, ...] = (
     "Cargo.lock",
     "*.min.js",
     "*.min.css",
+    # Fichiers de MyArchitec : une réponse ou un réglage n'est pas une preuve lue dans le code.
+    "myarchitec.yml",
+    "myarchitec.answers.yml",
 )
+
+# Exclusions du projet analysé (``exclude`` de ``myarchitec.yml``), le temps d'une analyse.
+project_excludes: ContextVar[tuple[str, ...]] = ContextVar("project_excludes", default=())
 
 DEFAULT_BINARY_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -127,6 +134,7 @@ def is_excluded(rel_posix_path: str, extra_excludes: Sequence[str] = ()) -> bool
 
     if _excluded_by_default(clean):
         return True
+    extra_excludes = (*extra_excludes, *project_excludes.get())
     if not extra_excludes:
         return False
 

@@ -81,6 +81,60 @@
       "title": "AdrEntry",
       "type": "object"
     },
+    "AnsweredQuestion": {
+      "description": "Réponse signée d'une personne (`myarchitec.answers.yml`), déclarée et non lue dans le code.",
+      "properties": {
+        "topic": {
+          "title": "Topic",
+          "type": "string"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "recipient": {
+          "title": "Recipient",
+          "type": "string"
+        },
+        "answer": {
+          "title": "Answer",
+          "type": "string"
+        },
+        "author": {
+          "title": "Author",
+          "type": "string"
+        },
+        "date": {
+          "title": "Date",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "evidence": {
+          "default": "",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "stale": {
+          "default": false,
+          "title": "Stale",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "topic",
+        "question",
+        "recipient",
+        "answer",
+        "author",
+        "date",
+        "source"
+      ],
+      "title": "AnsweredQuestion",
+      "type": "object"
+    },
     "C4DiagramSpec": {
       "properties": {
         "level": {
@@ -1286,7 +1340,7 @@
           "type": "string"
         },
         "template_version": {
-          "default": "1.1.0",
+          "default": "1.2.0",
           "title": "Template Version",
           "type": "string"
         },
@@ -1316,7 +1370,7 @@
           "type": "string"
         },
         "version": {
-          "default": "1.1.0",
+          "default": "1.2.0",
           "title": "Version",
           "type": "string"
         }
@@ -1475,6 +1529,11 @@
       "properties": {
         "question_id": {
           "title": "Question Id",
+          "type": "string"
+        },
+        "topic": {
+          "default": "",
+          "title": "Topic",
           "type": "string"
         },
         "question": {
@@ -2278,12 +2337,12 @@
   "description": "Modèle de connaissance centralisé dont le DAT est une vue documentaire.",
   "properties": {
     "schema_version": {
-      "default": "1.1.0",
+      "default": "1.2.0",
       "title": "Schema Version",
       "type": "string"
     },
     "template_version": {
-      "default": "1.1.0",
+      "default": "1.2.0",
       "title": "Template Version",
       "type": "string"
     },
@@ -2394,6 +2453,13 @@
         "$ref": "#/$defs/OpenQuestion"
       },
       "title": "Open Questions",
+      "type": "array"
+    },
+    "answered_questions": {
+      "items": {
+        "$ref": "#/$defs/AnsweredQuestion"
+      },
+      "title": "Answered Questions",
       "type": "array"
     },
     "facts": {

@@ -15,6 +15,7 @@ import tempfile
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.repo_mcp.data_model import display_names, group_entities
 from myarchitec.report_mcp.portal_theme import (
@@ -249,6 +250,9 @@ def render_daa_html(k: dict[str, Any], portal_file: Path | None = None) -> str:
                                    f"Commit : {commit[:8]}" if commit else "") if x)
     values = {"css": _CSS + SHARED_DARK_AND_PRINT_CSS + _PRINT, "js": SHARED_PRINT_DETAILS_JS + _JS, "name": _esc(k["project_name"]),
               "nav": nav, "where": _esc(where), "files": files, "toc": "".join(_toc(*t) for t in toc), "intro": _inline(intro), "body": "".join(body)}
+    project = current_project()
+    if project:
+        values["body"] = project.link_html(values["body"])
     # Un seul passage : un texte du dépôt qui ressemblerait à un repère n'est pas remplacé.
     return re.sub(r"@@(\w+)@@", lambda m: values[m[1]], _PAGE)
 

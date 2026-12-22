@@ -16,16 +16,18 @@ import re
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.purpose import read_purpose
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
@@ -207,38 +209,44 @@ def _access(surfaces: dict[str, Any], http: list[dict[str, Any]]) -> dict[str, A
     return {"guarded_endpoints": len(guarded), "endpoints": len(http), "components": components}
 
 
-def _questions(k: dict[str, Any]) -> list[dict[str, str]]:
-    """Ce que le code ne dit pas, adressé à quelqu'un."""
-    q: list[tuple[str, str, str]] = []
-    if len(k["interfaces"]["datastores"]) > 1:
-        names = ", ".join(d["name"] for d in k["interfaces"]["datastores"])
-        q.append((f"Quel moteur de base sert en production, parmi {names} ?", "Exploitation",
+def _questions(k: dict[str, Any], declared: bool = False) -> list[dict[str, str]]:
+    """Ce que le code ne dit pas, adressé à quelqu'un. Le sujet (``topic``) reste stable d'une analyse à l'autre."""
+    q: list[tuple[str, str, str, str]] = []
+    if not k["purpose"] or declared:
+        q.append(("application.objet", "À quoi sert l'application, et pour qui ?", "Responsable applicatif",
+                  "Ni le README ni le catalogue ne le disent."))
+    # Un cache ou un moteur de recherche s'ajoute à la base, il ne la remplace pas.
+    engines = [d["name"] for d in k["interfaces"]["datastores"]
+               if re.match(r"(?:PostgreSQL|MySQL|MariaDB|SQL Server|Oracle|H2|SQLite|DB2|MongoDB|HSQL|Derby)", d["name"], re.I)]
+    if len(engines) > 1:
+        names = ", ".join(engines)
+        q.append(("donnees.moteur", f"Quel moteur de base sert en production, parmi {names} ?", "Exploitation",
                   "Plusieurs moteurs sont déclarés ; le code ne dit pas lequel est actif."))
     if k["interfaces"]["endpoints"] and not k["access"]["components"] and not k["access"]["guarded_endpoints"]:
-        q.append(("Qui a le droit d'appeler ces points d'entrée, et où est-ce contrôlé ?", "Sécurité",
+        q.append(("acces.controle", "Qui a le droit d'appeler ces points d'entrée, et où est-ce contrôlé ?", "Sécurité",
                   "Aucun contrôle d'accès n'a été lu dans le code : il est peut-être porté par une passerelle."))
     floating = sum("{?}" in e["route"] for e in k["interfaces"]["endpoints"])
     if floating:
-        q.append((f"Sous quel chemin sont montés les {floating} points d'entrée notés `{{?}}` ?", "Équipe de développement",
+        q.append(("architecture.routes-montees", f"Sous quel chemin sont montés les {floating} points d'entrée notés `{{?}}` ?", "Équipe de développement",
                   "Leur préfixe est fixé à l'exécution, par une extension ou une fabrique."))
     high = [m for m in k["data_model"]["mismatches"] if m["severity"] == "high"]
     if high:
-        q.append((f"Les {len(high)} écarts élevés entre le code et les scripts sont-ils connus ?", "Équipe de développement",
+        q.append(("donnees.ecarts-schema", f"Les {len(high)} écarts élevés entre le code et les scripts sont-ils connus ?", "Équipe de développement",
                   "Une migration peut manquer, ou un script lu n'être plus utilisé."))
     if k["data_model"]["entities"]:
-        q.append(("Quelles données sont personnelles ou sensibles, et combien de temps sont-elles conservées ?",
+        q.append(("donnees.sensibles", "Quelles données sont personnelles ou sensibles, et combien de temps sont-elles conservées ?",
                   "Responsable des données", "Ni la classification ni la rétention ne se lisent dans le modèle."))
     if any(lim["kind"] == "liquibase_unread" for lim in k["data_model"]["limits"]):
-        q.append(("Le schéma produit par Liquibase correspond-il au modèle du code ?", "Équipe de développement",
+        q.append(("donnees.liquibase", "Le schéma produit par Liquibase correspond-il au modèle du code ?", "Équipe de développement",
                   "Les changelogs ne sont pas encore rejoués par l'outil."))
     if k["interfaces"]["outbound"]:
-        q.append(("Quels systèmes sont appelés, avec quels engagements de disponibilité ?", "Architecte",
+        q.append(("architecture.systemes-externes", "Quels systèmes sont appelés, avec quels engagements de disponibilité ?", "Architecte",
                   "Le code montre des clients, pas toujours leur cible réelle."))
     if not k["rules"]:
-        q.append(("Où sont décrites les règles de gestion ?", "Métier", "Aucune règle explicite n'a été lue dans le code."))
-    q.append(("Quelles décisions d'architecture ont été prises, et pourquoi ?", "Architecte",
+        q.append(("metier.regles", "Où sont décrites les règles de gestion ?", "Métier", "Aucune règle explicite n'a été lue dans le code."))
+    q.append(("architecture.decisions", "Quelles décisions d'architecture ont été prises, et pourquoi ?", "Architecte",
               "Le code montre le résultat d'un choix, jamais sa raison."))
-    return [{"id": f"Q-{i:02d}", "question": a, "recipient": b, "why": c} for i, (a, b, c) in enumerate(q, 1)]
+    return [{"id": f"Q-{i:02d}", "topic": t, "question": a, "recipient": b, "why": c} for i, (t, a, b, c) in enumerate(q, 1)]
 
 
 def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_excludes: Sequence[str] = (),
@@ -274,6 +282,7 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "project_name": project_name or Path(location.rstrip("/")).name.removesuffix(".git") or "application",
         "generated_at": date.today().isoformat(),
         "source": {"location": location, "branch": source.get("branch"), "commit": source.get("commit")},
+        "purpose": read_purpose(source_path, ref=ref, extra_excludes=extra_excludes),
         "topology": spec["topology"],
         "style": arch.get("architectural_style_observation"),
         "domains": _domains(tagged, model),
@@ -295,7 +304,10 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "access": _access(surfaces, http),
         "layer_leaks": [x for x in arch.get("layer_leak_signals") or [] if not is_test_path(x["path"])],
     }
-    k["questions"] = _questions(k)
+    project = current_project()
+    # Une personne le dit mieux que le README : sa réponse est reprise même si la question ne se posait pas.
+    asked = _questions(k, declared=bool(project and project.answers.get("application.objet")))
+    k["questions"], k["answers"] = project.answers.split(asked) if project else (asked, [])
     return k
 
 
@@ -354,6 +366,11 @@ def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
            + (f", commit `{commit[:8]}`" if commit else ""),
            f"- **Taille :** {k['components']['total']} composants, {len(k['interfaces']['endpoints'])} points d'entrée HTTP, "
            f"{s['entities']} entités, {s['relations']} relations"]
+    said = next((a for a in k.get("answers", []) if a["topic"] == "application.objet"), None)
+    if said:
+        out.insert(0, f"- **Objet :** {said['answer']} ({said['author']}, {said['date']})")
+    elif k.get("purpose"):
+        out.insert(0, f"- **Objet déclaré :** « {k['purpose']['text']} » (`{k['purpose']['evidence']}`)")
     if k["style"]:
         out.append(f"- **Style observé :** {k['style']}")
     out.append("")
@@ -498,6 +515,15 @@ def _render_gaps(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
+def _render_answers(answers: list[dict[str, Any]]) -> list[str]:
+    if not answers:
+        return []
+    return ["Ces réponses sont déclarées par une personne, pas lues dans le code.", "",
+            *_table(["Question", "Réponse", "Répondu par", "Date", "Référence"],
+                    [[a["question"], a["answer"], a["author"], a["date"] + (" (à reconfirmer)" if a["stale"] else ""), a["evidence"] or "–"]
+                     for a in answers])]
+
+
 def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
     """Le dossier en Markdown ; ``SCREEN`` lève les limites de longueur prévues pour le papier."""
     sections = [
@@ -508,9 +534,11 @@ def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
         ("Flux principaux", _render_flows(k, caps)),
         ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
         ("Écarts et dettes", _render_gaps(k, caps)),
+        ("Réponses apportées", _render_answers(k.get("answers", []))),
         ("Questions ouvertes", ["Le code ne répond pas à ces questions. Chacune a un destinataire.", "",
                                *_table(["N°", "Question", "À poser à", "Pourquoi"],
-                                       [[q["id"], q["question"], q["recipient"], q["why"]] for q in k["questions"]])]),
+                                       [[q["id"], q["question"], q["recipient"], q["why"]] for q in k["questions"]])]
+         if k["questions"] else []),
     ]
     lines = [f"# Dossier d'architecture applicative : {k['project_name']}", "",
              f"_Généré le {k['generated_at']} par lecture statique du code, sans LLM. Chaque ligne cite sa preuve._", ""]
@@ -524,15 +552,21 @@ DAA_FORMATS = ("md", "json", "docx", "html")
 
 def generate_daa(source_path: str | Path, output_dir: str | Path, ref: str | None = None,
                  extra_excludes: Sequence[str] = (), project_name: str | None = None,
-                 formats: Sequence[str] = DAA_FORMATS) -> dict[str, Any]:
+                 formats: Sequence[str] | None = None) -> dict[str, Any]:
     """Écrit ``daa.md``, ``daa-knowledge.json``, ``daa.docx`` (avec ses ``figures/``) et ``daa.html`` dans ``output_dir``."""
-    if unknown := [f for f in formats if f not in DAA_FORMATS]:
+    if unknown := [f for f in formats or () if f not in DAA_FORMATS]:
         raise AuditError(ErrorCode.INVALID_INPUT, f"Format(s) de DAA inconnu(s) : {', '.join(unknown)}. Attendu : {', '.join(DAA_FORMATS)}.")
-    if not formats:
+    if formats is not None and not formats:
         raise AuditError(ErrorCode.INVALID_INPUT, "Aucun format de DAA demandé.")
     local = Path(str(source_path)).expanduser()
     out = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
-    k = build_daa_knowledge(source_path, ref=ref, extra_excludes=extra_excludes, project_name=project_name)
+    with use_project(source_path, ref=ref, output_dirs=(out, out.parent)) as project:
+        return _write_daa(out, build_daa_knowledge(source_path, ref=ref, extra_excludes=extra_excludes,
+                                                   project_name=project_name or project.config.project_name),
+                          formats if formats is not None else project.config.daa_formats or DAA_FORMATS)
+
+
+def _write_daa(out: Path, k: dict[str, Any], formats: Sequence[str]) -> dict[str, Any]:
     markdown = render_daa_markdown(k)
     files: dict[str, str] = {}
     warnings: list[str] = []

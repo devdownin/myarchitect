@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Sequence
 from contextlib import nullcontext
 from pathlib import Path
+import json
 import re
 import shutil
 import subprocess
@@ -21,7 +22,6 @@ from .diagram_renderer import (
     render_containers_diagram_png,
     render_context_diagram_png,
     render_dependency_graph_png,
-    render_sequence_diagram_png,
 )
 from .inventory import collect_repository_inventory
 from .kafka_flow import extract_kafka_flow
@@ -176,6 +176,20 @@ def _scan_layers(root_path: Path, extra_excludes: Sequence[str]) -> tuple[list[d
     return entry_points, outbound_integrations, layer_counts, layer_leaks
 
 
+def _forget_previous_sequences(out: Path, diagrams_dir: Path, slugs: list[str]) -> None:
+    """Retire les séquences que l'outil avait dessinées et ne retient plus. Celles d'un auditeur ne sont pas touchées."""
+    listing = out / "work" / "generated-sequences.json"
+    try:
+        old = json.loads(listing.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = []
+    for slug in old if isinstance(old, list) else []:
+        if slug not in slugs and re.fullmatch(r"[a-z0-9-]+", str(slug)):
+            for suffix in (".mmd", ".png"):
+                (diagrams_dir / f"sequence-{slug}{suffix}").unlink(missing_ok=True)
+    listing.write_text(json.dumps(slugs), encoding="utf-8")
+
+
 def build_architecture_map(
     source_path: str | Path,
     ref: str | None = None,
@@ -275,6 +289,7 @@ def build_architecture_map(
         context_path.write_text(context_mmd, encoding="utf-8")
         containers_path.write_text(containers_mmd, encoding="utf-8")
         artifacts["mmd_files"] = [str(context_path), str(containers_path)]
+        _forget_previous_sequences(out, diagrams_dir, [flow["slug"] for flow in critical_flows])
         for flow in critical_flows:
             seq_mmd = diagrams_dir / f"sequence-{flow['slug']}.mmd"
             seq_mmd.write_text(flow["mermaid"], encoding="utf-8")
@@ -346,14 +361,11 @@ def build_architecture_map(
                 artifacts["png_files"].append(str(dep_png))
 
             for flow in critical_flows:
-                seq_png = render_sequence_diagram_png(
-                    title=f"Flux critique : {flow['entry_symbol']}",
-                    participants=flow["participants"],
-                    steps=flow["steps"],
-                    output_path=diagrams_dir / f"sequence-{flow['slug']}.png",
-                )
-                if seq_png is not None:
-                    artifacts["png_files"].append(str(seq_png))
+                # Même dessin que le DAA : la boîte s'adapte au nom, qui n'est jamais tronqué.
+                from myarchitec.daa.figures import render_figure
+
+                for fig in render_figure(flow["mermaid"], diagrams_dir / f"sequence-{flow['slug']}.png"):
+                    artifacts["png_files"].append(str(fig.path))
 
     # Flux Kafka : lus dans le code, pas déduits du manifeste — un module peut employer spring-kafka
     # par un parent ou une BOM que l'inventaire ne voit pas. Sans aucun échange, ni fichier ni section.

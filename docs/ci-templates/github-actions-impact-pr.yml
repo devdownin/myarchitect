@@ -28,6 +28,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Avec `github-actions-dossier.yml` : la référence est le dernier dossier de `main`.
+      # Mettez alors MYARCHITEC_BASELINE_DIR à `audit-output/dossier`.
+      - name: Récupérer le dossier de référence
+        uses: actions/cache/restore@v4
+        with:
+          path: audit-output/dossier
+          key: myarchitec-baseline-${{ github.event.pull_request.base.sha }}
+          restore-keys: myarchitec-baseline-
+
       - name: Exécuter myarchitec impact-pr (conteneur GHCR sans LLM)
         id: impact
         continue-on-error: true
@@ -41,10 +50,11 @@ jobs:
             EXTRA_FLAGS="${EXTRA_FLAGS} --fail-on-stale"
           fi
           docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             ghcr.io/devdownin/myarchitect:latest \
-            myarchitec impact-pr /work \
+            impact-pr /work \
               --baseline "${MYARCHITEC_BASELINE_DIR}" \
               --base "origin/${{ github.base_ref }}" \
               --head HEAD \

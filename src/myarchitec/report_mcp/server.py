@@ -165,6 +165,7 @@ def register_tools(
         tags: list[str] | None = None,
         gate: str | None = None,
         pre_evaluate: bool = True,
+        keep_previous: bool = True,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
@@ -186,6 +187,7 @@ def register_tools(
                 tags=tags,
                 gate=gate,
                 pre_evaluate=pre_evaluate,
+                keep_previous=keep_previous,
             )
             await emit_mcp_progress(ctx, 3, 3, "Pré-collecte terminée.")
             return res
@@ -746,11 +748,11 @@ def register_tools(
         extra_excludes: list[str] | None = None,
         formats: list[Literal["md", "json", "docx", "html"]] | None = None,
     ) -> dict[str, Any]:
-        from myarchitec.daa import DAA_FORMATS, generate_daa
+        from myarchitec.daa import generate_daa
 
         try:
             return generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
-                                extra_excludes=extra_excludes or (), formats=formats or DAA_FORMATS)
+                                extra_excludes=extra_excludes or (), formats=formats)
         except AuditError as exc:
             return exc.to_dict()
 

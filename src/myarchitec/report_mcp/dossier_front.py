@@ -1,0 +1,326 @@
+"""Les deux documents que l'on ouvre en premier : la synthèse d'une page et la liste unique des questions.
+
+Tout vient des JSON déjà écrits dans le dossier : rien n'est recalculé, rien n'est rédigé par un LLM.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+from datetime import date
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from myarchitec.common.answers import ANSWERS_FILENAME, TOPIC_REQUIREMENTS, TOPICS, AnswerBook, write_answers_template
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.governance import CAT_GO, CAT_GO_WITH_RESERVES, CAT_NO_GO, CAT_UNDETERMINED, compute_cat_verdict, format_score
+from myarchitec.common.project import current_project
+from myarchitec.common.redaction import contains_unredacted_secret
+
+from .pre_evaluation import _is_secondary
+
+_BY_DOMAIN = {
+    "Sécurité & secrets": "Sécurité", "Conformité RGPD": "Responsable des données", "Release & Exploitation SRE": "Exploitation",
+    "Supervision d'exploitation batch & Risque legacy": "Exploitation", "Observabilité": "Exploitation", "FinOps & Écoconception": "Exploitation",
+    "Conformité croisée VAP / DAT": "Architecte", "Modularité & couplage": "Architecte", "Conception & SOLID": "Architecte",
+}
+_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+_SEVERITY = {"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible", "info": "info"}
+_GENERIC = "Confirmer ou contester l'indice"
+
+
+def _read(*paths: Path) -> dict[str, Any]:
+    for path in paths:
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict):
+                return data
+    return {}
+
+
+def _cell(text: Any) -> str:
+    return re.sub(r"(?<!\\)\|", r"\\|", re.sub(r"\s+", " ", str(text))).strip() or "–"
+
+
+def _table(head: Sequence[str], rows: Sequence[Sequence[Any]]) -> list[str]:
+    return ["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(_cell(c) for c in r) + " |" for r in rows), ""]
+
+
+def collect_questions(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Questions ouvertes sans doublon, réponses à reconfirmer, exigences sans preuve."""
+    merged: dict[str, dict[str, Any]] = {}
+    stale: dict[str, dict[str, Any]] = {}
+    for doc, data, key, done in (("DAA", daa, "questions", "answers"), ("DAT", dat, "open_questions", "answered_questions")):
+        for q in data.get(key) or []:
+            topic = q.get("topic") or q["question"]
+            if topic in merged:
+                merged[topic]["docs"].append(doc)
+            else:
+                merged[topic] = {"topic": topic, "question": q["question"], "recipient": q["recipient"], "why": q["why"], "docs": [doc]}
+        for a in data.get(done) or []:
+            if a.get("stale"):
+                stale.setdefault(a["topic"], a)
+    applicable = {e["req_id"]: e for e in audit.get("compliance_matrix") or []}
+    for q in merged.values():
+        q["requirements"] = [r for r in TOPIC_REQUIREMENTS.get(q["topic"], ()) if applicable.get(r, {}).get("status") == "not_verifiable"]
+    waived = {id(e) for e in compute_cat_verdict(applicable.values()).waived}
+    requirements = [{"topic": e["req_id"], "question": e["requirement"], "recipient": _BY_DOMAIN.get(e["domain"], "Équipe de développement"),
+                     "blocking": e.get("gate") == "blocking_cat"}
+                    for e in applicable.values() if e["status"] == "not_verifiable" and id(e) not in waived]
+    requirements.sort(key=lambda r: not r["blocking"])
+    return {"questions": list(merged.values()), "stale": list(stale.values()), "requirements": requirements}
+
+
+def unused_answers(book: AnswerBook, daa: dict[str, Any], dat: dict[str, Any]) -> list[str]:
+    """Réponses à une question que le code tranche déjà : gardées dans le fichier, absentes des documents."""
+    used = {a["topic"] for a in [*(daa.get("answers") or []), *(dat.get("answered_questions") or [])]}
+    return [f"`{a.ref}` : `{key}` n'apparaît pas dans les documents, car le code y répond déjà ou n'est pas concerné."
+            for key, a in book.answers.items() if key in TOPICS and key not in used]
+
+
+def _by_recipient(rows: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        groups[r["recipient"]].append(r)
+    return sorted(groups.items(), key=lambda g: (-len(g[1]), g[0]))
+
+
+def render_questions(project: str, found: dict[str, list[dict[str, Any]]], problems: Sequence[str] = ()) -> str:
+    qs, reqs, stale = found["questions"], found["requirements"], found["stale"]
+    out = [f"# Questions ouvertes : {project}", "",
+           f"Le code ne répond pas à ces questions. Pour répondre, complétez `{ANSWERS_FILENAME}` et placez-le à la racine du dépôt : "
+           "la prochaine analyse reprendra chaque réponse signée et datée.", ""]
+    if problems:
+        out += ["## Réponses non reprises", "", *(f"- {p}" for p in problems), ""]
+    if qs:
+        out += [f"## Questions ({len(qs)})", ""]
+        for who, rows in _by_recipient(qs):
+            linked = any(r["requirements"] for r in rows)
+            out += [f"### {who} ({len(rows)})", "",
+                    *_table(["Identifiant", "Question", "Pourquoi", *(["Exigences liées"] if linked else [])],
+                            [[f"`{r['topic']}`", r["question"], r["why"], *([", ".join(r["requirements"]) or "–"] if linked else [])] for r in rows])]
+    if stale:
+        out += ["## Réponses à reconfirmer", "", *_table(["Identifiant", "Question", "Réponse", "Répondu par", "Date"],
+                [[f"`{a['topic']}`", a["question"], a["answer"], a["author"], a["date"]] for a in stale])]
+    if reqs:
+        out += [f"## Exigences d'audit sans preuve ({len(reqs)})", "",
+                "Indiquez un `status` et sa justification. Une exigence « bloquante » empêche le CAT de statuer.", ""]
+        for who, rows in _by_recipient(reqs):
+            out += [f"### {who} : {len(rows)} exigence{'s' if len(rows) > 1 else ''}", "",
+                    *_table(["Identifiant", "Exigence", "Bloquante"], [[f"`{r['topic']}`", r["question"], "oui" if r["blocking"] else "non"] for r in rows])]
+    if not (qs or reqs or stale or problems):
+        out[2] = "Aucune question ouverte."
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _ref(path: str, line: Any = None) -> str:
+    return f"`{path}{f':{line}' if line else ''}`"
+
+
+def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], limit: int = 3) -> tuple[list[dict[str, str]], int]:
+    """Risques les plus graves, sur des sujets différents, et le nombre total de risques élevés ou critiques."""
+    rows: list[tuple[tuple[int, int, int], str, dict[str, str]]] = []
+    # Ce qui motive un NO-GO passe avant le reste.
+    blocking = {i for e in compute_cat_verdict(audit.get("compliance_matrix") or []).non_compliant for i in e.get("finding_ids") or []}
+    today = date.today().isoformat()
+    for f in audit.get("findings") or []:
+        review = f.get("human_review") or {}
+        if review.get("status") == "contested" or review.get("status") == "waived" and (review.get("waiver_expires_at") or "9999") >= today:
+            continue
+        proof = f["proofs"][0]
+        # Toutes les occurrences sont dans la documentation, les tests ou des exemples : rarement un risque réel.
+        aside = f.get("origin") == "deterministic" and (f.get("occurrences") or 1) <= len(f["proofs"]) and all(_is_secondary(p["path"]) for p in f["proofs"])
+        pending = f.get("origin") == "deterministic" and review.get("status") != "validated"
+        action = f["recommendation"]
+        if action.startswith(_GENERIC):
+            action = "Confirmer, puis corriger ou accorder une dérogation."
+        rows.append(((-1 if f["finding_id"] in blocking else _RANK[f["severity"]] + 2 * aside, int(f.get("confidence") == "low"), -(f.get("occurrences") or 1)), f["domain"], {
+            "title": f["title"].removeprefix("[Indice automatique] ") + (" (à confirmer)" if pending and f.get("confidence") == "low" else ""),
+            "severity": f["severity"], "evidence": _ref(proof["path"], proof.get("start_line")), "action": action}))
+    high = [m for m in (daa.get("data_model") or {}).get("mismatches") or [] if m["severity"] == "high"]
+    if high:
+        rows.append(((1, 0, -len(high)), "schema", {
+            "title": f"{len(high)} écart{'s' if len(high) > 1 else ''} entre le code et le schéma. {high[0]['detail']}", "severity": "high",
+            "evidence": f"`{high[0].get('code_evidence') or high[0].get('schema_evidence') or '–'}`",
+            "action": "Ajouter la migration manquante, ou corriger le modèle."}))
+    for x in (dat.get("runtime") or {}).get("findings") or []:
+        if x.get("severity") == "high":
+            ev = (x.get("evidence") or ["–"])[0]
+            rows.append(((1, 0, -1), f"runtime:{x['title']}", {
+                "title": f"{x['title']} : {x['detail']}", "severity": "high",
+                "evidence": f"`{ev}`", "action": x["advice"]}))
+    rows.sort(key=lambda r: r[0])
+    chosen: list[tuple[tuple[int, int, int], str, dict[str, str]]] = []
+    for fresh in (True, False):  # d'abord un risque par sujet, puis les suivants
+        for r in rows:
+            if len(chosen) < limit and r not in chosen and (not fresh or r[1] not in {c[1] for c in chosen}) and r[0][0] <= 2:
+                chosen.append(r)
+    chosen.sort(key=lambda r: r[0])
+    return [r[2] for r in chosen], sum(r[0][0] <= 1 for r in rows)
+
+
+def _ids(entries: Sequence[dict[str, Any]], most: int = 5) -> str:
+    ids = [e["req_id"] for e in entries]
+    return ", ".join(ids[:most]) + (f" et {len(ids) - most} autre{'s' if len(ids) - most > 1 else ''}" if len(ids) > most else "")
+
+
+def _short(text: str, limit: int) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def _sum(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n < 2 else many}"
+
+
+def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], found: dict[str, list[dict[str, Any]]]) -> str:
+    """Une page : ce que fait l'application, où elle en est, trois risques, les décisions attendues."""
+    meta, src = audit.get("metadata") or {}, daa.get("source") or {}
+    commit, branch = str(meta.get("commit") or src.get("commit") or ""), meta.get("branch") or src.get("branch")
+    out = [f"# Synthèse : {project}", "", "_" + ", ".join(x for x in (f"{date.today().isoformat()}", f"branche {branch}" if branch else "",
+                                                                       f"commit {commit[:8]}" if commit else "") if x) + "_", ""]
+    said = next((a for a in daa.get("answers") or [] if a["topic"] == "application.objet"), None)
+    purpose = daa.get("purpose")
+    if daa:
+        out += ["## L'application", ""]
+    if said:
+        out += [f"{_short(said['answer'], 420)} ({said['author']}, {said['date']})", ""]
+    elif purpose:
+        out += [f"« {_short(purpose['text'], 420)} » (`{purpose['evidence']}`)", ""]
+    elif daa:
+        out += ["Le dépôt ne dit pas à quoi elle sert : c'est la première question à poser.", ""]
+    if daa:
+        s, i = daa["data_model"]["summary"], daa["interfaces"]
+        size = [_sum(n, a, b) for n, a, b in ((daa["components"]["total"], "composant", "composants"), (len(i["endpoints"]), "point d'entrée", "points d'entrée"),
+                                              (s["entities"], "entité", "entités"), (len(i["messages"]), "échange de messages", "échanges de messages")) if n]
+        names = [d["name"] for d in daa["domains"]]
+        out += [", ".join(size) + "." + (f" Principaux domaines : {', '.join(names[:5])}" + (f", et {len(names) - 5} autres." if len(names) > 5 else ".")
+                                         if names else ""), ""]
+    decisions: list[str] = []
+    if audit:
+        cat = compute_cat_verdict(audit.get("compliance_matrix") or [])
+        stats = audit["summary"]["compliance_stats"]
+        score, label = format_score(audit["summary"])
+        out += ["## Où en est l'audit", "",
+                *([f"**{cat.verdict}** : sur {_sum(len(cat.entries), 'exigence bloquante', 'exigences bloquantes')}, "
+                   + (", ".join(t for n, t in ((len(cat.non_compliant), _sum(len(cat.non_compliant), "non conforme", "non conformes")),
+                                               (len(cat.partial), _sum(len(cat.partial), "en partie satisfaite", "en partie satisfaites")),
+                                               (len(cat.not_verifiable), f"{len(cat.not_verifiable)} sans preuve"),
+                                               (len(cat.waived), f"{len(cat.waived)} sous dérogation")) if n) or "toutes satisfaites") + "."]
+                  if cat.entries else []),
+                f"{stats['evaluable']} exigences évaluées sur {stats['total'] - stats['not_applicable']}. "
+                + (f"Score : {score}." if score != "N/S" else f"{label} : aucun score n'est publié."), ""]
+        if cat.verdict == CAT_NO_GO:
+            decisions.append(f"**Corriger ou déroger** : {_sum(len(cat.non_compliant), 'exigence bloquante non conforme', 'exigences bloquantes non conformes')} ({_ids(cat.non_compliant)}).")
+        elif cat.verdict == CAT_UNDETERMINED:
+            decisions.append(f"**Fournir une preuve** pour {_sum(len(cat.not_verifiable), 'exigence bloquante', 'exigences bloquantes')} ({_ids(cat.not_verifiable)}). "
+                             "Sans elle, le CAT ne peut pas statuer.")
+        elif cat.verdict == CAT_GO_WITH_RESERVES:
+            decisions.append(f"**Accepter les réserves** sur {_sum(len(cat.partial), 'exigence bloquante', 'exigences bloquantes')} ({_ids(cat.partial)}), ou fixer une échéance.")
+        elif cat.verdict == CAT_GO and cat.entries:
+            decisions.append("**Prononcer le GO** : toutes les exigences bloquantes sont satisfaites.")
+    risks, total = top_risks(audit, daa, dat)
+    if risks:
+        title = {1: "Le risque à traiter", 2: "Les deux risques à traiter", 3: "Les trois risques à traiter"}[len(risks)]
+        out += [f"## {title}", "", *_table(["Risque", "Gravité", "Preuve", "Action"],
+                [[_short(r["title"], 190), _SEVERITY[r["severity"]], r["evidence"], _short(r["action"], 110)] for r in risks])]
+        if total > 1:
+            decisions.append(f"**Dater la correction** des {total} risques élevés ou critiques, ou accorder une dérogation.")
+        elif total == 1:
+            decisions.append("**Dater la correction** du risque élevé, ou accorder une dérogation.")
+    else:
+        out += ["## Risques", "", "Aucun risque critique, élevé ou moyen n'a été relevé dans le code.", ""]
+    if found["questions"]:
+        who = ", ".join(f"{w} ({len(r)})" for w, r in _by_recipient(found["questions"])[:4])
+        decisions.append(f"**Répondre à {_sum(len(found['questions']), 'question ouverte', 'questions ouvertes')}** : {who}. Liste dans `questions.md`.")
+    if decisions:
+        out += ["## Décisions attendues", "", *(f"{n}. {d}" for n, d in enumerate(decisions, 1)), ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _linked(md: str) -> str:
+    project = current_project()
+    if project is None or project.linker is None:
+        return md
+    linker = project.linker
+    return re.sub(r"(?<!\[)`([^`\n]+)`", lambda m: f"[{m[0]}]({u})" if m[1] != ANSWERS_FILENAME and (u := linker.url(m[1])) else m[0], md)
+
+
+def write_front_docx(md: str, path: Path, project: str) -> str:
+    """Version Word de ces documents courts : sans page de garde ni sommaire."""
+    from docx import Document
+    from docx.shared import Cm, Pt
+
+    from myarchitec.daa.blocks import parse_blocks
+
+    from .docx_theme import add_rich_runs, add_styled_table, ensure_a4_section, safe_save_docx, set_header_text, verify_docx_no_secrets
+    from .template_builder import build_default_template, default_template_path
+
+    template = default_template_path()
+    doc = Document(str(template if template.is_file() else build_default_template(template)))
+    for el in list(doc.element.body):
+        if not el.tag.endswith("sectPr"):
+            doc.element.body.remove(el)
+    section = doc.sections[0]
+    ensure_a4_section(section)
+    section.top_margin, section.bottom_margin = Cm(1.7), Cm(1.5)
+    set_header_text(section, f"MyArchitec — {project}")
+    first = True
+    for kind, body in parse_blocks(md):
+        if kind == "table":
+            head, rows = body
+            fixed = {("Risque", "Gravité", "Preuve", "Action"): [6.2, 1.8, 4.8, 4.0], ("Identifiant", "Exigence", "Bloquante"): [2.8, 11.8, 2.2],
+                     ("Identifiant", "Question", "Pourquoi"): [4.4, 6.8, 5.6], ("Identifiant", "Question", "Pourquoi", "Exigences liées"): [4.2, 5.8, 4.3, 2.5]}
+            add_styled_table(doc, head, rows, col_widths_cm=fixed.get(tuple(head)), semantic_cols={head.index("Gravité")} if "Gravité" in head else None)
+            doc.paragraphs[-1].paragraph_format.space_after = Pt(0)
+            for run in doc.paragraphs[-1].runs or [doc.paragraphs[-1].add_run("")]:
+                run.font.size = Pt(4)
+            continue
+        if kind[0] == "h" and kind[1:].isdigit():
+            p = doc.add_heading(re.sub(r"[`*]", "", body), level=max(1, int(kind[1:])) if kind != "h0" else 1)
+            p.paragraph_format.space_before = Pt(0 if first else 8)
+            p.paragraph_format.space_after = Pt(3)
+            first = False
+            continue
+        bullet = kind == "bullet" or bool(re.match(r"\d+\. ", body))
+        p = doc.add_paragraph(style="List Bullet") if kind == "bullet" else doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(3 if bullet else 5)
+        italic = body.startswith("_") and body.endswith("_")
+        add_rich_runs(p, body.strip("_") if italic else body, font_size=8.8 if italic else 10)
+    saved, _warning = safe_save_docx(doc, path)
+    verify_docx_no_secrets(saved, label="de synthèse")
+    return str(saved)
+
+
+def write_dossier_front(output_dir: Path, project: str | None = None) -> dict[str, str]:
+    """Écrit ``synthese.md``, ``questions.md``, leurs versions Word et le fichier de réponses à compléter."""
+    out = Path(output_dir)
+    audit = _read(out / "audit-results.json")
+    daa = _read(out / "daa" / "daa-knowledge.json", out / "daa-knowledge.json")
+    dat = _read(out / "dat" / "dat-knowledge.json", out / "dat-knowledge.json")
+    if not (audit or daa or dat):
+        return {}
+    name = project or (audit.get("metadata") or {}).get("project") or daa.get("project_name") or dat.get("component_name") or out.name
+    ctx = current_project()
+    found = collect_questions(audit, daa, dat)
+    files: dict[str, str] = {}
+    for key, md in (("synthesis", render_synthesis(name, audit, daa, dat, found)),
+                    ("questions", render_questions(name, found, [*ctx.answers.problems, *(unused_answers(ctx.answers, daa, dat) if daa and dat else [])] if ctx else ()))):
+        stem = {"synthesis": "synthese", "questions": "questions"}[key]
+        if contains_unredacted_secret(md):
+            raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, f"Secret détecté dans {stem}.md.")
+        (out / f"{stem}.md").write_text(_linked(md), encoding="utf-8")
+        files[f"{key}_md"] = str(out / f"{stem}.md")
+        files[f"{key}_docx"] = write_front_docx(md, out / f"{stem}.docx", name)
+    write_answers_template(out / ANSWERS_FILENAME, [*found["questions"], *found["requirements"]])
+    if (out / ANSWERS_FILENAME).is_file():
+        files["answers"] = str(out / ANSWERS_FILENAME)
+    return files
+
+
+__all__ = ["collect_questions", "render_questions", "render_synthesis", "top_risks", "write_dossier_front"]

@@ -27,6 +27,8 @@ from myarchitec.common.models import (
     Severity,
 )
 
+from myarchitec.repo_mcp.db_access import is_test_path
+
 from .eol_findings import eol_signals, std034_status
 from .evidence import verify_source_slice
 from .kafka_findings import kafka_flow_signals
@@ -59,7 +61,7 @@ def _verified_proofs(
     proofs: list[FindingProof] = []
     if source_root is None:
         return proofs
-    for match in matches:
+    for match in sorted(matches, key=lambda m: _is_secondary(str(m.get("path") or ""))):
         path = match.get("path")
         start = match.get("line") or match.get("start_line")
         end = match.get("end_line") or start
@@ -94,6 +96,24 @@ def _verified_proofs(
         if len(proofs) >= MAX_PROOFS_PER_FINDING:
             break
     return proofs
+
+
+_AST_TITLES = {
+    "AST-LONG-METHOD": "Méthodes trop longues",
+    "AST-COMPLEXITY": "Méthodes trop complexes",
+    "AST-GOD-CLASS": "Classes trop volumineuses",
+    "AST-EMPTY-CATCH": "Exceptions capturées puis ignorées",
+    "AST-ASYNC-ANTIPATTERN": "Usages risqués de l'asynchronisme (async void, attente bloquante)",
+    "AST-ENTITY-EXPOSED": "Entités de persistance exposées par l'API",
+    "AST-TRANSACTIONAL-INVALID": "Annotations @Transactional sans effet",
+}
+
+
+def _is_secondary(path: str) -> bool:
+    """Documentation, test ou exemple : une preuve valable, mais pas la première à montrer."""
+    low = path.lower()
+    return low.endswith((".md", ".adoc", ".rst", ".txt", ".gotmpl")) or is_test_path(path) or any(
+        part in ("docs", "doc", "samples", "examples", "integration-test") for part in low.split("/")[:-1])
 
 
 def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[dict[str, Any]]:
@@ -135,7 +155,8 @@ def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[d
         bucket["matches"].append(issue)
     for bucket in by_rule.values():
         if bucket["occurrences"] > 1:
-            bucket["title"] = f"{bucket['rule_id']} : {bucket['occurrences']} occurrence(s) détectée(s) par AST"
+            # Sans le nombre : le titre identifie le constat d'une analyse à l'autre, ``occurrences`` porte le compte.
+            bucket["title"] = _AST_TITLES.get(bucket["rule_id"], bucket["title"])
         signals.append(bucket)
     return signals
 

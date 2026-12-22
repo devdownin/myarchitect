@@ -35,7 +35,8 @@ from myarchitec.common.kex_integration import (
 )
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
 from myarchitec.common.paths import resolve_project_root
-from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.common.project import CONFIG_FILENAME, CONFIG_TEMPLATE, ProjectConfig, use_project
+from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
@@ -45,6 +46,7 @@ from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.cross_validator import validate_dossier_consistency
 from myarchitec.report_mcp.doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from myarchitec.report_mcp.dossier import build_project_dossier
+from myarchitec.report_mcp.dossier_front import write_dossier_front
 from myarchitec.report_mcp.graph_builder import build_unified_graph, migrate_dossier_to_graph
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
@@ -572,7 +574,7 @@ def inspect_source_target(source_path: str) -> dict[str, Any]:
             "suggested_mode": "all-in-one",
             "suggested_subdir": "projet",
         }
-    if raw.startswith(("http://", "https://", "ssh://", "git@")):
+    if is_git_remote_url(raw):
         tail = raw.rstrip("/").removesuffix(".git").split("/")[-1].split(":")[-1]
         return {
             "exists": True,
@@ -596,6 +598,7 @@ def inspect_source_target(source_path: str) -> dict[str, Any]:
             "suggested_subdir": _slugify_target_name(p.name or "projet"),
         }
 
+    p = p.resolve()  # `.` n'a pas de nom
     root_stacks = _detect_dir_stacks(p)
     root_is_proj = _is_project_dir(p)
     child_repos: list[str] = []
@@ -642,28 +645,60 @@ def run_analyze(
     source_path: str,
     *,
     output_dir: str | Path | None = None,
-    profile: Literal["auto", "full", "express", "docs", "portfolio"] = "auto",
-    audience: Literal["full", "executive"] = "full",
+    profile: Literal["auto", "full", "express", "docs", "portfolio"] | None = None,
+    audience: Literal["full", "executive"] | None = None,
     ref: str | None = None,
     packs: str | None = None,
     allow_exec: bool = False,
     strict: bool = False,
     open_browser: bool = False,
-    with_specs: bool = False,
+    with_specs: bool | None = None,
+    answers_path: str | Path | None = None,
+    fresh: bool = False,
 ) -> dict[str, Any]:
-    """Point d'entrée unique simplifié (`myarchitec analyze`) adaptant le parcours à la cible.
+    """Point d'entrée unique (`analyze`) : détecte la cible et génère le dossier complet adapté.
 
-    ``with_specs`` rédige aussi les documents de spécification (01 à 03). Sans lui, seul le registre
-    ``specs/spec-registry.json`` est tenu à jour : le graphe et la détection ``STALE`` en dépendent.
+    Une option laissée à ``None`` prend la valeur de ``myarchitec.yml``, puis la valeur par défaut. ``with_specs`` rédige
+    aussi les documents de spécification (01 à 03). Sans lui, seul le registre ``specs/spec-registry.json`` est tenu à
+    jour : le graphe et la détection ``STALE`` en dépendent. ``fresh`` repart de zéro, sans reprendre les saisies.
     """
+    diag = inspect_source_target(source_path)
+    if not diag["exists"]:
+        raise AuditError(ErrorCode.INVALID_INPUT, diag["label"])
+    if profile == "portfolio" or profile in (None, "auto") and diag["kind"] == "portfolio_dir":
+        return _analyze(source_path, diag, ProjectConfig(), output_dir=output_dir, profile="portfolio", audience=audience or "full", ref=ref,
+                        packs=packs, allow_exec=allow_exec, strict=strict, open_browser=open_browser, with_specs=bool(with_specs), fresh=fresh)
+    out = Path(output_dir).expanduser() if output_dir is not None else Path("./audit-output") / diag["suggested_subdir"]
+    with use_project(source_path, ref=ref, output_dirs=(out,), answers_path=answers_path) as project:
+        cfg = project.config
+        return _analyze(
+            source_path, diag, cfg, output_dir=output_dir, ref=ref, allow_exec=allow_exec, strict=strict, open_browser=open_browser, fresh=fresh,
+            profile=profile or cfg.profile or "auto",  # type: ignore[arg-type]
+            audience=audience or cfg.audience or "full",  # type: ignore[arg-type]
+            packs=packs or ",".join(cfg.packs) or None,
+            with_specs=bool(cfg.with_specs) if with_specs is None else with_specs)
+
+
+def _analyze(
+    source_path: str,
+    diag: dict[str, Any],
+    config: ProjectConfig,
+    *,
+    output_dir: str | Path | None,
+    profile: Literal["auto", "full", "express", "docs", "portfolio"],
+    audience: Literal["full", "executive"],
+    ref: str | None,
+    packs: str | None,
+    allow_exec: bool,
+    strict: bool,
+    open_browser: bool,
+    with_specs: bool,
+    fresh: bool,
+) -> dict[str, Any]:
     from myarchitec.daa import generate_daa
     from myarchitec.dat import generate_dat
     from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
     from myarchitec.repo_mcp.system_landscape import extract_system_landscape
-
-    diag = inspect_source_target(source_path)
-    if not diag["exists"]:
-        raise AuditError(ErrorCode.INVALID_INPUT, diag["label"])
 
     effective_profile: Literal["full", "express", "docs", "portfolio"]
     if profile == "auto":
@@ -688,6 +723,7 @@ def run_analyze(
         "output_dir": str(out),
         "primary_html": None,
         "artifacts": {},
+        "notes": [],
     }
 
     if effective_profile == "portfolio":
@@ -733,6 +769,7 @@ def run_analyze(
             output_dir=out / "specs",
             ref=ref,
             render_initial_docs=with_specs,
+            project_name=config.project_name,
         )
         dat_res = generate_dat(
             source_path=source_path,
@@ -742,15 +779,15 @@ def run_analyze(
         )
         daa_res = generate_daa(source_path, out / "daa", ref=ref)
         result["daa"] = daa_res["generated_files"]
+        front = write_dossier_front(out, config.project_name)
         result["specs"] = spec.get("rendered") or spec.get("files")
         result["dat"] = dat_res.get("generated_files")
         result["artifacts"] = {
             "specs_html": (spec.get("rendered") or {}).get("html_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
-            "daa_html": daa_res["generated_files"]["html"],
-            "daa_md": daa_res["generated_files"]["md"],
-            "daa_docx": daa_res["generated_files"]["docx"],
+            **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
         }
+        result["artifacts"].update(front)
         result["primary_html"] = (dat_res.get("generated_files") or {}).get("html") or (
             spec.get("rendered") or {}
         ).get("html_path")
@@ -762,13 +799,16 @@ def run_analyze(
             profiles=pack_list,
             run_tools=allow_exec,
             allow_exec=allow_exec,
+            keep_previous=not fresh,
         )
+        result["notes"] += boot["overview"]["human_notes"]
         bootstrap_spec_workspace(
             source_path=source_path,
             output_dir=out / "specs",
             ref=ref,
             audit_results_path=boot["files"]["audit_results"],
             render_initial_docs=with_specs,
+            project_name=config.project_name,
         )
         dat_res = generate_dat(
             source_path=source_path,
@@ -792,16 +832,15 @@ def run_analyze(
             "specs_html": (dos.get("specs") or {}).get("html_path"),
             "specs_docx": (dos.get("specs") or {}).get("docx_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
-            "daa_html": daa_res["generated_files"]["html"],
-            "daa_md": daa_res["generated_files"]["md"],
-            "daa_docx": daa_res["generated_files"]["docx"],
+            **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
             "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
             "index": dos.get("index_path"),
+            **dos.get("front", {}),
         }
         result["primary_html"] = result["artifacts"].get("audit_html") or result["artifacts"].get("dat_html")
 
     if stale_specs and effective_profile in ("full", "docs"):
-        result["notes"] = ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
+        result["notes"] += ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
                            "Relancez avec --with-specs pour la mettre à jour."]
     if open_browser and result.get("primary_html"):
         _open_in_browser(Path(result["primary_html"]))
@@ -827,23 +866,28 @@ def main(argv: list[str] | None = None) -> int:
         "analyze",
         help="Point d'entrée unique : détecte la cible (dépôt ou portefeuille) et génère le dossier complet.",
     )
-    p_an.add_argument("source", help="Chemin local (dépôt ou dossier multi-dépôts) ou URL Git.")
+    p_an.add_argument("source", nargs="?", default=".", help="Chemin local (dépôt ou dossier multi-dépôts) ou URL Git (défaut : dossier courant).")
     p_an.add_argument("--out", default=None, help="Dossier de sortie (défaut: ./audit-output/<projet>).")
     p_an.add_argument(
         "--profile",
         choices=["auto", "full", "express", "docs", "portfolio"],
-        default="auto",
+        default=None,
         help="auto (défaut), full (Audit+DAA+DAT+Dossier), express (CODIR rapide), docs (DAA+DAT), portfolio (multi-dépôts).",
     )
-    p_an.add_argument("--audience", choices=["full", "executive"], default="full", help="Format du Word d'audit.")
+    p_an.add_argument("--audience", choices=["full", "executive"], default=None, help="Format du Word d'audit (défaut : full).")
     p_an.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_an.add_argument("--packs", default=None, help="Packs YAML (défaut: auto).")
     p_an.add_argument("--allow-exec", action="store_true", help="Active les outils externes isolés.")
     p_an.add_argument("--strict", action="store_true", help="Active le mode strict Auto-DAT.")
     p_an.add_argument("--with-specs", action="store_true",
                       help="Rédige aussi la spécification fonctionnelle et technique (01 à 03, Word, HTML).")
+    p_an.add_argument("--answers", default=None, help="Fichier de réponses (défaut : myarchitec.answers.yml du dépôt, puis du dossier de sortie).")
+    p_an.add_argument("--fresh", action="store_true", help="Repart de zéro : ne reprend pas les saisies de l'audit précédent.")
     p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
     p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_init = sub.add_parser("init", help="Crée `myarchitec.yml` (réglages du projet) à la racine d'un dépôt.")
+    p_init.add_argument("path", nargs="?", default=".", help="Racine du dépôt (défaut : dossier courant).")
 
     p_doc = sub.add_parser("doctor", help="Vérifie l'environnement, les schémas et les outils externes.")
     p_doc.add_argument("--json", action="store_true", help="Affiche le diagnostic au format JSON.")
@@ -1105,7 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
     p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.html, daa.md, daa.docx, daa-knowledge.json).")
     p_daa.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
     p_daa.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
-    p_daa.add_argument("--formats", default="md,json,docx,html", help="Formats à écrire (défaut : md,json,docx,html).")
+    p_daa.add_argument("--formats", default=None, help="Formats à écrire (défaut : md,json,docx,html).")
     p_daa.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_kland = sub.add_parser(
@@ -1330,6 +1374,18 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    if args.command == "init":
+        target = Path(args.path).expanduser() / CONFIG_FILENAME
+        if not target.parent.is_dir():
+            print(f"Erreur : `{target.parent}` n'est pas un dossier.", file=sys.stderr)
+            return 1
+        if target.exists():
+            print(f"`{target}` existe déjà : il n'a pas été modifié.")
+            return 0
+        target.write_text(CONFIG_TEMPLATE, encoding="utf-8")
+        print(f"Réglages créés -> {target}\n- Lancez ensuite : myarchitec analyze {args.path}")
+        return 0
+
     if args.command == "analyze":
         try:
             res_an = run_analyze(
@@ -1342,7 +1398,9 @@ def main(argv: list[str] | None = None) -> int:
                 allow_exec=args.allow_exec,
                 strict=args.strict,
                 open_browser=args.open,
-                with_specs=args.with_specs,
+                with_specs=True if args.with_specs else None,
+                answers_path=args.answers,
+                fresh=args.fresh,
             )
         except AuditError as exc:
             if args.json:
@@ -1362,6 +1420,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- Portail principal : {res_an['primary_html']}")
             if res_an.get("index_path"):
                 print(f"- Index dossier : {res_an['index_path']}")
+            if synthesis := res_an["artifacts"].get("synthesis_docx"):
+                print(f"- Synthèse d'une page : {synthesis}")
+            if answers := res_an["artifacts"].get("answers"):
+                print(f"- Questions à compléter : {answers}")
             for note in res_an.get("notes") or []:
                 print(f"- Attention : {note}")
             print(f"- Ouvrir dans Studio : myarchitec ui --reports-dir \"{Path(res_an['output_dir']).parent}\" --open")
@@ -1877,7 +1939,7 @@ def main(argv: list[str] | None = None) -> int:
                 from myarchitec.daa import generate_daa
 
                 daa = generate_daa(args.source, args.out, ref=args.ref, project_name=args.project_name,
-                                   formats=[f.strip() for f in args.formats.split(",") if f.strip()])
+                                   formats=None if args.formats is None else [f.strip() for f in args.formats.split(",") if f.strip()])
             else:
                 from myarchitec.repo_mcp.data_model import extract_data_model
 
