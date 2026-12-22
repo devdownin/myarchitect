@@ -1,7 +1,7 @@
 # MyArchitec : plan Evol 4, documents d'architecture
 
 **Date :** 22 décembre 2026
-**Statut :** lots 1 à 4 et 8 livrés, lot 7 abandonné, lots 5, 6 et 9 à faire
+**Statut :** lots 1 à 5 et 8 livrés, lot 9 livré pour le Word, lot 7 abandonné, lot 6 à faire
 
 ## Pourquoi
 
@@ -35,11 +35,11 @@ Un dépôt prouve comment une application est construite, rarement pourquoi elle
 | **2. DAA** | `daa.md`, `daa-knowledge.json`, CLI, MCP, `analyze`, index du dossier | Aucun diagramme Mermaid invalide sur 10 dépôts | Livré |
 | **3. EF Core** | Conventions, annotations, Fluent API, `ModelSnapshot` | Bitwarden et Jellyfin conformes à leurs instantanés | Livré |
 | **4. DAT recentré** | Lecture des manifestes Kubernetes, Kustomize, Helm (valeurs) et Compose, inconnues regroupées en questions | Le dossier `k8s` de PetClinic apparaît dans la vue de déploiement | Livré |
-| **5. Spécification en option** | Profil `analyze` sans spécification par défaut, registre conservé | `validate-dossier` et `impact-pr` passent sans les documents 01 à 03 | À faire |
+| **5. Spécification en option** | Profil `analyze` sans spécification par défaut, registre conservé | `validate-dossier` et `impact-pr` passent sans les documents 01 à 03 | Livré (`--with-specs` pour les rédiger) |
 | **6. Graphe AKM et PR** | Nœuds `data_entity` et `data_store`, tables touchées par une PR, `SL-SHARED-DB` à la table | Migration de schéma `2.0` testée dans les deux sens | À faire |
 | **7. Liquibase** | Rejeu des changelogs XML, YAML et SQL | Fineract comparé à son schéma | Abandonné : pas de besoin |
 | **8. JAX-RS** | Points d'entrée `@Path` | Fineract et openremote listent leurs routes | Livré |
-| **9. DAA HTML et Word** | Portail hors ligne et `.docx`, comme les autres livrables | Navigation croisée à 5 portails | À faire |
+| **9. DAA HTML et Word** | Portail hors ligne et `.docx`, comme les autres livrables | Navigation croisée à 5 portails | Word livré, HTML à faire |
 
 Hors ORM (Dapper, JDBC, MyBatis, NHibernate) : selon les besoins constatés.
 
@@ -47,6 +47,6 @@ Hors ORM (Dapper, JDBC, MyBatis, NHibernate) : selon les besoins constatés.
 
 - JAX-RS : le préfixe d'une ressource montée à l'exécution reste inconnu (272 des 775 points d'entrée de Keycloak).
 - Une charte Helm n'est pas rendue, et les correctifs Kustomize ne sont pas appliqués.
-- Sur un gros dépôt, le DAT prend plusieurs minutes (Kavita : 3 min), comme avant le lot 4. La lecture des manifestes en représente environ une seconde.
+- Sur un gros dépôt, l'analyse complète prend encore plusieurs minutes (Kavita : 4 min, contre près de 12 avant la mise en commun des lectures).
 - Un changelog Liquibase présent suspend toute comparaison du dépôt.
 - Au-delà de 30 entités, le modèle est découpé par paquet : les relations entre paquets ne sont que dans le tableau.

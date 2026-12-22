@@ -14,6 +14,7 @@ from typing import Any
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceDescriptor, SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
+from myarchitec.common.scan_cache import digest, remember, tree_digest
 
 from .dependencies import extract_dependency_graph
 from .diagram_renderer import (
@@ -108,6 +109,73 @@ def _find_symbol_near(lines: list[str], idx: int) -> str | None:
     return None
 
 
+def _scan_layers(root_path: Path, extra_excludes: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Counter[str], list[dict[str, Any]]]:
+    """Points d'entrée, appels sortants, couches et fuites de couches, ligne par ligne."""
+    entry_points: list[dict[str, Any]] = []
+    outbound_integrations: list[dict[str, Any]] = []
+    layer_counts: Counter[str] = Counter()
+    layer_leaks: list[dict[str, Any]] = []
+    for path in iter_audit_files(root_path, extra_excludes=extra_excludes):
+        suffix = path.suffix.lower()
+        if suffix not in (".java", ".kt", ".cs"):
+            continue
+        rel_posix = path.relative_to(root_path).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+
+        layer = _infer_layer(rel_posix)
+        if layer:
+            layer_counts[layer] += 1
+
+        # Fuites de couches simples (indices factuels)
+        if layer == "domain" and re.search(
+            r"org\.springframework|jakarta\.persistence|javax\.persistence|Microsoft\.EntityFrameworkCore|Microsoft\.AspNetCore",
+            text,
+        ):
+            layer_leaks.append(
+                {
+                    "path": rel_posix,
+                    "kind": "domain_depends_on_framework_or_orm",
+                    "detail": "Le package/dossier domaine importe un framework web ou ORM.",
+                }
+            )
+        if layer == "presentation" and re.search(r"Repository\b|DbContext\b|@Entity\b", text):
+            layer_leaks.append(
+                {
+                    "path": rel_posix,
+                    "kind": "controller_references_persistence",
+                    "detail": "Un contrôleur/endpoint référence un repository, DbContext ou @Entity.",
+                }
+            )
+
+        patterns = DOTNET_ENTRY_PATTERNS if suffix == ".cs" else JAVA_ENTRY_PATTERNS
+        for idx, line in enumerate(lines, start=1):
+            for kind, pat in patterns:
+                m = pat.search(line)
+                if m:
+                    detail = m.group(1).strip() if m.lastindex and m.group(1) else None
+                    entry_points.append(
+                        {
+                            "path": rel_posix,
+                            "line": idx,
+                            "kind": kind,
+                            "symbol": _find_symbol_near(lines, idx - 1),
+                            "detail": detail,
+                        }
+                    )
+            for out_kind, out_pat in OUTBOUND_PATTERNS:
+                if out_pat.search(line):
+                    outbound_integrations.append(
+                        {
+                            "path": rel_posix,
+                            "line": idx,
+                            "kind": out_kind,
+                            "symbol": _find_symbol_near(lines, idx - 1),
+                        }
+                    )
+    return entry_points, outbound_integrations, layer_counts, layer_leaks
+
+
 def build_architecture_map(
     source_path: str | Path,
     ref: str | None = None,
@@ -133,73 +201,13 @@ def build_architecture_map(
         else nullcontext(Path(descriptor.resolved_root))
     )
 
-    entry_points: list[dict[str, Any]] = []
-    outbound_integrations: list[dict[str, Any]] = []
-    layer_counts: Counter[str] = Counter()
-    layer_leaks: list[dict[str, Any]] = []
-
     with ctx as root:
         root_path = Path(root)
-        for path in iter_audit_files(root_path, extra_excludes=extra_excludes):
-            suffix = path.suffix.lower()
-            if suffix not in (".java", ".kt", ".cs"):
-                continue
-            rel_posix = path.relative_to(root_path).as_posix()
-            text = path.read_text(encoding="utf-8", errors="replace")
-            lines = text.splitlines()
-
-            layer = _infer_layer(rel_posix)
-            if layer:
-                layer_counts[layer] += 1
-
-            # Fuites de couches simples (indices factuels)
-            if layer == "domain" and re.search(
-                r"org\.springframework|jakarta\.persistence|javax\.persistence|Microsoft\.EntityFrameworkCore|Microsoft\.AspNetCore",
-                text,
-            ):
-                layer_leaks.append(
-                    {
-                        "path": rel_posix,
-                        "kind": "domain_depends_on_framework_or_orm",
-                        "detail": "Le package/dossier domaine importe un framework web ou ORM.",
-                    }
-                )
-            if layer == "presentation" and re.search(r"Repository\b|DbContext\b|@Entity\b", text):
-                layer_leaks.append(
-                    {
-                        "path": rel_posix,
-                        "kind": "controller_references_persistence",
-                        "detail": "Un contrôleur/endpoint référence un repository, DbContext ou @Entity.",
-                    }
-                )
-
-            patterns = DOTNET_ENTRY_PATTERNS if suffix == ".cs" else JAVA_ENTRY_PATTERNS
-            for idx, line in enumerate(lines, start=1):
-                for kind, pat in patterns:
-                    m = pat.search(line)
-                    if m:
-                        detail = m.group(1).strip() if m.lastindex and m.group(1) else None
-                        entry_points.append(
-                            {
-                                "path": rel_posix,
-                                "line": idx,
-                                "kind": kind,
-                                "symbol": _find_symbol_near(lines, idx - 1),
-                                "detail": detail,
-                            }
-                        )
-                for out_kind, out_pat in OUTBOUND_PATTERNS:
-                    if out_pat.search(line):
-                        outbound_integrations.append(
-                            {
-                                "path": rel_posix,
-                                "line": idx,
-                                "kind": out_kind,
-                                "symbol": _find_symbol_near(lines, idx - 1),
-                            }
-                        )
-
-        critical_flows = extract_critical_sequences(root_path, extra_excludes=extra_excludes)
+        content = tree_digest(root_path, extra_excludes)
+        entry_points, outbound_integrations, layer_counts, layer_leaks = remember(
+            digest("layers", content), lambda: _scan_layers(root_path, extra_excludes))
+        critical_flows = remember(digest("critical-sequences", content),
+                                  lambda: extract_critical_sequences(root_path, extra_excludes=extra_excludes))
 
     module_graph = dep_graph.get("module_graph", {})
     module_nodes: list[str] = module_graph.get("nodes", [])

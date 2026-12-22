@@ -6,6 +6,7 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import re
 from typing import Any, Literal
 
 from myarchitec.common.errors import AuditError, ErrorCode
@@ -206,8 +207,11 @@ def build_project_dossier(
     # Architecture applicative (DAA), si elle a été générée
     daa_md = next((p for p in (out / "daa" / "daa.md", out / "daa.md") if p.is_file()), None)
     if daa_md is not None:
-        lines.extend(["", "## Architecture applicative (DAA)", "",
+        lines.extend(["", "## 2. Architecture applicative (DAA)", "",
                       f"- **Dossier d'architecture applicative :** [`{_rel_link(daa_md)}`]({_rel_link(daa_md)})"])
+        daa_docx = daa_md.with_name("daa.docx")
+        if daa_docx.is_file():
+            lines.append(f"- **Dossier Word (.docx) :** [`{_rel_link(daa_docx)}`]({_rel_link(daa_docx)})")
         daa_json = daa_md.with_name("daa-knowledge.json")
         if daa_json.is_file():
             lines.append(f"- **Faits et preuves (JSON) :** [`{_rel_link(daa_json)}`]({_rel_link(daa_json)})")
@@ -233,7 +237,7 @@ def build_project_dossier(
     if audit_data:
         lines.extend(["", "## 3. Livrables Audit d'architecture", ""])
         docx_lbl = "Synthèse exécutive Word (.docx)" if audience == "executive" else "Rapport Word (.docx)"
-        for key, lbl in (("docx", docx_lbl), ("pdf", "Rapport PDF"), ("html", "Portail HTML unifié (Audit + Specs)"), ("md", "Synthèse Markdown")):
+        for key, lbl in (("docx", docx_lbl), ("pdf", "Rapport PDF"), ("html", "Portail HTML unifié"), ("md", "Synthèse Markdown")):
             if audit_res and key in audit_res.get("generated_files", {}):
                 rel = _rel_link(Path(audit_res["generated_files"][key]))
                 lines.append(f"- **{lbl} :** [`{rel}`]({rel})")
@@ -260,6 +264,9 @@ def build_project_dossier(
         )
     else:
         lines.extend(["", "## 4. Validation croisée inter-livrables", ""])
+    if spec_reg_candidate and spec_reg_candidate.is_file():
+        reg_rel = _rel_link(spec_reg_candidate)
+        lines.append(f"- **Registre des fonctionnalités et règles (JSON) :** [`{reg_rel}`]({reg_rel})")
 
     cv_sum = cross_val["summary"]
     lines.append(
@@ -321,6 +328,12 @@ def build_project_dossier(
         for w in coherence["warnings"]:
             lines.append(f"- {w}")
 
+    # Numérotation continue : une rubrique absente (la spécification est optionnelle) ne laisse pas de trou.
+    rank = 0
+    for i, line in enumerate(lines):
+        if re.match(r"## \d+\. ", line):
+            rank += 1
+            lines[i] = re.sub(r"^## \d+\. ", f"## {rank}. ", line)
     index_content = "\n".join(lines) + "\n"
     leaked = contains_unredacted_secret(index_content)
     if leaked:

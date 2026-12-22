@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 import fnmatch
+from functools import lru_cache
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -107,6 +108,14 @@ def ensure_within_root(root: Path, candidate: Path) -> Path:
     return resolved_candidate
 
 
+@lru_cache(maxsize=262_144)
+def _excluded_by_default(clean: str) -> bool:
+    posix = PurePosixPath(clean)
+    if any(part in DEFAULT_EXCLUDED_DIRS for part in posix.parts) or posix.suffix.lower() in DEFAULT_BINARY_EXTENSIONS:
+        return True
+    return any(fnmatch.fnmatch(posix.name, p) or fnmatch.fnmatch(clean, p) for p in DEFAULT_EXCLUDED_FILE_GLOBS)
+
+
 def is_excluded(rel_posix_path: str, extra_excludes: Sequence[str] = ()) -> bool:
     """Indique si un chemin relatif POSIX doit être exclu par défaut ou via `extra_excludes`."""
     clean = rel_posix_path.strip().replace("\\", "/")
@@ -116,21 +125,13 @@ def is_excluded(rel_posix_path: str, extra_excludes: Sequence[str] = ()) -> bool
     if not clean:
         return False
 
+    if _excluded_by_default(clean):
+        return True
+    if not extra_excludes:
+        return False
+
     posix = PurePosixPath(clean)
-    parts = posix.parts
-
-    if any(part in DEFAULT_EXCLUDED_DIRS for part in parts):
-        return True
-
-    suffix = posix.suffix.lower()
-    if suffix in DEFAULT_BINARY_EXTENSIONS:
-        return True
-
-    filename = posix.name
-    for pattern in DEFAULT_EXCLUDED_FILE_GLOBS:
-        if fnmatch.fnmatch(filename, pattern) or fnmatch.fnmatch(clean, pattern):
-            return True
-
+    parts, filename = posix.parts, posix.name
     for pattern in extra_excludes:
         norm_pat = pattern.replace("\\", "/").strip()
         if not norm_pat:

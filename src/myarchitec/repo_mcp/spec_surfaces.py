@@ -16,6 +16,7 @@ import yaml
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
+from myarchitec.common.scan_cache import digest, remember
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .kafka_polyglot import (
@@ -93,9 +94,13 @@ def _node_text(node: Node, raw: bytes) -> str:
 
 
 def _walk(node: Node):
-    yield node
-    for ch in node.children:
-        yield from _walk(ch)
+    """Parcours préfixe. Itératif : un générateur récursif repasse par tous ses ancêtres à chaque nœud."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current.child_count:
+            stack.extend(reversed(current.children))
 
 
 # --- Ce que dit une méthode d'entrée sur elle-même : titre, droits d'accès, erreurs (lot 3) -------------
@@ -1065,6 +1070,39 @@ def service_names(root: Path, rels: Sequence[str], label: str, nested_prefix: st
     return named
 
 
+def _code_surfaces(path: Path, rel: str, parser: Parser) -> dict[str, list[dict[str, Any]]]:
+    """Surfaces d'un fichier Java ou C# ; elles ne dépendent que de son chemin et de son contenu."""
+    def compute() -> dict[str, list[dict[str, Any]]]:
+        found = new_buckets()
+        extract = _extract_java_file if path.suffix.lower() == ".java" else _extract_csharp_file
+        extract(path, rel, parser, found)
+        return {name: items for name, items in found.items() if items}
+
+    return remember(digest("code-surfaces", path.name, rel, path.read_bytes()), compute)
+
+
+def _link_code(buckets: dict[str, list[dict[str, Any]]], code_files: list[tuple[str, bytes]]) -> None:
+    """Appels et transitions lus dans le graphe d'appels.
+
+    ``link_entry_calls`` et ``link_state_transitions`` ne lisent que la nature, le symbole, la position et le détail
+    des éléments, et n'écrivent que ``details`` : c'est ce qui forme la clé et ce qui est repris.
+    """
+    items = [it for name in ("endpoints", "messaging_and_events", "scheduled_and_async_jobs", "business_rules_hints")
+             for it in buckets[name]]
+
+    def compute() -> list[dict[str, Any] | None]:
+        graph = build_call_graph(code_files)
+        link_entry_calls(buckets, graph)
+        link_state_transitions(buckets, graph)
+        return [it.get("details") for it in items]
+
+    facts = [[it.get(k) for k in ("kind", "symbol", "path", "start_line", "details")] for it in items]
+    details = remember(digest("code-links", facts, *(x for pair in code_files for x in pair)), compute)
+    for item, value in zip(items, details, strict=True):
+        if value is not None:
+            item["details"] = value
+
+
 def _scan_root(
     root: Path,
     prefix: str,
@@ -1085,10 +1123,9 @@ def _scan_root(
         rel_prefixed = f"{prefix}/{rel}" if prefix else rel
         rel_service[rel_prefixed] = service_of[rel]
         ext = f.suffix.lower()
-        if ext == ".java":
-            _extract_java_file(f, rel_prefixed, java_parser, buckets)
-        elif ext == ".cs":
-            _extract_csharp_file(f, rel_prefixed, cs_parser, buckets)
+        if ext in (".java", ".cs"):
+            for name, items in _code_surfaces(f, rel_prefixed, java_parser if ext == ".java" else cs_parser).items():
+                buckets[name].extend(items)
         elif ext == ".py":
             _extract_python_file(f, rel_prefixed, buckets)
         elif ext in (".ts", ".tsx"):
@@ -1301,7 +1338,8 @@ def link_state_transitions(buckets: dict[str, list[dict[str, Any]]], graph: Any)
     enums = [h for h in buckets["business_rules_hints"] if h.get("kind") == "state_enum" and (h.get("details") or {}).get("values")]
     if not enums:
         return
-    members = [(m, parsed.ctx.path) for parsed in graph.files.values() for m in parsed.members]
+    members = [(m, parsed.ctx.path, m.src[m.node.start_byte : m.node.end_byte].decode("utf-8", errors="replace"))
+               for parsed in graph.files.values() for m in parsed.members]
     for hint in enums:
         name = str(hint["symbol"])
         values = set(hint["details"]["values"])
@@ -1317,8 +1355,7 @@ def link_state_transitions(buckets: dict[str, list[dict[str, Any]]], graph: Any)
         )
         transitions: list[dict[str, Any]] = []
         assigned: dict[str, str] = {}
-        for member, path in members:
-            body = member.src[member.node.start_byte : member.node.end_byte].decode("utf-8", errors="replace")
+        for member, path, body in members:
             if name not in body:
                 continue
             base_line = member.node.start_point[0] + 1
@@ -1375,9 +1412,7 @@ def extract_specification_surfaces(
     resolve_messaging(buckets)
     apply_path_rules(buckets, prefixes)
     if code_files:
-        graph = build_call_graph(code_files)
-        link_entry_calls(buckets, graph)
-        link_state_transitions(buckets, graph)
+        _link_code(buckets, code_files)
 
     cap = max(1, max_items_per_category)
     counts: dict[str, int] = {}

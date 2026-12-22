@@ -30,9 +30,12 @@ def _txt(node: Node | None, src: bytes) -> str:
 
 
 def _walk(node: Node):
-    yield node
-    for child in node.children:
-        yield from _walk(child)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if current.child_count:
+            stack.extend(reversed(current.children))
 
 
 def _classify_sink(type_name: str, receiver_name: str) -> str | None:

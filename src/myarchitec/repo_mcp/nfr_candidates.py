@@ -13,7 +13,8 @@ ils disent comment le composant marche, pas ce qu'on attend de lui.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -119,8 +120,11 @@ def _json_line(text: str, leaf: str, value: Any) -> int:
     return text[: m.start()].count("\n") + 1 if m else 1
 
 
-def config_entries(path: Path) -> Iterator[tuple[str, str, int]]:
-    """``(clé, valeur, ligne)`` d'un fichier de configuration ; une erreur de lecture n'en donne aucune."""
+def config_entries(path: Path, wanted: Callable[[str], bool] | None = None) -> Iterator[tuple[str, str, int]]:
+    """``(clé, valeur, ligne)`` d'un fichier de configuration ; une erreur de lecture n'en donne aucune.
+
+    ``wanted`` écarte une clé JSON avant d'en chercher la ligne : c'est l'étape coûteuse.
+    """
     text = path.read_text(encoding="utf-8-sig", errors="replace")
     suffix = path.suffix.lower()
     if suffix == ".json":
@@ -129,7 +133,7 @@ def config_entries(path: Path) -> Iterator[tuple[str, str, int]]:
         except ValueError:
             return
         for key, value in _flatten(data):
-            if isinstance(value, (bool, type(None))):
+            if isinstance(value, (bool, type(None))) or (wanted is not None and not wanted(key)):
                 continue
             yield key, str(value), _json_line(text, key.rsplit(".", 1)[-1], value)
     elif suffix == ".properties":
@@ -163,6 +167,7 @@ def config_entries(path: Path) -> Iterator[tuple[str, str, int]]:
                 yield attrs["key"], attrs["value"], text[: m.start()].count("\n") + 1
 
 
+@lru_cache(maxsize=65536)
 def _match_rule(key: str) -> tuple[str, str, str, str, str, str] | None:
     k = _norm(key)
     if MECHANISM_RE.search(k):
@@ -206,7 +211,7 @@ def propose_nfr_candidates(
                 files_scanned += 1
                 shown = f"{prefix}/{rel}" if prefix else rel
                 service = prefix or _service_of(rel, apps, label)
-                for key, raw, line in config_entries(path):
+                for key, raw, line in config_entries(path, lambda k: _match_rule(k) is not None):
                     rule = _match_rule(key)
                     if not rule:
                         continue

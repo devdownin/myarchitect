@@ -48,6 +48,7 @@ flowchart TD
 - **Outils MCP équivalents (`--toolsets specs`) :** `discover_topology`, `bootstrap_spec_workspace`, `validate_and_render_specs`, `export_spec_artifacts`, `generate_spec_report`.
 - **Livrables produits :** `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md`, `spec-registry.json` (identifiants stables `fingerprint`), `openapi-inferred.yaml`, `workspace.dsl`, `calm-architecture.json`, `techdocs/`.
 - **Bonnes pratiques :** un rendu direct `--bootstrap-draft --render-docs` porte volontairement le bandeau **Brouillon non instruit (`draft`)** — faites-le relire ou instruire par un agent IA (skill `software-specification-discovery`) pour passer au statut `instructed`.
+- **Étape optionnelle :** `myarchitec analyze` ne rédige ces documents qu'avec `--with-specs`. Il tient toujours à jour `spec-registry.json`, dont dépendent le graphe, `validate-dossier` et `impact-pr`.
 - **Guide détaillé :** [`specification-discovery.md`](./specification-discovery.md).
 
 ---

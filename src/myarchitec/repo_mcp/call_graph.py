@@ -84,7 +84,8 @@ def _walk(node: Node) -> Iterable[Node]:
     while stack:
         current = stack.pop()
         yield current
-        stack.extend(reversed(current.children))
+        if current.child_count:
+            stack.extend(reversed(current.children))
 
 
 def _node_id(node: Node) -> tuple[int, int, str]:
@@ -714,18 +715,18 @@ class CallGraph:
                     if recv in (None, "self", "cls", "this"):
                         same_target = self.lookup_method(enclosing_owner, callee)
                         if same_target and same_target != enclosing:
-                            self.add_edge(enclosing, same_target, "call", parsed.ctx.path, line_no)
+                            self.add_edge(enclosing, same_target, parsed.ctx.path, line_no, "call")
                             self.calls["resolved"] += 1
                             continue
                     # 2. Constructeur / type importé du dépôt
                     if recv is None and callee in self.by_simple and len(self.by_simple[callee]) == 1:
-                        self.add_edge(enclosing, self.by_simple[callee][0], "ref", parsed.ctx.path, line_no)
+                        self.add_edge(enclosing, self.by_simple[callee][0], parsed.ctx.path, line_no, "reference")
                         self.calls["resolved"] += 1
                         continue
                     # 3. Méthode unique dans le dépôt
                     cands = [c for c in methods_by_name.get(callee, []) if c != enclosing]
                     if len(cands) == 1:
-                        self.add_edge(enclosing, cands[0], "call", parsed.ctx.path, line_no)
+                        self.add_edge(enclosing, cands[0], parsed.ctx.path, line_no, "call")
                         self.calls["resolved"] += 1
                         continue
                     self.calls["unresolved"] += 1
@@ -787,8 +788,9 @@ class _MemberWalker:
         self._active_cs_nodes: set[tuple[int, int, str]] = set()
 
     def run(self) -> None:
-        self._collect_locals()
-        for n in _walk(self.node):
+        nodes = list(_walk(self.node))
+        self._collect_locals(nodes)
+        for n in nodes:
             if self.lang == "java":
                 self._java_node(n)
             else:
@@ -798,9 +800,9 @@ class _MemberWalker:
         return n.start_point[0] + 1
 
     # Variables locales et paramètres, sans gestion du masquage : un nom, un type par membre.
-    def _collect_locals(self) -> None:
+    def _collect_locals(self, nodes: Iterable[Node]) -> None:
         src = self.src
-        for n in _walk(self.node):
+        for n in nodes:
             t = n.type
             if t in ("lambda_expression", "simple_lambda_expression", "parenthesized_lambda_expression"):
                 params = n.child_by_field_name("parameters") or (n.named_children[0] if n.named_children else None)
@@ -1196,8 +1198,10 @@ class _MemberWalker:
                     self._record_type_ref(c, head)
         elif t == "attribute":
             self._record_type_ref(n, _text(n.child_by_field_name("name"), src))
+        if t == "object_creation_expression" or not n.child_count:
+            return
         for i, c in enumerate(n.children):
-            if n.field_name_for_child(i) in ("type", "returns") and t not in ("object_creation_expression",):
+            if n.field_name_for_child(i) in ("type", "returns"):
                 for head in _cs_type_heads(c, src)[:1]:
                     self._record_type_ref(c, head)
 

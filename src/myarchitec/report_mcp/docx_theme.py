@@ -338,6 +338,7 @@ def add_styled_table(
     auto_semantic: bool = False,
     landscape: bool = False,
     rich_inline: bool = True,
+    col_widths_cm: Sequence[float] | None = None,
 ) -> None:
     """Tableau stylé uniforme à largeurs pondérées verrouillées et coloration sémantique."""
     table = doc.add_table(rows=1 + len(rows), cols=len(headers))
@@ -346,7 +347,7 @@ def add_styled_table(
     set_table_borders(table)
 
     total_cm = 25.8 if landscape else 16.8
-    widths_cm = compute_col_widths_cm(headers, rows, total_cm)
+    widths_cm = list(col_widths_cm) if col_widths_cm is not None else compute_col_widths_cm(headers, rows, total_cm)
     _apply_fixed_table_layout(table, widths_cm)
 
     hdr_row = table.rows[0]

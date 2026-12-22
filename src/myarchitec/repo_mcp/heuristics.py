@@ -14,6 +14,7 @@ from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+from myarchitec.common.scan_cache import digest, remember, tree_digest
 
 
 # Fichiers source : affecter `autreVariable` à `password` y est du code, pas un secret.
@@ -432,169 +433,175 @@ def run_heuristics_scan(
 
     with ctx as root:
         root_path = Path(root)
-        files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
+        found = remember(digest("heuristics", tree_digest(root_path, extra_excludes), stack, max_matches_per_rule),
+                         lambda: _scan_tree(root_path, stack, extra_excludes, max_matches_per_rule))
+    return {"source": descriptor.model_dump(mode="json"), **found}
 
-        common_stacks = {
-            "kafka",
-            "container",
-            "rgpd",
-            "batch_legacy",
-            "obsolescence",
-            "ai_mcp",
-            "supply_chain",
-            "frontend",
-            "finops",
-        }
-        if stack == "auto":
-            has_java = any(p.suffix.lower() in (".java", ".kt") or p.name.lower() == "pom.xml" for p in files)
-            has_dotnet = any(p.suffix.lower() in (".cs", ".csproj", ".sln") for p in files)
-            active_stacks = set(common_stacks)
-            if has_java:
-                active_stacks.add("java")
-            if has_dotnet:
-                active_stacks.add("dotnet")
-            if not has_java and not has_dotnet:
-                active_stacks.update({"java", "dotnet"})
-        elif stack == "all":
-            active_stacks = {"java", "dotnet"} | common_stacks
-        else:
-            active_stacks = {stack} | common_stacks
 
-        rule_matches: dict[str, list[dict[str, Any]]] = {}
-        rule_totals: Counter[str] = Counter()
-        extra_findings: dict[str, list[dict[str, Any]]] = {
-            "CONTAINER-002": [],
-            "K8S-001": [],
-            "SEC-001": [],
-            "SC-H02": [],
-            "ECO-H01": [],
-        }
-        extra_totals: Counter[str] = Counter()
+def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_matches_per_rule: int) -> dict[str, Any]:
+    files = list(iter_audit_files(root_path, extra_excludes=extra_excludes))
 
-        for path in files:
-            rel_posix = path.relative_to(root_path).as_posix()
-            is_test = _is_test_path(rel_posix)
-            text = path.read_text(encoding="utf-8", errors="replace")
-            lines = text.splitlines()
+    common_stacks = {
+        "kafka",
+        "container",
+        "rgpd",
+        "batch_legacy",
+        "obsolescence",
+        "ai_mcp",
+        "supply_chain",
+        "frontend",
+        "finops",
+    }
+    if stack == "auto":
+        has_java = any(p.suffix.lower() in (".java", ".kt") or p.name.lower() == "pom.xml" for p in files)
+        has_dotnet = any(p.suffix.lower() in (".cs", ".csproj", ".sln") for p in files)
+        active_stacks = set(common_stacks)
+        if has_java:
+            active_stacks.add("java")
+        if has_dotnet:
+            active_stacks.add("dotnet")
+        if not has_java and not has_dotnet:
+            active_stacks.update({"java", "dotnet"})
+    elif stack == "all":
+        active_stacks = {"java", "dotnet"} | common_stacks
+    else:
+        active_stacks = {stack} | common_stacks
 
-            # Règles regex standard
-            for rule in RULES:
-                if rule.stack not in active_stacks:
-                    continue
-                if rule.exclude_test_paths and is_test:
-                    continue
-                if not _matches_extension(path, rule.file_extensions):
-                    continue
+    rule_matches: dict[str, list[dict[str, Any]]] = {}
+    rule_totals: Counter[str] = Counter()
+    extra_findings: dict[str, list[dict[str, Any]]] = {
+        "CONTAINER-002": [],
+        "K8S-001": [],
+        "SEC-001": [],
+        "SC-H02": [],
+        "ECO-H01": [],
+    }
+    extra_totals: Counter[str] = Counter()
 
-                for idx, line in enumerate(lines, start=1):
-                    if rule.pattern.search(line):
-                        if rule.confirm is not None and not rule.confirm(lines, idx, rel_posix):
-                            continue
-                        rule_totals[rule.rule_id] += 1
-                        bucket = rule_matches.setdefault(rule.rule_id, [])
-                        if len(bucket) < max_matches_per_rule:
-                            safe_line = redact_text(line.strip()).text
-                            bucket.append(
-                                {
-                                    "path": rel_posix,
-                                    "line": idx,
-                                    "excerpt": safe_line[:240],
-                                }
-                            )
+    for path in files:
+        rel_posix = path.relative_to(root_path).as_posix()
+        is_test = _is_test_path(rel_posix)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
 
-            # Dockerfile sans USER & FinOps Java sans borne mémoire conteneur
-            name_lower = path.name.lower()
-            # Les Dockerfile d'environnement de développement (.devcontainer) ne sont pas des images livrées.
-            is_dev_container = rel_posix.startswith(".devcontainer/") or "/.devcontainer/" in rel_posix
-            if (name_lower == "dockerfile" or name_lower.startswith("dockerfile.")) and not is_dev_container:
-                if not re.search(r"^\s*USER\s+\S+", text, re.M):
-                    extra_totals["CONTAINER-002"] += 1
-                    if len(extra_findings["CONTAINER-002"]) < max_matches_per_rule:
-                        extra_findings["CONTAINER-002"].append(
-                            {"path": rel_posix, "line": 1, "excerpt": "Aucune directive USER détectée."}
-                        )
-                if re.search(
-                    r"(?:\bjava\b|FROM\s+[^\n]*(?:jdk|jre|temurin|corretto|openjdk))", text, re.I
-                ) and not re.search(r"(?:MaxRAMPercentage|InitialRAMPercentage|-Xmx)", text):
-                    extra_totals["ECO-H01"] += 1
-                    if len(extra_findings["ECO-H01"]) < max_matches_per_rule:
-                        extra_findings["ECO-H01"].append(
+        # Règles regex standard
+        for rule in RULES:
+            if rule.stack not in active_stacks:
+                continue
+            if rule.exclude_test_paths and is_test:
+                continue
+            if not _matches_extension(path, rule.file_extensions):
+                continue
+
+            for idx, line in enumerate(lines, start=1):
+                if rule.pattern.search(line):
+                    if rule.confirm is not None and not rule.confirm(lines, idx, rel_posix):
+                        continue
+                    rule_totals[rule.rule_id] += 1
+                    bucket = rule_matches.setdefault(rule.rule_id, [])
+                    if len(bucket) < max_matches_per_rule:
+                        safe_line = redact_text(line.strip()).text
+                        bucket.append(
                             {
                                 "path": rel_posix,
-                                "line": 1,
-                                "excerpt": "Dockerfile Java sans option mémoire explicite (`MaxRAMPercentage` ou `-Xmx`).",
+                                "line": idx,
+                                "excerpt": safe_line[:240],
                             }
                         )
 
-            # GitHub Actions : actions tierces non épinglées par commit SHA (40 hex)
-            rel_lower = rel_posix.lower()
-            if (rel_lower.startswith(".github/workflows/") or "/.github/workflows/" in rel_lower) and path.suffix.lower() in (
-                ".yml",
-                ".yaml",
-            ):
-                for idx, line in enumerate(lines, start=1):
-                    m_uses = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
-                    if not m_uses:
-                        continue
-                    action_ref = m_uses.group(1).strip().strip("\"'")
-                    if action_ref.startswith("./"):
-                        continue
-                    if "@" not in action_ref:
-                        unpinned = True
-                    else:
-                        _, ref_part = action_ref.rsplit("@", 1)
-                        unpinned = not bool(re.fullmatch(r"[0-9a-fA-F]{40}", ref_part))
-                    if unpinned:
-                        extra_totals["SC-H02"] += 1
-                        if len(extra_findings["SC-H02"]) < max_matches_per_rule:
-                            extra_findings["SC-H02"].append(
-                                {
-                                    "path": rel_posix,
-                                    "line": idx,
-                                    "excerpt": f"Action GitHub non épinglée au SHA complet : `{action_ref}`.",
-                                }
-                            )
+        # Dockerfile sans USER & FinOps Java sans borne mémoire conteneur
+        name_lower = path.name.lower()
+        # Les Dockerfile d'environnement de développement (.devcontainer) ne sont pas des images livrées.
+        is_dev_container = rel_posix.startswith(".devcontainer/") or "/.devcontainer/" in rel_posix
+        if (name_lower == "dockerfile" or name_lower.startswith("dockerfile.")) and not is_dev_container:
+            if not re.search(r"^\s*USER\s+\S+", text, re.M):
+                extra_totals["CONTAINER-002"] += 1
+                if len(extra_findings["CONTAINER-002"]) < max_matches_per_rule:
+                    extra_findings["CONTAINER-002"].append(
+                        {"path": rel_posix, "line": 1, "excerpt": "Aucune directive USER détectée."}
+                    )
+            if re.search(
+                r"(?:\bjava\b|FROM\s+[^\n]*(?:jdk|jre|temurin|corretto|openjdk))", text, re.I
+            ) and not re.search(r"(?:MaxRAMPercentage|InitialRAMPercentage|-Xmx)", text):
+                extra_totals["ECO-H01"] += 1
+                if len(extra_findings["ECO-H01"]) < max_matches_per_rule:
+                    extra_findings["ECO-H01"].append(
+                        {
+                            "path": rel_posix,
+                            "line": 1,
+                            "excerpt": "Dockerfile Java sans option mémoire explicite (`MaxRAMPercentage` ou `-Xmx`).",
+                        }
+                    )
 
-            # Manifests K8s sans resources / probes / runAsNonRoot
-            if path.suffix.lower() in (".yml", ".yaml") and "apiVersion:" in text and re.search(
-                r"kind:\s*(?:Deployment|StatefulSet|DaemonSet)\b", text
-            ):
-                missing: list[str] = []
-                if "limits:" not in text or "requests:" not in text:
-                    missing.append("resources.requests/limits")
-                if "readinessProbe:" not in text:
-                    missing.append("readinessProbe")
-                if "livenessProbe:" not in text:
-                    missing.append("livenessProbe")
-                if "runAsNonRoot" not in text:
-                    missing.append("securityContext.runAsNonRoot")
-                if missing:
-                    extra_totals["K8S-001"] += 1
-                    if len(extra_findings["K8S-001"]) < max_matches_per_rule:
-                        extra_findings["K8S-001"].append(
+        # GitHub Actions : actions tierces non épinglées par commit SHA (40 hex)
+        rel_lower = rel_posix.lower()
+        if (rel_lower.startswith(".github/workflows/") or "/.github/workflows/" in rel_lower) and path.suffix.lower() in (
+            ".yml",
+            ".yaml",
+        ):
+            for idx, line in enumerate(lines, start=1):
+                m_uses = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
+                if not m_uses:
+                    continue
+                action_ref = m_uses.group(1).strip().strip("\"'")
+                if action_ref.startswith("./"):
+                    continue
+                if "@" not in action_ref:
+                    unpinned = True
+                else:
+                    _, ref_part = action_ref.rsplit("@", 1)
+                    unpinned = not bool(re.fullmatch(r"[0-9a-fA-F]{40}", ref_part))
+                if unpinned:
+                    extra_totals["SC-H02"] += 1
+                    if len(extra_findings["SC-H02"]) < max_matches_per_rule:
+                        extra_findings["SC-H02"].append(
                             {
                                 "path": rel_posix,
-                                "line": 1,
-                                "excerpt": f"Éléments absents: {', '.join(missing)}",
+                                "line": idx,
+                                "excerpt": f"Action GitHub non épinglée au SHA complet : `{action_ref}`.",
                             }
                         )
 
-            # Détection de secrets (toujours masqués dans la sortie)
-            if not is_test:
-                code_context = path.suffix.lower() in SOURCE_CODE_EXTENSIONS
-                for idx, line in enumerate(lines, start=1):
-                    red = redact_text(line, code_context=code_context)
-                    if red.redaction_count > 0:
-                        extra_totals["SEC-001"] += 1
-                        if len(extra_findings["SEC-001"]) < max_matches_per_rule:
-                            extra_findings["SEC-001"].append(
-                                {
-                                    "path": rel_posix,
-                                    "line": idx,
-                                    "secret_types": red.secret_types,
-                                    "excerpt": red.text.strip()[:240],
-                                }
-                            )
+        # Manifests K8s sans resources / probes / runAsNonRoot
+        if path.suffix.lower() in (".yml", ".yaml") and "apiVersion:" in text and re.search(
+            r"kind:\s*(?:Deployment|StatefulSet|DaemonSet)\b", text
+        ):
+            missing: list[str] = []
+            if "limits:" not in text or "requests:" not in text:
+                missing.append("resources.requests/limits")
+            if "readinessProbe:" not in text:
+                missing.append("readinessProbe")
+            if "livenessProbe:" not in text:
+                missing.append("livenessProbe")
+            if "runAsNonRoot" not in text:
+                missing.append("securityContext.runAsNonRoot")
+            if missing:
+                extra_totals["K8S-001"] += 1
+                if len(extra_findings["K8S-001"]) < max_matches_per_rule:
+                    extra_findings["K8S-001"].append(
+                        {
+                            "path": rel_posix,
+                            "line": 1,
+                            "excerpt": f"Éléments absents: {', '.join(missing)}",
+                        }
+                    )
+
+        # Détection de secrets (toujours masqués dans la sortie)
+        if not is_test:
+            code_context = path.suffix.lower() in SOURCE_CODE_EXTENSIONS
+            for idx, line in enumerate(lines, start=1):
+                red = redact_text(line, code_context=code_context)
+                if red.redaction_count > 0:
+                    extra_totals["SEC-001"] += 1
+                    if len(extra_findings["SEC-001"]) < max_matches_per_rule:
+                        extra_findings["SEC-001"].append(
+                            {
+                                "path": rel_posix,
+                                "line": idx,
+                                "secret_types": red.secret_types,
+                                "excerpt": red.text.strip()[:240],
+                            }
+                        )
 
     results: list[dict[str, Any]] = []
     req_index: dict[str, set[str]] = {}
@@ -643,7 +650,6 @@ def run_heuristics_scan(
         )
 
     return {
-        "source": descriptor.model_dump(mode="json"),
         "active_stacks": sorted(active_stacks),
         "detected_stacks": sorted({r["stack"] for r in results if r["total_occurrences"] > 0}),
         "rules_triggered": len(results),
