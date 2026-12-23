@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MyArchitec — De votre code source à une architecture gouvernée, prouvée et vivante</title>
-  <meta name="description" content="MyArchitec transforme tout dépôt de code en spécifications traçables, Auto-DAT arc42, audit Go/No-Go CAT et cartographie SI — zéro hallucination, zéro modification du code, 62 outils MCP.">
+  <meta name="description" content="MyArchitec transforme tout dépôt de code en dossiers d'architecture applicative, technique et d'exploitation, en audit Go/No-Go CAT et en cartographie SI — zéro hallucination, zéro modification du code, 62 outils MCP.">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -16,10 +16,11 @@
       </a>
       <nav class="nav-links" aria-label="Navigation principale">
         <a href="#forces">Forces</a>
+        <a href="#documents">Documents</a>
         <a href="#parcours">Parcours</a>
         <a href="#piliers">Piliers</a>
         <a href="#demarrage">Démarrage</a>
-        <a href="#mcp">62 outils MCP</a>
+        <a href="#mcp">MCP</a>
         <a href="#argos">ARGOS</a>
         <a href="#docs">Docs</a>
       </nav>
@@ -39,7 +40,7 @@
         <div class="hero-badge">Apache-2.0 · Zéro hallucination · Lecture seule · MCP &amp; CI/CD sans LLM · Docker GHCR</div>
         <h1>De votre code source à une architecture gouvernée, prouvée et vivante.</h1>
         <p class="hero-lead">
-          <strong>MyArchitec</strong> transforme n'importe quel dépôt en <strong>spécifications fonctionnelles &amp; techniques traçables</strong>, en <strong>Dossier d'Architecture Technique vivant (arc42)</strong>, en <strong>audit de conformité Go/No-Go CAT</strong> et en <strong>cartographie transverse SI</strong> — avec <strong>zéro hallucination</strong> et <strong>zéro modification</strong> de votre code source (Java / Spring Boot, .NET, Python, TypeScript).
+          <strong>MyArchitec</strong> transforme n'importe quel dépôt en <strong>dossiers d'architecture applicative (DAA), technique (DAT) et d'exploitation (DEX)</strong>, en <strong>audit de conformité Go/No-Go CAT</strong> et en <strong>cartographie transverse SI</strong> — avec <strong>zéro hallucination</strong> et <strong>zéro modification</strong> de votre code source (Java / Spring Boot, .NET, Python, TypeScript).
         </p>
         <div class="hero-cta">
           <a class="btn btn-primary" href="#forces">Découvrir les forces</a>
@@ -55,7 +56,7 @@
           </div>
           <div class="stat-card">
             <div class="stat-value">6</div>
-            <div class="stat-label">Étapes unifiées : Spécifications → Auto-DAT → Audit CAT → AKM v2 → PR <code>STALE</code> → SI</div>
+            <div class="stat-label">Étapes unifiées : Spécifications → DAA, DAT et DEX → Audit CAT → AKM v2 → PR <code>STALE</code> → SI</div>
           </div>
           <div class="stat-card">
             <div class="stat-value">60 / 10</div>
@@ -135,7 +136,32 @@
       </div>
     </section>
 
-    <section id="parcours" class="section">
+    <section id="documents" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Livrables</div>
+          <h2>Les documents que vous obtenez</h2>
+          <p class="section-sub">Une seule commande, <code>myarchitec analyze</code>, écrit tout le dossier. Ce que le code ne dit pas devient une question, avec son destinataire.</p>
+        </div>
+        <div class="tools-table-wrap">
+          <table>
+            <thead><tr><th>Document</th><th>Question à laquelle il répond</th><th>Formats</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Synthèse</strong></td><td>Où en est l'application, quelles décisions prendre ?</td><td>Word (une page), Markdown</td></tr>
+              <tr><td><strong>Quoi de neuf</strong></td><td>Qu'est-ce qui a changé depuis le dossier précédent ?</td><td>Word, Markdown</td></tr>
+              <tr><td><strong>Architecture applicative (DAA)</strong></td><td>Comment l'application est-elle construite ? Composants, modèle de données, interfaces, flux, métriques</td><td>Word, HTML, Markdown, JSON</td></tr>
+              <tr><td><strong>Architecture technique (DAT)</strong></td><td>Où et comment tourne-t-elle ? Diagrammes C4, déploiement, décisions</td><td>Word, HTML, Markdown, JSON</td></tr>
+              <tr><td><strong>Exploitation (DEX)</strong></td><td>Comment la tenir en production ? Supervision, procédures, reprise, points bloquants</td><td>Word, HTML, Markdown, JSON</td></tr>
+              <tr><td><strong>Audit</strong></td><td>Est-elle conforme ? Verdict CAT, constats, risques et plan de remédiation</td><td>Word, HTML, Markdown, JSON</td></tr>
+              <tr><td><strong>Questions ouvertes</strong></td><td>Que faut-il demander, et à qui ? Les réponses se saisissent dans le Studio</td><td>Word, Markdown, YAML</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="quickstart-note">Le DAA et le DAT donnent la version, la fin de support et le statut LTS des composants principaux. Chaque fait cite son fichier et sa ligne.</p>
+      </div>
+    </section>
+
+    <section id="parcours" class="section section-alt">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Parcours unifié</div>
@@ -164,13 +190,13 @@
               <span class="step-badge">Étape 2</span>
               <span class="step-tag">Architecture vivante</span>
             </div>
-            <h3>Documenter (Auto-DAT arc42)</h3>
+            <h3>Documenter (DAA, DAT, DEX)</h3>
             <p class="journey-question"><em>« Comment est-il architecturé ? »</em></p>
-            <p>Produit un Dossier d'Architecture Technique <strong>arc42</strong> toujours à jour, réconcilié avec le déploiement réel, doté de diagrammes C4 SVG interactifs et d'un suivi gouverné des ADR MADR.</p>
+            <p>Produit l'architecture applicative (composants, modèle de données, flux), le dossier technique <strong>arc42</strong> avec diagrammes C4 interactifs, et le dossier d'exploitation. Tous sortent en Word et en HTML.</p>
             <div class="pill-row">
-              <span class="pill">Auto-DAT arc42</span>
-              <span class="pill">C4 SVG interactif</span>
-              <span class="pill">ADR MADR</span>
+              <span class="pill">DAA · DEX</span>
+              <span class="pill">DAT arc42 · C4</span>
+              <span class="pill">Fins de support</span>
             </div>
           </article>
 
@@ -196,7 +222,7 @@
             </div>
             <h3>Unifier &amp; Valider (AKM v2)</h3>
             <p class="journey-question"><em>« Tout est-il cohérent et présentable ? »</em></p>
-            <p>Fédère Specs, DAT et Audit dans le graphe canonique <strong>AKM v2</strong>, exécute <strong>6 contrôles croisés bloquants</strong> et assemble un dossier complet ou exécutif navigable dans <strong>MyArchitec Studio</strong>.</p>
+            <p>Réunit les livrables dans le graphe <strong>AKM v2</strong>, vérifie par <strong>6 contrôles croisés</strong> qu'ils ne se contredisent pas, puis écrit la synthèse d'une page et ce qui a changé depuis le dossier précédent.</p>
             <div class="pill-row">
               <span class="pill">Graphe AKM v2</span>
               <span class="pill">QA croisée</span>
@@ -240,7 +266,7 @@
           <div class="persona-grid">
             <a class="persona-card" href="#demarrage">
               <strong>Reprise d'existant sans documentation</strong>
-              <span>Enchaînez les <strong>Étapes 1 → 2 → 4</strong> pour reconstruire les spécifications, générer l'Auto-DAT et explorer l'application dans Studio.</span>
+              <span>Enchaînez les <strong>Étapes 1 → 2 → 4</strong> pour comprendre l'application, produire le DAA et le DAT, puis les explorer dans Studio.</span>
             </a>
             <a class="persona-card" href="#demarrage">
               <strong>Préparation comité CAT / CODIR</strong>
@@ -259,7 +285,7 @@
       </div>
     </section>
 
-    <section id="piliers" class="section section-alt">
+    <section id="piliers" class="section">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Fonctionnalités clés</div>
@@ -318,7 +344,7 @@
             <p>Maintenez votre documentation vivante au fil des commits et pilotez vos dossiers depuis une interface dédiée.</p>
             <ul>
               <li>Détection déterministe <strong>sans LLM</strong> des impacts documentaires et règles <code>STALE</code> sur chaque PR</li>
-              <li><strong>MyArchitec Studio</strong> local : wizard 3 étapes, onglet Auto-DAT, courbes de tendances multi-audits et revue par lot</li>
+              <li><strong>MyArchitec Studio</strong> local : wizard 3 étapes, réponses aux questions ouvertes, courbes de tendances et revue par lot</li>
               <li>Navigation globale via palette <code>Ctrl+K</code> et assistant intégré de connexion aux clients IA</li>
             </ul>
             <div class="pill-row">
@@ -346,7 +372,7 @@
       </div>
     </section>
 
-    <section id="demarrage" class="section">
+    <section id="demarrage" class="section section-alt">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Démarrage rapide</div>
@@ -356,7 +382,7 @@
 
         <div class="tabs" role="tablist" aria-label="Modes de démarrage">
           <button class="tab-btn" role="tab" aria-selected="true" data-tab="ia" type="button">1. Connecter votre IA</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="studio" type="button">2. MyArchitec Studio</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="studio" type="button">2. Commande ou Studio</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="docker" type="button">3. Docker &amp; Air-Gapped</button>
         </div>
 
@@ -376,8 +402,11 @@ myarchitec setup --client all --write-instructions --target-dir ./mon-projet
         <div id="tab-studio" class="tab-panel">
           <div class="code-block">
             <button class="copy-btn" type="button">Copier</button>
-            <pre><code># Ouvrir l'interface web locale MyArchitec Studio (wizard, Auto-DAT, tendances, revue par lot)
-myarchitec ui --open</code></pre>
+            <pre><code># Produire tout le dossier : audit, DAA, DAT, DEX, synthèse et questions
+myarchitec analyze ./mon-projet --out ./audit-output/mon-projet --open
+
+# Ou piloter depuis l'interface web locale : analyses, réponses aux questions, revue
+myarchitec ui --reports-dir ./audit-output --open</code></pre>
           </div>
         </div>
 
@@ -387,7 +416,12 @@ myarchitec ui --open</code></pre>
             <pre><code># Image officielle GHCR (versionnée automatiquement avec pyproject.toml et les tags v*)
 docker pull ghcr.io/devdownin/myarchitect:latest
 
-# Pré-audit isolé air-gapped (sans LLM, dépôt cible en lecture seule, réseau coupé)
+# Tout le dossier, sans réseau ni LLM, dépôt monté en lecture seule
+docker run --rm --network none -v /chemin/vers/mon-repo:/workspace:ro \
+  -v /chemin/vers/audit-output:/audit-output \
+  ghcr.io/devdownin/myarchitect:latest analyze /workspace --out /audit-output
+
+# Ou l'audit seul, avec les scanners embarqués
 AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up</code></pre>
           </div>
         </div>
@@ -398,7 +432,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
       </div>
     </section>
 
-    <section id="mcp" class="section section-alt">
+    <section id="mcp" class="section">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Architecture &amp; Protocole MCP</div>
@@ -481,7 +515,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
       </div>
     </section>
 
-    <section id="integrations" class="section">
+    <section id="integrations" class="section section-alt">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Écosystème &amp; Confiance</div>
@@ -510,7 +544,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
       </div>
     </section>
 
-    <section id="argos" class="section section-alt">
+    <section id="argos" class="section">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Étape 6 · ARGOS &amp; Supervision</div>
@@ -543,7 +577,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
       </div>
     </section>
 
-    <section id="docs" class="section">
+    <section id="docs" class="section section-alt">
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Documentation pédagogique</div>
@@ -561,8 +595,12 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
             <span>5 topologies, spec-registry.json, Given/When/Then, Word, OpenAPI 3.1, Structurizr, FINOS CALM &amp; TechDocs.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md" target="_blank" rel="noopener">
-            <strong>2. Auto-DAT Engine arc42 &amp; AKM v2 (Étapes 2 &amp; 4)</strong>
+            <strong>2. DAT arc42 &amp; graphe AKM v2 (Étapes 2 &amp; 4)</strong>
             <span>Graphe unifié myarchitec-graph.json, qualification factuelle, tiroir C4 interactif, ADR MADR et Octopus RO.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/architecture-applicative.md" target="_blank" rel="noopener">
+            <strong>2 bis. Architecture applicative (DAA)</strong>
+            <span>Composants, modèle de données JPA et EF Core comparé aux scripts SQL, fins de support, interfaces, flux et métriques.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/dossier-exploitation.md" target="_blank" rel="noopener">
             <strong>2 ter. Dossier d'exploitation (DEX)</strong>
@@ -571,6 +609,10 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/audit.md" target="_blank" rel="noopener">
             <strong>3. Processus d'audit d'architecture (Étape 3/6)</strong>
             <span>Méthodologie 9 phases, 10 packs YAML (60 exigences dont DORA &amp; HDS), preuves vérifiables et revue contradictoire.</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/reglages-et-reponses.md" target="_blank" rel="noopener">
+            <strong>3 bis. Réglages, réponses et « quoi de neuf »</strong>
+            <span>myarchitec.yml, questions à répondre, synthèse d'une page et comparaison avec le dossier précédent.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md" target="_blank" rel="noopener">
             <strong>4. Intégration Clients IA, CI &amp; Docker</strong>

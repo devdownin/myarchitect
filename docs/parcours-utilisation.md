@@ -4,6 +4,16 @@
 
 ---
 
+## Tout produire en une commande
+
+```powershell
+myarchitec analyze ./mon-projet --out ./audit-output --open
+```
+
+`analyze` enchaîne les étapes 1 à 4 et écrit l'audit, le DAA, le DAT, le DEX, la synthèse et les questions. Les étapes ci-dessous servent à comprendre, ou à relancer une partie seule.
+
+---
+
 ## Pourquoi cet ordre logique ?
 
 En pratique, auditer une application avant d'avoir compris ce qu'elle fait mène souvent à des constats hors contexte ou des malentendus métier. **MyArchitec** suit donc une progression naturelle en **6 étapes** — des **spécifications métier** jusqu'à la **supervision SI** :
@@ -64,6 +74,7 @@ flowchart TD
   # Optionnel : associer le composant à son projet de déploiement (ex. Octopus Deploy en lecture seule)
   myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42
   ```
+- **Dossier d'architecture applicative :** `myarchitec daa ./mon-projet --out ./audit-output/daa` produit le DAA (Word, HTML, Markdown, JSON) : composants, modèle de données, versions et fins de support, interfaces, flux, métriques. Voir [`architecture-applicative.md`](./architecture-applicative.md).
 - **Dossier d'exploitation :** `myarchitec dex ./mon-projet --out ./audit-output/dex` produit le DEX (HTML, Word, Markdown, JSON). Complétez ensuite `myarchitec.dex.yml` : voir [`dossier-exploitation.md`](./dossier-exploitation.md).
 - **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
 - **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.docx` (même contenu, diagrammes en images), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
@@ -112,6 +123,7 @@ flowchart TD
   myarchitec ui --reports-dir ./audit-output --open
   ```
 - **Outils MCP équivalents (`--toolsets audit,specs,dat`) :** `build_architecture_graph`, `validate_dossier_consistency`, `build_project_dossier`, `get_component_context`.
+- **À lire d'abord :** `synthese.docx` (une page), `quoi-de-neuf.docx` (ce qui a changé depuis le dossier précédent) et `questions.docx`. Répondez dans le Studio, onglet « Questions et réponses », ou dans `myarchitec.answers.yml` : voir [`reglages-et-reponses.md`](./reglages-et-reponses.md).
 - **Livrables produits :** `myarchitec-graph.json`, `dossier-index.md`, `audit-executive-<projet>-<date>.docx`, `audit-dashboard.html` à onglets unifiés (Audit + Spécifications + DAT).
 
 ---

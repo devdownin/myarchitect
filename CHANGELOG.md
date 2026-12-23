@@ -30,6 +30,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
 
 ### Corrigé
+- Déploiement du site : un artefact introuvable est réessayé, et relancer le workflow n'échoue plus.
+- Page Docker Hub : les commandes utilisaient `devdownin/myarchitect`, qui n'existe pas ; l'image est `compagnonsdudev/myarchitect`.
 - DAT : chaque base était reliée aux quatre premiers conteneurs, qu'ils l'utilisent ou non. Un lien demande maintenant une preuve.
 - DAT : « 0 cycle » était écrit même quand le code en contenait.
 - DAT, DEX : un dépôt avec un chart Helm était décrit comme déployé seulement par Docker Compose.

@@ -54,7 +54,7 @@
     { name: "export_spec_artifacts", server: "report", toolsets: ["specs"], desc: "Export OpenAPI 3.1.0, Structurizr DSL C4, FINOS CALM (calm.json), ADR MADR et Backstage TechDocs (mkdocs.yml)." },
     { name: "generate_daa", server: "report", toolsets: ["specs"], desc: "Dossier d'architecture applicative : domaines, composants, modèle de données, interfaces, flux et questions ouvertes." },
     { name: "generate_dex", server: "report", toolsets: ["dat"], desc: "Dossier d'exploitation : inventaire, supervision, procédures OPS-*, continuité, note de conformité et points bloquants (HTML, Word, Markdown, JSON)." },
-    { name: "generate_dat", server: "report", toolsets: ["dat"], desc: "Génération du DAT arc42 qualifié (dat-knowledge.json, dat.md, dat.html avec C4 SVG/Mermaid)." },
+    { name: "generate_dat", server: "report", toolsets: ["dat"], desc: "Génération du DAT arc42 qualifié (dat-knowledge.json, dat.md, dat.docx, dat.html avec C4 SVG/Mermaid)." },
     { name: "compare_dat", server: "report", toolsets: ["dat"], desc: "Comparaison dans le temps de deux instantanés dat-knowledge.json." },
     { name: "manage_dat_mapping", server: "report", toolsets: ["dat"], desc: "Gestion gouvernée du registre de mappings Git ↔ fournisseur de déploiement (Octopus)." },
     { name: "get_review_queue", server: "report", toolsets: ["audit"], desc: "File d'instruction priorisée (bloquantes CAT, non vérifiables, indices F-AUTO-*)." },
@@ -265,9 +265,10 @@
 
   const PALETTE_ITEMS = [
     { label: "Pourquoi MyArchitec ? (Avant / Avec & 6 forces)", meta: "#forces", action: () => { location.hash = "#forces"; } },
+    { label: "Les documents produits (Synthèse, DAA, DAT, DEX, Audit)", meta: "#documents", action: () => { location.hash = "#documents"; } },
     { label: "Parcours unifié : 6 étapes logiques", meta: "#parcours", action: () => { location.hash = "#parcours"; } },
     { label: "Étape 1 : Découvrir & Spécifier (Specs, OpenAPI, CALM)", meta: "#etape-1", action: () => { location.hash = "#etape-1"; } },
-    { label: "Étape 2 : Documenter (Auto-DAT arc42 & C4 SVG)", meta: "#etape-2", action: () => { location.hash = "#etape-2"; } },
+    { label: "Étape 2 : Documenter (DAA, DAT arc42, DEX)", meta: "#etape-2", action: () => { location.hash = "#etape-2"; } },
     { label: "Étape 3 : Auditer & Prioriser (Go/No-Go CAT)", meta: "#etape-3", action: () => { location.hash = "#etape-3"; } },
     { label: "Étape 4 : Unifier & Valider (Graphe AKM v2 & Studio)", meta: "#etape-4", action: () => { location.hash = "#etape-4"; } },
     { label: "Étape 5 : Gouverner chaque PR (STALE sans LLM)", meta: "#etape-5", action: () => { location.hash = "#etape-5"; } },

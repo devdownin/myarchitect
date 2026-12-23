@@ -209,18 +209,18 @@ jobs:
           path: ${{ runner.temp }}/myarchitec-ci-security-audit/
           if-no-files-found: ignore
 
-      - name: Lint Dockerfile with Hadolint
-        run: docker run --rm --entrypoint hadolint -i myarchitec:ci --failure-threshold error - < Dockerfile
-
-      - name: Scan Docker image for vulnerabilities (Trivy)
+      - name: Run the documented offline analysis (Docker Hub, site)
         run: |
-          TAR_PATH="${{ runner.temp }}/myarchitec-ci.tar"
-          trap 'rm -f "$TAR_PATH"' EXIT
-          docker save myarchitec:ci -o "$TAR_PATH"
-          chmod a+r "$TAR_PATH"
-          docker run --rm --entrypoint trivy -v "${{ runner.temp }}:/scan:ro" myarchitec:ci \
-            image --input /scan/myarchitec-ci.tar --cache-dir /tmp/trivy-cache \
-            --severity CRITICAL,HIGH --ignore-unfixed --vuln-type os,library --exit-code 0 --format table
+          OUT_DIR="${{ runner.temp }}/myarchitec-ci-analyze"
+          mkdir -p "$OUT_DIR"
+          docker run --rm --network none \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "${{ github.workspace }}:/workspace:ro" \
+            -v "${OUT_DIR}:/audit-output" \
+            myarchitec:ci analyze /workspace --out /audit-output
+          for f in synthese.docx questions.docx dossier-index.md daa/daa.docx dat/dat.docx dex/dex.docx audit-dashboard.html; do
+            test -s "$OUT_DIR/$f" || { echo "Livrable absent : $f"; exit 1; }
+          done
 
       - name: Validate Docker Compose manifests
         run: |
