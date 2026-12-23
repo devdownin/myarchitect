@@ -15,6 +15,7 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.repo_mcp.support_table import support_notes, support_rows
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
@@ -112,6 +113,9 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data.update(_established_only(data))
     data["runtime_view"] = _runtime_view(model)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
+    keys = ("component", "version", "lts", "end", "extended", "source")
+    data["support_rows"] = _sanitize_md_table_cells([dict(zip(keys, row, strict=True)) for row in support_rows(data["support"])])
+    data["support_notes"] = support_notes(data["support"]) if data["support"] else []
     data["answered_questions"] = _sanitize_md_table_cells([
         {**a, "date": a["date"] + (" (à reconfirmer)" if a["stale"] else ""), "evidence": a["evidence"] or "—"} for a in data["answered_questions"]])
     data["missing_count"] = str(len(model.completeness.missing_items)) if model.completeness else "0"

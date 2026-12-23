@@ -14,12 +14,17 @@ myarchitec init            # crée myarchitec.yml, tout y est commenté
 myarchitec analyze         # analyse le dossier courant
 ```
 
-Le dossier de sortie s'ouvre par deux documents courts :
+Le dossier de sortie s'ouvre par des documents courts :
 
 - **`synthese.docx`** : une page avec l'objet de l'application, l'état de l'audit, les trois risques les plus graves et les décisions attendues ;
+- **`quoi-de-neuf.docx`** : ce qui a changé depuis le dossier précédent, à partir de la deuxième analyse ;
 - **`questions.docx`** : la liste unique des questions, par destinataire, sans doublon entre le DAA et le DAT.
 
 ## Répondre
+
+Dans le Studio (`myarchitec ui`), ouvrez un projet, puis l'onglet **Questions et réponses**. Chaque réponse est signée, datée et écrite dans `myarchitec.answers.yml` ; vos commentaires y sont conservés. « Mettre à jour le dossier » prépare la nouvelle analyse. Une réponse versionnée dans le dépôt se modifie dans le dépôt.
+
+Ou à la main :
 
 1. Ouvrez `myarchitec.answers.yml` dans le dossier de sortie : toutes les questions y sont.
 2. Complétez `answer`, `author` et `date`.
@@ -60,6 +65,17 @@ answers:
 - **Pas de secret.** Une réponse qui en contient un n'est pas reprise.
 
 Le fichier du dépôt l'emporte sur celui du dossier de sortie. `--answers` en désigne un autre, prioritaire.
+
+## Quoi de neuf
+
+`quoi-de-neuf.md` et sa version Word comparent les faits de deux dossiers, pas leur texte : verdict et exigences, constats, versions et fins de support, points d'entrée, tables, déploiement, questions. Une rubrique sans changement n'apparaît pas.
+
+- Le point de comparaison est le dernier dossier d'un **autre commit**. Relancer l'analyse du même commit ne le déplace pas.
+- Une nouvelle version de MyArchitec ou un autre référentiel est signalé : une partie des écarts peut venir de là.
+- « Ne se déclenche plus » ne veut pas dire « corrigé » : le code concerné a pu être déplacé ou supprimé.
+- Quand le dossier de sortie est vide, en CI par exemple, `myarchitec analyze --previous ancien-dossier/` désigne le précédent.
+
+Les faits comparés sont dans `work/dossier-state.json`.
 
 ## Saisies conservées
 

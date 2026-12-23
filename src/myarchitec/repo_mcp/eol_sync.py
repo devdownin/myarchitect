@@ -16,17 +16,6 @@ from .eol import DEFAULT_CATALOG_PATH, load_eol_catalog
 
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-PRODUCT_MAP: tuple[tuple[str, str], ...] = (
-    ("openjdk", "java"),
-    ("spring-boot", "spring_boot"),
-    ("dotnet", "dotnet"),
-    ("postgresql", "postgresql"),
-    ("kafka", "kafka"),
-    ("angular", "angular"),
-    ("nodejs", "nodejs"),
-)
-
-
 def default_endoflife_fetcher(slug: str) -> list[dict[str, Any]]:
     """Interroge l'API publique JSON `endoflife.date` pour un produit donné."""
     url = f"https://endoflife.date/api/{slug}.json"
@@ -38,14 +27,17 @@ def default_endoflife_fetcher(slug: str) -> list[dict[str, Any]]:
     return [row for row in data if isinstance(row, dict)]
 
 
-def _normalize_cycle_key(catalog_key: str, raw_cycle: str) -> str:
-    cycle = raw_cycle.strip().lower()
-    if catalog_key == "dotnet":
-        if re.match(r"^\d+\.\d+$", cycle):
-            return f"net{cycle}"
-        if cycle == "core-3.1":
-            return "netcoreapp3.1"
-    return raw_cycle.strip()
+def catalog_entry(row: dict[str, Any]) -> dict[str, Any] | None:
+    """Ligne d'`endoflife.date` réduite à ce que les documents publient. ``None`` si aucune fin de support n'est exploitable."""
+
+    def value(raw: Any) -> str | bool | None:
+        return raw if isinstance(raw, bool) or isinstance(raw, str) and ISO_DATE_RE.match(raw) else None
+
+    if value(row.get("eol")) is None:
+        return None
+    out = {"eol": value(row["eol"]), "support": value(row.get("support")), "extended": value(row.get("extendedSupport")),
+           "lts": value(row.get("lts")) or None}
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def sync_eol_catalog(
@@ -54,42 +46,28 @@ def sync_eol_catalog(
     write: bool = False,
     today: date | None = None,
 ) -> dict[str, Any]:
-    """Fusionne les dates EOL valides d'`endoflife.date` dans `eol_catalog.json`."""
+    """Fusionne les cycles d'`endoflife.date` dans `eol_catalog.json`, pour chaque produit qu'il suit."""
     path = catalog_path or DEFAULT_CATALOG_PATH
     catalog = load_eol_catalog(path)
     fetch_fn = fetcher or default_endoflife_fetcher
     eff_date = today or date.today()
-
-    updated_entries: list[dict[str, str]] = []
-    products_synced: list[str] = []
-
-    for slug, section_key in PRODUCT_MAP:
-        section = dict(catalog.get(section_key) or {})
-        rows = fetch_fn(slug)
-        products_synced.append(section_key)
-        for row in rows:
-            raw_cycle = str(row.get("cycle") or "").strip()
-            eol_val = row.get("eol")
-            if not raw_cycle or not isinstance(eol_val, str) or not ISO_DATE_RE.match(eol_val):
+    updated_entries: list[dict[str, Any]] = []
+    for slug, product in catalog["products"].items():
+        for row in fetch_fn(slug):
+            cycle, entry = str(row.get("cycle") or "").strip(), catalog_entry(row)
+            if not cycle or entry is None:
                 continue
-            key = _normalize_cycle_key(section_key, raw_cycle)
-            prev = section.get(key)
-            if prev != eol_val:
-                section[key] = eol_val
-                updated_entries.append(
-                    {"section": section_key, "cycle": key, "old": str(prev or ""), "new": eol_val}
-                )
-        catalog[section_key] = section
+            prev = product["cycles"].get(cycle)
+            if prev != entry:
+                product["cycles"][cycle] = entry
+                updated_entries.append({"product": slug, "cycle": cycle, "old": prev, "new": entry})
 
     changed = bool(updated_entries)
     if changed:
         catalog["catalog_date"] = eff_date.isoformat()
         catalog["catalog_version"] = eff_date.strftime("%Y.%m")
         if write:
-            path.write_text(
-                json.dumps(catalog, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            path.write_text(dump_catalog(catalog), encoding="utf-8")
 
     return {
         "changed": changed,
@@ -97,10 +75,16 @@ def sync_eol_catalog(
         "catalog_path": str(path),
         "catalog_version": catalog["catalog_version"],
         "catalog_date": catalog["catalog_date"],
-        "products_synced": products_synced,
+        "products_synced": list(catalog["products"]),
         "updated_count": len(updated_entries),
         "updated_entries": updated_entries,
     }
+
+
+def dump_catalog(catalog: dict[str, Any]) -> str:
+    """JSON avec un cycle par ligne : une mise à jour se relit dans une PR."""
+    text = json.dumps(catalog, indent=2, ensure_ascii=False)
+    return re.sub(r"\{\s*(\"(?:eol|support|extended|lts)\":[^{}]*?)\s*\}", lambda m: "{" + re.sub(r"\s*\n\s*", " ", m[1]) + "}", text) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
