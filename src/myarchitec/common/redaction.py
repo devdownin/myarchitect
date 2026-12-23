@@ -231,7 +231,8 @@ def contains_unredacted_secret(text: str) -> list[str]:
 def contains_unredacted_secret_in_html(page: str) -> list[str]:
     """Comme ``contains_unredacted_secret``, sur le texte que la page affiche et non sur son encodage.
 
-    Encodé, ``password: "${PWD}"`` devient ``password: &quot;${PWD}&quot;`` : ``&quot`` passerait pour un mot de passe.
+    Un guillemet encodé (``&quot;``) qui ouvre la valeur d'une clé sensible passerait sinon pour un mot de passe, même
+    quand la valeur est une variable.
     Les sauts de ligne des données JSON embarquées (``\\n``) sont rétablis pour la même raison.
     """
     return contains_unredacted_secret(html.unescape(page).replace("\\n", "\n"))
