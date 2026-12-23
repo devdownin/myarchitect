@@ -18,7 +18,7 @@ from myarchitec.common.workspace import prepare_output_dir
 
 from .data_model import TOOL_TABLES, expected_tables, extract_data_model
 from .db_access import is_test_path
-from .kafka_landscape import discover_repositories, extract_kafka_landscape
+from .kafka_landscape import discover_repositories, extract_kafka_landscape, unique_label
 from .topology import discover_project_topology
 
 _HTTP_CALL_RE = re.compile(
@@ -166,7 +166,7 @@ def extract_system_landscape(
     sources: Sequence[str | Path],
     *,
     output_dir: str | Path | None = None,
-    formats: Sequence[str] = ("json", "md", "mmd"),
+    formats: Sequence[str] = ("json", "md", "mmd", "html", "docx"),
     extra_excludes: Sequence[str] = (),
     discover: bool = True,
     summary_only: bool = False,
@@ -205,6 +205,8 @@ def extract_system_landscape(
     # 1. Collecte par application
     apps: list[dict[str, Any]] = []
     app_by_norm: dict[str, str] = {}
+    app_by_repo: dict[str, str] = {}  # nom du dépôt dans la vue Kafka → application
+    seen_labels: set[str] = set()
     db_to_apps: dict[str, list[str]] = defaultdict(list)
 
     for rp in unique_repos:
@@ -235,20 +237,13 @@ def extract_system_landscape(
                 "http_targets_raw": sorted(http_targets),
             }
         )
+        app_by_repo[unique_label(rp.name, seen_labels)] = app_name
         app_by_norm[_norm_name(app_name)] = app_name
         app_by_norm[_norm_name(rp.name)] = app_name
 
     # 2. Flux Kafka multi-dépôts
-    kafka_data: dict[str, Any] = {}
-    try:
-        kafka_data = extract_kafka_landscape(
-            [str(p) for p in unique_repos],
-            discover=False,
-            extra_excludes=list(extra_excludes),
-            summary_only=False,
-        )
-    except Exception:
-        kafka_data = {"topics": [], "findings": []}
+    # Un dépôt illisible ne lève rien : son erreur est dans ``repositories``, et reprise dans les constats.
+    kafka_data = extract_kafka_landscape([str(p) for p in unique_repos], discover=False, extra_excludes=list(extra_excludes))
 
     # 3. Arêtes consolidées (Backstage, HTTP, Kafka, BDD partagée)
     edges: list[dict[str, Any]] = []
@@ -288,17 +283,17 @@ def extract_system_landscape(
     # Arêtes Kafka (producteur -> consommateur via topic)
     for topic in kafka_data.get("topics") or []:
         tname = str(topic.get("name") or "")
-        prods = [str(p.get("application") or p.get("repository") or "") for p in (topic.get("producers") or [])]
-        cons = [str(c.get("application") or c.get("repository") or "") for c in (topic.get("consumers") or [])]
-        for p_app in prods:
-            p_res = app_by_norm.get(_norm_name(p_app), p_app)
-            for c_app in cons:
-                c_res = app_by_norm.get(_norm_name(c_app), c_app)
-                if p_res and c_res:
-                    _add_edge(p_res, c_res, "kafka", f"topic:{tname}")
+        # Cette vue compte une application par dépôt : les services d'un même dépôt sont dans la vue Kafka.
+        for p in topic.get("producers") or []:
+            for c in topic.get("consumers") or []:
+                _add_edge(app_by_repo[p["repository"]], app_by_repo[c["repository"]], "kafka", f"topic:{tname}")
 
     for kf in kafka_data.get("findings") or []:
         findings.append(dict(kf))
+    for repo in kafka_data.get("repositories") or []:
+        if repo.get("error"):
+            findings.append({"code": "SL-KAFKA-UNREAD", "severity": "moyenne", "subject": repo["name"],
+                             "message": f"Flux Kafka non lus pour '{repo['name']}' : {repo['error']}"})
 
     # Bases de données partagées (`SL-SHARED-DB`)
     shared_datastores: list[dict[str, Any]] = []
@@ -384,7 +379,9 @@ def extract_system_landscape(
             if findings:
                 md_lines.extend(["", "## Constats transverses", ""])
                 for fl in findings:
-                    md_lines.append(f"- **`{fl['code']}`** ({fl['severity']}) — {fl['message']}")
+                    # Le message d'un constat Kafka ne nomme pas son topic ou son groupe.
+                    subject = f"`{fl['subject']}` : " if fl["code"].startswith("KL-") else ""
+                    md_lines.append(f"- **`{fl['code']}`** ({fl['severity']}) — {subject}{fl['message']}")
             shared_rows = [(d["datastore"], t) for d in shared_datastores for t in d["tables"]]
             if shared_rows:
                 md_lines.extend(["", "## Tables partagées", "", "| Base | Table | Application | Entités | Crée la table | Preuve |", "|---|---|---|---|---|---|"])
@@ -415,6 +412,11 @@ def extract_system_landscape(
             j_file = out / "system-landscape.json"
             j_file.write_text(full_json, encoding="utf-8")
             written["json"] = str(j_file)
+        from .system_landscape_render import write_system_documents
+
+        written.update(write_system_documents(
+            {"summary": summary, "applications": apps, "edges": edges, "shared_datastores": shared_datastores, "findings": findings},
+            out, fmts))
 
     if summary_only:
         return {

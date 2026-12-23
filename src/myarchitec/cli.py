@@ -745,7 +745,7 @@ def _analyze(
         result["system_landscape"] = sl.get("summary")
         result["artifacts"] = {
             "kafka": kl.get("artifacts") or {},
-            "system": sl.get("artifacts") or {},
+            "system": sl.get("written_files") or {},
         }
         kl_html = (kl.get("artifacts") or {}).get("html") or str(kafka_dir / "kafka-landscape.html")
         if kl_html and Path(kl_html).is_file():
@@ -788,6 +788,7 @@ def _analyze(
         result["artifacts"] = {
             "specs_html": (spec.get("rendered") or {}).get("html_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            "dat_docx": (dat_res.get("generated_files") or {}).get("docx"),
             **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
             **{f"dex_{f}": dex_res["generated_files"].get(f) for f in ("html", "md", "docx", "template")},
         }
@@ -837,6 +838,7 @@ def _analyze(
             "specs_html": (dos.get("specs") or {}).get("html_path"),
             "specs_docx": (dos.get("specs") or {}).get("docx_path"),
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
+            "dat_docx": (dat_res.get("generated_files") or {}).get("docx"),
             **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
             **{f"dex_{f}": dex_res["generated_files"].get(f) for f in ("html", "md", "docx", "template")},
             "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
@@ -1301,7 +1303,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     dat_sub = p_dat.add_subparsers(dest="dat_action", required=True)
 
-    p_dat_gen = dat_sub.add_parser("generate", help="Génère un DAT arc42 qualifié (MD/HTML/JSON) depuis le dépôt ou un instantané.")
+    p_dat_gen = dat_sub.add_parser("generate", help="Génère un DAT arc42 qualifié (MD/HTML/Word/JSON) depuis le dépôt ou un instantané.")
     p_dat_gen.add_argument("source", nargs="?", default=".", help="Chemin local ou URL Git (ignoré si --from-snapshot).")
     p_dat_gen.add_argument("--out", default="./audit-output/dat", help="Dossier de sortie.")
     p_dat_gen.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
@@ -1316,7 +1318,7 @@ def main(argv: list[str] | None = None) -> int:
     p_dat_gen.add_argument("--template", default=None, help="Chemin vers un template Handlebars personnalisé.")
     p_dat_gen.add_argument("--stale-days", type=int, default=7, help="Seuil de fraîcheur en jours (défaut : 7).")
     p_dat_gen.add_argument("--strict", action="store_true", help="Mode strict : refuse les affirmations sans preuve.")
-    p_dat_gen.add_argument("--formats", default="md,html,json", help="Formats séparés par virgule : md,html,json.")
+    p_dat_gen.add_argument("--formats", default="md,html,json,docx", help="Formats séparés par virgule : md,html,json,docx.")
     p_dat_gen.add_argument("--open", action="store_true", help="Ouvre dat.html après génération.")
     p_dat_gen.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -1387,7 +1389,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées et Backstage catalog-info.yaml).",
     )
     p_sland.add_argument("sources", nargs="+", help="Dossier(s) parent(s) ou chemins de dépôts.")
-    p_sland.add_argument("--out", default=None, help="Dossier de sortie pour system-landscape.{json,md,mmd}.")
+    p_sland.add_argument("--out", default=None, help="Dossier de sortie pour system-landscape.{json,md,mmd,html,docx}.")
     p_sland.add_argument("--no-discover", action="store_true", help="Traite chaque source directement sans découverte de sous-dépôts.")
     p_sland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -1439,6 +1441,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- Portail principal : {res_an['primary_html']}")
             if res_an.get("index_path"):
                 print(f"- Index dossier : {res_an['index_path']}")
+            if res_an["profile"] == "portfolio":
+                for label, key in (("Vue transverse Kafka", "kafka"), ("Vue transverse système", "system")):
+                    files = res_an["artifacts"][key]
+                    print(f"- {label} : " + ", ".join(files[f] for f in ("html", "docx") if f in files))
             if synthesis := res_an["artifacts"].get("synthesis_docx"):
                 print(f"- Synthèse d'une page : {synthesis}")
             if answers := res_an["artifacts"].get("answers"):
@@ -1581,6 +1587,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "dat":
+        from myarchitec.dat.generator import DAT_FORMATS
         from myarchitec.dat import (
             compare_dat_snapshots,
             generate_dat,
@@ -1593,8 +1600,8 @@ def main(argv: list[str] | None = None) -> int:
                 fmts = tuple(
                     f.strip().lower()
                     for f in str(args.formats).split(",")
-                    if f.strip().lower() in ("md", "html", "json")
-                ) or ("md", "html", "json")
+                    if f.strip().lower() in DAT_FORMATS
+                ) or DAT_FORMATS
                 if args.from_snapshot:
                     res = regenerate_dat_from_snapshot(
                         snapshot_path=args.from_snapshot,

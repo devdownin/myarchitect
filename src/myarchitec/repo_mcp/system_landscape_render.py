@@ -1,0 +1,157 @@
+"""Vue transverse système en HTML autonome et en Word : applications, liens, bases partagées et constats."""
+
+from __future__ import annotations
+
+from collections import Counter
+import html
+from pathlib import Path
+import tempfile
+from typing import Any
+
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.redaction import contains_unredacted_secret
+
+from .kafka_landscape import HTML_STYLE, SEVERITY_ORDER
+
+TITLE = "Vue transverse système — applications, flux et bases partagées"
+NOTE = ("Lecture statique du code et de la configuration : un lien absent ici n'est pas une preuve d'absence. Une application "
+        "correspond à un dépôt ; le détail des services et des groupes de consommateurs est dans la vue transverse Kafka.")
+LEGEND = ("En bleu les applications, en vert les topics Kafka, en jaune les bases partagées, en gris les appels HTTP et les "
+          "dépendances déclarées. Une flèche va de l'émetteur ou de l'appelant vers le destinataire.")
+KIND_FR = {"kafka": "Kafka", "http": "HTTP/REST", "shared_db": "Base partagée", "backstage_depends_on": "Dépendance déclarée"}
+FILTER_JS = """document.querySelectorAll('input.filter').forEach(function(i){i.addEventListener('input',function(){
+var q=i.value.toLowerCase();document.querySelectorAll('#'+i.dataset.table+' tbody tr').forEach(function(r){
+r.style.display=r.textContent.toLowerCase().indexOf(q)>=0?'':'none';});});});"""
+
+Section = tuple[str, list[str], list[list[str]], str]
+
+
+def _detail(edge: dict[str, Any]) -> str:
+    return str(edge["detail"]).removeprefix("topic:")
+
+
+def system_sections(landscape: dict[str, Any]) -> list[Section]:
+    """``(titre, en-têtes, lignes, texte si vide)`` : les mêmes tableaux dans les deux formats."""
+    edges, apps = landscape["edges"], landscape["applications"]
+    count = Counter(x for e in edges for x in {e["source"], e["target"]})
+    tables = [[d["datastore"], f"{t['schema']}.{t['table']}" if t["schema"] else t["table"], a["name"], ", ".join(a["entities"]) or "–",
+               "oui" if a["creates"] else "non", a["evidence"]]
+              for d in landscape["shared_datastores"] for t in d["tables"] for a in t["applications"]]
+    findings = sorted(landscape["findings"], key=lambda f: (SEVERITY_ORDER.get(f["severity"], 9), f["code"], f["subject"]))
+    return [
+        ("Liens entre applications", ["Source", "Cible", "Nature", "Détail"],
+         [[e["source"], e["target"].removeprefix("db:"), KIND_FR.get(e["kind"], e["kind"]), _detail(e)]
+          for e in sorted(edges, key=lambda e: (e["kind"], e["source"], e["target"], e["detail"]))],
+         "Aucun lien lu entre les applications analysées."),
+        ("Points d'attention", ["Gravité", "Code", "Sujet", "Constat"],
+         [[f["severity"], f["code"], f["subject"], f["message"]] for f in findings], "Aucun constat."),
+        ("Tables partagées", ["Base", "Table", "Application", "Entités", "Crée la table", "Preuve"], tables, "Aucune table commune lue."),
+        ("Applications", ["Application", "Dépôt", "Système", "Responsable", "Moteurs", "Bases nommées", "Liens"],
+         [[a["name"], a["repository"], a["system"] or "–", a["owner"] or "–", ", ".join(a["engines"]) or "–", ", ".join(a["datastores"]) or "–",
+           str(count[a["name"]] or "aucun lu")] for a in sorted(apps, key=lambda a: a["name"])], "Aucune application lue."),
+    ]
+
+
+def _kpis(landscape: dict[str, Any]) -> list[tuple[str, str]]:
+    s = landscape["summary"]
+    return [(str(s["applications_count"]), "applications"), (str(s["edges_count"]), "liens"),
+            (str(s["edges_by_kind"].get("kafka", 0)), "liens Kafka"), (str(s["shared_datastores_count"]), "bases partagées"),
+            (str(s["findings_count"]), "constats")]
+
+
+def _figures(landscape: dict[str, Any], folder: Path, suffix: str) -> list[Any]:
+    """Émetteur → topic, appel ou base → destinataire. Une application sans lien n'est pas dessinée : elle est dans le tableau."""
+    from myarchitec.daa.figures import DiagramEdge, DiagramNode, render_split
+
+    nodes: dict[str, DiagramNode] = {}
+    links: dict[DiagramEdge, None] = {}
+    for e in sorted(landscape["edges"], key=lambda e: (e["kind"] != "kafka", e["kind"], e["detail"], e["target"])):
+        src, dst, kind = e["source"], e["target"], e["kind"]
+        left = f"s:{src}"
+        nodes[left] = DiagramNode(left, src)
+        if kind == "shared_db":
+            mid = f"m:{dst}"
+            nodes[mid] = DiagramNode(mid, dst.removeprefix("db:"), "base partagée", "database")
+        else:
+            mid = f"m:kafka:{_detail(e)}" if kind == "kafka" else f"m:{kind}:{dst}"
+            nodes[mid] = DiagramNode(mid, _detail(e), "topic Kafka", "topic") if kind == "kafka" else \
+                DiagramNode(mid, KIND_FR.get(kind, kind), "" if kind == "http" else "catalog-info.yaml", "link")
+            right = f"t:{dst}"
+            nodes[right] = DiagramNode(right, dst)
+            links[DiagramEdge(mid, right, group=mid)] = None
+        links[DiagramEdge(left, mid, group=mid)] = None
+    # Les liens d'un même intermédiaire se suivent : une découpe ne les sépare que s'ils ne tiennent pas ensemble.
+    order = {m: k for k, m in enumerate(dict.fromkeys(x.group for x in links))}
+    return render_split(list(nodes.values()), sorted(links, key=lambda x: order[x.group]), folder, "system-landscape", suffix=suffix) if links else []
+
+
+def render_system_html(landscape: dict[str, Any]) -> str:
+    """Page autonome, sans ressource externe ; le graphe est un SVG dont le texte se sélectionne."""
+    esc = html.escape
+    with tempfile.TemporaryDirectory() as tmp:
+        figures = [f.path.read_text(encoding="utf-8") for f in _figures(landscape, Path(tmp), ".svg")]
+    parts = ['<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+             f"<title>Vue transverse système</title><style>{HTML_STYLE}.figure{{overflow-x:auto;margin:1rem 0;border:1px solid #cbd5e1;border-radius:8px;"
+             "padding:.8rem}.figure svg{max-width:100%;height:auto}</style></head><body>",
+             f'<h1>{esc(TITLE)}</h1><div class="note">{esc(NOTE)}</div><div class="kpis">',
+             *(f'<div class="kpi"><b>{esc(v)}</b>{esc(label)}</div>' for v, label in _kpis(landscape)), "</div>"]
+    if figures:
+        parts += ["<h2>Graphe des liens</h2>", f"<p>{esc(LEGEND)}</p>", *(f'<div class="figure">{svg}</div>' for svg in figures)]
+    for n, (title, head, rows, empty) in enumerate(system_sections(landscape)):
+        parts.append(f"<h2>{esc(title)}</h2>")
+        if not rows:
+            parts.append(f"<p>{esc(empty)}</p>")
+            continue
+        if len(rows) > 8:
+            parts.append(f'<input class="filter" data-table="t-{n}" aria-label="Filtrer {esc(title)}" placeholder="Filtrer…">')
+        parts.append(f'<table id="t-{n}"><thead><tr>' + "".join(f"<th>{esc(h)}</th>" for h in head) + "</tr></thead><tbody>")
+        for r in rows:
+            parts.append("<tr>" + "".join(f'<td class="sev-{esc(c)}">{esc(c)}</td>' if head[i] == "Gravité" else f"<td>{esc(c)}</td>"
+                                          for i, c in enumerate(r)) + "</tr>")
+        parts.append("</tbody></table>")
+    parts.append(f"<script>{FILTER_JS}</script></body></html>")
+    return "\n".join(parts)
+
+
+def render_system_docx(landscape: dict[str, Any], path: Path) -> Path:
+    from docx import Document
+    from docx.shared import Cm
+
+    from myarchitec.report_mcp.docx_theme import (
+        add_callout_box, add_figures, add_kpi_cards, add_styled_table, ensure_a4_section, safe_save_docx, verify_docx_no_secrets,
+    )
+
+    doc = Document()
+    ensure_a4_section(doc.sections[0], landscape=True)
+    doc.sections[0].left_margin = doc.sections[0].right_margin = Cm(1.8)
+    doc.add_heading(TITLE, level=0)
+    add_callout_box(doc, "Lecture statique", NOTE)
+    add_kpi_cards(doc, [(v, label.capitalize(), color) for (v, label), color in
+                        zip(_kpis(landscape), ("2563EB", "0EA5E9", "10B981", "8B5CF6", "DC2626"), strict=True)])
+    if figures := _figures(landscape, path.parent / "figures", ".png"):
+        doc.add_heading("Graphe des liens", level=1)
+        add_figures(doc, figures, "Liens entre applications", LEGEND)
+    for title, head, rows, empty in system_sections(landscape):
+        doc.add_heading(title, level=1)
+        if rows:
+            add_styled_table(doc, head, rows, landscape=True, rich_inline=False)
+        else:
+            doc.add_paragraph(empty)
+    target, _warning = safe_save_docx(doc, path)
+    verify_docx_no_secrets(target, label="de la vue système")
+    return target
+
+
+def write_system_documents(landscape: dict[str, Any], out: Path, formats: set[str]) -> dict[str, str]:
+    """Écrit ``system-landscape.html`` et ``system-landscape.docx`` selon ``formats``."""
+    written: dict[str, str] = {}
+    if "html" in formats:
+        text = render_system_html(landscape)
+        if contains_unredacted_secret(text):
+            raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans system-landscape.html.")
+        path = out / "system-landscape.html"
+        path.write_text(text, encoding="utf-8")
+        written["html"] = str(path)
+    if "docx" in formats:
+        written["docx"] = str(render_system_docx(landscape, out / "system-landscape.docx"))
+    return written

@@ -497,7 +497,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             f"Réalise une cartographie multi-dépôts complète sur `{sources}` avec export dans `{output_dir}`.\n\n"
             "Procédure :\n"
             "1. Lis la compétence `skill://multi-repository-mapping/SKILL.md`.\n"
-            f"2. Appelle `system_landscape(sources=[{sources!r}], output_dir={output_dir!r}, formats=['json', 'md', 'mmd'])`.\n"
+            f"2. Appelle `system_landscape(sources=[{sources!r}], output_dir={output_dir!r}, formats=['json', 'md', 'mmd', 'html', 'docx'])`.\n"
             "3. Synthétise les flux inter-services (Kafka + HTTP/REST), les bases de données partagées (`SL-SHARED-DB`) "
             "et les dépendances non déclarées dans `catalog-info.yaml` (`SL-UNDECLARED-DEP`)."
         )

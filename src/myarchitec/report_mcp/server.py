@@ -917,7 +917,7 @@ def register_tools(
         octopus_snapshot_path: str | None = None,
         stale_after_days: int = 7,
         strict_mode: bool = False,
-        formats: list[Literal["md", "html", "json"]] = ["md", "html", "json"],
+        formats: list[Literal["md", "html", "json", "docx"]] = ["md", "html", "json", "docx"],
         ctx: Context | None = None,
     ) -> dict[str, Any]:
         from myarchitec.dat import generate_dat
@@ -1047,7 +1047,7 @@ def register_tools(
         description=(
             "Valide ou rejette une proposition d'ADR (`kind='adr'`, `decision='validate'|'reject'`) "
             "ou acquitte une divergence humaine (`kind='divergence'`) dans `dat-knowledge.json`, "
-            "puis régénère `dat.md` et `dat.html`."
+            "puis régénère `dat.md`, `dat.html` et `dat.docx`."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -1089,7 +1089,7 @@ def register_tools(
                 div.requires_human_validation = False
                 div.recommendation = f"{div.recommendation} [Acquitté par {reviewer}" + (f": {justification}]" if justification else "]")
 
-            out_res = render_dat_outputs(model, dat_file.parent, formats=("md", "html", "json"))
+            out_res = render_dat_outputs(model, dat_file.parent)
             urls = build_served_report_urls(server, out_res.get("generated_files") or {})
             if urls:
                 out_res["report_urls"] = urls

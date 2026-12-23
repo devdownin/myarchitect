@@ -12,11 +12,12 @@ from docx.shared import Pt
 
 from myarchitec.common.redaction import redact_text
 from myarchitec.daa.blocks import parse_blocks
-from myarchitec.daa.docx import PAGE_CM, _add_figure, _column_widths
+from myarchitec.daa.docx import PAGE_CM, column_widths
 from myarchitec.daa.figures import LANDSCAPE, RenderedFigure, render_figure
 from myarchitec.report_mcp.docx_theme import (
     add_callout_box,
     add_cover_page,
+    add_figure,
     add_rich_runs,
     add_styled_table,
     clean_md_inline,
@@ -87,7 +88,7 @@ def write_dex_docx(k: dict[str, Any], markdown: str, output_dir: Path) -> dict[s
             continue
         if kind == "h1":
             end = next((j for j in range(n + 1, len(blocks)) if blocks[j][0] == "h1"), len(blocks))
-            wide = any(any(x.landscape for x in figures.get(j, [])) or blocks[j][0] == "table" and not _column_widths(*blocks[j][1], PAGE_CM[False])[1]
+            wide = any(any(x.landscape for x in figures.get(j, [])) or blocks[j][0] == "table" and not column_widths(*blocks[j][1], PAGE_CM[False])[1]
                        for j in range(n, end))
             if wide:
                 for j in range(n, end):
@@ -105,12 +106,12 @@ def write_dex_docx(k: dict[str, Any], markdown: str, output_dir: Path) -> dict[s
                 number += 1
                 if wide:
                     ensure_orientation(doc, fig.height <= LANDSCAPE[1])
-                _add_figure(doc, fig, re.sub(r"^[\d.]+\s+", "", title), number)
+                add_figure(doc, fig, re.sub(r"^[\d.]+\s+", "", title), number)
             ensure_orientation(doc, wide)
         elif kind == "table":
             head, rows = body
             wide = is_landscape_active(doc)
-            add_styled_table(doc, head, rows, landscape=wide, col_widths_cm=_column_widths(head, rows, PAGE_CM[wide])[0])
+            add_styled_table(doc, head, rows, landscape=wide, col_widths_cm=column_widths(head, rows, PAGE_CM[wide])[0])
         elif kind == "code":
             p = doc.add_paragraph(redact_text(body[1]).text, style="CodeBlock")
             p.paragraph_format.keep_together = body[1].count("\n") < 30

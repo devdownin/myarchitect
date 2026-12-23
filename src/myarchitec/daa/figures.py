@@ -27,7 +27,7 @@ from matplotlib.path import Path as MplPath  # noqa: E402
 from matplotlib.patches import PathPatch  # noqa: E402
 from matplotlib.textpath import text_to_path  # noqa: E402
 
-from myarchitec.common.visual_theme import BORDER_GRAY, FONT_SANS, MODULE_BG, PRIMARY, SECONDARY, SLATE  # noqa: E402
+from myarchitec.common.visual_theme import BORDER_GRAY, BROKER_BG, BROKER_BORDER, DATA_BG, DATA_BORDER, FONT_SANS, MODULE_BG, PRIMARY, SECONDARY, SLATE  # noqa: E402
 
 DPI = 240
 CM = 72 / 2.54
@@ -37,6 +37,7 @@ LANDSCAPE = (25.6 * CM, 12.4 * CM)
 SCREEN = (1000.0, 1300.0)
 PX = 1.6  # pixels par point à l'écran : le texte y fait 12 px
 FONT = 7.5
+NOTE = 6.5
 MIN_SCALE = 0.8  # soit 6 pt imprimés au plus petit
 LINE = 1.45
 MAX_ARROWS = 28  # au-delà, des flèches ne se suivent plus à l'œil : matrice
@@ -218,6 +219,8 @@ class _Node:
     x: float = 0
     y: float = 0
     rank: int = 0
+    note: list[str] = field(default_factory=list)  # sous le titre, en petit
+    colors: tuple[str, str, str] = (MODULE_BG, SECONDARY, PRIMARY)  # fond, bord, texte
 
 
 @dataclass(frozen=True)
@@ -227,7 +230,7 @@ class _Edge:
     label: str = ""
     start: str = ""
     end: str = ""
-    kind: str = "arrow"  # arrow | relation | inherit
+    kind: str = "arrow"  # arrow | soft (pointillé) | relation | inherit
 
 
 def _ranks(ids: list[str], edges: list[_Edge]) -> dict[str, int]:
@@ -383,7 +386,7 @@ def _ports(nodes: dict[str, _Node], edges: list[_Edge], tracks: dict[_Edge, list
 
 
 def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, gap_x: float, only_landscape: bool = False,
-                  screen: bool = False, force: bool = False) -> RenderedFigure | None:
+                  screen: bool = False, force: bool = False, only_portrait: bool = False) -> RenderedFigure | None:
     """Dessine le schéma si une orientation l'accueille sans descendre sous la taille lisible ; sans ``path``, vérifie seulement.
 
     À l'écran, la figure garde sa taille ; ``force`` accepte celle qui dépasse la zone prévue.
@@ -391,14 +394,14 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
     # La boîte grandit avec ses liens, pour que chacun garde son point d'attache et sa cardinalité lisible.
     for n in nodes:
         links = max(sum(e.source == n.id for e in edges), sum(e.target == n.id for e in edges))
-        n.h = max(n.h, links * (7.0 if edges[0].kind == "arrow" else 8.5) + 4) if links else n.h
+        n.h = max(n.h, links * (7.0 if edges[0].kind in ("arrow", "soft") else 8.5) + 4) if links else n.h
     width, height, tracks = _layered(nodes, edges, gap_x, 13.0, PORTRAIT[1])
     columns: dict[int, tuple[float, float]] = _layered.columns  # type: ignore[attr-defined]
     pad = 8.0
     loops = any(e.source == e.target for e in edges)
     full = (width + 2 * pad + (26 if loops else 0), height + 2 * pad + (10 if loops else 0))
     fits = {ls: min(1.0, page[0] / full[0], page[1] / full[1]) for ls, page in ((False, PORTRAIT), (True, LANDSCAPE))}
-    landscape = only_landscape or fits[False] < 1.0 and fits[True] > fits[False] + 0.05
+    landscape = only_landscape or not only_portrait and fits[False] < 1.0 and fits[True] > fits[False] + 0.05
     if screen:
         landscape = False
         fits[landscape] = 1.0 if force or full[0] <= SCREEN[0] and full[1] <= SCREEN[1] else 0.0
@@ -435,8 +438,8 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
                 span = [(cx + pad, y), (cx + cw + pad, y)]
                 pts += span if sd > 0 else span[::-1]
             pts.append((tx, ty))
-            c.curve(pts, color, dashed=e.kind == "inherit")
-            if e.kind == "arrow":
+            c.curve(pts, color, dashed=e.kind in ("inherit", "soft"))
+            if e.kind in ("arrow", "soft"):
                 c.arrow(tx, ty, -td, color)
             elif e.kind == "inherit":
                 c.arrow(sx, sy, -sd, color, hollow=True)
@@ -447,7 +450,8 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
         with c.group("node", names[n.id]):
             head = FONT * LINE + 5
             titles = n.title.split("\n")
-            c.rect(n.x, n.y, n.w, n.h, "white" if n.rows else MODULE_BG)
+            fill, edge, ink = n.colors
+            c.rect(n.x, n.y, n.w, n.h, "white" if n.rows else fill, SECONDARY if n.rows else edge)
             if n.rows:
                 c.rect(n.x, n.y, n.w, head, PRIMARY, PRIMARY)
                 c.text(n.x + n.w / 2, n.y + head / 2, n.title, bold=True, color="white")
@@ -456,8 +460,11 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
                     c.text(n.x + 5, y, left, ha="left", bold=right.endswith("PK"))
                     c.text(n.x + n.w - 5, y, right, 6.5, ha="right", color=SLATE)
             else:
-                for k, s in enumerate(titles):
-                    c.text(n.x + n.w / 2, n.y + n.h / 2 + (k - (len(titles) - 1) / 2) * FONT * LINE, s, bold=True, color=PRIMARY)
+                y = n.y + n.h / 2 - (len(titles) * FONT + len(n.note) * NOTE) * LINE / 2
+                for size, bold, group in ((FONT, True, titles), (NOTE, False, n.note)):
+                    for s in group:
+                        c.text(n.x + n.w / 2, y + size * LINE / 2, s, size, bold=bold, color=ink)
+                        y += size * LINE
     out = c.save(path)
     _set_print_width(out, full[0] * scale)
     return RenderedFigure(out, landscape, height=full[1] * scale)
@@ -525,6 +532,84 @@ def _components(src: str, path: Path, only_landscape: bool = False) -> RenderedF
             return fig
     index = {i: str(k) for k, i in enumerate(names)}
     return _matrix(list(names.values()), [_Edge(index[e.source], index[e.target]) for e in edges], path)
+
+
+# --- Graphes découpés -------------------------------------------------------------------------------------
+
+TONES = {
+    "app": (MODULE_BG, SECONDARY, PRIMARY), "topic": (DATA_BG, DATA_BORDER, "#064E3B"), "link": ("#F8FAFC", "#64748B", "#334155"),
+    "database": (BROKER_BG, BROKER_BORDER, "#78350F"),
+    "DECLARED": ("#DCFCE7", "#166534", "#14532D"), "OBSERVED": ("#DBEAFE", "#1D4ED8", "#1E3A8A"),
+    "INFERRED": ("#FEF3C7", "#B45309", "#78350F"), "TO_CONFIRM": ("#F1F5F9", "#64748B", "#334155"),
+}
+
+
+@dataclass(frozen=True)
+class DiagramNode:
+    id: str
+    title: str
+    note: str = ""
+    tone: str = "app"
+
+
+@dataclass(frozen=True)
+class DiagramEdge:
+    source: str
+    target: str
+    dashed: bool = False
+    group: str = ""  # les liens d'un même groupe restent ensemble tant qu'ils tiennent
+
+
+def render_split(nodes: list[DiagramNode], edges: list[DiagramEdge], folder: Path, prefix: str, *, landscape: bool = True,
+                 max_edges: int = MAX_ARROWS, suffix: str = ".png") -> list[RenderedFigure]:
+    """Dessine un graphe en une ou plusieurs figures : trop grand, il est partagé, jamais rétréci ni amputé."""
+    for old in folder.glob(f"{prefix}-*{suffix}"):
+        old.unlink()
+    by_id = {n.id: n for n in nodes}
+    linked = {x for e in edges for x in (e.source, e.target)}
+    out: list[RenderedFigure] = []
+
+    def draw(ids: list[str], part: list[DiagramEdge]) -> bool:
+        if len(part) > max_edges:
+            return False
+        boxes = []
+        for i in ids:
+            n = by_id[i]
+            lines, note = _split_name(n.title, 125), _split_name(n.note, 125, NOTE, bold=False) if n.note else []
+            width = max([_width(s, bold=True) for s in lines] + [_width(s, NOTE) for s in note])
+            boxes.append(_Node(i, "\n".join(lines), w=width + 14, h=(len(lines) * FONT + len(note) * NOTE) * LINE + 9, note=note,
+                               colors=TONES[n.tone]))
+        links = list(dict.fromkeys(_Edge(e.source, e.target, kind="soft" if e.dashed else "arrow") for e in part))
+        path = folder / f"{prefix}-{len(out) + 1:02d}{suffix}"
+        fig = _draw_layered(boxes, links, path, gap_x=60, only_landscape=landscape, only_portrait=not landscape,
+                            screen=_is_screen(path), force=len(ids) <= 2)
+        if fig:
+            out.append(fig)
+        return fig is not None
+
+    def split(part: list[DiagramEdge]) -> None:
+        if draw(list(dict.fromkeys(x for e in part for x in (e.source, e.target))), part) or len(part) == 1:
+            return
+        # Coupe au changement de groupe le plus proche du milieu ; un groupe seul trop grand est coupé en deux.
+        cuts = [k for k in range(1, len(part)) if part[k].group != part[k - 1].group]
+        cut = min(cuts, key=lambda k: abs(k - len(part) / 2)) if cuts else len(part) // 2
+        split(part[:cut])
+        split(part[cut:])
+
+    def split_alone(ids: list[str]) -> None:
+        if draw(ids, []) or len(ids) == 1:
+            return
+        split_alone(ids[: len(ids) // 2])
+        split_alone(ids[len(ids) // 2 :])
+
+    alone = [n.id for n in nodes if n.id not in linked]
+    if edges and alone and draw([n.id for n in nodes], edges):
+        return out
+    if edges:
+        split(edges)
+    if alone:
+        split_alone(alone)
+    return out
 
 
 # --- Modèle de données -------------------------------------------------------------------------------------

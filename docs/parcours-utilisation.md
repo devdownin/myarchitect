@@ -16,7 +16,7 @@ flowchart TD
     S1 -->|"01/02/03-*.md, spec-registry.json\nOpenAPI, Structurizr, FINOS CALM, TechDocs"| S2
 
     S2["2. Cartographier & Documenter (Auto-DAT)\ndat generate · dat mapping\n→ Comment est-il architecturé ?"]
-    S2 -->|"dat-knowledge.json, dat.md, dat.html\nC4 interactif, ADR MADR"| S3
+    S2 -->|"dat-knowledge.json, dat.md, dat.docx, dat.html\nC4 interactif, ADR MADR"| S3
 
     S3["3. Auditer conformité, sécurité & dette\npacks recommend · pre-audit · revue humaine\n→ Est-il conforme et maîtrisé ?"]
     S3 -->|"audit-results.json, rapport .docx\naudit-dashboard.html, remediation-issues.md"| S4
@@ -58,7 +58,7 @@ flowchart TD
 - **Pourquoi à ce stade ?** Une fois les surfaces fonctionnelles et techniques connues, l'**Auto-DAT Engine (arc42)** assemble le Dossier d'Architecture Technique vivant, en séparant strictement ce qui est observé dans le code (`OBSERVED`) de ce qui est déclaré (`DECLARED`), inféré (`INFERRED`) ou divergent (`DIVERGENT`).
 - **Commandes CLI clés :**
   ```powershell
-  # Générer le DAT arc42 complet (JSON + Markdown + portail HTML C4 interactif)
+  # Générer le DAT arc42 complet (JSON + Markdown + Word + portail HTML C4 interactif)
   myarchitec dat generate ./mon-projet --out ./audit-output/dat --open
 
   # Optionnel : associer le composant à son projet de déploiement (ex. Octopus Deploy en lecture seule)
@@ -66,7 +66,7 @@ flowchart TD
   ```
 - **Dossier d'exploitation :** `myarchitec dex ./mon-projet --out ./audit-output/dex` produit le DEX (HTML, Word, Markdown, JSON). Complétez ensuite `myarchitec.dex.yml` : voir [`dossier-exploitation.md`](./dossier-exploitation.md).
 - **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
-- **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
+- **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.docx` (même contenu, diagrammes en images), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
 - **Guide détaillé :** [`dat-engine.md`](./dat-engine.md).
 
 ---
@@ -136,7 +136,7 @@ flowchart TD
 - **Pourquoi en dernier ?** Une fois les applications maîtrisées individuellement, vous prenez de la hauteur sur l'ensemble du portefeuille : flux Kafka inter-dépôts, appels HTTP/REST, bases de données partagées (`SL-SHARED-DB`), dépendances Backstage non déclarées (`SL-UNDECLARED-DEP`) et contrat de supervision signé **ARGOS**.
 - **Commandes CLI clés :**
   ```powershell
-  # Cartographie multi-dépôts généralisée (Kafka + HTTP/REST + BDD partagées + Backstage)
+  # Cartographie multi-dépôts généralisée (Kafka + HTTP/REST + BDD partagées + Backstage), en Word et en HTML
   myarchitec system-landscape ./depots --out ./audit-output/_transverse/system-landscape
 
   # Vue transverse Kafka multi-dépôts (graphe SVG interactif, trace bout-en-bout, orphelins, DOT & fusion cluster optionnelle)
@@ -148,7 +148,8 @@ flowchart TD
   # Exporter puis publier les manifestes de supervision ARGOS (empreinte JCS RFC 8785)
   myarchitec supervision-manifest ./mon-projet --out ./manifests-out
   ```
-  *(Astuce dossiers sans `.git` : `kafka-landscape` et `system-landscape` découvrent automatiquement les projets imbriqués par manifeste build / `.sln` ; utilisez `--no-discover` pour forcer une liste explicite.)*
+  *(Astuce dossiers sans `.git` : `kafka-landscape` et `system-landscape` découvrent automatiquement les projets imbriqués par manifeste build / `.sln` ; un dossier sans `.git` est retenu même à côté de dépôts Git. Utilisez `--no-discover` pour forcer une liste explicite.)*
+- **Livrables produits :** `system-landscape.{html,docx,md,json,mmd}` et `kafka-landscape.{html,docx,md,json}`. Le graphe producteurs / consommateurs figure dans le HTML et dans le Word.
 - **Outils MCP équivalents (`--toolsets kafka,argos`) :** `system_landscape`, `kafka_landscape`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`.
 - **Guide détaillé :** [`supervision-manifest.md`](./supervision-manifest.md).
 

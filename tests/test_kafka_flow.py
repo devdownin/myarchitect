@@ -111,7 +111,7 @@ def test_graphe_services_topics_bases(tmp_path: Path) -> None:
     assert graph["coverage"]["complete"] is False
 
     # Le groupe relie le code au cluster : celui de la configuration du service, celui posé dans le code.
-    assert billing["consumer_groups"] == [{"group": "billing", "sites": ["billing/src/main/resources/application.yml:7"]}]
+    assert billing["consumer_groups"] == [{"group": "billing", "sites": ["billing/src/main/resources/application.yml:7"], "topics": ["orders.created"]}]
     assert [g["group"] for g in notifier["consumer_groups"]] == ["notifier"]
     consumes = {(e["service"], e["topic"]): e["groups"] for e in graph["edges"] if e["kind"] == "consumes"}
     assert consumes[("billing", "orders.created")] == ["billing"]

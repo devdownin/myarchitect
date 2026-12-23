@@ -679,7 +679,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
     async def system_landscape_tool(
         sources: list[str],
         output_dir: str | None = None,
-        formats: list[str] = ["json", "md", "mmd"],
+        formats: list[str] = ["json", "md", "mmd", "html", "docx"],
         extra_excludes: list[str] | None = None,
         discover: bool = True,
         summary_only: bool = False,
@@ -695,7 +695,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 discover=discover,
                 summary_only=summary_only,
             )
-            urls = build_served_report_urls(server, res.get("files") or {})
+            urls = build_served_report_urls(server, res.get("written_files") or {})
             if urls:
                 res["report_urls"] = urls
             await emit_mcp_progress(ctx, 2, 2, "Cartographie multi-dépôts terminée.")
