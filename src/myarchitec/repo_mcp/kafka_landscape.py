@@ -74,15 +74,13 @@ def _is_project_root(d: Path) -> bool:
 def discover_repositories(root: str | Path, max_depth: int = MAX_DEPTH) -> list[Path]:
     """Les dépôts sous ``root`` : chaque dossier qui porte un ``.git``, sans descendre dedans.
 
-    ``root`` lui-même s'il est un dépôt. Une copie exportée sans ``.git`` compte aussi, à la racine de son projet
+    ``root`` lui-même s'il est un dépôt, sauf s'il ne fait que contenir des clones. Une copie exportée sans ``.git`` compte aussi, à la racine de son projet
     (manifeste build / ``.sln``), même quand ses voisins sont des dépôts Git. À défaut de tout cela, chaque
     sous-dossier direct — et ``root`` seul s'il n'en a pas.
     """
     base = Path(root)
     if not base.is_dir():
         raise AuditError(ErrorCode.REPO_INACCESSIBLE, f"Dossier introuvable : {base}")
-    if _is_repo(base):
-        return [base]
 
     def walk(d: Path, depth: int) -> tuple[list[Path], bool]:
         """Dépôts et projets sous ``d``, et vrai si l'un d'eux porte un ``.git``."""
@@ -104,6 +102,12 @@ def discover_repositories(root: str | Path, max_depth: int = MAX_DEPTH) -> list[
             found += [child] if _is_project_root(child) and not git_below else below
             has_git = has_git or git_below
         return found, has_git
+
+    if _is_repo(base):
+        # Un `.git` posé sur un dossier de clones ne les réunit pas : un clone a son propre dossier `.git`, un sous-module
+        # n'a qu'un fichier. Un dépôt qui porte un manifeste reste un dépôt.
+        clones = [] if _is_project_root(base) else [d for d in walk(base, 1)[0] if (d / ".git").is_dir()]
+        return clones if len(clones) >= 2 else [base]
 
     found, _ = walk(base, 1)
     if found:

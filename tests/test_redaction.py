@@ -176,3 +176,19 @@ def test_redact_text_ignores_workflow_permission_levels() -> None:
         assert redact_text(line).redaction_count == 0, line
     # Une vraie valeur sous la même clé reste un secret.
     assert redact_text("id-token: eyQ9k2LmZp7vX").redaction_count == 1
+
+
+def test_html_secret_check_reads_displayed_text() -> None:
+    import html
+
+    from myarchitec.common.redaction import contains_unredacted_secret_in_html, html_secret_error
+
+    for safe in ('password: "${DB_PWD}"', 'password: ""', "token='$TOKEN'", 'password="changeme"', 'password: "****…"'):
+        assert contains_unredacted_secret_in_html(html.escape(safe)) == [], safe
+    assert contains_unredacted_secret_in_html('{"d": "password:\\n  valeur"}') == []
+
+    page = "<h2>Sain</h2><p>x</p><h2>Fuite</h2><p>" + html.escape('password: "Sup3rS3cret!"') + "</p>"
+    message = html_secret_error(page, "dat.html") or ""
+    assert "secret_assignment" in message and "Fuite" in message
+    assert "Sain" not in message and "Sup3" not in message
+    assert contains_unredacted_secret_in_html(r'{"d": "ligne\npassword=Sup3rS3cret!"}')

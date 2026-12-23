@@ -80,6 +80,46 @@ def test_inspect_finds_grouped_repositories_but_not_modules(tmp_path: Path) -> N
     assert inspect_source_target(str(modules))["kind"] == "single_repo"
 
 
+def test_inspect_finds_clones_under_a_git_root_and_exports_without_git(tmp_path: Path) -> None:
+    from myarchitec.repo_mcp.kafka_landscape import discover_repositories
+
+    clones = tmp_path / "repos"
+    for name in ("svc-a", "svc-b"):
+        _create_mini_java_repo(clones / name, name)
+        (clones / name / ".git").mkdir(exist_ok=True)
+    (clones / ".git").mkdir()
+    assert inspect_source_target(str(clones))["kind"] == "portfolio_dir"
+    assert [d.name for d in discover_repositories(clones)] == ["svc-a", "svc-b"]
+
+    # Des sous-modules (fichier `.git`) restent dans leur dépôt
+    for name in ("svc-a", "svc-b"):
+        (clones / name / ".git").rmdir()
+        (clones / name / ".git").write_text("gitdir: ../.git/modules/x", encoding="utf-8")
+    assert inspect_source_target(str(clones))["kind"] == "single_repo"
+    assert discover_repositories(clones) == [clones]
+
+    # Copies sans `.git`, projet un niveau plus bas
+    exports = tmp_path / "exports"
+    for name in ("app-a", "app-b"):
+        (exports / name / "src").mkdir(parents=True)
+        (exports / name / "src" / f"{name}.sln").write_text("", encoding="utf-8")
+    assert inspect_source_target(str(exports))["kind"] == "portfolio_dir"
+
+
+def test_portfolio_survives_a_repository_without_commit(tmp_path: Path) -> None:
+    import subprocess
+
+    root = tmp_path / "repos"
+    _create_mini_java_repo(root / "sain", "sain")
+    _create_mini_java_repo(root / "sans-commit", "sans-commit")
+    subprocess.run(["git", "init", "-q", str(root / "sans-commit")], check=True)
+    res = run_analyze(str(root), output_dir=tmp_path / "out")
+    assert res["profile"] == "portfolio"
+    data = json.loads((tmp_path / "out/system/system-landscape.json").read_text(encoding="utf-8"))
+    assert {a["repository"] for a in data["applications"]} == {"sain", "sans-commit"}
+    assert [f["subject"] for f in data["findings"] if f["code"] == "SL-REPO-UNREAD"] == ["sans-commit"]
+
+
 def test_cli_analyze_express_and_portfolio(tmp_path: Path, capsys) -> None:
     single = tmp_path / "demo-svc"
     _create_mini_java_repo(single, "demo-svc")

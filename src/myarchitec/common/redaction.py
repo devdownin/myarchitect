@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import html
 import math
 import re
 from typing import Any
@@ -223,3 +224,30 @@ def redact_structure(data: Any) -> tuple[Any, int, list[str]]:
 def contains_unredacted_secret(text: str) -> list[str]:
     """Retourne les types de secrets non masqués détectés dans `text` (vide si sain)."""
     return redact_text(text).secret_types
+
+
+def contains_unredacted_secret_in_html(page: str) -> list[str]:
+    """Comme ``contains_unredacted_secret``, sur le texte que la page affiche et non sur son encodage.
+
+    Encodé, ``password: "${PWD}"`` devient ``password: &quot;${PWD}&quot;`` : ``&quot`` passerait pour un mot de passe.
+    Les sauts de ligne des données JSON embarquées (``\\n``) sont rétablis pour la même raison.
+    """
+    return contains_unredacted_secret(html.unescape(page).replace("\\n", "\n"))
+
+
+def html_secret_error(page: str, name: str) -> str | None:
+    """Message d'erreur si ``page`` montre un secret : type et sections, jamais la valeur."""
+    types = contains_unredacted_secret_in_html(page)
+    if not types:
+        return None
+    head, *sections = re.split(r"(?=<h2\b)", page)
+    places = []
+    for section in sections:
+        if contains_unredacted_secret_in_html(section):
+            title = re.match(r"<h2\b[^>]*>(.*?)</h2>", section, re.DOTALL)
+            text = html.unescape(re.sub(r"<[^>]+>", "", title.group(1))).strip() if title else ""
+            places.append(redact_text(text).text[:80] or "sans titre")
+    if contains_unredacted_secret_in_html(head):
+        places.insert(0, "en-tête")
+    where = f", section(s) : {' ; '.join(places[:5])}" if places else ""
+    return f"Secret détecté dans {name} ({', '.join(types)}{where})."
