@@ -9,7 +9,7 @@ import tempfile
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.common.redaction import html_secret_error
 
 from .kafka_landscape import HTML_STYLE, SEVERITY_ORDER
 
@@ -147,8 +147,8 @@ def write_system_documents(landscape: dict[str, Any], out: Path, formats: set[st
     written: dict[str, str] = {}
     if "html" in formats:
         text = render_system_html(landscape)
-        if contains_unredacted_secret(text):
-            raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans system-landscape.html.")
+        if leak := html_secret_error(text, "system-landscape.html"):
+            raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
         path = out / "system-landscape.html"
         path.write_text(text, encoding="utf-8")
         written["html"] = str(path)

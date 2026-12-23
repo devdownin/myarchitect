@@ -14,7 +14,7 @@ import yaml
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.project import current_project, use_project
-from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.common.redaction import contains_unredacted_secret, html_secret_error, redact_structure
 from myarchitec.repo_mcp.support_table import support_notes, support_rows
 from myarchitec.common.workspace import prepare_output_dir
 
@@ -199,6 +199,8 @@ def _render_offline_html(
         from myarchitec.report_mcp.graph_view import build_component_context_index
 
         graph_context = build_component_context_index(None, dat_model=model)
+    # Un extrait masqué puis tronqué (`pass****…` coupé après `pass`) redevient lisible : on masque de nouveau.
+    graph_context, _, _ = redact_structure(graph_context)
     graph_context_json = json.dumps(graph_context, ensure_ascii=False).replace("</", "<\\/")
 
     c4_svg_by_code = {
@@ -595,8 +597,8 @@ def render_dat_outputs(
         html_text = _render_offline_html(model, rendered_md, graph_context=g_ctx, portal_file=html_path)
         if project := current_project():
             html_text = project.link_html(html_text)
-        if contains_unredacted_secret(html_text):
-            raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dat.html.")
+        if leak := html_secret_error(html_text, "dat.html"):
+            raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
         html_path.write_text(html_text, encoding="utf-8")
         refresh_portal_navs(out.parent if out.name == "dat" else out)
         generated["html"] = str(html_path)

@@ -9,7 +9,7 @@ from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import current_project
-from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.common.redaction import html_secret_error
 from myarchitec.daa.blocks import parse_blocks
 from myarchitec.daa.figures import render_figure
 from myarchitec.daa.html import _CSS, _JS, _PRINT, _esc, _inline, _table, _toc
@@ -113,8 +113,8 @@ def render_dex_html(k: dict[str, Any], markdown: str, portal_file: Path | None =
 def write_dex_html(k: dict[str, Any], markdown: str, output_dir: Path) -> str:
     path = output_dir / "dex.html"
     text = render_dex_html(k, markdown, path)
-    if contains_unredacted_secret(text):
-        raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans dex.html.")
+    if leak := html_secret_error(text, "dex.html"):
+        raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
     path.write_text(text, encoding="utf-8")
     refresh_portal_navs(output_dir.parent if output_dir.name == "dex" else output_dir)
     return str(path)

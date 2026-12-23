@@ -209,10 +209,18 @@ def extract_system_landscape(
     seen_labels: set[str] = set()
     db_to_apps: dict[str, list[str]] = defaultdict(list)
 
+    unread: dict[str, str] = {}
     for rp in unique_repos:
         cat = _read_catalog_info(rp)
-        topo = discover_project_topology(rp, extra_excludes=list(extra_excludes))
-        http_targets, db_schemas = _scan_http_and_db_signals(rp, extra_excludes)
+        topo: dict[str, Any] = {}
+        http_targets, db_schemas = set(), set()
+        try:
+            topo = discover_project_topology(rp, extra_excludes=list(extra_excludes))
+            http_targets, db_schemas = _scan_http_and_db_signals(rp, extra_excludes)
+        except Exception as exc:  # noqa: BLE001 — un dépôt illisible (sans commit, vide…) ne doit pas cacher les autres
+            if len(unique_repos) == 1:
+                raise
+            unread[str(rp)] = exc.message if isinstance(exc, AuditError) else f"{type(exc).__name__}: {exc}"
 
         app_name = cat["component_id"] or rp.name
         # Deux applications sur PostgreSQL n'ont pas la même base : le moteur est noté à part, seul un nom de base se partage.
@@ -249,6 +257,11 @@ def extract_system_landscape(
     edges: list[dict[str, Any]] = []
     seen_edges: set[tuple[str, str, str, str]] = set()
     findings: list[dict[str, Any]] = []
+
+    for app in apps:
+        if reason := unread.get(app["path"]):
+            findings.append({"code": "SL-REPO-UNREAD", "severity": "moyenne", "subject": app["name"],
+                             "message": f"Dépôt '{app['name']}' non lu : {reason}"})
 
     def _add_edge(src: str, dst: str, kind: str, detail: str = "") -> None:
         if src == dst:

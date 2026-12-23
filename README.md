@@ -98,6 +98,7 @@ docker pull ghcr.io/devdownin/myarchitect:latest
 2. **Analyser un dépôt ou un portefeuille en 1 commande (ou piloter visuellement depuis MyArchitec Studio) :**
    ```powershell
    .\.venv\Scripts\myarchitec.exe analyze C:\repos\order-service --open
+   .\.venv\Scripts\myarchitec.exe analyze C:\repos --open    # dossier de projets : tous les documents de chacun, plus les vues transverses
    .\.venv\Scripts\myarchitec.exe ui --open
    ```
 3. **Exécuter un pré-audit isolé air-gapped via Docker Compose :**

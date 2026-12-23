@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import importlib.util
 import json
 import os
@@ -556,6 +557,13 @@ def _is_project_dir(folder: Path) -> bool:
     return False
 
 
+def _holds_project(folder: Path) -> bool:
+    """Vrai pour un dépôt ou un projet, faux pour un simple dossier que la découverte renvoie faute de mieux."""
+    from myarchitec.repo_mcp.kafka_landscape import _is_project_root
+
+    return _is_project_dir(folder) or _is_project_root(folder)
+
+
 def _slugify_target_name(raw: str) -> str:
     import re
 
@@ -617,17 +625,17 @@ def inspect_source_target(source_path: str) -> dict[str, Any]:
     except OSError:
         pass
 
-    # Dépôts rangés par équipe, ou manifeste isolé à la racine : seuls des dossiers `.git` prouvent alors plusieurs dépôts,
-    # car un projet unique peut aussi contenir plusieurs modules.
-    is_portfolio = not root_is_proj and len(child_repos) >= 2
-    if not is_portfolio and not (p / ".git").exists():
-        from myarchitec.repo_mcp.kafka_landscape import discover_repositories
+    # Dépôts rangés par équipe, manifeste ou `.git` isolé à la racine : plusieurs dépôts Git le prouvent. Sans `.git`,
+    # il faut des projets dans au moins deux sous-dossiers : `src/back` et `src/front` restent un seul projet.
+    from myarchitec.repo_mcp.kafka_landscape import discover_repositories
 
-        git_repos = [d for d in discover_repositories(p) if (d / ".git").exists()]
-        if len(git_repos) >= 2:
-            is_portfolio = True
-            child_repos = [d.relative_to(p).as_posix() for d in git_repos]
-            child_stacks = {s for d in git_repos for s in _detect_dir_stacks(d)}
+    repos = [d for d in discover_repositories(p) if d != p and _holds_project(d)]
+    git_repos = [d for d in repos if (d / ".git").exists()]
+    branches = {d.relative_to(p).parts[0] for d in repos}
+    is_portfolio = len(git_repos) >= 2 or (not root_is_proj and len(branches) >= 2)
+    if is_portfolio:
+        child_repos = [d.relative_to(p).as_posix() for d in repos]
+        child_stacks = {s for d in repos for s in _detect_dir_stacks(d)}
 
     if is_portfolio:
         stacks_list = sorted(child_stacks)
@@ -670,6 +678,7 @@ def run_analyze(
     answers_path: str | Path | None = None,
     fresh: bool = False,
     previous: str | Path | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Point d'entrée unique (`analyze`) : détecte la cible et génère le dossier complet adapté.
 
@@ -682,7 +691,8 @@ def run_analyze(
         raise AuditError(ErrorCode.INVALID_INPUT, diag["label"])
     if profile == "portfolio" or profile in (None, "auto") and diag["kind"] == "portfolio_dir":
         return _analyze(source_path, diag, ProjectConfig(), output_dir=output_dir, profile="portfolio", audience=audience or "full", ref=ref,
-                        packs=packs, allow_exec=allow_exec, strict=strict, open_browser=open_browser, with_specs=bool(with_specs), fresh=fresh)
+                        packs=packs, allow_exec=allow_exec, strict=strict, open_browser=open_browser, with_specs=bool(with_specs), fresh=fresh,
+                        progress=progress)
     out = Path(output_dir).expanduser() if output_dir is not None else Path("./audit-output") / diag["suggested_subdir"]
     with use_project(source_path, ref=ref, output_dirs=(out,), answers_path=answers_path) as project:
         cfg = project.config
@@ -710,12 +720,12 @@ def _analyze(
     with_specs: bool,
     fresh: bool,
     previous: str | Path | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     from myarchitec.daa import generate_daa
     from myarchitec.dat import generate_dat
     from myarchitec.dex import generate_dex
-    from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
-    from myarchitec.repo_mcp.system_landscape import extract_system_landscape
+    from myarchitec.portfolio import analyze_portfolio
 
     effective_profile: Literal["full", "express", "docs", "portfolio"]
     if profile == "auto":
@@ -749,28 +759,17 @@ def _analyze(
     }
 
     if effective_profile == "portfolio":
-        kafka_dir = out / "kafka"
-        sys_dir = out / "system"
-        kl = extract_kafka_landscape(
-            [source_path],
-            output_dir=kafka_dir,
-            formats=["json", "md", "html", "docx", "dot"],
-            discover=True,
-        )
-        sl = extract_system_landscape(
-            sources=[source_path],
-            output_dir=sys_dir,
-            discover=True,
-        )
-        result["kafka_landscape"] = kl.get("summary")
-        result["system_landscape"] = sl.get("summary")
-        result["artifacts"] = {
-            "kafka": kl.get("artifacts") or {},
-            "system": sl.get("written_files") or {},
-        }
-        kl_html = (kl.get("artifacts") or {}).get("html") or str(kafka_dir / "kafka-landscape.html")
-        if kl_html and Path(kl_html).is_file():
-            result["primary_html"] = str(Path(kl_html).resolve())
+        def analyze_project(repo: Path, folder: Path) -> dict[str, Any]:
+            return run_analyze(str(repo), output_dir=folder, profile="full", audience=audience, packs=packs, allow_exec=allow_exec,
+                               strict=strict, with_specs=with_specs or None, fresh=fresh)
+
+        port = analyze_portfolio(source_path, out, analyze=analyze_project, progress=progress)
+        result["kafka_landscape"] = port["kafka"].get("summary")
+        result["system_landscape"] = port["system"].get("summary")
+        result["artifacts"] = port["artifacts"]
+        result["projects"] = port["projects"]
+        result["notes"] += port["notes"]
+        result["primary_html"] = port["index"]
     elif effective_profile == "express":
         pre = run_pre_audit(
             source_path=source_path,
@@ -868,7 +867,9 @@ def _analyze(
         }
         result["primary_html"] = result["artifacts"].get("audit_html") or result["artifacts"].get("dat_html")
 
-    fill_toc_page_numbers(out.rglob("*.docx"))
+    # Les Word de chaque projet ont déjà leur sommaire paginé.
+    folders = [out / "kafka", out / "system"] if effective_profile == "portfolio" else [out]
+    fill_toc_page_numbers(p for folder in folders for p in folder.rglob("*.docx"))
     if stale_specs and effective_profile in ("full", "docs"):
         result["notes"] += ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
                            "Relancez avec --with-specs pour la mettre à jour."]
@@ -902,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
         "--profile",
         choices=["auto", "full", "express", "docs", "portfolio"],
         default=None,
-        help="auto (défaut), full (Audit+DAA+DAT+DEX+Dossier), express (CODIR rapide), docs (DAA+DAT+DEX), portfolio (multi-dépôts).",
+        help="auto (défaut), full (Audit+DAA+DAT+DEX+Dossier), express (CODIR rapide), docs (DAA+DAT+DEX), portfolio (dossier multi-dépôts : tous les documents de chaque projet et vues transverses).",
     )
     p_an.add_argument("--audience", choices=["full", "executive"], default=None, help="Format du Word d'audit (défaut : full).")
     p_an.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
@@ -1447,12 +1448,14 @@ def main(argv: list[str] | None = None) -> int:
                 answers_path=args.answers,
                 fresh=args.fresh,
                 previous=args.previous,
+                progress=None if args.json else lambda step: print(f"… {step}", file=sys.stderr, flush=True),
             )
         except AuditError as exc:
             if args.json:
                 print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
             else:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+                print(f"- Cible : {inspect_source_target(args.source)['label']}", file=sys.stderr)
             return 1
 
         if args.json:
@@ -1469,7 +1472,11 @@ def main(argv: list[str] | None = None) -> int:
             if res_an["profile"] == "portfolio":
                 for label, key in (("Vue transverse Kafka", "kafka"), ("Vue transverse système", "system")):
                     files = res_an["artifacts"][key]
-                    print(f"- {label} : " + ", ".join(files[f] for f in ("html", "docx") if f in files))
+                    if files:
+                        print(f"- {label} : " + ", ".join(files[f] for f in ("html", "docx") if f in files))
+                projects = res_an["projects"]
+                done = sum(1 for p in projects if not p["error"])
+                print(f"- Documents par projet : {done} projet(s) terminé(s) sur {len(projects)} -> {Path(res_an['output_dir']) / 'projets'}")
             if synthesis := res_an["artifacts"].get("synthesis_docx"):
                 print(f"- Synthèse d'une page : {synthesis}")
             if answers := res_an["artifacts"].get("answers"):
