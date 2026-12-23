@@ -1,0 +1,256 @@
+"""Faits d'exploitation lus dans le dépôt, chacun avec sa preuve ``fichier:ligne``. Rien n'est exécuté ni contacté."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+import json
+from pathlib import Path, PurePosixPath
+import re
+from typing import Any
+
+import yaml
+
+from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.common.redaction import redact_text
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
+from myarchitec.dat.runtime_topology import _dict, _documents, _list, build_runtime_topology
+from myarchitec.repo_mcp.catalog_info import IdentityResolver
+from myarchitec.repo_mcp.db_access import is_test_path
+from myarchitec.repo_mcp.inventory import collect_repository_inventory
+from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
+from myarchitec.repo_mcp.purpose import read_purpose
+from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+
+_SENSITIVE_RE = re.compile(r"passw|pwd|secret|token|api[-_.]?key|private[-_.]?key|credential|connectionstring", re.I)
+_CONFIG_RE = re.compile(r"^(?:application|bootstrap)(?:-[\w.-]+)?\.(?:ya?ml|properties)$", re.I)
+_SETTINGS_RE = re.compile(r"^appsettings(?:\.(?!Development)[\w-]+)?\.json$", re.I)
+_PLACEHOLDER_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::([^${}]*))?\}")
+_HEALTH_RE = re.compile(r"\.MapHealthChecks\(\s*\"([^\"]+)\"")
+_NON_PROD = frozenset({"dev", "local", "test", "ci", "int", "demo"})
+_PROBES = {"startupProbe": "démarrage", "readinessProbe": "disponibilité", "livenessProbe": "vivacité"}
+
+
+def is_sensitive(name: str) -> bool:
+    return bool(_SENSITIVE_RE.search(name))
+
+
+def mutable_image(image: str) -> bool:
+    """Image dont le contenu peut changer sans que la référence change : ni empreinte, ni version, ou ``latest``."""
+    if "@sha256:" in image or image.startswith("construite depuis"):
+        return False
+    _repo, sep, tag = image.rsplit("/", 1)[-1].partition(":")
+    return not sep or tag.lower() == "latest"
+
+
+def _probe(raw: dict[str, Any]) -> str:
+    http, tcp, grpc = _dict(raw.get("httpGet")), _dict(raw.get("tcpSocket")), _dict(raw.get("grpc"))
+    what = (f"HTTP {http.get('path') or '/'} sur {http.get('port')}" if http else f"TCP {tcp.get('port')}" if tcp
+            else f"gRPC {grpc.get('port')}" if grpc else "commande" if raw.get("exec") else "")
+    limits = [f"{label} {raw[key]}{unit}" for key, label, unit in (("periodSeconds", "toutes les", " s"), ("failureThreshold", "échecs admis :", ""))
+              if raw.get(key) is not None]
+    return ", ".join([what, *limits]) if what else ""
+
+
+def _manifest_details(root: Path, evidence: Iterable[str]) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Sondes, arrêt gracieux, stratégie et noms de variables des charges Kubernetes déjà repérées par la topologie."""
+    wanted = set(evidence)
+    details: dict[str, dict[str, Any]] = {}
+    params: list[dict[str, Any]] = []
+    for rel in sorted({e.rsplit(":", 1)[0] for e in wanted}):
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            docs = list(_documents(path.read_text(encoding="utf-8-sig", errors="replace")))
+        except yaml.YAMLError:
+            continue
+        items = [(line, d) for line, _node, doc in docs if isinstance(doc, dict)
+                 for d in (_list(doc.get("items")) if doc.get("kind") == "List" else [doc])]
+        for line, doc in items:
+            ref, spec = f"{rel}:{line}", _dict(_dict(doc).get("spec"))
+            tpl = _dict(_dict(spec.get("jobTemplate")).get("spec")) or spec
+            pod = _dict(_dict(tpl.get("template")).get("spec"))
+            containers = [_dict(c) for c in _list(pod.get("containers"))]
+            if ref not in wanted or not containers:
+                continue
+            strategy = _dict(spec.get("strategy") or spec.get("updateStrategy")).get("type")
+            details[ref] = {"probes": {lbl: text for key, lbl in _PROBES.items() if (text := _probe(_dict(containers[0].get(key))))},
+                            "grace": pod.get("terminationGracePeriodSeconds"), "strategy": str(strategy) if strategy else None,
+                            "pre_stop": any(_dict(c.get("lifecycle")).get("preStop") for c in containers)}
+            for c in containers:
+                for e in map(_dict, _list(c.get("env"))):
+                    if not e.get("name"):
+                        continue
+                    src = _dict(e.get("valueFrom"))
+                    sec, cfg = _dict(src.get("secretKeyRef")), _dict(src.get("configMapKeyRef"))
+                    name = str(e["name"])
+                    origin = (f"Secret `{sec.get('name')}`" if sec else f"ConfigMap `{cfg.get('name')}`" if cfg
+                              else "champ Kubernetes" if src else "manifeste")
+                    params.append({"name": name, "value": None, "origin": origin, "sensitive": bool(sec) or is_sensitive(name), "evidence": ref})
+    return details, params
+
+
+def _shown_default(name: str, value: Any) -> str | None:
+    """Valeur par défaut publiable : jamais celle d'un paramètre sensible, ni un texte qui ressemble à un secret."""
+    text = str(value if value is not None else "").strip()
+    if not text or len(text) > 60 or is_sensitive(name) or redact_text(f"{name}={text}").redaction_count or re.search(r"://[^/]*@", text):
+        return None
+    return text
+
+
+def _leaves(node: Any, prefix: str = "") -> Iterable[tuple[str, Any]]:
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _leaves(v, f"{prefix}__{k}" if prefix else str(k))
+    elif not isinstance(node, list):
+        yield prefix, node
+
+
+def _parameters(files: Sequence[tuple[str, Path]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Variables ``${NOM:défaut}`` de Spring et clés ``appsettings`` surchargeables par variable (``A__B``)."""
+    out: list[dict[str, Any]] = []
+    limits: list[str] = []
+    for rel, path in files:
+        if _CONFIG_RE.match(path.name):
+            for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                key = re.split(r"[:=]", line.strip(), maxsplit=1)[0].strip()
+                for m in _PLACEHOLDER_RE.finditer(line):
+                    secret = is_sensitive(m[1]) or is_sensitive(key)
+                    out.append({"name": m[1], "value": None if secret else _shown_default(m[1], m[2]), "origin": f"clé `{key}`",
+                                "sensitive": secret, "required": m[2] is None, "evidence": f"{rel}:{n}"})
+        elif _SETTINGS_RE.match(path.name):
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            try:
+                data = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M))
+            except ValueError:
+                limits.append(f"`{rel}` n'est pas un JSON lisible : ses paramètres ne sont pas repris.")
+                continue
+            lines = text.splitlines()
+            for name, value in _leaves(data):
+                if name.startswith(("Logging__", "$schema")):
+                    continue
+                last = name.rsplit("__", 1)[-1]
+                n = next((i for i, line in enumerate(lines, 1) if f'"{last}"' in line), 1)
+                secret = is_sensitive(name)
+                out.append({"name": name, "value": None if secret else _shown_default(name, value), "origin": "appsettings",
+                            "sensitive": secret, "evidence": f"{rel}:{n}"})
+    return out, limits
+
+
+def _merge_parameters(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        kept = out.setdefault(r["name"], r)
+        if kept is not r:
+            kept["sensitive"] = kept["sensitive"] or r["sensitive"]
+            kept["value"] = None if kept["sensitive"] else kept["value"] or r["value"]
+            if r["origin"].startswith("Secret"):
+                kept["origin"] = r["origin"]  # le Secret de la plateforme dit où est la valeur
+    return sorted(out.values(), key=lambda r: r["name"])
+
+
+def _modules(inv: dict[str, Any]) -> list[dict[str, Any]]:
+    """Modules livrables, à défaut de charge déployée : un agrégateur ou une bibliothèque partagée n'en est pas un."""
+    m = inv["modules"]
+    out = [{"name": x.get("artifact_id") or x.get("name"), "version": x.get("version"), "runtime": "java", "evidence": x["path"]}
+           for x in m["maven"] if not x.get("submodules")]
+    out += [{"name": x.get("name"), "version": x.get("version"), "runtime": "java", "evidence": x["path"]} for x in m["gradle"]] if not out else []
+    net = [x for x in m["dotnet_projects"] if not is_test_path(x["path"]) and not re.search(r"\.Tests?$|Tests$", str(x.get("name") or ""))]
+    hosts = [x for x in net if re.search(r"\.(?:Web|Worker)\b", str(x.get("sdk") or ""))]
+    out += [{"name": x.get("name"), "version": None, "runtime": "dotnet", "evidence": x["path"]} for x in hosts or net]
+    return [x for x in out if x["name"]]
+
+
+def _runtimes(inv: dict[str, Any]) -> tuple[list[str], list[str]]:
+    m = inv["modules"]
+    known = [r for r, on in (("java", m["maven"] or m["gradle"]), ("dotnet", m["dotnet_projects"])) if on]
+    langs = {x["name"] for x in inv["languages"]}
+    return known, sorted(langs & {"Python", "Go", "PHP", "Ruby", "Rust", "JavaScript", "TypeScript"})
+
+
+def collect_facts(source_path: str | Path, ref: str | None = None, extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
+    source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
+        return {"project_name": infer_project_name(source, fallback=root.name),
+                "source": {"location": source.location, "branch": source.branch, "tag": source.tag, "commit": source.commit},
+                **_collect(root, extra_excludes)}
+
+
+def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
+    root = root.resolve()
+    inv = collect_repository_inventory(root, extra_excludes=extra_excludes, include_git_hotspots=False)
+    topo, _diagrams = build_runtime_topology(root)
+    kafka = extract_kafka_flow(root, extra_excludes=extra_excludes, write_if_empty=False)
+    surfaces = extract_specification_surfaces(root, extra_excludes=extra_excludes, max_items_per_category=2000)["surfaces"]
+    files = [(rel, f) for f in iter_audit_files(root, extra_excludes=extra_excludes)
+             if not is_test_path(rel := f.relative_to(root).as_posix())]
+
+    every = topo.workloads if topo else []
+    deployed = [w for w in every if w.platform != "compose"]
+    details, env_params = _manifest_details(root, [w.evidence for w in deployed])
+    workloads: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for w in deployed:
+        # Un même composant décrit deux fois (base Kustomize et manifeste rendu) n'est listé qu'une fois.
+        workloads.setdefault((w.name, w.environment), {
+            **w.model_dump(mode="json", exclude={"probes", "qualification"}), "probes": details.get(w.evidence, {}).get("probes")
+            or {p: "déclarée" for p in w.probes}, "grace": details.get(w.evidence, {}).get("grace"),
+            "strategy": details.get(w.evidence, {}).get("strategy"), "pre_stop": details.get(w.evidence, {}).get("pre_stop", False)})
+    params, limits = _parameters(files)
+    runtimes, others = _runtimes(inv)
+
+    health = [{"path": m[1], "evidence": f"{rel}:{text.count(chr(10), 0, m.start()) + 1}"} for rel, f in files if f.suffix == ".cs"
+              for text in [f.read_text(encoding="utf-8", errors="replace")] for m in _HEALTH_RE.finditer(text)]
+    actuator = next((d["module"] for d in inv["dependencies"] if "spring-boot-starter-actuator" in str(d.get("artifact_id") or d.get("name"))), None)
+    if actuator:
+        health.append({"path": "/actuator/health", "evidence": next(
+            (m["path"] for m in [*inv["modules"]["maven"], *inv["modules"]["gradle"]] if m.get("name") == actuator), "pom.xml")})
+
+    literals = []
+    compose = {w.evidence for w in every if w.platform == "compose"}
+    for f in topo.findings if topo else []:
+        if f.title.startswith("Secret écrit en clair"):
+            literals = [{"evidence": e, "compose": e in compose} for e in f.evidence]
+    jobs = [{"name": j.get("symbol"), "kind": j["kind"], "schedule": (j.get("details") or {}).get("cron") or (j.get("details") or {}).get("schedule"),
+             "evidence": f"{j['path']}:{j.get('start_line') or 1}"} for j in surfaces["scheduled_and_async_jobs"] if not is_test_path(j["path"])]
+    jobs += [{"name": w["name"], "kind": w["kind"], "schedule": w["schedule"], "evidence": w["evidence"]}
+             for w in workloads.values() if w["kind"] in ("CronJob", "Job")]
+    seen: set[tuple[Any, ...]] = set()
+    exposures = []
+    for e in topo.exposures if topo else []:
+        key = (e.name, e.kind, e.environment)
+        if e.platform != "compose" and key not in seen:
+            seen.add(key)
+            exposures.append(e.model_dump(mode="json"))
+    identity = IdentityResolver(root).identity_of(root)
+    prod_files = [d for d in inv["deployment"] if not is_test_path(d["path"]) and not PurePosixPath(d["path"]).parts[0].startswith(".")]
+    return {
+        "identity": identity if identity.get("status") == "declared" else {},
+        "purpose": read_purpose(root, extra_excludes=extra_excludes),
+        "runtimes": runtimes, "other_languages": others, "versions": [
+            {k: i[k] for k in ("technology", "version", "status", "eol_date", "evidence_path")} for i in inv["eol_assessment"]["items"]],
+        "modules": _modules(inv), "workloads": list(workloads.values()), "exposures": exposures,
+        "compose": sorted({w.name for w in every if w.platform == "compose"}),
+        "datastores": [{"name": d["name"], "evidence": files_[0]} for d in inv["datastores"]
+                       if (files_ := [f for f in d["evidence_files"] if not is_test_path(f) and not f.startswith(".")
+                                      and (not f.endswith(".json") or "appsettings" in f.lower())])],
+        "brokers": [{"name": b["name"], "evidence": files_[0]} for b in inv["brokers"]
+                    if (files_ := [f for f in b["evidence_files"] if not is_test_path(f) and not f.startswith(".")])],
+        "topics": [{"service": e["service"], "topic": e["topic"], "kind": e["kind"], "groups": e.get("groups") or [], "evidence": e["sites"][0]}
+                   for e in kafka["edges"] if e["kind"] in ("produces", "consumes") and e.get("sites")],
+        "jobs": jobs, "health": health, "parameters": _merge_parameters([*params, *env_params]),
+        "pipelines": inv["ci_cd"], "deployment_files": prod_files, "network_policies": topo.network_policies if topo else [],
+        "literal_secrets": literals, "limits": [*limits, *(topo.limits if topo else [])],
+    }
+
+
+def is_production(environment: str | None, production: str) -> bool | None:
+    """``None`` quand le dépôt ne nomme pas l'environnement : la charge peut aller en production."""
+    if environment is None:
+        return None
+    return environment.lower() == production.lower() or (environment == "prod" and production.lower() == "production")
+
+
+def is_non_production(environment: str | None) -> bool:
+    return environment in _NON_PROD

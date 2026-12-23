@@ -64,7 +64,8 @@ flowchart TD
   # Optionnel : associer le composant à son projet de déploiement (ex. Octopus Deploy en lecture seule)
   myarchitec dat mapping upsert --component-id order-service --provider octopus --project-id Projects-42
   ```
-- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
+- **Dossier d'exploitation :** `myarchitec dex ./mon-projet --out ./audit-output/dex` produit le DEX (HTML, Word, Markdown, JSON). Complétez ensuite `myarchitec.dex.yml` : voir [`dossier-exploitation.md`](./dossier-exploitation.md).
+- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
 - **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.docx` (même contenu, diagrammes en images), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
 - **Guide détaillé :** [`dat-engine.md`](./dat-engine.md).
 

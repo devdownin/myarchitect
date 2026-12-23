@@ -87,6 +87,7 @@ IMPLEMENTED_TOOLS = [
     "validate_and_render_specs",
     "generate_spec_report",
     "generate_daa",
+    "generate_dex",
     "build_project_dossier",
     "bootstrap_spec_workspace",
     "export_spec_artifacts",
@@ -752,6 +753,32 @@ def register_tools(
 
         try:
             return generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
+                                extra_excludes=extra_excludes or (), formats=formats)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="generate_dex",
+        description=(
+            "Génère le dossier d'exploitation selon DEX-STD-001 (dex.html, dex.docx, dex.md, dex-knowledge.json) : faits lus dans le dépôt, "
+            "données de `myarchitec.dex.yml`, note de conformité et non-conformités bloquantes. Une procédure absente est signalée, "
+            "jamais inventée ; sans fichier de données, un modèle à compléter est écrit dans le dossier de sortie."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def generate_dex_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        project_name: str | None = None,
+        data_path: str | None = None,
+        extra_excludes: list[str] | None = None,
+        formats: list[Literal["md", "json", "docx", "html"]] | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.dex import generate_dex
+
+        try:
+            return generate_dex(source_path, output_dir, ref=ref, project_name=project_name, data_path=data_path,
                                 extra_excludes=extra_excludes or (), formats=formats)
         except AuditError as exc:
             return exc.to_dict()
