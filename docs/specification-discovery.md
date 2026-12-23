@@ -165,7 +165,7 @@ base de données** (`db_access.py`) :
   passe à faux.
 
 **Constats d'audit tirés du graphe** (`report_mcp/kafka_findings.py`). `bootstrap_audit` passe le graphe
-à la pré-évaluation, qui en tire sept indices, devenus constats candidats `origin: deterministic`,
+à la pré-évaluation, qui en tire douze indices, devenus constats candidats `origin: deterministic`,
 `human_review: pending`, preuves vérifiées sur la source :
 
 | Règle | Exigence | Motif | Confiance |
@@ -178,9 +178,31 @@ base de données** (`db_access.py`) :
 | `KAFKA-006` | STD-014 | une chaîne de reprise (`…retry…`) sans file de rejets finale dans le service | `low` |
 | `KAFKA-007` | STD-013 | des lectures sans groupe lu, dans un service où aucun groupe n'est resté illisible | `low` |
 
+| `KAFKA-008` | STD-013 | un service produit sans clé de partitionnement explicite | `low` |
+| `KAFKA-009` | STD-013 | un groupe déclaré sans aucun topic consommé relié | `low` |
+| `KAFKA-010` | STD-013 | réglages à risque d'un producteur (`acks`, idempotence, `retries`, délais) | `medium` ; `low` si la valeur n'est qu'un défaut `${VAR:…}` |
+| `KAFKA-011` | STD-014 | réglages à risque d'un consommateur (validation automatique, session, désérialisation, reprise) | idem |
+| `KAFKA-012` | STD-020 | échanges non chiffrés, non authentifiés ou certificat non vérifié | idem |
+
 De `KAFKA-004` à `KAFKA-007`, ce sont des absences dans le code lu : un relevé partiel ne les prouve pas.
 Un indice par service, jamais un par site, et l'observation cite les lectures non résolues qui pourraient
 les démentir.
+
+**Paramétrage des clients et analyse critique** (`kafka_clients.py`, `kafka_client_review.py`). Chaque client
+porte ses réglages sous leur nom Kafka officiel, quelle que soit l'écriture (`EnableAutoCommit`,
+`enable_auto_commit`, `enable-auto-commit`), dans `client_settings` :
+
+- **`settings[]`** : ce que le dépôt écrit, avec `fichier:ligne` et un état : `written`, `variable_default`
+  (défaut de `${VAR:…}`) ou `unresolved`. Sources : `spring.kafka.*`, Spring Cloud Stream, `mp.messaging.*`,
+  préfixes propres à l'application, code Java, C#, Python et KafkaJS. Un `@KafkaListener` hérite de sa
+  fabrique de conteneurs. Un secret est toujours masqué `•••` ;
+- **`defaults[]`** : ce que la bibliothèque applique quand rien n'est écrit, selon sa version (client Java
+  avant et après 3.0, par exemple) ;
+- **`findings[]`** : constat, risque et recommandation (codes `KC-*`). Une valeur par défaut ne donne jamais
+  un constat élevé, et un profil de développement ou de test ne donne que des informations.
+
+Les tableaux figurent dans `kafka-flow`, `kafka-landscape`, le rapport d'audit et le DAT (§ 8.1 et 8.2).
+Non lus : variables `SPRING_KAFKA_*` des manifestes, serveur de configuration, NestJS, node-rdkafka, Go.
 
 **Types des messages et catalogue des événements.** Chaque envoi, lecture ou écouteur porte
 `message_type` quand le code le dit : génériques du client (`KafkaTemplate<String, OrderCreated>`,

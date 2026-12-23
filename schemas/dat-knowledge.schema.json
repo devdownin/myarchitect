@@ -1459,6 +1459,103 @@
       "title": "GlossaryEntry",
       "type": "object"
     },
+    "KafkaClientFinding": {
+      "properties": {
+        "severity": {
+          "title": "Severity",
+          "type": "string"
+        },
+        "service": {
+          "title": "Service",
+          "type": "string"
+        },
+        "client": {
+          "title": "Client",
+          "type": "string"
+        },
+        "observation": {
+          "title": "Observation",
+          "type": "string"
+        },
+        "risk": {
+          "title": "Risk",
+          "type": "string"
+        },
+        "recommendation": {
+          "title": "Recommendation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "service",
+        "client",
+        "observation",
+        "risk",
+        "recommendation"
+      ],
+      "title": "KafkaClientFinding",
+      "type": "object"
+    },
+    "KafkaClientRow": {
+      "description": "Un client Kafka : ses réglages écrits, et les valeurs par défaut qui s'appliquent au reste.",
+      "properties": {
+        "service": {
+          "title": "Service",
+          "type": "string"
+        },
+        "client": {
+          "title": "Client",
+          "type": "string"
+        },
+        "written": {
+          "title": "Written",
+          "type": "string"
+        },
+        "defaults": {
+          "title": "Defaults",
+          "type": "string"
+        },
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "client",
+        "written",
+        "defaults",
+        "evidence"
+      ],
+      "title": "KafkaClientRow",
+      "type": "object"
+    },
+    "KafkaClientsPosture": {
+      "properties": {
+        "summary": {
+          "default": "",
+          "title": "Summary",
+          "type": "string"
+        },
+        "clients": {
+          "items": {
+            "$ref": "#/$defs/KafkaClientRow"
+          },
+          "title": "Clients",
+          "type": "array"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/KafkaClientFinding"
+          },
+          "title": "Findings",
+          "type": "array"
+        }
+      },
+      "title": "KafkaClientsPosture",
+      "type": "object"
+    },
     "MappingHistoryEntry": {
       "properties": {
         "timestamp": {
@@ -2571,6 +2668,17 @@
     },
     "security": {
       "$ref": "#/$defs/SecurityPosture"
+    },
+    "kafka_clients": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KafkaClientsPosture"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "quality_dex": {
       "$ref": "#/$defs/QualityDexPosture"

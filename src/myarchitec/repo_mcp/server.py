@@ -471,6 +471,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                     "topics_sample": [t.get("name") if isinstance(t, dict) else t for t in topics[:20]],
                     "findings_count": len(findings),
                     "findings": findings[:20],
+                    "client_settings": {"summary": res["client_settings"]["summary"], "findings": res["client_settings"]["findings"][:20]},
                     "generated_files": res.get("generated_files"),
                 }
             return res

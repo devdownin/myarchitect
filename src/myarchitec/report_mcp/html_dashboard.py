@@ -28,7 +28,7 @@ from myarchitec.common.labels import (
 from myarchitec.common.models import AuditResults, ComplianceStatus
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret
-from myarchitec.repo_mcp.kafka_flow import kafka_flow_table, load_kafka_flow
+from myarchitec.repo_mcp.kafka_flow import kafka_client_tables, kafka_flow_table, load_kafka_flow
 
 from .docx_theme import clean_md_inline
 from .graph_view import build_component_context_index
@@ -1232,7 +1232,10 @@ def build_html_dashboard(
             f'<h2>Flux Kafka par service <span class="count-pill">{len(k_rows)} service(s)</span></h2>'
             f"<p>{_esc(k_sentence)}</p>"
             f'{_render_html_table(k_headers, k_rows, table_id="kafkaFlowTable")}'
-            "</section>"
+            + "".join(
+                f"<h3>{_esc(c_title)}</h3><p>{_esc(c_text)}</p>{_render_html_table(c_headers, c_rows, table_id=f'kafkaClientTable{n}')}"
+                for n, (c_title, c_text, c_headers, c_rows) in enumerate(kafka_client_tables(kafka_flow), 1))
+            + "</section>"
         )
 
     domains = sorted({c.domain for c in results.compliance_matrix})

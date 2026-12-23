@@ -23,7 +23,7 @@ from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
-from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
+from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow, kafka_client_tables
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
 from myarchitec.repo_mcp.service_links import extract_service_links
@@ -55,6 +55,9 @@ from .models import (
     Provenance,
     QualifiedFact,
     QualityDexItem,
+    KafkaClientFinding,
+    KafkaClientRow,
+    KafkaClientsPosture,
     QualityDexPosture,
     RiskItemDat,
     RuntimeTopology,
@@ -404,6 +407,23 @@ def _nfr_value(nfr: dict[str, Any]) -> str:
     raw = nfr.get("threshold")
     comparator, value = (raw.get("comparator"), raw.get("value")) if isinstance(raw, dict) else (nfr.get("comparator"), raw)
     return " ".join(str(x) for x in (comparator, value, nfr.get("unit")) if x not in (None, ""))
+
+
+def _kafka_clients(kafka: dict[str, Any], root_name: str = "", app_name: str = "") -> KafkaClientsPosture | None:
+    """``root_name`` : dossier de l'instantané, que le graphe donne pour nom au service de la racine ; remplacé par ``app_name``."""
+    tables = kafka_client_tables(kafka)
+    if not tables:
+        return None
+
+    def label(service: str) -> str:
+        return app_name if app_name and service == root_name else service
+
+    return KafkaClientsPosture(
+        summary=tables[0][1],
+        clients=[KafkaClientRow(service=label(r[0]), client=r[1], written=r[2], defaults=r[3], evidence=r[4]) for r in tables[0][3]],
+        findings=[KafkaClientFinding(severity=r[0], service=label(r[1]), client=r[2], observation=r[3], risk=r[4], recommendation=r[5])
+                  for _, _, _, rows in tables[1:] for r in rows],
+    )
 
 
 def _broker_name(raw: str) -> str:
@@ -1246,6 +1266,7 @@ def build_architecture_knowledge(
             dynamics=dynamics,
             c4_diagrams=c4_diagrams,
             security=security,
+            kafka_clients=_kafka_clients(kafka, root.name, resolved_cid),
             quality_dex=quality_dex,
             adrs_validated=adrs_val,
             adrs_proposed=adrs_prop,

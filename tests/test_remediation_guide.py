@@ -34,7 +34,7 @@ def test_every_heuristic_has_its_own_guide() -> None:
     rules = [r.rule_id for v in vars(heuristics).values() if isinstance(v, (list, tuple)) for r in v if isinstance(r, heuristics.HeuristicRule)]
     computed = ["CONTAINER-002", "K8S-001", "SEC-001", "SC-H02", "ECO-H01", "EOL-001", "EOL-002", "DEP-CYCLE-MODULE", "DEP-CYCLE-PACKAGE"]
     assert rules and [r for r in [*rules, *computed] if guide_for(r) is None] == []
-    assert [i for i in range(1, 10) if guide_for(f"KAFKA-00{i}", flow=True) is None] == []
+    assert [i for i in range(1, 13) if guide_for(f"KAFKA-{i:03d}", flow=True) is None] == []
     assert guide_for("KAFKA-001") is not guide_for("KAFKA-001", flow=True)  # auto-commit ; base partagée
     assert {g.risk for g in GUIDES.values()} == set(RISKS)
 

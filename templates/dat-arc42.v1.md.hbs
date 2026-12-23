@@ -248,6 +248,26 @@ _Aucune donnée de déploiement observée : voir les questions ouvertes (§ 11.3
 
 Les axes absents ne sont pas établis par le dépôt : ils figurent dans les questions ouvertes (§ 11.3).
 
+{{#if kafka_clients}}
+### 8.1 Paramétrage des clients Kafka
+
+{{kafka_clients.summary}}
+
+| Application | Client | Réglages écrits | Valeurs par défaut | Preuve |
+|---|---|---|---|---|
+{{#each kafka_clients.clients}}| {{service}} | {{client}} | {{{written}}} | {{defaults}} | {{evidence}} |
+{{/each}}
+
+{{#if kafka_clients.findings}}
+### 8.2 Analyse critique du paramétrage Kafka
+
+| Gravité | Application | Client | Constat | Risque | Recommandation |
+|---|---|---|---|---|---|
+{{#each kafka_clients.findings}}| {{severity}} | {{service}} | {{client}} | {{{observation}}} | {{risk}} | {{{recommendation}}} |
+{{/each}}
+{{/if}}
+{{/if}}
+
 ---
 
 ## 9. Décisions d'architecture (ADR)

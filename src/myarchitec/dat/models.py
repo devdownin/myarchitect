@@ -473,6 +473,31 @@ class CompletenessAssessment(DatBaseModel):
     static_and_ai_limits: list[str] = Field(default_factory=list)
 
 
+class KafkaClientRow(DatBaseModel):
+    """Un client Kafka : ses réglages écrits, et les valeurs par défaut qui s'appliquent au reste."""
+
+    service: str
+    client: str
+    written: str
+    defaults: str
+    evidence: str
+
+
+class KafkaClientFinding(DatBaseModel):
+    severity: str
+    service: str
+    client: str
+    observation: str
+    risk: str
+    recommendation: str
+
+
+class KafkaClientsPosture(DatBaseModel):
+    summary: str = ""
+    clients: list[KafkaClientRow] = Field(default_factory=list)
+    findings: list[KafkaClientFinding] = Field(default_factory=list)
+
+
 class ArchitectureKnowledgeModel(DatBaseModel):
     """Modèle de connaissance centralisé dont le DAT est une vue documentaire."""
 
@@ -501,6 +526,7 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     dynamics: list[FlowScenario] = Field(default_factory=list)
     c4_diagrams: list[C4DiagramSpec] = Field(default_factory=list)
     security: SecurityPosture = Field(default_factory=SecurityPosture)
+    kafka_clients: KafkaClientsPosture | None = None
     quality_dex: QualityDexPosture = Field(default_factory=QualityDexPosture)
     adrs_validated: list[AdrEntry] = Field(default_factory=list)
     adrs_proposed: list[AdrEntry] = Field(default_factory=list)
