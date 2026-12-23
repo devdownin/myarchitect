@@ -23,13 +23,31 @@
 
 ---
 
+## Les documents produits
+
+Une seule commande, `analyze`, écrit tout le dossier. Rien n'est inventé : ce que le code ne dit pas devient une question, avec son destinataire.
+
+| Document | Répond à | Formats |
+|---|---|---|
+| **Synthèse** | Où en est l'application, quelles décisions prendre ? | Word (une page), Markdown |
+| **Quoi de neuf** | Qu'est-ce qui a changé depuis le dossier précédent ? | Word, Markdown |
+| **Architecture applicative (DAA)** | Comment l'application est-elle construite ? Composants, modèle de données, interfaces, flux, métriques | Word, HTML, Markdown, JSON |
+| **Architecture technique (DAT arc42)** | Où et comment tourne-t-elle ? Diagrammes C4, déploiement, décisions | Word, HTML, Markdown, JSON |
+| **Exploitation (DEX)** | Comment la tenir en production ? Supervision, procédures, reprise, points bloquants | Word, HTML, Markdown, JSON |
+| **Audit** | Est-elle conforme ? Verdict CAT, constats, risques et plan de remédiation | Word, HTML, Markdown, JSON |
+| **Questions ouvertes** | Que faut-il demander, et à qui ? | Word, Markdown, YAML à compléter |
+
+Le DAA et le DAT donnent la **version, la fin de support et le statut LTS** des composants principaux.
+
+---
+
 ## Ce qui est embarqué dans l'image
 
 Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-installe toute la chaîne d'analyse et de restitution :
 
 | Catégorie | Outils inclus |
 |---|---|
-| **Cœur MyArchitec** | CLI `myarchitec`, serveur MCP unifié (`myarchitec-mcp`, 62 outils), moteur Auto-DAT arc42, graphe AKM v2, MyArchitec Studio |
+| **Cœur MyArchitec** | CLI `myarchitec`, serveur MCP unifié (`myarchitec-mcp`, 62 outils), moteurs DAA, DAT et DEX, graphe AKM v2, MyArchitec Studio |
 | **Sécurité & Secrets** | `gitleaks`, `trufflehog`, `semgrep` *(venv isolé)*, `hadolint` |
 | **Supply Chain & CVE** | `trivy`, `osv-scanner`, `syft` *(SBOM CycloneDX)* |
 | **Restitution & Git** | `libreoffice-writer` *(conversion PDF)*, `git`, graphiques haute résolution & portails HTML 100 % offline |
@@ -41,32 +59,32 @@ Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-ins
 | Étape | Valeur produite | Livrables phares |
 |---|---|---|
 | **1. Découvrir & Spécifier** | Domaines métier (`FEAT-*`), cas d'usage (`UC-*`), règles (`RG-*`) et contrats SI | `01/02/03-*.md`, OpenAPI 3.1, Structurizr C4, FINOS CALM, TechDocs |
-| **2. Documenter (Auto-DAT)** | Dossier d'Architecture Technique **arc42** qualifié et toujours à jour | `dat.md`, `dat.html` (C4 SVG interactif), `dat-knowledge.json`, ADR MADR |
+| **2. Documenter** | Architecture applicative (DAA), technique (DAT **arc42**) et exploitation (DEX) | `daa.docx`, `dat.docx`, `dex.docx`, leurs portails HTML, ADR MADR |
 | **3. Auditer & Prioriser** | Évaluation 13 axes (AST, Tarjan, hotspots, EOL), verdict **Go/No-Go CAT** | Rapport Word 13 sections (ou exécutif), `audit-dashboard.html`, `human-review.yml` |
-| **4. Unifier & Valider** | Cohérence croisée garantie entre specs, DAT et audit | Graphe `myarchitec-graph.json` (AKM v2), `dossier-index.md`, MyArchitec Studio |
+| **4. Unifier & Valider** | Contrôle des contradictions entre l'audit, le DAA, le DAT et le DEX | `synthese.docx`, `quoi-de-neuf.docx`, `questions.docx`, `dossier-index.md`, MyArchitec Studio |
 | **5. Gouverner les PR** | Détection déterministe **sans LLM** des dérives documentaires (`STALE`) | Rapport d'impact PR, tendances multi-audits |
 | **6. Piloter le SI & ARGOS** | Topologie multi-dépôts (Kafka SVG interactif, trace par méthode, fusion cluster, Avro/Protobuf, REST, BDD partagées) & supervision | `system-landscape`, `kafka-landscape` (HTML SVG/DOT), manifeste ARGOS signé RFC 8785 |
 
 ---
 
-## Démarrage rapide Docker (3 usages essentiels)
+## Démarrage rapide
 
 ### 1. Vérifier l'image et les outils embarqués
 
 ```bash
-docker run --rm devdownin/myarchitect:latest doctor
+docker run --rm compagnonsdudev/myarchitect:latest doctor
 ```
 
-### 2. Lancer un pré-audit isolé *air-gapped* (sans LLM, dépôt en lecture seule)
+### 2. Produire tous les documents d'un dépôt, sans réseau ni LLM
 
 ```bash
 docker run --rm --network none \
   -v /chemin/vers/mon-repo:/workspace:ro \
   -v /chemin/vers/audit-output:/audit-output \
-  devdownin/myarchitect:latest pre-audit /workspace --packs auto --out /audit-output
+  compagnonsdudev/myarchitect:latest analyze /workspace --out /audit-output
 ```
 
-*(Également disponible en 1 commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml).)*
+Ouvrez ensuite `synthese.docx` et `dossier-index.md`. Pour l'audit seul avec les scanners embarqués, remplacez `analyze /workspace --out /audit-output` par `pre-audit /workspace --out /audit-output --allow-exec` *(aussi en une commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml))*.
 
 ### 3. Démarrer le serveur MCP Streamable HTTP (port `8090`)
 
@@ -75,7 +93,7 @@ docker run --rm -p 8090:8090 \
   -e MYARCHITEC_MCP_AUTH_TOKEN="votre-jeton-secret" \
   -v /chemin/vers/mon-repo:/workspace:ro \
   -v /chemin/vers/audit-output:/audit-output \
-  devdownin/myarchitect:latest mcp --profile read-only \
+  compagnonsdudev/myarchitect:latest mcp --profile read-only \
   --transport streamable-http --host 0.0.0.0 --port 8090 --serve-reports /audit-output
 ```
 
@@ -90,6 +108,7 @@ docker run --rm -p 8090:8090 \
 | **Port `8090`** | Serveur MCP Streamable HTTP et galerie de rapports `/reports/` |
 | **Utilisateur** | `auditor` (non-root) |
 | **Tags** | `latest` (branche `main` stable), `X.Y.Z` & `X.Y` (version `pyproject.toml` et tags `v*`), `sha-<commit>` |
+| **Image Docker Hub** | `compagnonsdudev/myarchitect:latest` |
 | **Miroir GHCR** | `ghcr.io/devdownin/myarchitect:latest` |
 
 ---
@@ -99,6 +118,7 @@ docker run --rm -p 8090:8090 \
 - **Site web & explorateur des 62 outils MCP :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/)
 - **Guide de parcours en 6 étapes :** [docs/parcours-utilisation.md](https://github.com/devdownin/myarchitect/blob/main/docs/parcours-utilisation.md)
 - **Intégration Clients IA (Gemini, Claude, ChatGPT, Codex, Kex-anHarness) & Docker :** [docs/integration-clients.md](https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md)
-- **Spécifications, Auto-DAT & Audit :** [specification-discovery.md](https://github.com/devdownin/myarchitect/blob/main/docs/specification-discovery.md) · [dat-engine.md](https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md) · [audit.md](https://github.com/devdownin/myarchitect/blob/main/docs/audit.md)
+- **Réglages, réponses aux questions et « quoi de neuf » :** [reglages-et-reponses.md](https://github.com/devdownin/myarchitect/blob/main/docs/reglages-et-reponses.md)
+- **Guides par document :** [architecture-applicative.md](https://github.com/devdownin/myarchitect/blob/main/docs/architecture-applicative.md) · [dossier-exploitation.md](https://github.com/devdownin/myarchitect/blob/main/docs/dossier-exploitation.md) · [specification-discovery.md](https://github.com/devdownin/myarchitect/blob/main/docs/specification-discovery.md) · [dat-engine.md](https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md) · [audit.md](https://github.com/devdownin/myarchitect/blob/main/docs/audit.md)
 - **Supervision ARGOS :** [docs/supervision-manifest.md](https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md)
 - **Licence :** [Apache License 2.0](https://github.com/devdownin/myarchitect/blob/main/LICENSE)
