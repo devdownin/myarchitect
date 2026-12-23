@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 from .errors import AuditError, ErrorCode
-from .exclusions import compute_directory_fingerprint, ensure_within_root, is_excluded
+from .exclusions import compute_directory_fingerprint, ensure_within_root, is_excluded, is_version_source
 from .models import SourceDescriptor, SourceKind
 
 REMOTE_URL_PREFIXES = ("https://", "http://", "ssh://", "git://", "file://")
@@ -371,7 +371,7 @@ class IsolatedWorkspace:
                         continue
                 rel_posix = (rel_dir / name).as_posix()
                 check_path = f"{rel_posix}/" if candidate.is_dir() else rel_posix
-                if is_excluded(check_path, self.extra_excludes):
+                if is_excluded(check_path, self.extra_excludes) and not (candidate.is_file() and is_version_source(rel_posix, self.extra_excludes)):
                     ignored.append(name)
             return ignored
 

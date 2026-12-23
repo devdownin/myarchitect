@@ -277,7 +277,7 @@ class _Doc:
 
     def prerequisites(self) -> list[str]:
         state = {"supported": "supportée", "eol": "**fin de support dépassée**", "approaching_eol": "fin de support proche",
-                 "legacy_risk": "technologie ancienne", "unknown": "support à vérifier"}
+                 "legacy_risk": "technologie ancienne", "unknown": "support à vérifier", "commercial": "licence commerciale, à vérifier"}
         commands = {"Java": "`java -version`", ".NET": "`dotnet --list-runtimes`", "Node.js": "`node --version`"}
         rows = [(v["technology"], f"`{v['version']}`", state.get(v["status"], v["status"]) + (f" ({v['eol_date']})" if v["eol_date"] else ""),
                  commands.get(v["technology"], NONE), _ev(v["evidence_path"])) for v in self.f["versions"] if "$" not in str(v["version"])]

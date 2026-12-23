@@ -17,6 +17,7 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .eol import evaluate_eol_status
+from .frontend import scan_frontend
 
 LANGUAGE_BY_EXT: dict[str, str] = {
     ".java": "Java",
@@ -75,7 +76,6 @@ FRAMEWORK_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("MassTransit", "dotnet", re.compile(r"MassTransit", re.I)),
     ("Polly", "dotnet", re.compile(r"\bPolly\b", re.I)),
     ("Serilog", "dotnet", re.compile(r"\bSerilog\b", re.I)),
-    ("Angular", "frontend", re.compile(r"@angular/core", re.I)),
     ("React", "frontend", re.compile(r'"react"\s*:', re.I)),
     ("Vue", "frontend", re.compile(r'"vue"\s*:', re.I)),
     ("Spring Batch", "java", re.compile(r"spring-boot-starter-batch|spring-batch", re.I)),
@@ -327,7 +327,7 @@ def _parse_csproj(
 
 def _parse_package_json(path: Path, rel_posix: str) -> dict[str, Any] | None:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        payload = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):
@@ -548,6 +548,12 @@ def _inspect_root(
         if (parsed := _parse_package_json(p, rel)) is not None
     ]
 
+    front = scan_frontend(root, extra_excludes, files)
+    libraries = front.libraries()
+    for nmod in node_modules:  # version installée, si un fichier de verrouillage la donne
+        installed = next((h["version"] for h in libraries if h["path"] == nmod["path"] and h["product"] == "angular"), None)
+        nmod["angular_version"] = installed or nmod["angular_version"]
+
     for rel_hit in detected_frameworks.get("Oracle Forms", ()):
         _add_legacy("Oracle Forms", rel_hit, "reference")
     for rel_hit in detected_frameworks.get("IBM DataStage", ()):
@@ -607,10 +613,12 @@ def _inspect_root(
             "node": node_modules,
         },
         "legacy_components": sorted(legacy_components, key=lambda x: (x["technology"], x["path"])),
-        "frameworks": [
-            {"name": k, "evidence_files": sorted(v)}
-            for k, v in sorted(detected_frameworks.items())
-        ],
+        "frameworks": sorted(
+            [{"name": k, "evidence_files": sorted(v)} for k, v in detected_frameworks.items()] + front.frameworks(),
+            key=lambda f: f["name"],
+        ),
+        "frontend_libraries": libraries,
+        "commercial_components": front.commercial(),
         "datastores": [
             {"name": k, "evidence_files": sorted(v)}
             for k, v in sorted(detected_datastores.items())

@@ -21,14 +21,14 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .db_access import is_test_path
+from .frontend import COMMERCIAL, FLOATING, UNSPECIFIED, FrontScan, NpmVersions, installed_note, scan_frontend
 from .eol import APPROACHING_DAYS, EOL_CATALOG_DATE, JAVA_DEFAULT, PRODUCTS, dotnet_product, find_cycle, java_major, support_of
 
-UNSPECIFIED = "non précisée"
-FLOATING = "non figée"
 _ORDER = ("eclipse-temurin", "oracle-jdk", "amazon-corretto", "microsoft-build-of-openjdk", "azul-zulu", "dotnet", "dotnetfx", "nodejs", "python",
-          "spring-boot", "quarkus-framework", "micronaut", "angular", "react", "vue", "nextjs", "postgresql", "mysql", "mariadb", "mssqlserver",
+          "spring-boot", "quarkus-framework", "micronaut", "angular", "angularjs", "react", "vue", "nextjs", *COMMERCIAL, "postgresql", "mysql", "mariadb", "mssqlserver",
           "oracle-database", "mongodb", "redis", "valkey", "elasticsearch", "opensearch", "apache-kafka", "rabbitmq", "tomcat", "keycloak")
 _JAVA = frozenset(_ORDER[:5])
+_UI = frozenset({"angular", "angularjs", "react", "vue", "nextjs", *COMMERCIAL})
 _ASIDE = re.compile(r"(?:^|/)(?:samples?|examples?|demos?|templates?|docs?|benchmarks?|perf(?:ormance)?|e2e|integration-?tests?|test-?utils?|"
                     r"\.devcontainer|test(?:s|ing|suite|[-_.][^/]*)?|[^/]*(?:\.|-)(?:unit|integration|functional)?tests?)(?:/|$)", re.I)
 
@@ -89,6 +89,21 @@ def _resolver(*scopes: dict[str, str]) -> Callable[[str], str]:
         return text
 
     return resolve
+
+
+def _aside(rel: str) -> bool:
+    return is_test_path(rel) or bool(_ASIDE.search(PurePosixPath(rel).parent.as_posix()))
+
+
+def _license_notes(hits: list[_Hit], front: FrontScan) -> None:
+    """Rappel de licence sur les composants commerciaux, avec ce que le dépôt dit de la clé."""
+    keys = ", ".join(f"`{p}`" for p in front.key_files[:3])
+    uses = ", ".join(f"`{p}`" for p in front.key_uses[:3])
+    for h in hits:
+        if h.product in COMMERCIAL:
+            h.note = " ; ".join(filter(None, (
+                h.note, f"licence {COMMERCIAL[h.product][1]}, nominative par développeur : à vérifier auprès du titulaire du contrat",
+                f"clé de licence présente dans le dossier ({keys}), à ne pas versionner" if keys else "", f"clé activée dans {uses}" if uses else "")))
 
 
 def _is_version(text: str) -> bool:
@@ -189,7 +204,7 @@ def _dotnet(repo: _Repo) -> None:
                 repo.add(known[0], known[1], rel, m.start(2))  # type: ignore[union-attr]
 
 
-def _node(repo: _Repo) -> bool:
+def _node(repo: _Repo, npm: NpmVersions) -> bool:
     """Interfaces web, et ``True`` si une application serveur tourne sur Node.js."""
     server = False
     for rel, text in repo.files.items():
@@ -203,11 +218,12 @@ def _node(repo: _Repo) -> bool:
             continue
         prod, dev = ({k: v for k, v in (data.get(s) or {}).items() if isinstance(v, str)} if isinstance(data.get(s), dict) else {}
                      for s in ("dependencies", "devDependencies"))
-        for name, product in (("@angular/core", "angular"), ("next", "nextjs"), ("react", "react"), ("vue", "vue")):
+        for name, product in (("next", "nextjs"), ("react", "react"), ("vue", "vue")):
             raw = prod.get(name) or (dev.get(name) if name != "react" else None)
             if raw:
                 at = re.search(rf'"{re.escape(name)}"\s*:', text)
-                repo.add(product, raw if re.match(r"[\^~>=v\s]*\d", raw) else FLOATING, rel, at.start() if at else 0)
+                version, declared, lock = npm.resolve(rel, name, raw)
+                repo.add(product, version, rel, at.start() if at else 0, installed_note(version, declared, lock))
         if {"express", "@nestjs/core", "fastify", "koa", "next", "@hapi/hapi"} & set(prod):
             server = True
     return server
@@ -260,12 +276,15 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> list[_Hit]:
         name = f.name.lower()
         wanted = name in ("pom.xml", "package.json", "gradle.properties", ".nvmrc", ".node-version", ".python-version") or name.endswith(
             (".gradle", ".gradle.kts", ".versions.toml", ".csproj", ".fsproj", ".vbproj", ".props", ".targets")) or "dockerfile" in name
-        if wanted and not is_test_path(rel) and not _ASIDE.search(PurePosixPath(rel).parent.as_posix()) and f.stat().st_size < 1_000_000:
+        if wanted and not _aside(rel) and f.stat().st_size < 1_000_000:
             repo.files[rel] = f.read_text(encoding="utf-8-sig", errors="replace")
     _maven(repo)
     _gradle(repo)
     _dotnet(repo)
-    server = _node(repo)
+    server = _node(repo, NpmVersions(root))
+    front = scan_frontend(root, extra_excludes)
+    repo.hits += [_Hit(h.product, h.version, h.evidence, h.note) for h in front.hits if h.product in _ORDER and not _aside(h.path)]
+    _license_notes(repo.hits, front)
     built = {h.product for h in repo.hits}
 
     runtime: list[_Hit] = []
@@ -395,9 +414,11 @@ def build_support_table(root: Path, extra_excludes: Sequence[str] = ()) -> list[
                            "evidence": h.evidence, "note": h.note, "count": 1}
         else:
             row["count"] += 1
-            row["note"] = row["note"] or h.note
+            ui = h.product in _UI  # note propre à un manifeste : elle suit la version et la preuve retenues
+            row["note"] = row["note"] if ui else row["note"] or h.note
             if votes[h.version] > votes[row["version"]]:
                 row["version"], row["evidence"] = h.version, h.evidence
+                row["note"] = h.note if ui else row["note"]
     rows = list(merged.values())
     # Un produit dont la version est lue quelque part n'est pas aussi « non figé ».
     known = {r["product"] for r in rows if r["version"] not in (UNSPECIFIED, FLOATING)}
@@ -431,6 +452,8 @@ def _when(value: str | None, today: date, none: str) -> str:
 
 
 def support_name(row: dict[str, Any]) -> str:
+    if row["product"] in COMMERCIAL:
+        return COMMERCIAL[row["product"]][0]
     name = PRODUCTS[row["product"]]["name"]
     return "Java" if row["generic_java"] else f"Java ({name})" if row["product"] in _JAVA else name
 
@@ -440,13 +463,13 @@ def support_rows(table: Iterable[dict[str, Any]], today: date | None = None) -> 
     now = today or date.today()
     out = []
     for r in table:
-        info = PRODUCTS[r["product"]]
+        info = PRODUCTS.get(r["product"]) or {"cycles": {}}
         name = support_name(r)
         version = r["version"] + (" (minimum déclaré)" if r["version"].startswith(">") else "")
         cycle = info["cycles"].get(r["cycle"]) if r["cycle"] else None
         if cycle is None:
             major = re.match(r"\d+", r["version"])
-            blank = ("–" if r["version"] in (UNSPECIFIED, FLOATING) else "selon la version mineure"
+            blank = ("selon le contrat" if r["product"] in COMMERCIAL else "–" if r["version"] in (UNSPECIFIED, FLOATING) else "selon la version mineure"
                      if major and any(c.startswith(f"{major[0]}.") for c in info["cycles"]) and re.fullmatch(r"\d+", r["version"]) else "absente du catalogue")
             out.append([f"**{name}**", version, "–", blank, "–", f"`{r['evidence']}`"])
             continue

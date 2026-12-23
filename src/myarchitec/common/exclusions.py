@@ -9,6 +9,7 @@ from functools import lru_cache
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
+import re
 
 from .errors import AuditError, ErrorCode
 
@@ -45,6 +46,8 @@ DEFAULT_EXCLUDED_FILE_GLOBS: tuple[str, ...] = (
     "*.pb.go",
     "*_pb2.py",
     "package-lock.json",
+    "npm-shrinkwrap.json",
+    "bun.lock",
     "yarn.lock",
     "pnpm-lock.yaml",
     "poetry.lock",
@@ -55,6 +58,9 @@ DEFAULT_EXCLUDED_FILE_GLOBS: tuple[str, ...] = (
     "myarchitec.yml",
     "myarchitec.answers.yml",
 )
+
+# Écartés de l'analyse du code, mais seuls à donner une version installée : une copie du dépôt doit les garder.
+_VERSION_SOURCE = re.compile(r"package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|(?:angular|kendo)[\w.-]*\.min\.js", re.I)
 
 # Exclusions du projet analysé (``exclude`` de ``myarchitec.yml``), le temps d'une analyse.
 project_excludes: ContextVar[tuple[str, ...]] = ContextVar("project_excludes", default=())
@@ -132,8 +138,16 @@ def is_excluded(rel_posix_path: str, extra_excludes: Sequence[str] = ()) -> bool
     if not clean:
         return False
 
-    if _excluded_by_default(clean):
-        return True
+    return _excluded_by_default(clean) or _excluded_by_user(clean, extra_excludes)
+
+
+def is_version_source(rel_posix_path: str, extra_excludes: Sequence[str] = ()) -> bool:
+    """Fichier de verrouillage ou bibliothèque copiée, que l'utilisateur n'a pas écarté."""
+    path = PurePosixPath(rel_posix_path)
+    return bool(_VERSION_SOURCE.fullmatch(path.name)) and not _excluded_by_user(path.as_posix(), extra_excludes)
+
+
+def _excluded_by_user(clean: str, extra_excludes: Sequence[str]) -> bool:
     extra_excludes = (*extra_excludes, *project_excludes.get())
     if not extra_excludes:
         return False

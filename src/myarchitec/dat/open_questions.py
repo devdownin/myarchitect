@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from myarchitec.common.answers import AnswerBook
+from myarchitec.repo_mcp.frontend import COMMERCIAL
+from myarchitec.repo_mcp.support_table import support_name
 
 from .models import (
     AnsweredQuestion,
@@ -70,6 +72,10 @@ def build_open_questions(model: ArchitectureKnowledgeModel) -> list[OpenQuestion
     if any(c.fact_id == "CONST-REG" and c.qualification == FactQualification.UNKNOWN for c in model.constraints):
         q.append(("application.reglementation", "Quelles obligations réglementaires s'appliquent (RGPD, NIS2, DORA) ?", "Conformité",
                   "Elles dépendent de l'usage, pas du code."))
+    paid = [support_name(r.model_dump()) for r in model.support if r.product in COMMERCIAL]
+    if paid:
+        q.append(("application.licences", f"La licence de {', '.join(dict.fromkeys(paid))} couvre-t-elle tous les développeurs, et jusqu'à quand ?",
+                  "Responsable applicatif", "Ce composant commercial se licencie par développeur ; le contrat n'est pas dans le dépôt."))
     if not model.adrs_validated:
         q.append(("architecture.decisions", "Quelles décisions d'architecture ont été prises, et pourquoi ?", "Architecte", "Aucune ADR validée dans le dépôt."))
     answered = {a.topic for a in model.answered_questions}

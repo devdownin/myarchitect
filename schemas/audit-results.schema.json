@@ -734,6 +734,14 @@
           },
           "title": "Deployment",
           "type": "array"
+        },
+        "commercial_components": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Commercial Components",
+          "type": "array"
         }
       },
       "title": "InventorySection",

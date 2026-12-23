@@ -439,6 +439,7 @@ def _bootstrap_audit(
         datastores=inventory.get("datastores", []),
         brokers=inventory.get("brokers", []),
         deployment=inventory.get("deployment", []),
+        commercial_components=inventory.get("commercial_components", []),
     )
 
     results_draft = AuditResults(

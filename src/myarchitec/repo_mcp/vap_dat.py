@@ -495,7 +495,7 @@ def _evaluate_document_findings(
 
         if "Java" in declared_techs and "Java" not in code_techs:
             mismatches.append("`Java` déclaré dans le dossier mais absent du dépôt audité")
-        if "Angular" in declared_techs and "Angular" not in code_techs:
+        if "Angular" in declared_techs and not ({"Angular", "AngularJS"} & code_techs):
             mismatches.append("`Angular` déclaré dans le dossier mais absent du dépôt audité")
         if ".NET" in declared_techs and not ({"C#", "ASP.NET Core"} & code_techs):
             mismatches.append("`.NET` déclaré dans le dossier mais absent du dépôt audité")

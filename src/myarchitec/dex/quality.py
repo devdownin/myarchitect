@@ -133,7 +133,7 @@ def _checks(d: DexInput, f: dict[str, Any], profile: dict[str, Any], need: dict[
 
     add("inventaire", "Composants recensés", comps)
     add("inventaire", "Responsable de chaque composant", comps and all(c["owner"] for c in comps))
-    add("inventaire", "Version du runtime", any("$" not in str(v["version"]) for v in f["versions"]) or any(c.runtime for c in d.components))
+    add("inventaire", "Version du runtime", any("$" not in str(v["version"]) and v["status"] != "commercial" for v in f["versions"]) or any(c.runtime for c in d.components))
     add("inventaire", "Mode d'hébergement connu", profile["hosting"])
     prod = [e for e in d.environments if is_production(e.name, profile["production"])]
     add("inventaire", "Environnement de production décrit", any(e.version and e.hosting for e in prod))
