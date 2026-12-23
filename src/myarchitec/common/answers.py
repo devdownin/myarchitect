@@ -27,6 +27,7 @@ TOPICS: dict[str, str] = {
     "application.objet": "À quoi sert l'application, et pour qui ?",
     "application.criticite": "Criticité métier",
     "application.reglementation": "Obligations réglementaires",
+    "application.licences": "Licences commerciales",
     "acces.authentification": "Authentification des utilisateurs",
     "acces.controle": "Contrôle d'accès aux points d'entrée",
     "acces.interservices": "Authentification entre services",

@@ -232,7 +232,9 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
         "identity": identity if identity.get("status") == "declared" else {},
         "purpose": read_purpose(root, extra_excludes=extra_excludes),
         "runtimes": runtimes, "other_languages": others, "versions": [
-            {k: i[k] for k in ("technology", "version", "status", "eol_date", "evidence_path")} for i in inv["eol_assessment"]["items"]],
+            {k: i[k] for k in ("technology", "version", "status", "eol_date", "evidence_path")} for i in inv["eol_assessment"]["items"]] + [
+            {"technology": c["name"], "version": c["version"], "status": "commercial", "eol_date": None, "evidence_path": c["evidence_files"][0]}
+            for c in inv["commercial_components"]],
         "modules": _modules(inv), "workloads": list(workloads.values()), "exposures": exposures,
         "compose": sorted({w.name for w in every if w.platform == "compose"}),
         "datastores": [{"name": d["name"], "evidence": files_[0]} for d in inv["datastores"]

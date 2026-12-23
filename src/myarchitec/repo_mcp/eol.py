@@ -112,7 +112,7 @@ def evaluate_eol_status(
     inventory_data: dict[str, Any],
     reference_date: date | None = None,
 ) -> dict[str, Any]:
-    """Évalue la fin de support des runtimes, frameworks (Java, Spring Boot, .NET, Angular, Node.js) et risques legacy."""
+    """Évalue la fin de support des runtimes, frameworks (Java, Spring Boot, .NET, Angular, AngularJS, Node.js) et risques legacy."""
     ref_dt = reference_date or date.fromisoformat(EOL_CATALOG_DATE)
     items: list[dict[str, Any]] = []
     by_key: dict[tuple[str, str], dict[str, Any]] = {}
@@ -125,6 +125,7 @@ def evaluate_eol_status(
         path: str,
         req_id: str = "STD-034",
         related_req_ids: list[str] | None = None,
+        line: int | None = None,
     ) -> None:
         # Une même technologie/version déclarée dans plusieurs manifestes (ex. pom.xml + build.gradle)
         # n'est comptée qu'une fois ; les chemins sont regroupés dans `evidence_paths`.
@@ -144,6 +145,8 @@ def evaluate_eol_status(
             "evidence_path": path,
             "evidence_paths": [path],
         }
+        if line:
+            item["evidence_line"] = line
         if status == "unknown":
             item["note"] = (
                 f"Version absente du catalogue EOL {EOL_CATALOG_VERSION} : statut à vérifier "
@@ -195,11 +198,15 @@ def evaluate_eol_status(
     for nmod in modules.get("node", []):
         path = nmod.get("path", "package.json")
         ang_raw = str(nmod.get("angular_version") or "").strip()
-        if ang_raw:
+        if ang_raw and "frontend_libraries" not in inventory_data:
             _add("Angular", ang_raw, *_classify("angular", ang_raw, ref_dt), path)
         node_raw = str(nmod.get("node_engine") or "").strip()
         if node_raw:
             _add("Node.js", node_raw, *_classify("nodejs", node_raw, ref_dt), path)
+
+    for lib in inventory_data.get("frontend_libraries", []):
+        if re.search(r"\d", lib["version"]):
+            _add(lib["name"], lib["version"], *_classify(lib["product"], lib["version"], ref_dt), lib["path"], line=lib["line"])
 
     # Composants legacy explicites (Oracle Forms, DataStage, Struts...)
     for leg in inventory_data.get("legacy_components", []):

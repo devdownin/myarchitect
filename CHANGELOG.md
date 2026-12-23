@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [Non publié]
 
 ### Ajouté
+- **Kendo UI et sa licence commerciale** : Kendo UI for Angular, React, Vue et jQuery, Telerik UI for ASP.NET Core, MVC et JSP, lus dans npm, NuGet, Maven, un CDN ou un fichier copié. L'audit, le DAA, le DAT et le DEX donnent la version, rappellent la licence par développeur et signalent une clé présente dans le dossier, sans la citer. Le DAT pose la question `application.licences`. Kendo UI Core et les thèmes, libres, ne sont pas comptés comme commerciaux.
+- **AngularJS** (1.x) : détecté via npm, Bower, WebJars, NuGet, CDN ou fichier copié, et classé hors support depuis le 2021-12-31.
 - **Dossier multi-dépôts : tous les documents de chaque projet.** `analyze` produit l'audit, le DAA, le DAT et le DEX de chaque projet trouvé, à la racine ou dans un sous-dossier, dans `projets/<chemin>`, en plus des vues transverses Kafka et système. `index.html` réunit tous les liens. Un projet en échec est signalé et n'arrête pas les autres. Aussi dans le Studio.
 - **Versions et fin de support** dans le DAA et le DAT : langages, frameworks, bases et brokers principaux, avec version, LTS, fin de support, support étendu et preuve. Dates d'endoflife.date embarquées, sans appel réseau.
 - **« Quoi de neuf »** (`quoi-de-neuf.docx`, `.md`) : ce qui a changé depuis le dossier précédent (verdict, exigences, constats, versions, points d'entrée, tables, déploiement, questions). Résumé en une phrase dans la synthèse. `--previous DOSSIER` compare à un dossier rangé ailleurs.
@@ -34,6 +36,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
 
 ### Corrigé
+- **Version d'Angular** : la version installée vient du fichier de verrouillage (npm, Yarn, pnpm, Bun) ; `^15.2.0` n'est plus donné comme version. Même règle pour React, Vue et Next.js dans le tableau des versions. Un `package.json` avec BOM, une dépendance `peer` ou un catalogue pnpm sont lus. Angular 2 à 8 sont hors support au lieu d'« absents du catalogue ». Citer `@angular/core` dans un autre fichier JSON ne suffit plus à déclarer Angular.
 - DAT, DAA, DEX et vue système : le contrôle des secrets lit le texte affiché par la page HTML, pas son encodage. Une variable citée entre guillemets (`password: "${DB_PWD}"`) ne bloque plus l'analyse. Un vrai secret bloque toujours, et l'erreur donne son type et la section, jamais la valeur.
 - Masquage : un secret écrit après un `\n` dans une chaîne de code (`"\nsecret: …"`) est maintenant masqué dans les rapports.
 - Vue système : un dépôt illisible (sans commit, vide…) n'arrête plus l'analyse des autres. Il est signalé par le constat `SL-REPO-UNREAD`.

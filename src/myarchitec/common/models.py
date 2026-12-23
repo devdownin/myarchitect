@@ -327,6 +327,7 @@ class InventorySection(StrictModel):
     brokers: list[dict[str, Any]] = Field(default_factory=list)
     external_services: list[dict[str, Any]] = Field(default_factory=list)
     deployment: list[dict[str, Any]] = Field(default_factory=list)
+    commercial_components: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # Origine d'un statut ou d'un constat : pré-évaluation déterministe (bootstrap), outil externe,

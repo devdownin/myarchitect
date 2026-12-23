@@ -50,6 +50,7 @@ from .docx_theme import (
     add_styled_table as _theme_add_styled_table,
 )
 from .evidence import get_evidence
+from myarchitec.repo_mcp.frontend import commercial_line
 from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_client_tables, kafka_events_table, kafka_flow_table, load_kafka_flow
 
 from .html_dashboard import build_html_dashboard
@@ -856,6 +857,8 @@ def _build_docx(
         ["Services externes", _fmt_inventory_items(inv.external_services)],
         ["Déploiement", _fmt_deployment(inv.deployment)],
     ]
+    if inv.commercial_components:
+        tech_rows.append(["Composants sous licence commerciale", "\n".join(commercial_line(c) for c in inv.commercial_components)])
     if inv.dependencies:
         tech_rows.append(["Dépendances clés", _fmt_inventory_items(_key_dependencies(inv.dependencies), limit=12)])
     _add_styled_table(doc, ["Composant technique", "Éléments détectés"], tech_rows)

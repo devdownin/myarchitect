@@ -394,12 +394,13 @@ def recommend_packs_for_inventory(
         packs.append("supply-chain-nis2")
 
     # 3. Frontend & RGAA
-    frontend_markers = {"react", "angular", "vue", "vue.js", "next.js", "nuxt", "svelte", "vite"}
+    frontend_markers = {"react", "angular", "angularjs", "vue", "vue.js", "next.js", "nuxt", "svelte", "vite"}
     if (
         frameworks & frontend_markers
         or bool(langs & {"typescript", "javascript"}) and any(
             k in d for d in deps for k in ("react", "vue", "@angular", "next", "svelte", "vite")
         )
+        or any("kendo" in f for f in frameworks)
         or "frontend" in heur_stacks
         or any(r.startswith("FE-") for r in heur_reqs)
     ):

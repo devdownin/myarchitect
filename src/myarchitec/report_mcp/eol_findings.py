@@ -26,7 +26,7 @@ def _label(item: dict[str, Any]) -> str:
     return f"{item['technology']} {item['version']}"
 
 
-def _locate(source_root: Path | None, rel_path: str, version: str) -> dict[str, Any] | None:
+def _locate(source_root: Path | None, rel_path: str, version: str, known_line: int | None = None) -> dict[str, Any] | None:
     """Première ligne du manifeste qui contient la version (preuve `fichier:ligne` vérifiable)."""
     if source_root is None or not rel_path or not version:
         return None
@@ -34,6 +34,8 @@ def _locate(source_root: Path | None, rel_path: str, version: str) -> dict[str, 
         lines = (source_root / rel_path).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
+    if known_line and known_line <= len(lines):  # la version installée n'est pas écrite dans le manifeste
+        return {"path": rel_path, "line": known_line, "excerpt": lines[known_line - 1].strip()[:300]}
     for idx, line in enumerate(lines, 1):
         if version in line:
             return {"path": rel_path, "line": idx, "excerpt": line.strip()}
@@ -54,7 +56,8 @@ def eol_signals(eol: dict[str, Any] | None, source_root: Path | None) -> list[di
         matches = []
         for it in items:
             for path in it.get("evidence_paths") or [it.get("evidence_path")]:
-                site = _locate(source_root, str(path or ""), str(it["version"]))
+                site = _locate(source_root, str(path or ""), str(it["version"]),
+                               it.get("evidence_line") if path == it.get("evidence_path") else None)
                 if site:
                     matches.append(site)
                     break
@@ -72,7 +75,7 @@ def eol_signals(eol: dict[str, Any] | None, source_root: Path | None) -> list[di
                 "severity_cap": cap,
                 "observation": (
                     f"Catalogue EOL {eol.get('catalog_version')} au {eol.get('reference_date')} : {detail}. "
-                    "Version lue dans le manifeste ; vérifier qu'aucun support étendu n'est souscrit."
+                    "Version lue dans le manifeste ou le fichier de verrouillage ; vérifier qu'aucun support étendu n'est souscrit."
                 ),
             }
         )

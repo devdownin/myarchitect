@@ -18,6 +18,7 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
 
 from .catalog_info import CATALOG_FILE_NAMES, IdentityResolver, read_catalog_file
+from .frontend import scan_frontend
 from .inventory import (
     BROKER_PATTERNS,
     DATASTORE_PATTERNS,
@@ -109,13 +110,12 @@ def _detect_frameworks_and_infra(files: list[Path], root: Path) -> tuple[list[st
             if f.name == "package.json":
                 if re.search(r'"react"', text, re.I):
                     frameworks.add("React")
-                if re.search(r'"@angular/core"', text, re.I):
-                    frameworks.add("Angular")
                 if re.search(r'"next"', text, re.I):
                     frameworks.add("Next.js")
                 if re.search(r'"express"|"fastify"|"@nestjs/core"', text, re.I):
                     frameworks.add("Node Backend")
 
+    frameworks.update(f["name"] for f in scan_frontend(root, files=files).frameworks())
     return sorted(frameworks), sorted(datastores), sorted(brokers), has_dockerfile, has_tests
 
 
