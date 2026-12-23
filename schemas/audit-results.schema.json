@@ -837,6 +837,17 @@
           "default": false,
           "title": "Is Quick Win",
           "type": "boolean"
+        },
+        "origin": {
+          "default": "auditor",
+          "enum": [
+            "deterministic",
+            "tool",
+            "auditor",
+            "human"
+          ],
+          "title": "Origin",
+          "type": "string"
         }
       },
       "required": [
@@ -877,6 +888,17 @@
           },
           "title": "Related Findings",
           "type": "array"
+        },
+        "origin": {
+          "default": "auditor",
+          "enum": [
+            "deterministic",
+            "tool",
+            "auditor",
+            "human"
+          ],
+          "title": "Origin",
+          "type": "string"
         }
       },
       "required": [

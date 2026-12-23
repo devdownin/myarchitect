@@ -142,8 +142,8 @@ def carry_previous(out: Path, project_slug: str, matrix: list[ComplianceEntry], 
     def linked(items: Any) -> list[str]:
         return [ids[i] for i in items or [] if i in ids]
 
-    risks = [RiskItem.model_validate({**r, "related_findings": linked(r.get("related_findings"))}) for r in old.get("risks") or []]
-    plan = [RemediationAction.model_validate({**a, "related_findings": linked(a.get("related_findings"))}) for a in old.get("remediation_plan") or []]
+    risks = [RiskItem.model_validate({**r, "related_findings": linked(r.get("related_findings"))}) for r in old.get("risks") or [] if r.get("origin") != "deterministic"]
+    plan = [RemediationAction.model_validate({**a, "related_findings": linked(a.get("related_findings"))}) for a in old.get("remediation_plan") or [] if a.get("origin") != "deterministic"]
     parts = [f"{n} {label}" for n, label in ((taken, "exigence(s)"), (reviewed + added, "constat(s)"), (len(risks), "risque(s)"),
                                              (len(plan), "action(s)")) if n]
     if parts:

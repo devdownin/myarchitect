@@ -85,6 +85,7 @@ flowchart TD
   # 3. Exporter le plan de remédiation P0–P3 vers GitHub Issues ou Jira
   myarchitec export-issues ./audit-output/audit-results.json --format github-md --out ./audit-output/remediation-issues.md
   ```
+- **Risques et plan préremplis :** chaque constat automatique porte l'impact, la correction et un exemple de sa règle. L'outil en tire un risque par thème et une action par règle, avec une charge indicative (`origin: deterministic`). Un constat contesté ou sous dérogation en sort ; vos propres risques et actions remplacent les propositions et sont repris à l'analyse suivante.
 - **Outils MCP équivalents (`--toolsets audit`) :** `run_pre_audit`, `bootstrap_audit`, `load_requirements`, `get_review_queue`, `export_review_sheet`, `apply_human_review`, `apply_batch_review`, `validate_audit_results`, `generate_audit_report`.
 - **Livrables produits :** `audit-results.json` (v1.2), `audit-architecture-<projet>-<date>.docx`, `audit-dashboard.html`, `architecture-overview.md`, `human-review.yml`, `remediation-issues.md`.
 - **Astuce :** si vous avez déjà produit les spécifications à l'étape 1, reliez-les à l'audit dans le Word de spécifications via `myarchitec spec-docx ./audit-output/specs --audit-results ./audit-output/audit-results.json`.

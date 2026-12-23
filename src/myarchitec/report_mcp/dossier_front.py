@@ -21,6 +21,7 @@ from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret
 
 from .pre_evaluation import _is_secondary
+from .remediation_guide import EXAMPLE, GENERIC_FIX
 from .whats_new import compare_dossiers, dossier_facts, render_whats_new, synthesis_line, update_state
 
 _BY_DOMAIN = {
@@ -30,7 +31,7 @@ _BY_DOMAIN = {
 }
 _RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 _SEVERITY = {"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible", "info": "info"}
-_GENERIC = "Confirmer ou contester l'indice"
+_GENERIC = GENERIC_FIX.split(" ;")[0]
 
 
 def _read(*paths: Path) -> dict[str, Any]:
@@ -141,6 +142,7 @@ def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], l
         action = f["recommendation"]
         if action.startswith(_GENERIC):
             action = "Confirmer, puis corriger ou accorder une dérogation."
+        action = action.split(EXAMPLE)[0]
         rows.append(((-1 if f["finding_id"] in blocking else _RANK[f["severity"]] + 2 * aside, int(f.get("confidence") == "low"), -(f.get("occurrences") or 1)), f["domain"], {
             "title": f["title"].removeprefix("[Indice automatique] ") + (" (à confirmer)" if pending and f.get("confidence") == "low" else ""),
             "severity": f["severity"], "evidence": _ref(proof["path"], proof.get("start_line")), "action": action}))

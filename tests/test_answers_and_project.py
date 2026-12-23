@@ -235,7 +235,7 @@ def test_saisies_conservees_d_une_analyse_a_l_autre(repo: Path, tmp_path: Path) 
         assert data["risks"][0]["related_findings"] == [by_title[title]["finding_id"]]
         assert notes[0].startswith("Saisies reprises de l'audit AUD-") and notes[0] in data["metadata"]["limitations"]
     bootstrap_audit_workspace(repo, out, render_png=False, keep_previous=False)
-    assert not _audit(out)["risks"]
+    assert all(r["origin"] == "deterministic" for r in _audit(out)["risks"])
 
 
 def test_saisie_non_reprise_quand_son_constat_disparait(repo: Path, tmp_path: Path) -> None:

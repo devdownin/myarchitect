@@ -33,6 +33,7 @@ from myarchitec.repo_mcp.db_access import is_test_path
 from .eol_findings import eol_signals, std034_status
 from .evidence import verify_source_slice
 from .kafka_findings import kafka_flow_signals
+from .remediation_guide import GENERIC_FIX, GENERIC_IMPACT, acceptance, guide_for, recommendation
 
 MAX_PROOFS_PER_FINDING = 3
 
@@ -306,7 +307,7 @@ def pre_evaluate(
 
     for sig in (
         _signals(heuristics, ast_analysis)
-        + kafka_flow_signals(kafka_flow)
+        + [{**s, "flow": True} for s in kafka_flow_signals(kafka_flow)]
         + eol_signals(eol_assessment, source_root)
         + _cycle_signals(dep_graph)
         + _static_analysis_signals(static_analysis)
@@ -324,6 +325,8 @@ def pre_evaluate(
         severity = _cap_severity(primary.severity, cap)
         if severity == Severity.CRITICAL and confidence == Confidence.LOW:
             confidence = Confidence.MEDIUM
+        flow = bool(sig.get("flow"))
+        guide = guide_for(sig["rule_id"], flow=flow)
         fid = f"F-AUTO-{len(findings) + 1:03d}"
         findings.append(
             Finding(
@@ -342,10 +345,10 @@ def pre_evaluate(
                 proofs=proofs,
                 occurrences=sig["occurrences"],
                 affected_components=sorted({p.path for p in proofs}),
-                impact="À qualifier par l'auditeur après lecture du code concerné.",
-                recommendation="Confirmer ou contester l'indice ; si confirmé, corriger les occurrences listées.",
+                impact=guide.impact if guide else GENERIC_IMPACT,
+                recommendation=recommendation(guide) if guide else GENERIC_FIX,
                 priority=_SEVERITY_PRIORITY[severity],
-                acceptance_criteria=f"La règle {sig['rule_id']} ne se déclenche plus ou l'écart est justifié.",
+                acceptance_criteria=acceptance(sig["rule_id"], flow=flow),
                 origin="deterministic",
             )
         )
