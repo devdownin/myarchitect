@@ -430,7 +430,7 @@ def _when(value: str | None, today: date, none: str) -> str:
     return value + (" (dépassée)" if days < 0 else f" (dans {days} jour{'s' if days > 1 else ''})" if days <= APPROACHING_DAYS else "")
 
 
-def _name(row: dict[str, Any]) -> str:
+def support_name(row: dict[str, Any]) -> str:
     name = PRODUCTS[row["product"]]["name"]
     return "Java" if row["generic_java"] else f"Java ({name})" if row["product"] in _JAVA else name
 
@@ -441,7 +441,7 @@ def support_rows(table: Iterable[dict[str, Any]], today: date | None = None) -> 
     out = []
     for r in table:
         info = PRODUCTS[r["product"]]
-        name = _name(r)
+        name = support_name(r)
         version = r["version"] + (" (minimum déclaré)" if r["version"].startswith(">") else "")
         cycle = info["cycles"].get(r["cycle"]) if r["cycle"] else None
         if cycle is None:
@@ -476,8 +476,8 @@ def support_notes(table: Sequence[dict[str, Any]], today: date | None = None) ->
                      + (f" {' ; '.join(oracle)}." if oracle else ""))
     if any(r["product"] in _JAVA and r["cycle"] == "8" for r in table):
         notes.append("Java 8 : l'audit le classe hors support (STD-034), même si des éditeurs le maintiennent.")
-    names = {r["product"]: _name(r) for r in table}
-    notes += [f"{_name(r)} {r['version']} : {r['note']}." for r in table if r["note"] and r["note"] != "version de Docker Compose"]
+    names = {r["product"]: support_name(r) for r in table}
+    notes += [f"{support_name(r)} {r['version']} : {r['note']}." for r in table if r["note"] and r["note"] != "version de Docker Compose"]
     compose = list(dict.fromkeys(names[r["product"]] for r in table if r["note"] == "version de Docker Compose"
                                  and r["version"] not in (UNSPECIFIED, FLOATING)))
     if compose:

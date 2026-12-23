@@ -614,7 +614,7 @@ def _append_capped_bullets(lines: list[str], heading: str, items: list[str], *, 
 
 
 _TABLE_CHANGES = {"created": "créée", "dropped": "supprimée", "renamed": "renommée", "modified": "modifiée", "access": "accès modifié"}
-_CHANGE_LABELS = {
+CHANGE_LABELS = {
     "table_added": "table ajoutée", "table_removed": "table retirée", "table_renamed": "table renommée", "table_created": "table créée",
     "table_dropped": "table supprimée", "table_recreated": "table recréée", "column_recreated": "colonne recréée", "column_added": "colonne ajoutée", "column_removed": "colonne retirée", "column_renamed": "colonne renommée",
     "column_created": "colonne créée", "column_dropped": "colonne supprimée", "type_changed": "type modifié", "length_changed": "longueur modifiée",
@@ -640,7 +640,7 @@ def _render_data_impact(lines: list[str], data: dict[str, Any]) -> None:
             for c in changes[:8]:
                 column = f" `{c['column']}`" if c["column"] else ""
                 where = " avant la PR" if c.get("side") == "base" else ""
-                rows[-1] += f"\n  - {label} : {_CHANGE_LABELS[c['kind']]}{column}, {c['detail']} (`{c['evidence']}`{where})"
+                rows[-1] += f"\n  - {label} : {CHANGE_LABELS[c['kind']]}{column}, {c['detail']} (`{c['evidence']}`{where})"
             if len(changes) > 8:
                 rows[-1] += f"\n  - {label} : {len(changes) - 8} autre(s) changement(s), dans `pr-impact.json`"
         if t["access"]:

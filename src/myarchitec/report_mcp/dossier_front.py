@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec import __version__
 from myarchitec.common.answers import ANSWERS_FILENAME, TOPIC_REQUIREMENTS, TOPICS, AnswerBook, write_answers_template
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import CAT_GO, CAT_GO_WITH_RESERVES, CAT_NO_GO, CAT_UNDETERMINED, compute_cat_verdict, format_score
@@ -20,6 +21,7 @@ from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret
 
 from .pre_evaluation import _is_secondary
+from .whats_new import compare_dossiers, dossier_facts, render_whats_new, synthesis_line, update_state
 
 _BY_DOMAIN = {
     "Sécurité & secrets": "Sécurité", "Conformité RGPD": "Responsable des données", "Release & Exploitation SRE": "Exploitation",
@@ -178,12 +180,14 @@ def _sum(n: int, one: str, many: str) -> str:
     return f"{n} {one if n < 2 else many}"
 
 
-def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], found: dict[str, list[dict[str, Any]]]) -> str:
+def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], found: dict[str, list[dict[str, Any]]],
+                     news: str = "") -> str:
     """Une page : ce que fait l'application, où elle en est, trois risques, les décisions attendues."""
     meta, src = audit.get("metadata") or {}, daa.get("source") or {}
     commit, branch = str(meta.get("commit") or src.get("commit") or ""), meta.get("branch") or src.get("branch")
     out = [f"# Synthèse : {project}", "", "_" + ", ".join(x for x in (f"{date.today().isoformat()}", f"branche {branch}" if branch else "",
                                                                        f"commit {commit[:8]}" if commit else "") if x) + "_", ""]
+    out += [news, ""] if news else []
     said = next((a for a in daa.get("answers") or [] if a["topic"] == "application.objet"), None)
     purpose = daa.get("purpose")
     if daa:
@@ -275,6 +279,9 @@ def write_front_docx(md: str, path: Path, project: str) -> str:
         if kind == "table":
             head, rows = body
             fixed = {("Risque", "Gravité", "Preuve", "Action"): [6.2, 1.8, 4.8, 4.0], ("Identifiant", "Exigence", "Bloquante"): [2.8, 11.8, 2.2],
+                     ("Exigence", "Avant", "Maintenant"): [10.8, 3.0, 3.0], ("Constat", "Gravité", "Preuve"): [9.0, 1.8, 6.0],
+                     ("Constat", "Gravité"): [15.0, 1.8], ("Constat", "Décision"): [13.6, 3.2],
+                     ("Table", "Changement", "Détail", "Preuve"): [3.4, 2.7, 6.2, 4.5], ("Charge", "Changement", "Détail", "Preuve"): [3.4, 2.7, 6.2, 4.5],
                      ("Identifiant", "Question", "Pourquoi"): [4.4, 6.8, 5.6], ("Identifiant", "Question", "Pourquoi", "Exigences liées"): [4.2, 5.8, 4.3, 2.5]}
             add_styled_table(doc, head, rows, col_widths_cm=fixed.get(tuple(head)), semantic_cols={head.index("Gravité")} if "Gravité" in head else None)
             doc.paragraphs[-1].paragraph_format.space_after = Pt(0)
@@ -298,7 +305,7 @@ def write_front_docx(md: str, path: Path, project: str) -> str:
 
 
 def write_dossier_front(output_dir: Path, project: str | None = None) -> dict[str, str]:
-    """Écrit ``synthese.md``, ``questions.md``, leurs versions Word et le fichier de réponses à compléter."""
+    """Écrit ``synthese.md``, ``quoi-de-neuf.md``, ``questions.md``, leurs versions Word et le fichier de réponses à compléter."""
     out = Path(output_dir)
     audit = _read(out / "audit-results.json")
     daa = _read(out / "daa" / "daa-knowledge.json", out / "daa-knowledge.json")
@@ -309,9 +316,15 @@ def write_dossier_front(output_dir: Path, project: str | None = None) -> dict[st
     ctx = current_project()
     found = collect_questions(audit, daa, dat)
     files: dict[str, str] = {}
-    for key, md in (("synthesis", render_synthesis(name, audit, daa, dat, found)),
+    previous = update_state(out, audit, daa, dat)
+    diff = compare_dossiers(previous, dossier_facts(audit, daa, dat, __version__)) if previous else None
+    if diff is None:
+        for old in (out / "quoi-de-neuf.md", out / "quoi-de-neuf.docx"):
+            old.unlink(missing_ok=True)
+    for key, md in (("synthesis", render_synthesis(name, audit, daa, dat, found, synthesis_line(diff) if diff else "")),
+                    *([("news", render_whats_new(name, diff))] if diff else []),
                     ("questions", render_questions(name, found, [*ctx.answers.problems, *(unused_answers(ctx.answers, daa, dat) if daa and dat else [])] if ctx else ()))):
-        stem = {"synthesis": "synthese", "questions": "questions"}[key]
+        stem = {"synthesis": "synthese", "news": "quoi-de-neuf", "questions": "questions"}[key]
         if contains_unredacted_secret(md):
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, f"Secret détecté dans {stem}.md.")
         (out / f"{stem}.md").write_text(_linked(md), encoding="utf-8")

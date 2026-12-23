@@ -724,7 +724,7 @@ def discover_project_topology(
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     cm = (
         IsolatedWorkspace(descriptor, extra_excludes=extra_excludes)
-        if descriptor.kind == SourceKind.GIT_REMOTE
+        if descriptor.kind == SourceKind.GIT_REMOTE or ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
         else nullcontext(Path(descriptor.resolved_root))
     )
     with cm as root:
