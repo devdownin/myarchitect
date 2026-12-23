@@ -1340,7 +1340,7 @@
           "type": "string"
         },
         "template_version": {
-          "default": "1.2.0",
+          "default": "1.3.0",
           "title": "Template Version",
           "type": "string"
         },
@@ -1370,7 +1370,7 @@
           "type": "string"
         },
         "version": {
-          "default": "1.2.0",
+          "default": "1.3.0",
           "title": "Version",
           "type": "string"
         }
@@ -2339,17 +2339,68 @@
       ],
       "title": "SourceSyncRecord",
       "type": "object"
+    },
+    "SupportedComponent": {
+      "description": "Composant principal et version lue dans le dépôt. Les dates sont calculées au rendu, depuis le catalogue embarqué.",
+      "properties": {
+        "product": {
+          "title": "Product",
+          "type": "string"
+        },
+        "generic_java": {
+          "default": false,
+          "title": "Generic Java",
+          "type": "boolean"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "cycle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cycle"
+        },
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        },
+        "count": {
+          "default": 1,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "product",
+        "version",
+        "evidence"
+      ],
+      "title": "SupportedComponent",
+      "type": "object"
     }
   },
   "description": "Modèle de connaissance centralisé dont le DAT est une vue documentaire.",
   "properties": {
     "schema_version": {
-      "default": "1.2.0",
+      "default": "1.3.0",
       "title": "Schema Version",
       "type": "string"
     },
     "template_version": {
-      "default": "1.2.0",
+      "default": "1.3.0",
       "title": "Template Version",
       "type": "string"
     },
@@ -2481,6 +2532,13 @@
         "$ref": "#/$defs/QualifiedFact"
       },
       "title": "Constraints",
+      "type": "array"
+    },
+    "support": {
+      "items": {
+        "$ref": "#/$defs/SupportedComponent"
+      },
+      "title": "Support",
       "type": "array"
     },
     "architecture_strategy": {

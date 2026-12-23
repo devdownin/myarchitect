@@ -1197,7 +1197,7 @@ def scan_roots(
             desc = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
             cm = (
                 IsolatedWorkspace(desc, extra_excludes=extra_excludes)
-                if desc.kind == SourceKind.GIT_REMOTE
+                if desc.kind == SourceKind.GIT_REMOTE or ref is not None and desc.kind == SourceKind.GIT_LOCAL
                 else nullcontext(Path(desc.resolved_root))
             )
             root = stack.enter_context(cm)

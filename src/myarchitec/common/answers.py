@@ -225,14 +225,89 @@ answers:
 
 
 def _entry(q: dict[str, Any]) -> str:
-    def scalar(v: str) -> str:
-        return yaml.safe_dump(v, allow_unicode=True, width=10**6, default_style='"').strip()
-
-    lines = [f"  - id: {q['topic']}", f"    question: {scalar(str(q['question']))}", f"    recipient: {scalar(str(q['recipient']))}",
+    lines = [f"  - id: {q['topic']}", f"    question: {_quoted(str(q['question']))}", f"    recipient: {_quoted(str(q['recipient']))}",
              '    answer: ""']
     if _REQ_ID_RE.match(str(q["topic"])):
         lines.append('    status: ""')
     return "\n".join([*lines, '    author: ""', '    date: ""', '    evidence: ""']) + "\n"
+
+
+def _quoted(value: str) -> str:
+    return str(yaml.safe_dump(value, allow_unicode=True, width=10**6, default_style='"')).strip()
+
+
+def set_answer(text: str, question: dict[str, Any], values: dict[str, Any], *, today: date | None = None) -> str:
+    """Le texte du fichier avec cette réponse saisie ou remplacée ; le reste, commentaires compris, ne bouge pas.
+
+    ``values`` porte ``answer``, ``author``, ``date``, ``evidence``, ``status``, ``expires`` et ``override`` ; un champ vide
+    efface la valeur. Une réponse que l'analyse ne reprendrait pas est refusée avec sa raison (``ValueError``).
+    """
+    key = str(question["topic"])
+    fields: dict[str, Any] = {k: _text(values.get(k)) for k in ("answer", "author", "date", "evidence", "status", "expires")}
+    fields["override"] = values.get("override") is True
+    erase = not fields["answer"] and not fields["status"]
+    if erase:
+        fields = dict.fromkeys(fields, "") | {"override": False}
+    if fields["status"] == "waived" and not fields["expires"]:
+        raise ValueError("Une dérogation doit porter une date de fin.")
+    base = text if text.strip() else _HEADER
+    if re.search(r"^answers: *\[ *\] *$", base, re.M):
+        base = re.sub(r"^answers: *\[ *\] *$", "answers:", base, count=1, flags=re.M)
+
+    def entries(content: str) -> tuple[list[Any], list[Any]]:
+        try:
+            root, data = yaml.compose(content, Loader=yaml.SafeLoader), yaml.safe_load(content)
+        except (yaml.YAMLError, RecursionError, ValueError) as exc:
+            raise ValueError("Le fichier de réponses n'est pas un YAML valide : corrigez-le d'abord.") from exc
+        if not isinstance(root, yaml.MappingNode) or not isinstance(data, dict) or "answers" not in data:
+            raise ValueError("Le fichier de réponses doit contenir une liste `answers`.")
+        rows = data["answers"] or []
+        if not isinstance(rows, list):
+            raise ValueError("Le fichier de réponses doit contenir une liste `answers`.")
+        return rows, next(v.value for k, v in root.value if k.value == "answers") if rows else []
+
+    rows, nodes = entries(base)
+    at = next((i for i, r in enumerate(rows) if isinstance(r, dict) and _text(r.get("id")) == key), None)
+    if at is None:
+        base += ("" if base.endswith("\n") else "\n") + _entry(question)
+        rows, nodes = [*rows, None], entries(base)[1]
+        at = len(rows) - 1
+    if len(nodes) != len(rows) or not isinstance(nodes[at], yaml.MappingNode) or nodes[at].flow_style:
+        raise ValueError(f"La mise en forme du fichier ne permet pas d'y inscrire `{key}` sans risque : complétez-le à la main.")
+    node = nodes[at]
+    present = {k.value: v for k, v in node.value}
+    edits: list[tuple[int, int, str]] = []
+    missing = []
+    for name, value in fields.items():
+        # ``override`` et ``expires`` ne sont écrits que s'ils servent.
+        new = ("true" if value else "false") if name == "override" else _quoted(str(value))
+        if name in present:
+            v = present[name]
+            old = base[v.start_mark.index:v.end_mark.index]
+            edits.append((v.start_mark.index, v.end_mark.index, (" " if not old and base[v.start_mark.index - 1] == ":" else "") + new + ("\n" if old.endswith("\n") else "")))
+        elif value:
+            missing.append(f"{name}: {new}")
+    if missing:
+        first = node.value[min(1, len(node.value) - 1)][0].start_mark  # après ``id``, s'il n'est pas seul
+        line = base.rfind("\n", 0, first.index) + 1
+        lead = base[line:first.index]  # « - » compris : on insère avant la première clé, à son retrait
+        pad = "\n" + " " * len(lead)
+        edits.append((first.index, first.index, pad.join(missing) + pad))
+    for start, end, new in sorted(edits, reverse=True):
+        base = base[:start] + new + base[end:]
+
+    after, _nodes = entries(base)
+    want = {k: v for k, v in fields.items() if v}
+    got = {k: (v if k == "override" else _text(v)) for k, v in after[at].items() if k in fields and v} if len(after) == len(rows) and isinstance(after[at], dict) else None
+    if got != want or [r for i, r in enumerate(after) if i != at] != [r for i, r in enumerate(rows) if i != at]:
+        raise ValueError(f"La mise en forme du fichier ne permet pas d'y inscrire `{key}` sans risque : complétez-le à la main.")
+    if not erase:
+        book = parse_answers(base, today=today)
+        if key not in book.answers or book.answers[key].answer != fields["answer"]:
+            ref = f"`{ANSWERS_FILENAME}:{_nodes[at].start_mark.line + 1}` : "
+            reason = next((p.removeprefix(ref) for p in book.problems if p.startswith(ref)), f"`{key}` ne peut pas être reprise.")
+            raise ValueError(reason[0].upper() + reason[1:].replace(" Réponse non reprise.", ""))
+    return base
 
 
 def write_answers_template(path: Path, questions: Sequence[dict[str, Any]]) -> int:

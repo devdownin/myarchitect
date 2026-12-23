@@ -50,6 +50,7 @@ from myarchitec.report_mcp.dossier_front import write_dossier_front
 from myarchitec.report_mcp.graph_builder import build_unified_graph, migrate_dossier_to_graph
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
+from myarchitec.report_mcp.whats_new import remember_dossier
 from myarchitec.report_mcp.requirements import (
     default_referential_path,
     list_requirement_packs,
@@ -656,6 +657,7 @@ def run_analyze(
     with_specs: bool | None = None,
     answers_path: str | Path | None = None,
     fresh: bool = False,
+    previous: str | Path | None = None,
 ) -> dict[str, Any]:
     """Point d'entrée unique (`analyze`) : détecte la cible et génère le dossier complet adapté.
 
@@ -673,7 +675,7 @@ def run_analyze(
     with use_project(source_path, ref=ref, output_dirs=(out,), answers_path=answers_path) as project:
         cfg = project.config
         return _analyze(
-            source_path, diag, cfg, output_dir=output_dir, ref=ref, allow_exec=allow_exec, strict=strict, open_browser=open_browser, fresh=fresh,
+            source_path, diag, cfg, output_dir=output_dir, ref=ref, allow_exec=allow_exec, strict=strict, open_browser=open_browser, fresh=fresh, previous=previous,
             profile=profile or cfg.profile or "auto",  # type: ignore[arg-type]
             audience=audience or cfg.audience or "full",  # type: ignore[arg-type]
             packs=packs or ",".join(cfg.packs) or None,
@@ -695,6 +697,7 @@ def _analyze(
     open_browser: bool,
     with_specs: bool,
     fresh: bool,
+    previous: str | Path | None = None,
 ) -> dict[str, Any]:
     from myarchitec.daa import generate_daa
     from myarchitec.dat import generate_dat
@@ -715,6 +718,11 @@ def _analyze(
     else:
         out = (Path("./audit-output") / diag["suggested_subdir"]).resolve()
     out.mkdir(parents=True, exist_ok=True)
+
+    if previous is not None and not remember_dossier(out, previous):
+        raise AuditError(ErrorCode.INVALID_INPUT, f"Aucun dossier MyArchitec lisible dans `{previous}`.")
+    if previous is None and effective_profile != "portfolio":
+        remember_dossier(out)
 
     stale_specs = not with_specs and any((out / "specs" / name).is_file() for name in SPEC_FILENAMES)
     pack_list = [p.strip() for p in packs.split(",") if p.strip()] if packs else ["auto"]
@@ -892,6 +900,8 @@ def main(argv: list[str] | None = None) -> int:
     p_an.add_argument("--with-specs", action="store_true",
                       help="Rédige aussi la spécification fonctionnelle et technique (01 à 03, Word, HTML).")
     p_an.add_argument("--answers", default=None, help="Fichier de réponses (défaut : myarchitec.answers.yml du dépôt, puis du dossier de sortie).")
+    p_an.add_argument("--previous", default=None, metavar="DOSSIER",
+                      help="Dossier précédent auquel comparer (défaut : celui du dossier de sortie). Utile en CI, où la sortie est vide.")
     p_an.add_argument("--fresh", action="store_true", help="Repart de zéro : ne reprend pas les saisies de l'audit précédent.")
     p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
     p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -1424,6 +1434,7 @@ def main(argv: list[str] | None = None) -> int:
                 with_specs=True if args.with_specs else None,
                 answers_path=args.answers,
                 fresh=args.fresh,
+                previous=args.previous,
             )
         except AuditError as exc:
             if args.json:

@@ -345,10 +345,10 @@ def test_eol_catalog_sync_and_workflows_and_dockerfile(tmp_path: Path) -> None:
     shutil.copyfile(DEFAULT_CATALOG_PATH, cat_copy)
 
     def fake_fetcher(slug: str) -> list[dict]:
-        if slug == "openjdk":
-            return [{"cycle": "26", "eol": "2034-09-30"}]
+        if slug == "eclipse-temurin":
+            return [{"cycle": "99", "eol": "2034-09-30", "lts": True, "support": False}]
         if slug == "dotnet":
-            return [{"cycle": "11.0", "eol": "2029-11-12"}]
+            return [{"cycle": "12", "eol": "2029-11-12", "lts": False}]
         return []
 
     sync_res = sync_eol_catalog(
@@ -360,9 +360,9 @@ def test_eol_catalog_sync_and_workflows_and_dockerfile(tmp_path: Path) -> None:
     assert sync_res["changed"] is True
     assert sync_res["written"] is True
     updated = json.loads(cat_copy.read_text(encoding="utf-8"))
-    assert updated["java"]["26"] == "2034-09-30"
-    assert updated["dotnet"]["net11.0"] == "2029-11-12"
-    assert updated["java"]["17"] == "2029-10-31"
+    assert updated["products"]["eclipse-temurin"]["cycles"]["99"] == {"eol": "2034-09-30", "support": False, "lts": True}
+    assert updated["products"]["dotnet"]["cycles"]["12"] == {"eol": "2029-11-12"}
+    assert updated["products"]["eclipse-temurin"]["cycles"]["17"]["eol"] == "2029-01-31"
 
     # Rétrocompatibilité evaluate_eol_status
     eol_eval = evaluate_eol_status(

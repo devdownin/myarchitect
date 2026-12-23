@@ -7,8 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-DAT_SCHEMA_VERSION = "1.2.0"
-DAT_TEMPLATE_VERSION = "1.2.0"
+DAT_SCHEMA_VERSION = "1.3.0"
+DAT_TEMPLATE_VERSION = "1.3.0"
 DAT_GENERATOR_NAME = "MyArchitec Auto-DAT Engine"
 
 
@@ -328,6 +328,18 @@ class OpenQuestion(DatBaseModel):
     why: str
 
 
+class SupportedComponent(DatBaseModel):
+    """Composant principal et version lue dans le dépôt. Les dates sont calculées au rendu, depuis le catalogue embarqué."""
+
+    product: str
+    generic_java: bool = False
+    version: str
+    cycle: str | None = None
+    evidence: str
+    note: str = ""
+    count: int = 1
+
+
 class AnsweredQuestion(DatBaseModel):
     """Réponse signée d'une personne (`myarchitec.answers.yml`), déclarée et non lue dans le code."""
 
@@ -483,6 +495,7 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     answered_questions: list[AnsweredQuestion] = Field(default_factory=list)
     facts: list[QualifiedFact] = Field(default_factory=list)
     constraints: list[QualifiedFact] = Field(default_factory=list)
+    support: list[SupportedComponent] = Field(default_factory=list)
     architecture_strategy: list[QualifiedFact] = Field(default_factory=list)
     containers: list[ContainerBlock] = Field(default_factory=list)
     dynamics: list[FlowScenario] = Field(default_factory=list)
