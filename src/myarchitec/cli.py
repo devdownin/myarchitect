@@ -2220,6 +2220,9 @@ def main(argv: list[str] | None = None) -> int:
             res_probe["ok"] = bool(res_probe["ok"] and imp_res["ok"])
             if imp_res.get("error"):
                 res_probe["errors"].append(imp_res["error"])
+            elif imp_res["proposed_count"]:
+                res_probe["next_steps"] = [s for s in res_probe["next_steps"] if "--import-skills" not in s]
+                res_probe["next_steps"].append("Approuver les compétences proposées dans Kex (Compétences).")
         if args.json:
             print(json.dumps(res_probe, indent=2, ensure_ascii=False))
         else:
@@ -2230,10 +2233,19 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Kex-anHarness ({res_probe['kex_url']}) -> connexion '{res_probe['connection_name']}': "
                 f"trouvée={res_probe['server_found']}, initialisée={res_probe['initialized']}, "
-                f"outils={res_probe['tools_count']}{skills_msg}"
+                f"outils={res_probe['tools_count']}/{res_probe['tools_reported']}{skills_msg}"
+            )
+            approved = res_probe["skills_approved"]
+            print(
+                "  Compétences approuvées : "
+                + ("inconnu" if approved is None else f"{len(approved)}/{res_probe['skills_published']}")
             )
             for err in res_probe["errors"]:
                 print(f"  - {err}", file=sys.stderr)
+            for warning in res_probe["warnings"]:
+                print(f"  ! {warning}")
+            for step in res_probe["next_steps"]:
+                print(f"  > {step}")
         return 0 if res_probe["ok"] else 1
 
     if args.command == "mcp":

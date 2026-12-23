@@ -13,6 +13,8 @@ services:
       - "8090"
       - --path
       - /mcp
+      - --toolsets
+      - ${MYARCHITEC_TOOLSETS:-all}
       - --serve-reports
       - /audit-output
     environment:
@@ -59,6 +61,12 @@ services:
       MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
       KEX_GOVERN_MYARCHITEC_EXEC: ${KEX_GOVERN_MYARCHITEC_EXEC:-true}
       KEX_GOVERN_MYARCHITEC_REVIEW: ${KEX_GOVERN_MYARCHITEC_REVIEW:-true}
+      # Résultats d'audit mis en forme sous la réponse ; livrables ouverts d'un clic par le relais de Kex,
+      # qui garde le jeton de MyArchitec (le navigateur n'a pas à joindre :8090)
+      KEX_UI_A2UI_ENABLED: ${KEX_UI_A2UI_ENABLED:-true}
+      KEX_UI_A2UI_AUDIT_REPORTS_UPSTREAM_URL: http://myarchitec-mcp:8090/reports/
+      KEX_UI_A2UI_AUDIT_REPORTS_OUTPUT_ROOT: /audit-output
+      KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY: ${KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY:-}
       KEX_AGENT_TOOLS_READ_CACHE_ENABLED: ${KEX_AGENT_TOOLS_READ_CACHE_ENABLED:-true}
       SPRING_AI_MCP_CLIENT_REQUEST_TIMEOUT: ${KEX_MCP_REQUEST_TIMEOUT:-120s}
       SPRING_AI_TOOLS_LIMITS_MAX_TOTAL_TOOL_CALLS: ${KEX_MAX_TOOL_CALLS:-30}

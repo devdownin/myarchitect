@@ -7,11 +7,13 @@ import json
 from pathlib import Path
 import re
 import threading
+from urllib.parse import urlsplit
 import uuid
 import webbrowser
 from typing import Any, Literal
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
@@ -577,7 +579,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div id="panelIntegrations" class="panel" role="tabpanel">
     <section>
-      <h2>Connecter Gemini, Claude, ChatGPT &amp; Codex</h2>
+      <h2>Connecter Gemini, Claude, ChatGPT, Codex &amp; Kex-anHarness</h2>
       <div class="row-inline" style="margin-bottom:12px;">
         <div style="min-width:180px;">
           <label class="fld" for="intProfile">Profil d’autorisation</label>
@@ -600,9 +602,28 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
         <button type="button" class="chip-btn" data-int-client="claude" onclick="setIntClientTab('claude')">Claude Code / Desktop</button>
         <button type="button" class="chip-btn" data-int-client="chatgpt" onclick="setIntClientTab('chatgpt')">ChatGPT (HTTP)</button>
         <button type="button" class="chip-btn" data-int-client="codex" onclick="setIntClientTab('codex')">Codex CLI</button>
+        <button type="button" class="chip-btn" data-int-client="kex-anharness" onclick="setIntClientTab('kex-anharness')">Kex-anHarness</button>
       </div>
       <div id="intAllInOne" class="step-box" style="margin-bottom:16px;"></div>
       <div id="intGrid" class="grid"></div>
+      <div id="kexProbeBox" class="step-box" style="margin-top:16px;display:none;">
+        <h3>Vérifier le raccordement à Kex-anHarness</h3>
+        <div class="row-inline">
+          <div style="flex:2;min-width:220px;">
+            <label class="fld" for="kexUrl">Adresse de Kex</label>
+            <input type="text" id="kexUrl" value="http://127.0.0.1:8081" />
+          </div>
+          <div style="flex:2;min-width:220px;">
+            <label class="fld" for="kexKey">Clé API de Kex (<code>KEX_AGENT_API_KEY</code>, non enregistrée)</label>
+            <input type="password" id="kexKey" autocomplete="off" />
+          </div>
+        </div>
+        <div class="row-inline" style="margin-top:10px;">
+          <button type="button" class="btn btn-primary" id="kexProbeBtn" onclick="probeKex(false)">Vérifier</button>
+          <button type="button" class="btn" id="kexImportBtn" onclick="probeKex(true)">Proposer les compétences à Kex</button>
+        </div>
+        <div id="kexProbeResult" role="status" aria-live="polite" style="margin-top:10px;"></div>
+      </div>
       <div id="intApplyBox" class="step-box" style="margin-top:16px;">
         <h3>Appliquer directement la configuration dans un dossier local</h3>
         <div class="row-inline">
@@ -1920,7 +1941,9 @@ function renderIntegrationsView() {
     allBox.style.display = 'none';
     allBox.innerHTML = '';
   }
-  const order = INT_CLIENT_TAB === 'all' ? ['gemini', 'claude', 'chatgpt', 'codex'] : [INT_CLIENT_TAB];
+  const order = INT_CLIENT_TAB === 'all' ? ['gemini', 'claude', 'chatgpt', 'codex', 'kex-anharness'] : [INT_CLIENT_TAB];
+  document.getElementById('kexProbeBox').style.display = INT_CLIENT_TAB === 'kex-anharness' ? 'block' : 'none';
+  document.getElementById('intApplyBox').style.display = INT_CLIENT_TAB === 'kex-anharness' ? 'none' : 'block';
   document.getElementById('intGrid').innerHTML = order.map(key => {
     const item = data[key];
     if (!item) return '';
@@ -1932,7 +1955,9 @@ function renderIntegrationsView() {
     if (item.config_json) blocks += makeCopyBlock('JSON MCP', item.config_json, true);
     if (item.config_toml) blocks += makeCopyBlock('TOML MCP', item.config_toml, true);
     if (item.instructions_markdown) blocks += makeCopyBlock('Instructions système (' + (item.instructions_file || '') + ')', item.instructions_markdown, true);
-    const hint = item.https_tunnel_hint ? '<p class="muted">' + escHtml(item.https_tunnel_hint) + '</p>' : '';
+    (item.blocks || []).forEach(b => { blocks += makeCopyBlock(b.label, b.text, false); });
+    const hintText = item.hint || item.https_tunnel_hint;
+    const hint = hintText ? '<p class="muted">' + escHtml(hintText) + '</p>' : '';
     return '<article class="card"><div class="card-head"><h3>' + escHtml(item.title) + '</h3><span class="pill pill-ok">' + escHtml(key.toUpperCase()) + '</span></div>'
       + hint + blocks + '</article>';
   }).join('');
@@ -1944,6 +1969,47 @@ async function loadIntegrations() {
   if (!resp.ok) return;
   INT_DATA = await resp.json();
   renderIntegrationsView();
+}
+async function probeKex(importSkills) {
+  const box = document.getElementById('kexProbeResult');
+  const buttons = [document.getElementById('kexProbeBtn'), document.getElementById('kexImportBtn')];
+  buttons.forEach(b => { b.disabled = true; });
+  box.innerHTML = '<p class="muted">Lecture de Kex…</p>';
+  try {
+    const resp = await fetch('/api/kex/probe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kex_url: document.getElementById('kexUrl').value.trim(),
+        api_key: document.getElementById('kexKey').value,
+        import_skills: Boolean(importSkills)
+      })
+    });
+    const data = await resp.json();
+    if (!resp.ok) { box.innerHTML = '<p style="color:#991B1B;">' + escHtml(data.message || 'Vérification impossible.') + '</p>'; return; }
+    box.innerHTML = renderKexProbe(data);
+  } catch (e) {
+    box.innerHTML = '<p style="color:#991B1B;">Le Studio ne répond pas.</p>';
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+  }
+}
+function renderKexProbe(d) {
+  const line = (state, label, text) => '<li><span class="pill ' + ({ ok: 'pill-ok', warn: 'pill-warn', ko: 'pill-bad' }[state] || 'pill-muted') + '">'
+    + ({ ok: 'OK', warn: 'À revoir', ko: 'En échec' }[state] || 'Inconnu') + '</span> <strong>' + escHtml(label) + '</strong> : ' + escHtml(text) + '</li>';
+  const rows = [line(d.initialized ? 'ok' : 'ko', 'Connexion', d.initialized ? 'MyArchitec ' + (d.server_version || '') + ' répond à Kex' : (d.errors[0] || 'non établie'))];
+  if (d.initialized) {
+    rows.push(line(d.tools_count ? 'ok' : 'ko', 'Outils', d.tools_count + ' offerts au modèle sur ' + d.tools_reported));
+    rows.push(line(d.ungoverned_tools.length ? 'warn' : 'ok', 'Approbations', d.ungoverned_tools.length
+      ? 'appelables sans approbation : ' + d.ungoverned_tools.join(', ') : 'décisions et exécution de code réservées à un humain'));
+    rows.push(d.skills_approved === null ? line('', 'Compétences', 'non lues')
+      : line(d.skills_approved.length === d.skills_published ? 'ok' : 'warn', 'Compétences', d.skills_approved.length + ' approuvée(s) sur ' + d.skills_published
+        + (d.skills_pending && d.skills_pending.length ? ', ' + d.skills_pending.length + ' en attente' : '')));
+  }
+  const imp = d.skills_import;
+  const impTxt = !imp ? '' : '<p>' + escHtml(imp.error || (imp.proposed_count + ' compétence(s) proposée(s) à Kex, à approuver par un humain.')) + '</p>';
+  const steps = d.next_steps.length ? '<div class="rv-label">À faire</div><ol>' + d.next_steps.map(s => '<li>' + escHtml(s) + '</li>').join('') + '</ol>' : '';
+  return '<ul style="list-style:none;padding:0;display:grid;gap:8px;">' + rows.join('') + '</ul>' + impTxt + steps;
 }
 async function applyIntegrationSetup(dryRun) {
   const client = document.getElementById('intClientApply')?.value || 'all';
@@ -2997,6 +3063,32 @@ def create_studio_app(
         except AuditError as exc:
             return _audit_error_response(exc)
 
+    async def api_kex_probe(request: Request) -> Response:
+        """Sonde Kex depuis le Studio. La clé sert à cet appel et n'est ni gardée ni renvoyée."""
+        from myarchitec.common.kex_integration import import_kex_skills, probe_kex_integration
+
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"error": "invalid_input", "message": "Contenu JSON attendu."}, status_code=415)
+        data = await request.json()
+        if not isinstance(data, dict):
+            return JSONResponse({"error": "invalid_input", "message": "Objet JSON attendu."}, status_code=400)
+        kex_url = str(data.get("kex_url") or "").strip()
+        parts = urlsplit(kex_url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return JSONResponse(
+                {"error": "invalid_input", "message": "Adresse de Kex attendue, par exemple http://127.0.0.1:8081."},
+                status_code=400,
+            )
+        api_key = str(data.get("api_key") or "").strip()
+        imported = None
+        if data.get("import_skills"):
+            imported = await run_in_threadpool(import_kex_skills, kex_url, api_key)
+        # Après l'import : l'état affiché compte les compétences qui viennent d'être proposées.
+        result = await run_in_threadpool(probe_kex_integration, kex_url, api_key)
+        if imported is not None:
+            result["skills_import"] = imported
+        return JSONResponse(result)
+
     async def api_integrations_apply(request: Request) -> Response:
         from myarchitec.cli import run_setup
 
@@ -3388,6 +3480,7 @@ def create_studio_app(
         Route("/api/packs/recommend", api_packs_recommend, methods=["POST"]),
         Route("/api/integrations", api_integrations, methods=["GET"]),
         Route("/api/integrations/apply", api_integrations_apply, methods=["POST"]),
+        Route("/api/kex/probe", api_kex_probe, methods=["POST"]),
         Route("/api/jobs", api_jobs_list, methods=["GET"]),
         Route("/api/jobs", api_jobs_create, methods=["POST"]),
         Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),

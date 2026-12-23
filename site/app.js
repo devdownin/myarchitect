@@ -83,11 +83,11 @@
     { uri: "myarchitec://schemas/myarchitec-graph", desc: "JSON Schema canonique AKM v2 (myarchitec-graph.schema.json)." },
     { uri: "myarchitec://schemas/spec-registry", desc: "JSON Schema du registre typé des spécifications (spec-registry.schema.json)." },
     { uri: "myarchitec://templates/dat-arc42", desc: "Gabarit Handlebars arc42 utilisé par generate_dat." },
-    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (13 compétences ≤ 3 000 car. + templates dynamiques)." }
+    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (14 compétences ≤ 3 000 car. + templates dynamiques)." }
   ];
 
   const MCP_RESOURCE_TEMPLATES = [
-    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 13 Agent Skills condensés Kex (≤ 3 000 car., SHA-256)." },
+    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 14 Agent Skills condensés Kex (≤ 3 000 car., SHA-256)." },
     { uri: "myarchitec://audits/{audit_id}", desc: "Lecture directe d'un audit-results.json par identifiant ou slug." },
     { uri: "myarchitec://dossiers/{dossier_id}/graph", desc: "Lecture directe du graphe canonique AKM v2 (myarchitec-graph.json)." },
     { uri: "myarchitec://dossiers/{dossier_id}/spec-registry", desc: "Lecture directe du registre typé des spécifications (spec-registry.json)." },

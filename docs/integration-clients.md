@@ -7,7 +7,7 @@ Ce guide explique comment brancher les skills [`software-architecture-audit`](..
 > | Besoin | Mode recommandé | Pourquoi ? |
 > |---|---|---|
 > | **Analyser vite en local ou sans LLM** | CLI `myarchitec` + Studio (`myarchitec ui`) | Déterministe, 100 % offline, idéal pour démarrer en 2 min |
-> | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 62 outils MCP + 13 skills en lecture seule |
+> | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 62 outils MCP + 14 skills en lecture seule |
 > | **Contrôler chaque Pull Request automatiquement** | GitHub Actions (`pre-audit`, `impact-pr`) | Zéro coût LLM, détection `STALE` et portes qualité bloquantes |
 > | **Exécuter en environnement isolé / air-gapped** | Docker (`docker-compose.audit.yml`) | Cible montée `:ro`, réseau coupé, image GHCR reproductible |
 > | **Gouverner une équipe avec validation humaine** | Stack `Kex-anHarness` + MCP HTTP (`--serve-reports`) | Politique `governed-only`, Bearer/OIDC, cache lecture et galerie `/reports/` |
@@ -120,7 +120,30 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 
 [`devdownin/Kex-anHarness`](https://github.com/devdownin/Kex-anHarness) (`ghcr.io/devdownin/kex-agent-ai:latest` / `compagnonsdudev/kex-agent-ai:latest`) consomme les serveurs MCP via **Streamable HTTP** (`spring.ai.mcp.client.streamable-http.connections.*`) ou `stdio`, et expose à la fois une **console experte** (`/`) et un **espace utilisateur** (`/app`).
 
-### Option A — Déploiement clé en main avec Docker Compose (recommandé)
+### Le plus court — l'agent préréglé sur OpenRouter
+
+[`docker-compose.openrouter.yml`](../docker-compose.openrouter.yml) démarre MyArchitec et Kex déjà raccordés, avec OpenRouter comme modèle. Une seule valeur est obligatoire, la [clé OpenRouter](https://openrouter.ai/keys) ; sans elle, Compose refuse de démarrer et le dit.
+
+```bash
+# Linux / macOS
+OPENROUTER_API_KEY=sk-or-v1-... AUDIT_TARGET=/chemin/du/depot \
+  docker compose -f docker-compose.openrouter.yml up -d
+```
+
+```powershell
+# PowerShell
+$env:OPENROUTER_API_KEY = "sk-or-v1-..."
+$env:AUDIT_TARGET = "C:\mon\projet"
+docker compose -f docker-compose.openrouter.yml up -d
+```
+
+Ouvrir ensuite `http://localhost:8081/app` avec la clé `KEX_AGENT_API_KEY` (`changeme` par défaut, à remplacer hors d'un poste local).
+
+- **Modèle :** `openai/gpt-oss-120b:free` par défaut, soumis aux quotas de l'offre gratuite. `OPENROUTER_MODEL` en choisit un autre, qui doit savoir appeler des outils.
+- **Confidentialité :** les demandes et les résultats d'outils, extraits de code compris, partent chez OpenRouter puis chez le fournisseur du modèle. Pour un code qui ne doit pas sortir, prendre Ollama (option A).
+- Les autres réglages du `.env` et les surcouches `compose/*.yml` s'emploient comme dans l'option A.
+
+### Option A — Docker Compose, fournisseur de modèle au choix
 1. Copier [`.env.kex-anharness.example`](../.env.kex-anharness.example) vers `.env` (ou [`env.kex-anharness.example.cmd`](../env.kex-anharness.example.cmd) vers `env.kex-anharness.cmd` puis `call env.kex-anharness.cmd` sous Windows `cmd.exe`), puis renseigner `KEX_AGENT_API_KEY`, `AUDIT_TARGET`, optionnellement `MYARCHITEC_MCP_AUTH_TOKEN` (recommandé hors `127.0.0.1`), et l'un des 3 modes LLM natifs de `Kex-anHarness` :
    - **Anthropic (défaut) :** `KEX_AGENT_LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` ;
    - **OpenRouter :** `KEX_AGENT_LLM_PROVIDER=openai` + `OPENROUTER_API_KEY` (+ `OPENROUTER_MODEL`) ;
@@ -152,8 +175,10 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
 3. Vérifier la connexion et consulter les interfaces :
    - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur, avec l'ensemble `./skills:/app/skills:ro` monté en lecture seule).
    - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`, `/reports/dat/dat.html`, `/reports/specs/specs-dashboard.html`, `/reports/dossier-index.md`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré ; les outils de rendu renvoient directement les URLs dans `report_urls`, et dès que `specs/` est présent, `audit-dashboard.html` inclut les onglets Spécifications fonctionnelles & techniques.
-   - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `apply_human_review`, `manage_dat_mapping`, `review_dat_decision`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, `read_source_slice`, `compare_dat`, `get_review_queue`, outils Repowise) utilisent le `read-cache` (5–15 min). Le filtrage `--toolsets` (`audit`, `specs`, `dat`, `kafka`, `argos`, `exec`) permet en outre de restreindre le catalogue MCP exposé.
-   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **13 compétences MyArchitec** (`software-architecture-audit`, `software-specification-discovery`, les 6 `spec-*` et les 5 skills Evol 3 `architecture-diff-and-impact`, `cross-deliverable-validation`, `adr-lifecycle`, `architecture-review-brief`, `multi-repository-mapping`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de `Kex-anHarness`, cliquez sur **Découvrir les compétences** puis **Proposer à Kex** (revue humaine `PENDING`), ou lancez l'import via CLI :
+   - **Vues et livrables :** Kex met en forme les résultats d'audit sous ses réponses et ouvre les livrables par son propre relais, sans exposer le jeton de MyArchitec (`KEX_UI_A2UI_ENABLED=true` par défaut ici). Fixer `KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY` pour que les liens survivent à un redémarrage.
+   - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `set_human_review`, `apply_human_review`, `apply_batch_review`, `manage_dat_mapping`, `review_dat_decision`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, `read_source_slice`, `compare_dat`, `get_review_queue`, outils Repowise) utilisent le `read-cache` (5–15 min). Le filtrage `MYARCHITEC_TOOLSETS` (`--toolsets` : `audit`, `specs`, `dat`, `kafka`, `argos`, `exec`) permet en outre de restreindre le catalogue MCP exposé.
+   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **14 compétences MyArchitec** (`software-architecture-audit`, `software-specification-discovery`, les 6 `spec-*` et les 6 skills transverses `architecture-diff-and-impact`, `cross-deliverable-validation`, `adr-lifecycle`, `architecture-review-brief`, `multi-repository-mapping`, `project-dossiers`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de `Kex-anHarness`, cliquez sur **Découvrir les compétences** puis **Proposer à Kex** (revue humaine `PENDING`), ou lancez l'import depuis le Studio (`myarchitec ui`, Intégrations > Kex) ou la CLI. Après une mise à jour de MyArchitec, relancer l'import et approuver les nouvelles versions.
+   - **Diagnostic :** la sonde (CLI ou Studio) lit la connexion réelle dans Kex et signale les outils de décision laissés au modèle, les compétences en attente ou absentes, et l'étape suivante. La clé saisie dans le Studio n'est ni enregistrée ni renvoyée :
    - **Sonde, import & compétences condensées (`<= 3 000` car.) :**
      ```powershell
      myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
@@ -171,7 +196,7 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
 
 ## 6. Prompts & Resources MCP natifs
 
-Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides, schémas et gabarits en **12 Resources** natives (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://referential/packs`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`, `myarchitec://schemas/dat-knowledge`, `myarchitec://schemas/supervision-manifest`, `myarchitec://schemas/myarchitec-graph`, `myarchitec://schemas/spec-registry`, `myarchitec://templates/dat-arc42`, `kex://skills` + **5 templates dynamiques** `skill://{name}/SKILL.md` avec les 13 compétences calibrées `<= 3 000` car., `myarchitec://audits/{audit_id}`, `myarchitec://dossiers/{dossier_id}/graph`, `myarchitec://dossiers/{dossier_id}/spec-registry` et `myarchitec://standards/{version}`) ainsi que **11 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`, `dat-generate`, `dat-review-divergences`, `kafka-and-argos-review`, `explain-audit`, `prepare-architecture-review`, `architecture-impact-review`, `system-landscape-review`).
+Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides, schémas et gabarits en **12 Resources** natives (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://referential/packs`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`, `myarchitec://schemas/dat-knowledge`, `myarchitec://schemas/supervision-manifest`, `myarchitec://schemas/myarchitec-graph`, `myarchitec://schemas/spec-registry`, `myarchitec://templates/dat-arc42`, `kex://skills` + **5 templates dynamiques** `skill://{name}/SKILL.md` avec les 14 compétences calibrées `<= 3 000` car., `myarchitec://audits/{audit_id}`, `myarchitec://dossiers/{dossier_id}/graph`, `myarchitec://dossiers/{dossier_id}/spec-registry` et `myarchitec://standards/{version}`) ainsi que **11 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`, `dat-generate`, `dat-review-divergences`, `kafka-and-argos-review`, `explain-audit`, `prepare-architecture-review`, `architecture-impact-review`, `system-landscape-review`).
 
 ---
 
@@ -201,6 +226,9 @@ docker compose -f docker-compose.audit.yml up
 
 # 2) Stack complète MyArchitec MCP (Streamable HTTP :8090) + Kex-anHarness (:8081)
 docker compose -f docker-compose.kex-anharness.yml up
+
+# 3) La même, préréglée sur OpenRouter (OPENROUTER_API_KEY requis)
+docker compose -f docker-compose.openrouter.yml up
 ```
 
 Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml`, `.github/workflows/architecture-pre-audit.yml` et `.github/workflows/architecture-pr-impact.yml`.

@@ -22,7 +22,7 @@ Conçu pour les équipes d'architecture, les Tech Leads, les responsables confor
 - **Livrables prêts pour le CODIR, le CAT et les équipes** — Rapports Word structurés (profil complet 13 sections ou synthèse exécutive CODIR/CAT), portails HTML **100 % offline** avec filtres interactifs et revue contradictoire humaine, plus exports standards SI (**OpenAPI 3.1**, **Structurizr C4**, **FINOS CALM**, **ADR MADR**, **Backstage TechDocs**).
 - **Conformité modulaire & sectorielle** — **35 exigences** par défaut (`STD-001` à `STD-035`), extensibles jusqu'à **60 exigences** via **10 packs YAML** activables à la demande ou automatiquement : `DORA` (banque), `HDS` (santé), `NIS2 / Supply Chain`, `RGAA`, `FinOps / GreenIT`, `AI / MCP`, `Souveraineté multi-tenant`, `Release & SRE`.
 - **Polyglotte & multi-topologies** — Analyse indifféremment un dépôt Git distant (`https://`, `ssh://`, `git@`), un clone local, un simple dossier sans Git, un monorepo multi-modules ou un portefeuille complet de microservices.
-- **IA-natif ET autonome en CI/CD sans LLM** — Pilotable depuis **Gemini, Claude, ChatGPT, Codex CLI ou Kex-anHarness** grâce au protocole **MCP** et à **13 Agent Skills**, tout en fonctionnant de façon 100 % déterministe dans vos pipelines CI/CD et en conteneur Docker **air-gapped**.
+- **IA-natif ET autonome en CI/CD sans LLM** — Pilotable depuis **Gemini, Claude, ChatGPT, Codex CLI ou Kex-anHarness** grâce au protocole **MCP** et à **14 Agent Skills**, tout en fonctionnant de façon 100 % déterministe dans vos pipelines CI/CD et en conteneur Docker **air-gapped**.
 
 ---
 
@@ -113,7 +113,7 @@ docker pull ghcr.io/devdownin/myarchitect:latest
 
 ## Architecture & Écosystème MCP
 
-MyArchitec sépare strictement les privilèges en **3 niveaux d'isolation** accessibles via un serveur MCP unifié (`myarchitec-mcp`, filtrable par `--toolsets`) et **13 Agent Skills** (publiés sur `kex://skills`) :
+MyArchitec sépare strictement les privilèges en **3 niveaux d'isolation** accessibles via un serveur MCP unifié (`myarchitec-mcp`, filtrable par `--toolsets`) et **14 Agent Skills** (publiés sur `kex://skills`) :
 
 ```mermaid
 flowchart LR

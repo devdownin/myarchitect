@@ -168,7 +168,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         name="kex_skills_catalogue",
         title="Catalogue Agent Skills MyArchitec (Kex-anHarness)",
         description=(
-            "Manifeste JSON des 13 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
+            "Manifeste JSON des 14 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
             "pour import natif dans Kex-anHarness."
         ),
         mime_type="application/json",

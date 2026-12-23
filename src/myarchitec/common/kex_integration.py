@@ -25,13 +25,21 @@ def build_kex_compact_skill() -> dict[str, Any]:
 - Ne jamais exposer de secret en clair ni marquer `CONFORME` sans preuve vérifiée (`fichier:lignes`).
 - Avant tout constat `critical`/`high`, effectuer la passe de contre-vérification avec `analyze_context_signals` (ADR + mécanismes transverses globaux).
 
-## Procédure MCP en 6 étapes
-1. **Pré-collecte déterministe :** appeler `bootstrap_audit(source_path="/target", output_dir="/audit-output")` (inventaire + EOL, graphe/cycles Tarjan, `architecture_map`, `scan_heuristics`, AST `tree-sitter`, hotspots de dette + co-change + couverture, `context_signals`).
-2. **Approfondissement :** si des rapports CI SARIF existent, appeler `import_sarif` ; si `--profile full` est actif et approuvé, appeler `run_static_analysis` et `run_architecture_rules` (`governed-only`). Lire le code réel autour des indices AST/heuristiques.
-3. **Évaluation & preuves :** enregistrer les preuves (`record_audit_evidence`), les constats regroupés (`upsert_finding`) et évaluer chaque exigence (`set_compliance_status`).
-4. **Risques & remédiation :** formaliser `upsert_risk` et `upsert_remediation_action` (P0–P3, Quick Wins < 2 j).
-5. **QA bloquante :** exécuter `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == True`.
-6. **Livraison :** appeler `generate_audit_report(formats=["docx", "md", "html"])`, puis partager `/reports/audit-dashboard.html` et la fiche `human-review.yml` pour validation humaine.""".strip()
+- Trancher reste à un humain : `set_human_review`, `apply_batch_review`, `apply_human_review` et `review_dat_decision` passent par une action approuvée dans Kex. Proposer la décision, ne pas la prendre.
+
+## Audit déjà fait
+Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/audit-output")`, puis `get_audit_summary` et `get_review_queue(limit=10)`. Citer `score_label`, pas `score_0_100` : sous 60 % de couverture le score est `N/S`.
+
+## Vue rapide
+`run_pre_audit(source_path="/target", output_dir="/audit-output")` livre en un appel un rapport de constats candidats. Le dire tel quel.
+
+## Audit complet en 6 étapes
+1. **Pré-collecte :** `bootstrap_audit(source_path="/target", output_dir="/audit-output")` (inventaire, EOL, graphe, cycles, heuristiques, AST, hotspots, contexte).
+2. **Approfondissement :** `import_sarif` si la CI a des rapports SARIF ; `run_static_analysis` et `run_architecture_rules` seulement en profil `full` et après approbation. Lire le code autour des indices avec `read_source_slice`.
+3. **Évaluation :** `record_audit_evidence`, `upsert_finding`, puis `set_compliance_status` par exigence.
+4. **Risques et plan :** `upsert_risk`, `upsert_remediation_action` (P0–P3).
+5. **QA bloquante :** `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == true`.
+6. **Livraison :** `generate_audit_report(formats=["docx", "md", "html"])` et `export_review_sheet` pour la validation humaine.""".strip()
 
     return {
         "name": "software-architecture-audit",
@@ -105,6 +113,22 @@ def _default_http_get(url: str, headers: dict[str, str], timeout_sec: int) -> tu
         return int(exc.code), body
 
 
+# Outils que le modèle ne doit pas pouvoir appeler seul dans Kex : ils tranchent à la place d'un humain
+# ou exécutent du code. Kex les retire de la liste du modèle quand ils sont `governed-only`.
+KEX_DECISION_TOOLS = (
+    "set_human_review",
+    "apply_batch_review",
+    "apply_human_review",
+    "review_dat_decision",
+    "manage_dat_mapping",
+)
+KEX_EXEC_TOOLS = ("run_static_analysis", "run_architecture_rules")
+
+
+def _items(value: Any) -> list[dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
 def probe_kex_integration(
     kex_url: str = "http://127.0.0.1:8081",
     api_key: str = "",
@@ -112,86 +136,128 @@ def probe_kex_integration(
     timeout_sec: int = 10,
     fetch_fn: Callable[[str, dict[str, str], int], tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
-    """Vérifie via l'API Kex-anHarness que la connexion MCP `myarchitec` est découverte et active."""
+    """Diagnostique le raccordement dans Kex : connexion, outils, gouvernance et compétences.
+
+    `errors` empêche l'intégration de marcher ; `warnings` dit ce qui marche mal ou sans garde-fou ;
+    `next_steps` donne les gestes à faire, dans l'ordre.
+    """
     base = kex_url.rstrip("/")
     getter = fetch_fn or _default_http_get
     headers: dict[str, str] = {"Accept": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    connection_path = f"/api/agent/mcp/servers/{urllib.parse.quote(connection_name, safe='')}"
 
     errors: list[str] = []
-    server_found = False
-    initialized = False
-    tools_count = 0
-    resources_count = 0
-    prompts_count = 0
-    details: dict[str, Any] = {}
+    warnings: list[str] = []
+    next_steps: list[str] = []
 
-    try:
-        status, raw = getter(f"{base}/api/agent/mcp/servers", headers, timeout_sec)
+    def fetch(path: str) -> Any:
+        status, raw = getter(f"{base}{path}", headers, timeout_sec)
+        if status in (401, 403):
+            raise PermissionError(f"GET {path} a répondu HTTP {status} : clé API Kex absente, fausse ou sans droit.")
         if status != 200:
-            errors.append(f"GET /api/agent/mcp/servers a répondu HTTP {status}.")
-        else:
-            servers_payload = json.loads(raw)
-            entries = (
-                servers_payload
-                if isinstance(servers_payload, list)
-                else servers_payload.get("servers", [])
-                if isinstance(servers_payload, dict)
-                else []
-            )
-            for item in entries:
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or item.get("connection") or item.get("id") or "")
-                if name == connection_name:
-                    server_found = True
-                    initialized = bool(item.get("initialized", False))
-                    details["server"] = item
-                    break
-            if not server_found:
-                errors.append(f"Connexion MCP '{connection_name}' absente de /api/agent/mcp/servers.")
-    except (OSError, ValueError, urllib.error.URLError) as exc:
-        errors.append(f"Impossible de joindre Kex-anHarness ({base}): {exc}")
+            raise ValueError(f"GET {path} a répondu HTTP {status}.")
+        return json.loads(raw)
 
-    if not errors:
+    def optional(path: str) -> Any:
+        """Une lecture secondaire : son échec laisse la valeur inconnue, jamais zéro."""
         try:
-            p_status, p_raw = getter(
-                f"{base}/api/agent/mcp/servers/{connection_name}/preview",
-                headers,
-                timeout_sec,
-            )
-            if p_status == 200:
-                preview = json.loads(p_raw)
-                if isinstance(preview, dict):
-                    tools = preview.get("tools") or []
-                    resources = preview.get("resources") or []
-                    prompts = preview.get("prompts") or []
-                    tools_count = len(tools) if isinstance(tools, list) else int(preview.get("toolsCount") or 0)
-                    resources_count = (
-                        len(resources) if isinstance(resources, list) else int(preview.get("resourcesCount") or 0)
-                    )
-                    prompts_count = (
-                        len(prompts) if isinstance(prompts, list) else int(preview.get("promptsCount") or 0)
-                    )
-                    details["preview_status"] = preview.get("status")
-            else:
-                errors.append(f"GET .../preview a répondu HTTP {p_status}.")
-        except (OSError, ValueError, urllib.error.URLError) as exc:
-            errors.append(f"Erreur preview MCP '{connection_name}': {exc}")
+            return fetch(path)
+        except (OSError, ValueError):
+            return None
 
-    ok = server_found and initialized and tools_count > 0 and not errors
+    server: dict[str, Any] | None = None
+    try:
+        payload = fetch("/api/agent/mcp/servers")
+        entries = _items(payload.get("servers") if isinstance(payload, dict) else payload)
+        server = next(
+            (e for e in entries if str(e.get("connection") or e.get("name") or e.get("id") or "") == connection_name),
+            None,
+        )
+        if server is None:
+            errors.append(f"Connexion MCP '{connection_name}' absente de /api/agent/mcp/servers.")
+            next_steps.append("Déclarer la connexion : docker-compose.kex-anharness.yml, ou Intégrations > Ajouter dans Kex.")
+    except PermissionError as exc:
+        errors.append(str(exc))
+        next_steps.append("Passer la clé de Kex : --api-key ou KEX_AGENT_API_KEY.")
+    except ValueError as exc:
+        errors.append(str(exc))
+    except OSError as exc:
+        errors.append(f"Impossible de joindre Kex-anHarness ({base}): {exc}")
+        next_steps.append("Démarrer la pile : docker compose -f docker-compose.kex-anharness.yml up.")
+
+    initialized = bool(server and server.get("initialized"))
+    tools: list[dict[str, Any]] = []
+    reported = 0
+    resources_count: int | None = None
+    prompts_count: int | None = None
+    if server is not None:
+        # /servers porte les outils. /preview ne connaît que les connexions ajoutées depuis la console
+        # et répond 404 pour une connexion déclarée : il ne sert qu'en repli.
+        tools = _items(server.get("tools"))
+        if not tools and initialized:
+            preview = optional(f"{connection_path}/preview")
+            if isinstance(preview, dict):
+                tools = _items(preview.get("tools"))
+                resources_count = len(_items(preview.get("resources")))
+                prompts_count = len(_items(preview.get("prompts")))
+        reported = int(server.get("reportedToolCount") or 0) or len(tools)
+        if resources_count is None and initialized:
+            resources = optional(f"{connection_path}/resources")
+            resources_count = len(_items(resources)) if isinstance(resources, list) else None
+        if not initialized:
+            errors.append(f"La connexion '{connection_name}' est déclarée mais MyArchitec ne répond pas à Kex.")
+            next_steps.append("Vérifier que MyArchitec tourne (/health) et que MYARCHITEC_MCP_AUTH_TOKEN est le même des deux côtés.")
+        elif not tools:
+            errors.append(f"La connexion '{connection_name}' est ouverte mais n'offre aucun outil.")
+
+    names = {str(tool.get("name") or "").rsplit("__", 1)[-1] for tool in tools}
+    exposed = [name for name in (*KEX_DECISION_TOOLS, *KEX_EXEC_TOOLS) if name in names]
+    if exposed:
+        warnings.append("Le modèle peut appeler sans approbation : " + ", ".join(exposed) + ".")
+        next_steps.append(
+            "Mettre ces outils en governed-only : compose/kex-myarchitec.yml à jour, "
+            "KEX_GOVERN_MYARCHITEC_REVIEW=true et KEX_GOVERN_MYARCHITEC_EXEC=true."
+        )
+
+    published = {entry["frontmatter"]["name"] for entry in build_kex_skills_catalog()[0]}
+
+    def published_in(rows: Any) -> set[str]:
+        titles = (str(row.get("title") or "").split(" ", 1)[0] for row in _items(rows))
+        return {title for title in titles if title in published}
+
+    approved_rows = optional("/api/agent/skills/available") if server is not None else None
+    pending_rows = optional("/api/agent/skills/review-queue") if server is not None else None
+    approved = published_in(approved_rows) if isinstance(approved_rows, list) else None
+    pending = published_in(pending_rows) - (approved or set()) if isinstance(pending_rows, list) else None
+    if approved is not None and "software-architecture-audit" not in approved:
+        warnings.append("L'encart « Audit d'architecture » de /app est masqué : la compétence d'audit n'est pas approuvée.")
+        next_steps.append(
+            f"Approuver les compétences dans Kex ({base}/ > Compétences)."
+            if pending
+            else "Proposer les compétences à Kex (--import-skills), puis les approuver."
+        )
+
     return {
-        "ok": ok,
+        "ok": initialized and bool(tools) and not errors,
         "kex_url": base,
         "connection_name": connection_name,
-        "server_found": server_found,
+        "server_found": server is not None,
         "initialized": initialized,
-        "tools_count": tools_count,
+        "server_version": server.get("version") if server else None,
+        "tools_count": len(tools),
+        "tools_reported": reported,
+        "tools_withheld": max(0, reported - len(tools)),
+        "ungoverned_tools": exposed,
         "resources_count": resources_count,
         "prompts_count": prompts_count,
-        "details": details,
+        "skills_published": len(published),
+        "skills_approved": sorted(approved) if approved is not None else None,
+        "skills_pending": sorted(pending) if pending is not None else None,
         "errors": errors,
+        "warnings": warnings,
+        "next_steps": next_steps,
     }
 
 
@@ -272,6 +338,7 @@ def build_kex_skills_catalog(
             "adr-lifecycle",
             "architecture-review-brief",
             "multi-repository-mapping",
+            "project-dossiers",
         )
         skill_dirs = list(sorted(skills_dir.glob("spec-*"))) + [
             skills_dir / name for name in extra_skill_names if (skills_dir / name).is_dir()
