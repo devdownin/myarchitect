@@ -104,6 +104,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "server_info",
         "read_source_slice",
         "generate_dat",
+        "generate_dex",
         "compare_dat",
         "manage_dat_mapping",
         "review_dat_decision",

@@ -256,6 +256,16 @@ def _build_project_dossier(
     if dat_links:
         lines.extend(["", "## 2. Dossier d'Architecture Technique (Auto-DAT arc42)", "", *dat_links])
 
+    # Dossier d'exploitation (DEX), s'il a été généré
+    dex_dir = next((p for p in (out / "dex", out) if (p / "dex.md").is_file()), None)
+    if dex_dir is not None:
+        lines.extend(["", "## 2. Dossier d'exploitation (DEX)", ""])
+        for lbl, fname in (("Portail HTML (astreinte, recherche, commandes)", "dex.html"), ("Dossier Word (.docx)", "dex.docx"), ("Markdown", "dex.md"),
+                           ("Faits, note et points bloquants (JSON)", "dex-knowledge.json"), ("Données d'exploitation à compléter", "myarchitec.dex.yml")):
+            if (dex_dir / fname).is_file():
+                rel = _rel_link(dex_dir / fname)
+                lines.append(f"- **{lbl} :** [`{rel}`]({rel})")
+
     # Étape 3 — Audit d'architecture
     if audit_data:
         lines.extend(["", "## 3. Livrables Audit d'architecture", ""])

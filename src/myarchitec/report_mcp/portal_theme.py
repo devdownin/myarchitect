@@ -4,7 +4,7 @@ Centralise :
 - les tokens CSS light/dark conformes au contraste WCAG AA,
 - la feuille `@media print` propre (mode clair forcé, pas de coupure de grands tableaux),
 - les hooks JS `beforeprint`/`afterprint` pour déplier les `<details>` à l'impression PDF,
-- la barre de navigation inter-portails (Audit / Spécifications / DAA / DAT / Kafka / Dossier), remise à jour quand un portail s'ajoute,
+- la barre de navigation inter-portails (Audit / Spécifications / DAA / DAT / DEX / Kafka / Dossier), remise à jour quand un portail s'ajoute,
 - le tiroir contextuel C4 unifié (sans fallback trompeur sur les nœuds externes/acteurs/BDD).
 """
 
@@ -141,8 +141,8 @@ SHARED_C4_DRAWER_JS = """
 """
 
 
-Portal = Literal["audit", "specs", "daa", "dat", "kafka"]
-_NAV_RE = re.compile(r"<!--portal-nav:(audit|specs|daa|dat|kafka)-->.*?<!--/portal-nav-->", re.DOTALL)
+Portal = Literal["audit", "specs", "daa", "dat", "dex", "kafka"]
+_NAV_RE = re.compile(r"<!--portal-nav:(audit|specs|daa|dat|dex|kafka)-->.*?<!--/portal-nav-->", re.DOTALL)
 
 
 def render_portal_cross_nav(
@@ -159,8 +159,8 @@ def render_portal_cross_nav(
 def refresh_portal_navs(output_dir: Path) -> list[Path]:
     """Remet à jour la barre des portails d'un dossier, quel que soit leur ordre de génération."""
     changed: list[Path] = []
-    for sub in ("", "specs", "daa", "dat"):
-        for name in ("audit-dashboard.html", "specs-dashboard.html", "daa.html", "dat.html", "kafka-flow.html"):
+    for sub in ("", "specs", "daa", "dat", "dex"):
+        for name in ("audit-dashboard.html", "specs-dashboard.html", "daa.html", "dat.html", "dex.html", "kafka-flow.html"):
             path = output_dir / sub / name
             if not path.is_file():
                 continue
@@ -179,6 +179,7 @@ def _nav_links(current_portal: Portal, portal_file: Path) -> str:
         ("specs", "Portail Spécifications", [base_dir / "specs-dashboard.html", base_dir / "specs" / "specs-dashboard.html", base_dir.parent / "specs" / "specs-dashboard.html"]),
         ("daa", "Architecture applicative", [base_dir / "daa.html", base_dir / "daa" / "daa.html", base_dir.parent / "daa" / "daa.html"]),
         ("dat", "Auto-DAT arc42", [base_dir / "dat.html", base_dir / "dat" / "dat.html", base_dir.parent / "dat" / "dat.html", base_dir.parent / "dat.html"]),
+        ("dex", "Dossier d'exploitation", [base_dir / "dex.html", base_dir / "dex" / "dex.html", base_dir.parent / "dex" / "dex.html"]),
         ("kafka", "Flux Kafka", [base_dir / "kafka-flow.html", base_dir.parent / "kafka-flow.html"]),
         ("dossier", "Index Dossier", [base_dir / "dossier-index.md", base_dir.parent / "dossier-index.md"]),
     ]
@@ -187,6 +188,7 @@ def _nav_links(current_portal: Portal, portal_file: Path) -> str:
         "specs": "Portail Spécifications",
         "daa": "Architecture applicative",
         "dat": "Auto-DAT arc42",
+        "dex": "Dossier d'exploitation",
         "kafka": "Flux Kafka",
     }
     links: list[str] = []
