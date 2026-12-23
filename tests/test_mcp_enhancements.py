@@ -91,6 +91,7 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
         "server_info",
         "read_source_slice",
         "generate_dat",
+        "generate_dex",
         "compare_dat",
         "manage_dat_mapping",
         "review_dat_decision",

@@ -11,10 +11,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Versions et fin de support** dans le DAA et le DAT : langages, frameworks, bases et brokers principaux, avec version, LTS, fin de support, support étendu et preuve. Dates d'endoflife.date embarquées, sans appel réseau.
 - **« Quoi de neuf »** (`quoi-de-neuf.docx`, `.md`) : ce qui a changé depuis le dossier précédent (verdict, exigences, constats, versions, points d'entrée, tables, déploiement, questions). Résumé en une phrase dans la synthèse. `--previous DOSSIER` compare à un dossier rangé ailleurs.
 - **Réponses saisies dans le Studio** : l'onglet « Questions et réponses » d'un projet écrit dans `myarchitec.answers.yml` sans toucher au reste du fichier.
+- **Dossier d'exploitation** (`myarchitec dex`, outil MCP `generate_dex`) en HTML, Word, Markdown et JSON, selon la structure du standard DEX-STD-001. Il réunit ce que le dépôt établit, avec preuves, et ce que l'équipe déclare dans `myarchitec.dex.yml` ; le reste est marqué « à renseigner ». Note sur 100, points bloquants et `--fail-on-blocking` pour la CI. Produit aussi par `myarchitec analyze` et le Studio. Voir [`docs/dossier-exploitation.md`](docs/dossier-exploitation.md).
 - **DAT en Word** (`dat.docx`) : tout le contenu de `dat.md`, avec les diagrammes C4 et de déploiement en images à taille d'impression. Lié depuis `dat.html`, le Studio et `dossier-index.md`.
 - **Graphe producteurs / consommateurs dans `kafka-landscape.docx`**. Un grand graphe est partagé en plusieurs figures ; au-delà de 60 topics, le document dit combien ne sont pas dessinés.
 - **Vue système en Word et en HTML** (`system-landscape.docx`, `system-landscape.html`), avec graphe des dépendances, produite par défaut et accessible depuis le Studio.
 - Constat `SL-KAFKA-UNREAD` : un dépôt dont les flux Kafka n'ont pas pu être lus est signalé.
+- **Chapitre « Supervision » dans le DAA** : chaque métrique écrite dans le code (nom, nom Prometheus, type, description, étiquettes, preuve), les ensembles apportés par des librairies comme Spring Boot Actuator, et ce qui manque : application sans métrique, métriques non collectées, `@Timed` sans aspect, traitements non mesurés. `daa-knowledge.json` passe au schéma `1.2` (clés `metrics` et `support`).
+- Question ouverte `exploitation.metriques`, posée quand une application n'a pas de métrique spécifique ou de collecte lue.
 
 ### Modifié
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
@@ -22,6 +25,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ### Corrigé
 - `--ref` était ignoré par la lecture des routes, des messages et des entités d'un dépôt local : l'arbre de travail était lu à la place du commit demandé.
 - La synchronisation des dates de fin de support interrogeait des produits inexistants, et plusieurs dates embarquées étaient fausses.
+- Word : dans un tableau trop large, seules les colonnes de chemins rétrécissent ; les mots courts ne sont plus coupés.
 - `system-landscape` ne montrait jamais les liens Kafka : une erreur interne était ignorée sans le dire.
 - La découverte multi-dépôts omettait les projets sans `.git` dès qu'un dépôt Git était présent à côté.
 - `KAFKA-009` (groupe sans topic) se déclenchait sur tous les groupes de consommateurs, et le résumé annonçait 0 groupe.

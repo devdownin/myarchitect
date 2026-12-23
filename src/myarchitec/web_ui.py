@@ -387,7 +387,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       <div id="wizIntentCards" class="intent-grid" role="group" aria-label="Choisir le type d'analyse">
         <button type="button" class="intent-card active" data-intent="all-in-one" onclick="selectWizardIntent('all-in-one')">
           <strong>Dossier complet <span class="pill pill-ok">Recommandé</span></strong>
-          <span class="muted">Audit CAT + Architecture applicative (DAA) + Auto-DAT C4 + Flux Kafka + Word &amp; HTML</span>
+          <span class="muted">Audit CAT + Architecture applicative (DAA) + Auto-DAT C4 + Exploitation (DEX) + Flux Kafka + Word &amp; HTML</span>
         </button>
         <button type="button" class="intent-card" data-intent="express" onclick="selectWizardIntent('express')">
           <strong>Synthèse CODIR / CAT</strong>
@@ -425,7 +425,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
             <textarea id="wizVapDocs" rows="2" placeholder="C:\\docs\\VAP-projet.docx"></textarea>
             <label class="fld" for="wizMode">Workflow technique</label>
             <select id="wizMode" onchange="toggleWizardModeOpts()">
-              <option value="all-in-one">Dossier complet : Audit + DAA + Auto-DAT + Kafka (recommandé)</option>
+              <option value="all-in-one">Dossier complet : Audit + DAA + Auto-DAT + DEX + Kafka (recommandé)</option>
               <option value="pre-audit+specs">Audit + Spécifications + Dossier unifié</option>
               <option value="pre-audit">Pré-audit d'architecture (Phases 1–3 + DOCX/HTML)</option>
               <option value="pre-audit+dat">Pré-audit + DAT arc42 qualifié (Auto-DAT)</option>
@@ -822,7 +822,7 @@ function applyGalleryFilters() {
   if (secKf) secKf.style.display = GALLERY_PROJECTS.length ? '' : 'none';
   if (!GALLERY_PROJECTS.length) {
     grid.innerHTML = '<div class="empty-guide">'
-      + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un dossier complet (Audit CAT + DAA + Auto-DAT + Kafka) en 1 clic depuis un chemin local ou une URL Git.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'all-in-one\\')">Analyser un dépôt</button></div>'
+      + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un dossier complet (Audit CAT + DAA + Auto-DAT + DEX + Kafka) en 1 clic depuis un chemin local ou une URL Git.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'all-in-one\\')">Analyser un dépôt</button></div>'
       + '<div class="step-box"><h3>2. Cartographier un portefeuille SI</h3><p class="muted">Pointez un dossier contenant plusieurs dépôts pour générer Kafka Transverse et System Landscape (bases partagées).</p><button type="button" class="btn" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'portfolio\\')">Cartographier le SI</button></div>'
       + '<div class="step-box"><h3>3. Connecter un assistant IA</h3><p class="muted">Configurez Gemini CLI, Claude Code, Codex ou ChatGPT sur ce serveur MCP en une commande.</p><button type="button" class="btn" onclick="showTab(\\'panelIntegrations\\')">Connecter IA</button></div>'
       + '</div>';
@@ -865,6 +865,8 @@ function applyGalleryFilters() {
     if (p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">' + (p.kind === 'dat' ? 'Ouvrir DAT (nouvel onglet)' : 'Portail HTML (nouvel onglet)') + '</a>');
     if (p.daa_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.daa_html_rel) + '">Architecture applicative</a>');
     if (p.daa_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
+    if (p.dex_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.dex_html_rel) + '">Dossier d’exploitation</a>');
+    if (p.dex_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.dex_docx_rel) + '">Dossier d’exploitation (.docx)</a>');
     if (p.dat_html_rel && p.dat_html_rel !== p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.dat_html_rel) + '">Auto-DAT HTML</a>');
     if (p.kafka_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.kafka_html_rel) + '">Flux Kafka HTML</a>');
     if (p.dat_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.dat_docx_rel) + '">Architecture technique (.docx)</a>');
@@ -882,6 +884,7 @@ function applyGalleryFilters() {
     if (p.kind === 'audit') artifacts.push('Audit');
     if (p.specs_html_rel) artifacts.push('Specs');
     if (p.daa_html_rel) artifacts.push('DAA');
+    if (p.dex_html_rel) artifacts.push('DEX');
     if (p.dat_html_rel || p.dat_json_rel) artifacts.push('DAT arc42' + (p.dat_completeness ? ' · ' + p.dat_completeness : ''));
     if (p.kafka_present) artifacts.push('Kafka');
     if (p.argos_present) artifacts.push('ARGOS');
@@ -1344,6 +1347,7 @@ function openProjectHub(key) {
   if (p.specs_html_rel) tabs.push({ id: 'specs', label: 'Spécifications', url: '/reports/' + encodeURI(p.specs_html_rel) });
   if (p.daa_html_rel) tabs.push({ id: 'daa', label: 'Architecture applicative', url: '/reports/' + encodeURI(p.daa_html_rel) });
   if (p.dat_html_rel) tabs.push({ id: 'dat', label: 'Auto-DAT C4', url: '/reports/' + encodeURI(p.dat_html_rel) });
+  if (p.dex_html_rel) tabs.push({ id: 'dex', label: 'Dossier d’exploitation', url: '/reports/' + encodeURI(p.dex_html_rel) });
   if (p.kafka_html_rel) tabs.push({ id: 'kafka', label: 'Flux Kafka', url: '/reports/' + encodeURI(p.kafka_html_rel) });
   if (p.index_rel || p.synthesis_docx_rel || p.dat_json_rel) tabs.push({ id: 'answers', label: 'Questions et réponses' });
   window._HUB_TABS = tabs;
@@ -1376,6 +1380,7 @@ function renderHubTab(tabId) {
   if (p.exec_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
   if (p.docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Rapport Audit complet (.docx)</a>');
   if (p.daa_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
+  if (p.dex_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.dex_docx_rel) + '">Dossier d’exploitation (.docx)</a>');
   if (p.dat_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.dat_docx_rel) + '">Architecture technique (.docx)</a>');
   if (p.specs_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.specs_docx_rel) + '">Spécifications (.docx)</a>');
   if (p.index_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.index_rel) + '">Index Dossier (.md)</a>');
@@ -2460,6 +2465,8 @@ def create_studio_app(
             (next(iter(sorted((target_dir / "specs").glob("specifications-*.docx"), reverse=True)), None) if (target_dir / "specs").is_dir() else None, "Specs Word (.docx)"),
             (target_dir / "daa" / "daa.html", "Architecture applicative"),
             (target_dir / "daa" / "daa.docx", "Architecture applicative (.docx)"),
+            (target_dir / "dex" / "dex.html", "Dossier d'exploitation"),
+            (target_dir / "dex" / "dex.docx", "Dossier d'exploitation (.docx)"),
             (target_dir / "dat.html", "Ouvrir DAT arc42"),
             (target_dir / "dat" / "dat.html", "Ouvrir DAT arc42"),
             (target_dir / "dat.docx", "Architecture technique (.docx)"),
@@ -2597,6 +2604,7 @@ def create_studio_app(
             elif mode == "all-in-one":
                 from myarchitec.daa import generate_daa
                 from myarchitec.dat import generate_dat
+                from myarchitec.dex import generate_dex
 
                 remember_dossier(target_dir)
                 with use_project(source_path, ref=ref, output_dirs=(target_dir,)) as project:
@@ -2620,6 +2628,7 @@ def create_studio_app(
                         project_name=project.config.project_name,
                     )
                     generate_daa(source_path, target_dir / "daa", ref=ref)
+                    generate_dex(source_path, target_dir / "dex", ref=ref, project_name=project.config.project_name)
                     _update_job(job_id, phase="Phase 3/4 — Génération Auto-DAT arc42 (C4)", progress=70, log="Lancement generate_dat...")
                     default_map = root / ".myarchitec-studio" / "deployment-mappings.yml"
                     map_arg = params.get("mapping_file") or (str(default_map) if default_map.is_file() else None)

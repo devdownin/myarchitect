@@ -11,6 +11,7 @@ from typing import Type
 from pydantic import BaseModel
 
 from myarchitec.dat.models import ArchitectureKnowledgeModel
+from myarchitec.dex.inputs import DexInput
 
 from .graph_models import SpecRegistry, UnifiedArchitectureGraph
 from .models import AuditManifest, AuditResults, EvidenceRecord, RequirementCatalog, SpecTraceability
@@ -26,6 +27,7 @@ SCHEMA_MODELS: dict[str, Type[BaseModel]] = {
     "spec-registry.schema.json": SpecRegistry,
     "supervision-manifest.schema.json": SupervisionManifest,
     "dat-knowledge.schema.json": ArchitectureKnowledgeModel,
+    "dex-input.schema.json": DexInput,
     "myarchitec-graph.schema.json": UnifiedArchitectureGraph,
 }
 

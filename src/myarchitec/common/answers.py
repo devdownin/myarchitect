@@ -44,6 +44,7 @@ TOPICS: dict[str, str] = {
     "exploitation.versions": "Version par environnement",
     "exploitation.environnements": "Différences entre environnements",
     "exploitation.interruption": "Interruption pendant une mise à jour",
+    "exploitation.metriques": "Indicateurs suivis et collecte des métriques",
     "exploitation.objectifs": "Disponibilité et temps de réponse",
     "exploitation.reprise": "Reprise et perte de données (RTO, RPO)",
     "metier.regles": "Règles de gestion",
