@@ -19,7 +19,14 @@ Trois motifs se voient dans le graphe seul ; chacun devient un indice au format 
 - ``KAFKA-007`` des lectures sans groupe lu dans un service où aucun groupe n'est resté illisible (STD-013) :
   un groupe anonyme perd ses messages au redémarrage et ne se répartit pas.
 
-Hors ``KAFKA-001`` et ``KAFKA-003``, ce sont des absences dans le code lu : un relevé partiel ne les prouve
+Trois autres règles viennent du paramétrage des clients (``client_settings``), un indice par service, pour les seuls
+constats de gravité moyenne ou élevée qui ont une ligne à montrer :
+
+- ``KAFKA-010`` un producteur qui peut perdre, doubler ou désordonner des messages, ou ne pas démarrer (STD-013) ;
+- ``KAFKA-011`` un consommateur dont la validation des positions, la session ou les erreurs sont mal réglées (STD-014) ;
+- ``KAFKA-012`` un client sans chiffrement, sans vérification du broker ou trop permissif (STD-020).
+
+Hors ``KAFKA-001``, ``KAFKA-003`` et ces trois règles, ce sont des absences dans le code lu : un relevé partiel ne les prouve
 pas, d'où leur confiance basse et la mention des lectures non résolues.
 """
 
@@ -34,6 +41,39 @@ DLQ_RE = re.compile(r"(?:^|[._-])(?:dlq|dlt|dead[._-]?letters?|deadletters?)(?:$
 
 # Un fait lu dans la structure (même URL, même topic des deux côtés) : confiance `medium`.
 STRUCTURAL_KAFKA_RULES = {"KAFKA-001", "KAFKA-003"}
+
+# KC-SECRET n'y est pas : la preuve d'audit cite la ligne, donc le secret. Les scanners de secrets couvrent ce cas.
+_SETTINGS_RULES: tuple[tuple[str, str, str, frozenset[str]], ...] = (
+    ("KAFKA-010", "Producteur Kafka mal réglé", "STD-013",
+     frozenset({"KC-ACKS", "KC-IDEMPOTENCE", "KC-RETRIES", "KC-DELIVERY-TIMEOUT"})),
+    ("KAFKA-011", "Consommateur Kafka mal réglé", "STD-014",
+     frozenset({"KC-AUTO-COMMIT", "KC-SESSION", "KC-ISOLATION", "KC-INSTANCE-ID", "KC-DESERIALIZER", "KC-FAILURE-STRATEGY",
+                "KC-IGNORED-CONFIG", "KC-STREAMS-GUARANTEE", "KC-STREAMS-REPLICATION"})),
+    ("KAFKA-012", "Client Kafka peu protégé", "STD-020", frozenset({"KC-SECURITY", "KC-TLS", "KC-TRUSTED-PACKAGES"})),
+)
+
+
+def _settings_signals(flow: dict[str, Any]) -> list[dict[str, Any]]:
+    findings = [f for f in (flow.get("client_settings") or {}).get("findings", []) if f["severity"] != "info" and f["sites"]]
+    signals: list[dict[str, Any]] = []
+    for rule, title, requirement, codes in _SETTINGS_RULES:
+        by_service: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for f in findings:
+            if f["code"] in codes:
+                by_service[f["service"]].append(f)
+        for service, rows in sorted(by_service.items()):
+            signals.append({
+                "rule_id": rule,
+                "title": f"{title} : {service}",
+                "requirements": [requirement],
+                "occurrences": len(rows),
+                # Le réglage est lu, mais l'environnement peut le remplacer quand ce n'est qu'un défaut de variable.
+                "structural": all(f["basis"] == "écrit" for f in rows),
+                "observation": " ".join(f"{f['observation']} {f['risk']}" for f in rows)
+                               + " L'environnement peut remplacer ces valeurs : à confirmer.",
+                "matches": [_site(s, "") for f in rows for s in f["sites"]],
+            })
+    return signals
 
 
 def _site(site: str, excerpt: str) -> dict[str, Any]:
@@ -112,6 +152,7 @@ def kafka_flow_signals(flow: dict[str, Any] | None) -> list[dict[str, Any]]:
             "matches": [_site(s, e["topic"]) for s in writer.get("sites", []) + e.get("sites", [])],
         })
     signals.extend(_absence_signals(flow))
+    signals.extend(_settings_signals(flow))
     return signals
 
 

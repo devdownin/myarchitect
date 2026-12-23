@@ -20,6 +20,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Les cycles de dépendances pré-évaluent STD-001, avec les imports en preuve (règles `DEP-CYCLE-MODULE` et `DEP-CYCLE-PACKAGE`).
 - **Audit : impact, correction et exemple propres à chaque règle**, à la place d'un texte commun à tous les constats automatiques.
 - **Audit : risques et plan de remédiation préremplis** à partir des constats automatiques, sans LLM, avec une charge indicative. Les propositions suivent la revue et cèdent la place aux saisies de l'auditeur. Schéma `audit-results` : champ facultatif `origin` sur les risques et les actions.
+- **Paramétrage des clients Kafka et analyse critique** : réglages écrits avec preuve, valeurs par défaut de la bibliothèque, puis constats avec risque et recommandation. Présents dans `kafka-flow`, `kafka-landscape`, le rapport d'audit et le DAT (§ 8.1 et 8.2, schéma `1.3.0`). Java, Spring, Quarkus, .NET, Python et KafkaJS.
+- Règles d'audit `KAFKA-010` à `KAFKA-012` : réglages à risque des producteurs, des consommateurs et de la sécurité.
 - Word : le sommaire porte ses numéros de page dès la génération, si LibreOffice est installé.
 
 ### Corrigé

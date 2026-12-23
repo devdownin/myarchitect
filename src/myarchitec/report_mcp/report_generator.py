@@ -40,6 +40,7 @@ from .docx_theme import (
     convert_docx_to_pdf,
     embed_picture as _embed_picture,
     ensure_a4_section as _ensure_a4_section,
+    ensure_orientation as _ensure_orientation,
     is_landscape_active as _is_landscape_active,
     populate_toc as _populate_toc,
     safe_save_docx as _safe_save_docx,
@@ -49,7 +50,7 @@ from .docx_theme import (
     add_styled_table as _theme_add_styled_table,
 )
 from .evidence import get_evidence
-from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_events_table, kafka_flow_table, load_kafka_flow
+from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_client_tables, kafka_events_table, kafka_flow_table, load_kafka_flow
 
 from .html_dashboard import build_html_dashboard
 from .remediation_guide import proposals_note
@@ -910,6 +911,18 @@ def _build_docx(
         if e_rows:
             doc.add_heading("Catalogue des événements Kafka", level=3)
             _add_styled_table(doc, e_headers, e_rows)
+        client_tables = kafka_client_tables(kafka_flow, "\n")
+        was_landscape = _is_landscape_active(doc)
+        if client_tables:
+            # Cinq ou six colonnes de clés longues : en portrait, les mots y seraient coupés.
+            _ensure_orientation(doc, True)
+        for c_title, c_text, c_headers, c_rows in client_tables:
+            doc.add_heading(c_title, level=3)
+            if c_text:
+                doc.add_paragraph(c_text)
+            _add_styled_table(doc, c_headers, c_rows)
+        if client_tables:
+            _ensure_orientation(doc, was_landscape)
 
     # 6. Analyse détaillée par domaine
     doc.add_heading("5. Analyse détaillée par domaine", level=1)
@@ -1492,6 +1505,12 @@ def _build_markdown_overview(
             lines.append("|" + "---|" * len(e_headers))
             for row in e_rows:
                 lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
+            lines.append("")
+        for c_title, c_text, c_headers, c_rows in kafka_client_tables(kafka_flow):
+            lines.extend([f"### {c_title}", ""] + ([c_text, ""] if c_text else []))
+            lines.append("| " + " | ".join(c_headers) + " |")
+            lines.append("|" + "---|" * len(c_headers))
+            lines.extend("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |" for row in c_rows)
             lines.append("")
 
     priority_actions = sorted(

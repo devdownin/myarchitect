@@ -25,6 +25,7 @@ from typing import Any
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 
+from .kafka_client_review import REVIEW_HEADERS, REVIEW_TITLE, SETTINGS_HEADERS, SETTINGS_TITLE, build_client_settings, review_rows, settings_rows, settings_sentence
 from .kafka_flow import classify_topic_role, extract_kafka_flow
 
 SKIP_DIRS = {"node_modules", "target", "build", "bin", "obj", "dist", "out", "vendor", "__pycache__"}
@@ -157,6 +158,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
     applications: dict[str, dict[str, Any]] = {}
     unresolved: list[dict[str, Any]] = []
     method_links: list[dict[str, Any]] = []
+    clients: list[dict[str, Any]] = []
 
     def topic(name: str) -> dict[str, Any]:
         return topics.setdefault(
@@ -193,6 +195,8 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         )
         for u in repo_unresolved:
             unresolved.append({"repository": repo, "application": _app_key(repo, u.get("service", "")), **u})
+        # Le service prend son nom dans la vue : deux dépôts peuvent avoir chacun leur « api ».
+        clients += [{**c, "service": _app_key(repo, c["service"])} for c in (graph.get("client_settings") or {}).get("clients", [])]
         for ml in graph.get("method_links", []):
             method_links.append({**ml, "repository": repo, "application": _app_key(repo, ml.get("service", ""))})
         for s in graph.get("services", []):
@@ -286,6 +290,7 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         "findings": findings,
         "orphans": orphans,
         "unresolved": unresolved,
+        "client_settings": build_client_settings(clients),
         "coverage": {
             "complete": not partial,
             "partial_repositories": partial,
@@ -999,6 +1004,8 @@ def landscape_tables(landscape: dict[str, Any]) -> dict[str, tuple[list[str], li
             ["Appels non résolus", str(s["unresolved"])],
             ["Constats (élevée / moyenne / info)",
              f"{s['findings']['élevée']} / {s['findings']['moyenne']} / {s['findings']['info']}"],
+            ["Constats de paramétrage (élevée / moyenne / info)",
+             " / ".join(str((landscape.get("client_settings") or {}).get("summary", {}).get(k, 0)) for k in SEVERITY_ORDER)],
         ],
     )
     raw_findings = landscape["findings"]
@@ -1056,6 +1063,9 @@ def landscape_tables(landscape: dict[str, Any]) -> dict[str, tuple[list[str], li
             for a in landscape["applications"]
         ],
     )
+    settings = landscape.get("client_settings") or {"clients": [], "findings": []}
+    tables["client_settings"] = (SETTINGS_HEADERS, settings_rows(settings["clients"], "\n"))
+    tables["client_review"] = (REVIEW_HEADERS, review_rows(settings["findings"]))
     tables["repositories"] = (
         ["Dépôt", "Kafka", "Applications", "Topics", "Non résolus", "Couverture"],
         [
@@ -1076,12 +1086,25 @@ def landscape_tables(landscape: dict[str, Any]) -> dict[str, tuple[list[str], li
     return tables
 
 
+def _high_count(landscape: dict[str, Any]) -> int:
+    """Constats élevés de la vue : ceux des flux et ceux du paramétrage."""
+    settings = (landscape.get("client_settings") or {}).get("summary", {})
+    return int(landscape["summary"]["findings"]["élevée"]) + int(settings.get("élevée", 0))
+
+
+def _section_intro(landscape: dict[str, Any], key: str) -> str:
+    settings = landscape.get("client_settings") or {}
+    return settings_sentence(settings) if key == "client_settings" and settings.get("clients") else ""
+
+
 SECTIONS = (
     ("summary", "Synthèse", None),
     ("findings", "Points d'attention", "Aucun constat."),
     ("topics", "Matrice des topics", "Aucun topic nommé dans les dépôts lus."),
     ("groups", "Groupes de consommateurs", "Aucun groupe lu."),
     ("applications", "Applications", "Aucune application Kafka lue."),
+    ("client_settings", SETTINGS_TITLE, "Aucun client Kafka lu."),
+    ("client_review", REVIEW_TITLE, "Aucun constat sur les réglages lus."),
     ("repositories", "Dépôts analysés", None),
     ("unresolved", "Appels non résolus", "Aucun : chaque appel Kafka lu a un nom de topic et de groupe."),
 )
@@ -1097,6 +1120,9 @@ LIMITS = [
     "par réflexion ou options nommées (Get(\"nom\")) reste non résolue, avec la raison.",
     "Non couverts : valeurs injectées seulement à l'exécution (variables d'environnement, Helm, Vault), "
     "topics construits par concaténation, clients Kafka maison qui enveloppent le producteur.",
+    "Paramétrage des clients : lu dans la configuration et le code (Spring, Spring Cloud Stream, Quarkus, client Java, "
+    "Confluent .NET, Python, KafkaJS). Non lus : variables SPRING_KAFKA_* des manifestes, serveur de configuration, "
+    "NestJS, node-rdkafka, Go.",
 ]
 
 
@@ -1113,6 +1139,8 @@ def render_landscape_markdown(landscape: dict[str, Any]) -> str:
         headers, rows = tables[key]
         lines.append(f"## {title}")
         lines.append("")
+        if intro := _section_intro(landscape, key):
+            lines.extend([intro, ""])
         if key == "unresolved" and len(landscape["unresolved"]) > MAX_UNRESOLVED_LISTED:
             lines.append(f"{MAX_UNRESOLVED_LISTED} premiers sur {len(landscape['unresolved'])} (liste complète dans le JSON).")
             lines.append("")
@@ -1122,7 +1150,7 @@ def render_landscape_markdown(landscape: dict[str, Any]) -> str:
             continue
         lines.append("| " + " | ".join(headers) + " |")
         lines.append("|" + "---|" * len(headers))
-        lines.extend("| " + " | ".join(_md_cell(c) for c in r) + " |" for r in rows)
+        lines.extend("| " + " | ".join(_md_cell(c.replace("\n", " ; ")) for c in r) + " |" for r in rows)
         lines.append("")
         if key == "topics" and landscape["topics"]:
             lines.append("```mermaid")
@@ -1156,6 +1184,7 @@ h1{font-size:1.6rem;margin-bottom:.3rem}h2{font-size:1.2rem;margin-top:2rem;bord
 .badge-dlt_dlq{background:#fee2e2;color:#b91c1c}.badge-retry{background:#fef3c7;color:#b45309}.badge-streams_internal{background:#ede9fe;color:#6d28d9}
 .badge-obs{background:#dcfce7;color:#166534}.badge-inf{background:#e0f2fe;color:#0369a1}
 table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{border:1px solid #e2e8f0;padding:.35rem .5rem;text-align:left;vertical-align:top}
+#t-client_settings td{white-space:pre-line;overflow-wrap:anywhere}#t-client_settings td:nth-child(3),#t-client_settings td:nth-child(4){font-family:ui-monospace,Consolas,monospace;font-size:.8rem}
 th{background:#f1f5f9;position:sticky;top:0}tr:nth-child(even) td{background:#fafafa}
 .sev-élevée{color:#b91c1c;font-weight:600}.sev-moyenne{color:#b45309;font-weight:600}.sev-info{color:#475569}
 input.filter{margin:.5rem 0;padding:.4rem .6rem;width:22rem;max-width:100%;border:1px solid #cbd5e1;border-radius:6px}
@@ -1310,7 +1339,7 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
     for value, label in (
         (s["repositories"], "dépôts"), (s["repositories_with_kafka"], "avec Kafka"), (s["applications"], "applications"),
         (s["topics"], "topics"), (s["consumer_groups"], "groupes"), (s["unresolved"], "non résolus"),
-        (s["findings"]["élevée"], "constats élevés"),
+        (_high_count(landscape), "constats élevés"),
     ):
         parts.append(f"<div class=\"kpi\"><b>{value}</b>{esc(label)}</div>")
     parts.append("</div>")
@@ -1327,6 +1356,8 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
     for key, title, empty in SECTIONS[1:]:
         headers, rows = tables[key]
         parts.append(f"<h2>{esc(title)}</h2>")
+        if intro := _section_intro(landscape, key):
+            parts.append(f"<p>{esc(intro)}</p>")
         if not rows and empty:
             parts.append(f"<p>{esc(empty)}</p>")
             continue
@@ -1345,7 +1376,7 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
                     badge_html = f"<span class=\"badge badge-{esc(role)}\">{esc(role)}</span>"
             cells = []
             for i, c in enumerate(r):
-                cls = f" class=\"sev-{esc(c)}\"" if key == "findings" and i == 0 else ""
+                cls = f" class=\"sev-{esc(c)}\"" if key in ("findings", "client_review") and i == 0 else ""
                 extra = badge_html if (key == "topics" and i == 0) else ""
                 cells.append(f"<td{cls}>{esc(str(c))}{extra}</td>")
             parts.append(f"<tr{tr_attr}>" + "".join(cells) + "</tr>")
@@ -1408,12 +1439,14 @@ def render_landscape_docx(landscape: dict[str, Any], path: str | Path) -> Path:
         (str(s["applications"]), "Applications", "0EA5E9"),
         (str(s["topics"]), "Topics", "10B981"),
         (str(s["consumer_groups"]), "Groupes", "8B5CF6"),
-        (str(s["findings"]["élevée"]), "Constats élevés", "DC2626"),
+        (str(_high_count(landscape)), "Constats élevés", "DC2626"),
     ])
     tables = landscape_tables(landscape)
     for key, title, empty in SECTIONS:
         headers, rows = tables[key]
         doc.add_heading(title, level=1)
+        if intro := _section_intro(landscape, key):
+            doc.add_paragraph(intro)
         if not rows and empty:
             doc.add_paragraph(empty)
             continue

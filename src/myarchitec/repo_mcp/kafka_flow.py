@@ -21,6 +21,8 @@ from typing import Any
 from myarchitec.common.workspace import prepare_output_dir
 
 from .catalog_info import IdentityResolver, merge_identities
+from .kafka_client_review import REVIEW_HEADERS, REVIEW_TITLE, SETTINGS_HEADERS, SETTINGS_TITLE, build_client_settings, review_rows, settings_rows, settings_sentence
+from .kafka_clients import CONSUMER, PRODUCER, STREAMS, ClientSettingsCollector
 from .kafka_constants import SharedConstants, resolve_shared_constants
 from .kafka_polyglot import options_note
 from .db_access import declared_drivers, scan_file_for_database, summarize_database
@@ -1050,6 +1052,10 @@ def _render_grouped(graph: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _settings_view(data: dict[str, Any], kept: set[str]) -> dict[str, Any]:
+    return build_client_settings([c for c in data["clients"] if c["service"] in kept])
+
+
 def filter_kafka_flow(
     graph: dict[str, Any],
     services: Sequence[str] = (),
@@ -1084,6 +1090,7 @@ def filter_kafka_flow(
             for ev in graph.get("events", []) if any(t in topics for t in ev["topics"])
         ],
         "unresolved": [u for u in graph["unresolved"] if not focus or u["service"] in focus],
+        **({"client_settings": _settings_view(graph["client_settings"], kept | focus)} if graph.get("client_settings") else {}),
         "view": {
             "services": sorted(focus),
             "topic_prefix": topic_prefix,
@@ -1095,6 +1102,23 @@ def filter_kafka_flow(
     }
     view["mermaid"] = render_mermaid(view, group, hide_internal=hide_internal)
     return view
+
+
+def _client_usage(graph: dict[str, Any]) -> dict[str, set[str]]:
+    """Rôles de client vus dans le code de chaque service : un appel au topic illisible compte aussi."""
+    usage: dict[str, set[str]] = {}
+    for s in graph["services"]:
+        roles = {PRODUCER} if s["produces"] else set()
+        if s["consumes"]:
+            roles.add(CONSUMER)
+        usage[s["name"]] = roles
+    for u in graph["unresolved"]:
+        if u["role"] in ("produces", "consumes"):
+            usage.setdefault(u["service"], set()).add(PRODUCER if u["role"] == "produces" else CONSUMER)
+    for s in graph["services"]:
+        if s["node_type"] == "streams_app" and usage[s["name"]]:
+            usage[s["name"]] = {STREAMS}
+    return {name: roles for name, roles in usage.items() if roles}
 
 
 def extract_kafka_flow(
@@ -1126,12 +1150,14 @@ def extract_kafka_flow(
     serializers: dict[str, list[str]] = {}
     files_scanned = 0
     constants = SharedConstants()
+    client_settings = ClientSettingsCollector()
 
     # Service → identités distinctes de ses fichiers (une par catalog-info.yaml rencontré).
     file_identities: dict[str, dict[str, dict[str, Any]]] = {}
 
     def on_file(path: Path, rel: str, rel_prefixed: str, service: str) -> None:
         constants.read(path, rel_prefixed)
+        client_settings.read(path, rel_prefixed, service)
         suf = path.suffix.lower()
         low_name = path.name.lower()
         if suf == ".avsc":
@@ -1184,6 +1210,7 @@ def extract_kafka_flow(
     # l'identité déclarée l'accompagne, ou dit qu'elle manque.
     for row in graph["services"]:
         row["identity"] = merge_identities(file_identities.get(row["name"], {}).values())
+    graph["client_settings"] = build_client_settings(client_settings.build(_client_usage(graph)))
     graph = {
         "topology": topology["topology"],
         "source": topology["source"],
@@ -1308,6 +1335,17 @@ def kafka_events_table(graph: dict[str, Any]) -> tuple[list[str], list[list[str]
     return headers, rows
 
 
+def kafka_client_tables(graph: dict[str, Any], sep: str = " ; ") -> list[tuple[str, str, list[str], list[list[str]]]]:
+    """``(titre, phrase, en-têtes, lignes)`` du paramétrage des clients puis de son analyse ; vide sans client Kafka."""
+    data = graph.get("client_settings") or {}
+    if not data.get("clients"):
+        return []
+    tables = [(SETTINGS_TITLE, settings_sentence(data), SETTINGS_HEADERS, settings_rows(data["clients"], sep))]
+    if data["findings"]:
+        tables.append((REVIEW_TITLE, "", REVIEW_HEADERS, review_rows(data["findings"])))
+    return tables
+
+
 def _kf_md_cell(val: Any) -> str:
     return str(val if val is not None else "—").replace("|", "\\|").replace("\n", " ")
 
@@ -1383,6 +1421,13 @@ def render_kafka_flow_markdown(graph: dict[str, Any]) -> str:
         lines.extend("| " + " | ".join(_kf_md_cell(c) for c in r) + " |" for r in ev_rows)
         lines.append("")
 
+    for title, text, headers, rows in kafka_client_tables(graph):
+        lines.extend([f"## {title}", ""] + ([text, ""] if text else []))
+        lines.append("| " + " | ".join(headers) + " |")
+        lines.append("|" + "---|" * len(headers))
+        lines.extend("| " + " | ".join(_kf_md_cell(c) for c in r) + " |" for r in rows)
+        lines.append("")
+
     trace = graph.get("trace")
     if isinstance(trace, dict) and trace.get("start_topic"):
         lines.extend([f"## Traçage aval — `{trace['start_topic']}`", ""])
@@ -1442,7 +1487,7 @@ def render_kafka_flow_html(
         ".kpi{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:8.5rem}"
         ".kpi b{display:block;font-size:1.45rem;color:#1e3a8a}"
         "table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:.9rem;background:#fff}"
-        "th,td{border:1px solid #e2e8f0;padding:.45rem .6rem;text-align:left;vertical-align:top}"
+        "th,td{border:1px solid #e2e8f0;padding:.45rem .6rem;text-align:left;vertical-align:top}td{white-space:pre-line;overflow-wrap:anywhere}"
         "th{background:#f1f5f9;font-weight:600}tr:nth-child(even){background:#f8fafc}"
         "pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto;font-size:.83rem}"
         "img.flow{max-width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:.5rem}"
@@ -1499,6 +1544,9 @@ def render_kafka_flow_html(
 
     if ev_rows:
         parts.extend(["<h2>Catalogue des événements</h2>", _tbl(ev_headers, ev_rows)])
+
+    for title, text, headers, rows in kafka_client_tables(graph, "\n"):
+        parts.extend([f"<h2>{esc(title)}</h2>", f"<p>{esc(text)}</p>" if text else "", _tbl(headers, rows)])
 
     parts.append("<h2>Diagramme des flux Kafka</h2>")
     if png_rel:

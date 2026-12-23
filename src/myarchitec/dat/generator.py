@@ -109,6 +109,7 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
             data[table_key] = _sanitize_md_table_cells(data[table_key])
     if isinstance(data.get("security"), dict) and data["security"].get("axes"):
         data["security"]["axes"] = _sanitize_md_table_cells(data["security"]["axes"])
+    data["kafka_clients"] = _sanitize_md_table_cells(data.get("kafka_clients"))
     data.update(_established_only(data))
     data["runtime_view"] = _runtime_view(model)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])

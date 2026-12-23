@@ -32,7 +32,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
 ## 2. Pipeline de génération et de réconciliation
 
 1. **Collecte lecture seule** (`knowledge_builder.py`) :
-   - Inventaire, topologie, dépendances, surfaces API/événements, flux Kafka, signaux de contexte et ADR du dépôt (`IsolatedWorkspace`, zéro modification de la cible).
+   - Inventaire, topologie, dépendances, surfaces API/événements, flux Kafka, paramétrage des clients Kafka (§ 8.1 et 8.2 du DAT), signaux de contexte et ADR du dépôt (`IsolatedWorkspace`, zéro modification de la cible).
    - **Déploiement déclaré** (`runtime_topology.py`) : manifestes Kubernetes, surcouches Kustomize, valeurs Helm et fichiers Docker Compose (voir § 2.1).
    - Collecteur optionnel **Octopus Deploy** (`octopus.py`) strictement lecture seule (`GET` uniquement) pour relever les environnements, cibles, variables non sensibles et releases.
 2. **Registre de mappings validés** (`manage_dat_mapping` / `myarchitec dat mapping`) :
