@@ -19,8 +19,9 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 4. Interfaces : API, événements, traitements planifiés, systèmes externes
 5. Flux principaux, un par domaine
 6. Règles de gestion et contrôles d'accès lus dans le code
-7. Écarts et dettes
-8. Questions ouvertes, chacune avec son destinataire
+7. Supervision : métriques disponibles, et celles qui manquent
+8. Écarts et dettes
+9. Questions ouvertes, chacune avec son destinataire
 
 Une section sans matière n'est pas écrite.
 
@@ -46,6 +47,32 @@ La barre du haut relie les cinq portails : audit, spécifications, architecture 
 - Au-delà de 28 dépendances, le graphe des composants devient une matrice : la ligne utilise la colonne.
 - Un modèle de données trop grand pour une page ne montre que ses clés, puis que ses noms. La légende le dit. S'il ne tient toujours pas, le Word renvoie à `daa.md`.
 - À l'ouverture, Word propose de mettre à jour les champs : acceptez pour obtenir les numéros de page du sommaire.
+
+## Supervision : les métriques disponibles
+
+Le chapitre est écrit dès que le dépôt contient du code, même sans métrique : l'absence y est dite.
+
+- **Métriques par application** : nombre de métriques spécifiques, d'ensembles de librairies, et point de collecte lu.
+- **Métriques spécifiques** : toutes celles du code, sans plafond de lignes. Pour chacune : nom, nom vu dans Prometheus, type, unité, description, étiquettes et leurs valeurs écrites, preuves.
+- **Ensembles fournis par des librairies** : familles de noms (`jvm.memory.*`…) et ce qu'elles mesurent. Elles dépendent de ce qui accompagne la librairie : Actuator n'annonce `kafka.consumer.*` que si Spring Kafka est présent.
+- **Absences constatées** : application sans aucune métrique, sans métrique spécifique, ou dont les métriques ne sont pas collectées ; `@Timed` sans `TimedAspect` ; métrique sans description.
+- **Traitements sans métrique spécifique** : tâches planifiées, messages et appels sortants dont la classe ne porte aucune métrique, avec l'ensemble de librairie qui les mesure s'il existe.
+
+| Source | Lu |
+|---|---|
+| **Java, Kotlin** | Micrometer (fabriques, `MeterRegistry`, `@Timed`, `@Counted`, `@Observed`, Observation), client Prometheus, OpenTelemetry, MicroProfile, Dropwizard |
+| **.NET** | `System.Diagnostics.Metrics`, prometheus-net |
+| **Python, Node.js, Go** | `prometheus_client`, `prom-client`, `client_golang` ; OpenTelemetry en Python et Node.js |
+| **Ensembles** | Spring Boot Actuator, Resilience4j, OpenFeign, Quarkus, Micronaut, SmallRye, Dropwizard, prometheus-net, OpenTelemetry .NET, exportateurs Python et Node.js, client Go, agents OpenTelemetry et JMX |
+| **Collecte** | registres Micrometer, `management.endpoints.web.exposure`, endpoints Prometheus et envoi OTLP du code |
+
+- **Fabrique du projet** : si le code passe par `statsFactory.createCounter("x")`, la métrique est citée à l'endroit de l'appel.
+- **Nom calculé** : la partie inconnue est écrite entre accolades, jamais devinée.
+- **Application** : un module exécutable, avec les modules du dépôt dont il dépend.
+
+Ne sont pas vus : une librairie interne compilée, une librairie absente de cette liste, une configuration hors du dépôt. Avec un serveur de configuration, la collecte est dite « à vérifier ».
+
+Tout est dans `daa-knowledge.json`, clé `metrics`.
 
 ## Ce que lit le modèle de données
 

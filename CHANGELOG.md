@@ -12,8 +12,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Graphe producteurs / consommateurs dans `kafka-landscape.docx`**. Un grand graphe est partagé en plusieurs figures ; au-delà de 60 topics, le document dit combien ne sont pas dessinés.
 - **Vue système en Word et en HTML** (`system-landscape.docx`, `system-landscape.html`), avec graphe des dépendances, produite par défaut et accessible depuis le Studio.
 - Constat `SL-KAFKA-UNREAD` : un dépôt dont les flux Kafka n'ont pas pu être lus est signalé.
+- **Chapitre « Supervision » dans le DAA** : chaque métrique écrite dans le code (nom, nom Prometheus, type, description, étiquettes, preuve), les ensembles apportés par des librairies comme Spring Boot Actuator, et ce qui manque : application sans métrique, métriques non collectées, `@Timed` sans aspect, traitements non mesurés. `daa-knowledge.json` passe au schéma `1.2` (clé `metrics`).
+- Question ouverte `exploitation.metriques`, posée quand une application n'a pas de métrique spécifique ou de collecte lue.
 
 ### Corrigé
+- Word : dans un tableau trop large, seules les colonnes de chemins rétrécissent ; les mots courts ne sont plus coupés.
 - `system-landscape` ne montrait jamais les liens Kafka : une erreur interne était ignorée sans le dire.
 - La découverte multi-dépôts omettait les projets sans `.git` dès qu'un dépôt Git était présent à côté.
 - `KAFKA-009` (groupe sans topic) se déclenchait sur tous les groupes de consommateurs, et le résumé annonçait 0 groupe.

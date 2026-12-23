@@ -23,11 +23,12 @@ from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.metrics import extract_metrics
 from myarchitec.repo_mcp.purpose import read_purpose
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
@@ -209,6 +210,35 @@ def _access(surfaces: dict[str, Any], http: list[dict[str, Any]]) -> dict[str, A
     return {"guarded_endpoints": len(guarded), "endpoints": len(http), "components": components}
 
 
+# Ensembles de librairie qui mesurent déjà un traitement, selon sa nature.
+_COVERED_BY = {"tâche planifiée": ("Tâches planifiées", "Spring Batch"), "traitement de fond": (), "message": ("Kafka", "RabbitMQ", "JMS"),
+               "appel sortant": ("HTTP sortant", "HTTP", "Clients Feign")}
+
+
+def _unmetered(k: dict[str, Any]) -> list[dict[str, Any]]:
+    """Traitements dont la classe ne porte aucune métrique spécifique, avec l'ensemble de librairie qui les mesure s'il existe."""
+    metrics, i = k["metrics"], k["interfaces"]
+    metered = {e["path"] for m in metrics["custom"] for e in m["evidence"]}
+    apps = metrics["applications"]
+    modules = sorted({x for a in apps for x in a["modules"]}, key=len, reverse=True)
+    nature = {"dotnet_hosted_service": "traitement de fond", "quartz_job": "traitement de fond"}
+    found = [(j["name"], nature.get(j["kind"], "tâche planifiée"), j["evidence"]) for j in i["jobs"]]
+    found += [(f"{x['component']} ({x['topic']})", "message", x["evidence"]) for x in i["messages"]]
+    found += [(o["component"], "appel sortant", f"{o['path']}:{o['line']}") for o in i["outbound"]]
+    out, seen = [], set()
+    for name, kind, evidence in found:
+        path = evidence.rpartition(":")[0]
+        if path in metered or (name, evidence) in seen:
+            continue
+        seen.add((name, evidence))
+        module = next((x for x in modules if not x or path.startswith(x + "/")), None)
+        inside = {a["name"] for a in apps if module in a["modules"]}
+        # L'ensemble doit être présent dans chaque application qui embarque le traitement.
+        covered = next((p for p in metrics["packages"] if p["set"] in _COVERED_BY[kind] and inside and inside <= set(p["apps"])), None)
+        out.append({"name": name, "nature": kind, "covered_by": covered["metrics"] if covered else None, "evidence": evidence})
+    return sorted(out, key=lambda x: (x["covered_by"] is not None, x["nature"], x["name"]))
+
+
 def _questions(k: dict[str, Any], declared: bool = False) -> list[dict[str, str]]:
     """Ce que le code ne dit pas, adressé à quelqu'un. Le sujet (``topic``) reste stable d'une analyse à l'autre."""
     q: list[tuple[str, str, str, str]] = []
@@ -244,6 +274,14 @@ def _questions(k: dict[str, Any], declared: bool = False) -> list[dict[str, str]
                   "Le code montre des clients, pas toujours leur cible réelle."))
     if not k["rules"]:
         q.append(("metier.regles", "Où sont décrites les règles de gestion ?", "Métier", "Aucune règle explicite n'a été lue dans le code."))
+    absent = [a for a in k["metrics"]["absences"] if a["kind"] in ("no_metrics", "no_custom", "not_exported", "export_unknown")]
+    if absent:
+        silent = {a["app"] for a in absent if a["kind"] in ("no_metrics", "no_custom")}
+        closed = {a["app"] for a in absent if a["kind"] in ("not_exported", "export_unknown")}
+        said = [f"{len(silent)} application(s) sans métrique spécifique"] * bool(silent) + [
+            f"{len(closed)} sans collecte lue dans le dépôt"] * bool(closed)
+        q.append(("exploitation.metriques", "Quels indicateurs l'exploitation suit-elle, et avec quel outil sont-ils collectés ?", "Exploitation",
+                  ", ".join(said) + "."))
     q.append(("architecture.decisions", "Quelles décisions d'architecture ont été prises, et pourquoi ?", "Architecte",
               "Le code montre le résultat d'un choix, jamais sa raison."))
     return [{"id": f"Q-{i:02d}", "topic": t, "question": a, "recipient": b, "why": c} for i, (t, a, b, c) in enumerate(q, 1)]
@@ -304,6 +342,8 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "access": _access(surfaces, http),
         "layer_leaks": [x for x in arch.get("layer_leak_signals") or [] if not is_test_path(x["path"])],
     }
+    k["metrics"] = extract_metrics(source_path, ref=ref, extra_excludes=extra_excludes)
+    k["metrics"]["unmetered"] = _unmetered(k)
     project = current_project()
     # Une personne le dit mieux que le README : sa réponse est reprise même si la question ne se posait pas.
     asked = _questions(k, declared=bool(project and project.answers.get("application.objet")))
@@ -489,6 +529,82 @@ def _render_rules(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
+def _tags(tags: Sequence[dict[str, Any]]) -> str:
+    """Étiquettes d'une métrique, avec leurs valeurs quand le code les écrit."""
+    return ", ".join("variables" if t["key"].startswith("{") else f"`{t['key']}`" + (f" ({', '.join(t['values'][:6])})" if t["values"] else "")
+                     for t in tags)
+
+
+def _app_names(names: Sequence[str], total: int, cap: int | None) -> str:
+    return "toutes" if len(names) == total else _few(names, cap) or "aucune reconnue"
+
+
+def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    """Supervision : métriques du code (toutes, sans plafond), ensembles des librairies, exposition et absences."""
+    m = k["metrics"]
+    apps, custom, packages = m["applications"], m["custom"], m["packages"]
+    if not apps:
+        return []
+    many, short = len(apps) > 1, 3 if caps.names else None
+    out = [f"**{len(custom)} métrique(s) spécifique(s)** écrite(s) dans le code et **{len(packages)} ensemble(s)** fourni(s) par des librairies. "
+           + m["coverage"]["note"], ""]
+    out += ["### Métriques par application", ""]
+    out += _table(["Application", "Spécifiques", "Ensembles", "Collecte", "Preuve"],
+                  [["dépôt entier" if a["whole_repository"] else f"**{a['name']}**", a["custom"] or "**aucune**", a["sets"] or "**aucun**",
+                    ", ".join(a["exposure"]["ways"]) or {"sans objet": "sans objet", "à vérifier": "à vérifier"}.get(a["exposure"]["status"], "**aucune lue**"),
+                    f"`{(a['exposure']['evidence'] or [a['entry'] or '–'])[0]}`"] for a in apps[: caps.rows]], len(apps))
+    out += ["### Métriques spécifiques", ""]
+    if custom:
+        seen = any(c["prometheus_name"] for c in custom)
+        rows = []
+        for c in custom:
+            kind = c["type"] + (f" ({c['unit']})" if c["unit"] else "") + "".join(f", {o}" for o in c["options"])
+            rows.append([f"`{c['name']}`", *([f"`{c['prometheus_name']}`" if c["prometheus_name"] else "–"] if seen else []), kind, c["description"],
+                         _tags(c["tags"]), *([_app_names(c["apps"], len(apps), short)] if many else []),
+                         _few([f"`{e['path']}:{e['line']}`" for e in c["evidence"]], short)])
+        out += _table(["Métrique", *(["Nom Prometheus"] if seen else []), "Type", "Description", "Étiquettes",
+                       *(["Applications"] if many else []), "Preuve"], rows)
+        notes = []
+        if any(c["type"] in ("minuteur", "distribution", "observation") and c["prometheus_name"] for c in custom):
+            notes.append("Dans Prometheus, un minuteur ou une distribution donne plusieurs séries : `_count`, `_sum` et `_max`.")
+        if any(not c["name_resolved"] for c in custom):
+            notes.append("Une partie de nom entre accolades est calculée à l'exécution.")
+        if via := sorted({c["via"].split(".")[0] for c in custom if c["via"]}):
+            notes.append(f"Les métriques créées par une fabrique du projet ({_few([f'`{v}`' for v in via], 4)}) sont citées là où elle est appelée.")
+        if any(c["default_name"] for c in custom):
+            notes.append("Une annotation sans nom prend celui de la librairie, par exemple `method.timed`.")
+        out += [" ".join(notes), ""] if notes else []
+    else:
+        out += ["**Aucune métrique spécifique n'a été lue dans le code.** L'activité métier de l'application n'est donc pas mesurée par elle-même.", ""]
+    out += ["### Ensembles fournis par des librairies", ""]
+    if packages:
+        out += _table(["Ensemble", "Métriques", "Ce qui est mesuré", "Fourni par", *(["Applications"] if many else []), "Preuve"],
+                      [[p["set"], ", ".join(f"`{x.strip()}`" for x in p["metrics"].split(",")),
+                        p["measures"] + (f" ({p['note']})" if p["note"] else "") + (" ; **désactivé en partie ou en totalité par la configuration**" if p["disabled"] else ""),
+                        p["library"], *([_app_names(p["apps"], len(apps), short)] if many else []), f"`{p['evidence']}`"] for p in packages])
+    else:
+        out += ["**Aucun ensemble de métriques n'est apporté par une librairie connue.** Ni le moteur d'exécution, ni les requêtes HTTP, ni la base ne sont mesurés.", ""]
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for a in m["absences"]:
+        grouped[a["detail"]].append(a)
+    nameless = [c for c in custom if not c["description"]]
+    if grouped or nameless:
+        out += ["### Absences constatées", ""]
+        rows = [[detail, _app_names([a["app"] for a in items if a["app"]], len(apps), caps.names) if items[0]["app"] else "–",
+                 _few([f"`{a['evidence']}`" for a in items if a["evidence"]], short)] for detail, items in grouped.items()]
+        if nameless:
+            rows.append([f"{len(nameless)} métrique(s) spécifique(s) sur {len(custom)} sans description.", "–", "–"])
+        out += _table(["Constat", "Applications", "Preuve"], rows)
+    if m["unmetered"]:
+        total = len(m["unmetered"])
+        out += ["### Traitements sans métrique spécifique", "",
+                "La classe de ces traitements ne porte aucune métrique. La dernière colonne dit si une librairie les mesure malgré tout.", ""]
+        out += _table(["Traitement", "Nature", "Preuve", "Mesuré par une librairie"],
+                      [[f"`{x['name']}`", x["nature"], f"`{x['evidence']}`",
+                        ", ".join(f"`{y.strip()}`" for y in x["covered_by"].split(",")) if x["covered_by"] else "**non**"] for x in m["unmetered"][: caps.rows]], total)
+    return out
+
+
 def _render_gaps(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     m, out = k["data_model"], []
     if m["mismatches"]:
@@ -533,6 +649,7 @@ def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
         ("Interfaces", _render_interfaces(k, caps)),
         ("Flux principaux", _render_flows(k, caps)),
         ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
+        ("Supervision", _render_metrics(k, caps)),
         ("Écarts et dettes", _render_gaps(k, caps)),
         ("Réponses apportées", _render_answers(k.get("answers", []))),
         ("Questions ouvertes", ["Le code ne répond pas à ces questions. Chacune a un destinataire.", "",
@@ -589,4 +706,4 @@ def _write_daa(out: Path, k: dict[str, Any], formats: Sequence[str]) -> dict[str
     return {"project_name": k["project_name"], "generated_files": files, "warnings": warnings,
             "summary": {"domains": len(k["domains"]), "components": k["components"]["total"],
                         "endpoints": len(k["interfaces"]["endpoints"]), "flows": len(k["flows"]), "rules": len(k["rules"]),
-                        "questions": len(k["questions"]), **k["data_model"]["summary"]}}
+                        "questions": len(k["questions"]), "metrics": k["metrics"]["summary"], **k["data_model"]["summary"]}}
