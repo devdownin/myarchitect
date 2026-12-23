@@ -38,6 +38,7 @@ from .portal_theme import (
     SHARED_PRINT_DETAILS_JS,
     render_portal_cross_nav,
 )
+from .remediation_guide import proposals_note
 from .spec_charts import parse_spec_metrics
 
 _DIFF_STATUS_RANK: dict[ComplianceStatus, int] = {
@@ -124,6 +125,11 @@ def _short_ref(value: str | None) -> str:
 
 def _esc(val: object) -> str:
     return html.escape("" if val is None else str(val), quote=True)
+
+
+def _esc_code(text: str) -> str:
+    """Texte échappé, avec le code entre accents graves en ``<code>``."""
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", _esc(text))
 
 
 def _badge_class(value: str) -> str:
@@ -1405,8 +1411,8 @@ def build_html_dashboard(
             f'<div class="finding-body">'
             f'<p><strong>Statut :</strong> {_esc(st_fr)} · <strong>Confiance :</strong> {_esc(CONFIDENCE_FR[f.confidence])}</p>'
             f"<p><strong>Observation :</strong> {_esc(f.observation)}</p>"
-            f"<p><strong>Impact :</strong> {_esc(f.impact)}</p>"
-            f"<p><strong>Recommandation :</strong> {_esc(f.recommendation)}</p>"
+            f"<p><strong>Impact :</strong> {_esc_code(f.impact)}</p>"
+            f"<p><strong>Recommandation :</strong> {_esc_code(f.recommendation)}</p>"
             f"<p><strong>Critère d'acceptation :</strong> {_esc(f.acceptance_criteria)}</p>"
             f"{finding_review_ctrl}"
             f'<div class="tech-only">{"".join(proof_blocks)}</div>'
@@ -1664,6 +1670,7 @@ def build_html_dashboard(
         <label><input type="checkbox" id="quickWinOnly" onchange="filterRemediation()" /> Quick Wins uniquement</label>
         <button type="button" class="btn-sm" id="btnExportRemediationCsv" onclick="exportTableCsv('remediationTable', 'plan-remediation.csv')">Export CSV</button>
       </div>
+      {f'<p class="vis-hint">{_esc(rem_note)}</p>' if (rem_note := proposals_note(results.remediation_plan)) else ''}
       <table id="remediationTable">
         <thead>
           <tr><th>ID</th><th>Priorité</th><th>Quick Win</th><th>Action</th><th>Effort estimé</th><th>Constats</th><th>Critère d'acceptation</th></tr>

@@ -436,6 +436,7 @@ class RiskItem(StrictModel):
     impact: Severity
     level: Severity
     related_findings: list[str] = Field(default_factory=list)
+    origin: Origin = "auditor"
 
 
 class EffortEstimate(StrictModel):
@@ -459,6 +460,7 @@ class RemediationAction(StrictModel):
     dependencies: list[str] = Field(default_factory=list)
     acceptance_criteria: str = Field(min_length=1)
     is_quick_win: bool = False
+    origin: Origin = "auditor"
 
 
 class AuditResults(StrictModel):

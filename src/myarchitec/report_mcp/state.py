@@ -26,6 +26,7 @@ from myarchitec.common.models import (
 from myarchitec.common.redaction import redact_structure
 
 from .evidence import verify_source_slice
+from .remediation_guide import propose_risks_and_plan
 
 
 def _load_audit_results(path: str | Path) -> tuple[Path, AuditResults]:
@@ -47,6 +48,7 @@ def _load_audit_results(path: str | Path) -> tuple[Path, AuditResults]:
 
 
 def _save_with_recalculated_summary(target: Path, results: AuditResults) -> dict[str, Any]:
+    results.risks, results.remediation_plan = propose_risks_and_plan(results.findings, results.risks, results.remediation_plan)
     comp = compute_maturity(results.compliance_matrix, results.findings)
     results.summary.overall_maturity = comp.overall_maturity
     results.summary.compliance_stats = comp.compliance_stats
@@ -201,6 +203,7 @@ def upsert_risk_entry(
     """Ajoute ou met à jour un risque dans `risks`."""
     target, results = _load_audit_results(audit_results_path)
     raw_risk, _, _ = redact_structure(dict(risk))
+    raw_risk["origin"] = "human" if raw_risk.get("origin") == "human" else "auditor"
     if not raw_risk.get("risk_id"):
         raw_risk["risk_id"] = _next_id([r.risk_id for r in results.risks], "R-")
 
@@ -240,6 +243,7 @@ def upsert_remediation_entry(
     """Ajoute ou met à jour une action dans `remediation_plan`."""
     target, results = _load_audit_results(audit_results_path)
     raw_action, _, _ = redact_structure(dict(action))
+    raw_action["origin"] = "human" if raw_action.get("origin") == "human" else "auditor"
     if not raw_action.get("action_id"):
         raw_action["action_id"] = _next_id(
             [a.action_id for a in results.remediation_plan], "ACT-"

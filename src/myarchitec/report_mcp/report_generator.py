@@ -52,6 +52,7 @@ from .evidence import get_evidence
 from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_events_table, kafka_flow_table, load_kafka_flow
 
 from .html_dashboard import build_html_dashboard
+from .remediation_guide import proposals_note
 from .template_builder import build_default_template, default_template_path
 from .validator import validate_results
 
@@ -139,6 +140,11 @@ def _sorted_findings(results: AuditResults) -> list[Any]:
         results.findings,
         key=lambda f: (_SEV_RANK[f.severity], f.priority.value, f.finding_id),
     )
+
+
+def _add_note(doc: Any, text: str) -> None:
+    if text:
+        doc.add_paragraph(text)
 
 
 def _format_human_review_cell(hr: Any, origin: str) -> str:
@@ -562,6 +568,7 @@ def _build_executive_docx(
 
     doc.add_heading("2.3 Top 5 risques prioritaires", level=2)
     if results.risks:
+        _add_note(doc, proposals_note(results.risks))
         _add_styled_table(
             doc,
             ["ID", "Risque prioritaire", "Probabilité", "Impact", "Niveau"],
@@ -617,6 +624,7 @@ def _build_executive_docx(
         key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
     )
     if prio_actions:
+        _add_note(doc, proposals_note(prio_actions))
         eff_rows = _effort_summary_rows(prio_actions)
         if eff_rows:
             _add_styled_table(
@@ -810,7 +818,7 @@ def _build_docx(
     # 3. Périmètre, méthodologie et limites
     doc.add_heading("2. Périmètre, méthodologie et limites", level=1)
     doc.add_paragraph(
-        f"Cet audit d'architecture porte sur le dépôt « {meta.repository} » "
+        f"Cet audit d'architecture porte sur le dépôt « {_repository_label(meta.repository)} » "
         f"(commit : {meta.commit or 'non versionné Git'}, empreinte dossier : {(meta.directory_sha256 or '-')[:12]}) "
         f"et s'appuie sur le référentiel « {meta.referential} » (version {meta.referential_version})."
     )
@@ -1106,6 +1114,7 @@ def _build_docx(
         figure_counter += added
 
     if results.risks:
+        _add_note(doc, proposals_note(results.risks))
         _add_styled_table(
             doc,
             ["ID", "Description", "Probabilité", "Impact", "Niveau", "Constats liés"],
@@ -1195,6 +1204,7 @@ def _build_docx(
         figure_counter += added
 
     if results.remediation_plan:
+        _add_note(doc, proposals_note(results.remediation_plan))
         ordered = sorted(
             results.remediation_plan,
             key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
@@ -1435,6 +1445,7 @@ def _build_markdown_overview(
             [
                 "## Top 5 risques prioritaires",
                 "",
+                *([note, ""] if (note := proposals_note(results.risks)) else []),
                 "| ID | Risque | Probabilité | Impact | Niveau |",
                 "|---|---|---|---|---|",
             ]
@@ -1492,6 +1503,7 @@ def _build_markdown_overview(
             [
                 "## Actions prioritaires (P0 / P1)",
                 "",
+                *([note, ""] if (note := proposals_note(priority_actions)) else []),
                 "| ID | Priorité | Quick Win | Action | Effort (j-h) | Constats | Critère d'acceptation |",
                 "|---|---|---|---|---|---|---|",
             ]

@@ -45,6 +45,7 @@ from myarchitec.repo_mcp.vap_dat import analyze_vap_dat_documents
 from .charts import render_debt_hotspots_chart
 from .carry_over import INITIAL_NAME, apply_audit_answers, carry_previous, save_initial_state
 from .pre_evaluation import pre_evaluate as pre_evaluate_matrix
+from .remediation_guide import propose_risks_and_plan
 from .requirements import load_requirements_catalog, recommend_packs_for_inventory
 
 
@@ -419,6 +420,7 @@ def _bootstrap_audit(
     initial_matrix, candidate_findings, notes = apply_audit_answers(project.answers, initial_matrix, candidate_findings)
     human_notes += [*notes, *project.answers.problems]
     limitations.extend(human_notes)
+    risks, plan = propose_risks_and_plan(candidate_findings, risks, plan)
 
     comp = compute_maturity(initial_matrix, candidate_findings)
     modules_flat: list[dict[str, Any]] = []
