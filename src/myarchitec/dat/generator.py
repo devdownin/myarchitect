@@ -23,6 +23,7 @@ from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
 
 MAX_WORKLOAD_ROWS = 40
+DAT_FORMATS = ("md", "html", "json", "docx")
 DEFAULT_TEMPLATE_REL = "templates/dat-arc42.v1.md.hbs"
 
 
@@ -345,6 +346,7 @@ def _render_offline_html(
         if git_bits
         else ""
     )
+    word_link = '<a class="btn-hdr" href="dat.docx">Word</a>' if portal_file is not None and portal_file.with_name("dat.docx").is_file() else ""
     cross_nav_html = render_portal_cross_nav("dat", portal_file) if portal_file is not None else ""
 
     toc_html = "".join(
@@ -371,7 +373,7 @@ def _render_offline_html(
   body {{ margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }}
   header {{ background:linear-gradient(135deg,#1B365D,#2B4C7E); color:#fff; padding:16px 26px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }}
   .hdr-actions {{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }}
-  .btn-hdr {{ background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.35); color:#fff; border-radius:6px; padding:5px 10px; font-size:0.8rem; font-weight:600; cursor:pointer; }}
+  .btn-hdr {{ background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.35); color:#fff; border-radius:6px; padding:5px 10px; font-size:0.8rem; font-weight:600; cursor:pointer; text-decoration:none; }}
   .btn-sm {{ background:var(--card); border:1px solid var(--border); color:var(--text); border-radius:5px; padding:2px 8px; font-size:0.75rem; font-weight:600; cursor:pointer; }}
   .shell {{ max-width:1360px; margin:18px auto; padding:0 18px; display:grid; grid-template-columns:250px minmax(0,1fr); gap:18px; align-items:start; }}
   #datSidebar {{ position:sticky; top:14px; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; max-height:calc(100vh - 30px); overflow-y:auto; }}
@@ -426,6 +428,7 @@ def _render_offline_html(
   </div>
   <div class="hdr-actions">
     <span class="pill {pill_cls}">Complétude : {html.escape(status)}</span>
+    {word_link}
     <button type="button" class="btn-hdr" id="btnDatDark" onclick="toggleDatDark()">Mode sombre</button>
     <button type="button" class="btn-hdr" onclick="window.print()">Imprimer / PDF</button>
   </div>
@@ -524,7 +527,7 @@ def regenerate_dat_from_snapshot(
     output_dir: str | Path,
     *,
     template_path: str | Path | None = None,
-    formats: Sequence[Literal["md", "html", "json"]] = ("md", "html", "json"),
+    formats: Sequence[Literal["md", "html", "json", "docx"]] = DAT_FORMATS,
 ) -> dict[str, Any]:
     """Régénère un DAT reproductible à partir d'un instantané `dat-knowledge.json`."""
     snap_file = Path(snapshot_path).expanduser().resolve()
@@ -537,9 +540,9 @@ def render_dat_outputs(
     output_dir: str | Path,
     *,
     template_path: str | Path | None = None,
-    formats: Sequence[Literal["md", "html", "json", "madr"]] = ("md", "html", "json"),
+    formats: Sequence[Literal["md", "html", "json", "docx", "madr"]] = DAT_FORMATS,
 ) -> dict[str, Any]:
-    """Rend les livrables DAT (`dat.md`, `dat.html`, `dat-knowledge.json`) depuis un AKM."""
+    """Rend les livrables DAT (`dat.md`, `dat.html`, `dat.docx`, `dat-knowledge.json`) depuis un AKM."""
     out = prepare_output_dir(Path(output_dir))
     tpl_path = Path(template_path).expanduser().resolve() if template_path else default_dat_template_path()
     tpl_text = tpl_path.read_text(encoding="utf-8")
@@ -568,6 +571,14 @@ def render_dat_outputs(
         md_path = out / "dat.md"
         md_path.write_text(rendered_md, encoding="utf-8")
         generated["md"] = str(md_path)
+
+    warnings = list(model.generation_warnings)
+    if "docx" in formats:
+        from .docx import write_dat_docx
+
+        word = write_dat_docx(model, rendered_md, out)
+        generated["docx"] = word["path"]
+        warnings += [word["warning"]] if word["warning"] else []
 
     if "html" in formats:
         from myarchitec.report_mcp.graph_view import build_component_context_index
@@ -598,7 +609,7 @@ def render_dat_outputs(
         "template_version": model.template_version,
         "completeness": model.completeness.model_dump(mode="json") if model.completeness else None,
         "divergences_count": len(model.divergences),
-        "warnings": list(model.generation_warnings),
+        "warnings": warnings,
         "generated_files": generated,
         "output_dir": str(out),
     }
@@ -648,7 +659,7 @@ def generate_dat(
     template_path: str | Path | None = None,
     stale_after_days: int = 7,
     strict_mode: bool = False,
-    formats: Sequence[Literal["md", "html", "json"]] = ("md", "html", "json"),
+    formats: Sequence[Literal["md", "html", "json", "docx"]] = DAT_FORMATS,
 ) -> dict[str, Any]:
     """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé."""
     out = Path(output_dir).expanduser()

@@ -7,7 +7,7 @@ description: Cartographie les dépendances inter-applications multi-dépôts (Ka
 
 ## Entrées attendues
 - `sources[]` : un ou plusieurs dossiers parents ou chemins de dépôts Git.
-- `output_dir` (optionnel) : dossier de sortie pour `system-landscape.{json,md,mmd}`.
+- `output_dir` (optionnel) : dossier de sortie pour `system-landscape.{json,md,mmd,html,docx}`.
 
 ## Procédure
 1. Appeler `system_landscape(sources=..., output_dir=..., summary_only=False)` (en lecture seule).
@@ -19,7 +19,7 @@ description: Cartographie les dépendances inter-applications multi-dépôts (Ka
 3. Synthétiser les couplages à risque et proposer un plan de découplage (API dédiée, événementiel, alignement `catalog-info.yaml`).
 
 ## Sorties attendues
-- Graphe Mermaid consolidé + table des dépendances inter-applications + constats `SL-*` / `KL-*`.
+- `system-landscape.html` et `system-landscape.docx` à remettre au lecteur, graphe Mermaid consolidé + table des dépendances inter-applications + constats `SL-*` / `KL-*`.
 
 ## Critères de fin & limites
 - Fin : chaque dépôt analysé apparaît avec ses relations sourcées et ses constats transverses.
