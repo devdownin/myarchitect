@@ -55,9 +55,11 @@ CONNECTION_URI_SECRET_RE = re.compile(
 )
 SECRET_ASSIGNMENT_RE = re.compile(
     r"(?i)"
-    r"((?<!/)\b(?:password|passwd|pwd|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
+    # `\n`, `\r` ou `\t` écrit dans une chaîne de code colle sa lettre au mot-clé : `"\nsecret: …"`.
+    r"((?<!/)(?:\b|(?<=\\[nrt]))(?:password|passwd|pwd|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
     r"""[ \t]*[:=][ \t]*["']?)"""
-    r"""([^\s"',;}{)\]]+)"""
+    # La valeur s'arrête à un `\n` écrit que suit une autre clé, pour que cette clé soit examinée à son tour.
+    r"""((?:(?!\\[nrt][\w.-]+[ \t]*[:=])[^\s"',;}{)\]])+)"""
     r"""(["']?)"""
 )
 CODE_CALL_EXPR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*\(")

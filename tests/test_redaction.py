@@ -192,3 +192,14 @@ def test_html_secret_check_reads_displayed_text() -> None:
     assert "secret_assignment" in message and "Fuite" in message
     assert "Sain" not in message and "Sup3" not in message
     assert contains_unredacted_secret_in_html(r'{"d": "ligne\npassword=Sup3rS3cret!"}')
+
+
+def test_redact_text_masks_secret_after_escaped_newline() -> None:
+    from myarchitec.common.redaction import contains_unredacted_secret_in_html
+
+    line = r"""mixed = 'x: 1\nsecret: S3cr3tToken99\napi_key: "abcdef123456"'"""
+    masked = redact_text(line).text
+    assert "S3cr3tToken99" not in masked and "abcdef123456" not in masked
+    assert contains_unredacted_secret_in_html(masked) == []
+    # Un `\n` au milieu d'une valeur, sans clé derrière, reste dans la valeur masquée
+    assert "suite99" not in redact_text(r"password=Abcdef12\nsuite99").text
