@@ -617,7 +617,19 @@ def inspect_source_target(source_path: str) -> dict[str, Any]:
     except OSError:
         pass
 
-    if not root_is_proj and len(child_repos) >= 2:
+    # Dépôts rangés par équipe, ou manifeste isolé à la racine : seuls des dossiers `.git` prouvent alors plusieurs dépôts,
+    # car un projet unique peut aussi contenir plusieurs modules.
+    is_portfolio = not root_is_proj and len(child_repos) >= 2
+    if not is_portfolio and not (p / ".git").exists():
+        from myarchitec.repo_mcp.kafka_landscape import discover_repositories
+
+        git_repos = [d for d in discover_repositories(p) if (d / ".git").exists()]
+        if len(git_repos) >= 2:
+            is_portfolio = True
+            child_repos = [d.relative_to(p).as_posix() for d in git_repos]
+            child_stacks = {s for d in git_repos for s in _detect_dir_stacks(d)}
+
+    if is_portfolio:
         stacks_list = sorted(child_stacks)
         return {
             "exists": True,
