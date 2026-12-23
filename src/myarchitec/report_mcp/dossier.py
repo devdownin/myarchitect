@@ -307,6 +307,8 @@ def _build_project_dossier(
         f"- **Statut QA croisée :** `{'VALIDE' if cross_val['valid'] else 'ÉCHEC'}` "
         f"(`{cv_sum['passed']}` contrôles réussis · `{cv_sum['failed']}` échecs · `{cv_sum['skipped']}` ignorés)"
     )
+    lines += [f"  - Contradiction : {e['message']}" for e in cross_val["errors"][:10]]
+    lines += [f"  - À vérifier : {w}" for w in cross_val["warnings"][:5]]
 
     # Étape 5 — Topologie & Flux Kafka (détection automatique + rafraîchissement barre croisée offline)
     kafka_links: list[str] = []

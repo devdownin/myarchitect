@@ -45,6 +45,7 @@ from myarchitec.report_mcp.studio_gallery import (
     scan_portfolio_overview,
     scan_reports_gallery,
 )
+from myarchitec.report_mcp.toc_pages import fill_toc_page_numbers
 
 
 def _slugify_subdir(raw: str) -> str:
@@ -2538,6 +2539,7 @@ def create_studio_app(
             else:
                 raise ValueError(f"Mode de job inconnu: {mode}")
 
+            fill_toc_page_numbers(target_dir.rglob("*.docx"))
             _update_job(
                 job_id,
                 status="done",

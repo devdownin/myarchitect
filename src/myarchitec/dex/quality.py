@@ -38,7 +38,7 @@ def build_profile(d: DexInput, f: dict[str, Any]) -> dict[str, Any]:
     """Pile et hébergement retenus : la déclaration d'abord, sinon la détection. L'inconnu reste inconnu."""
     p = d.profile
     runtimes = list(p.runtimes) if p.runtimes is not None else list(f["runtimes"])
-    hosting = list(p.hosting) if p.hosting is not None else ["kubernetes"] if f["workloads"] else []
+    hosting = list(p.hosting) if p.hosting is not None else ["kubernetes"] if f["workloads"] or f.get("charts") else []
     detected_async = bool(f["brokers"] or f["topics"] or f["jobs"] or d.batches)
     asynchronous = p.async_flows if p.async_flows is not None else detected_async
     k8s = any(h.startswith("kubernetes") for h in hosting)

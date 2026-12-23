@@ -79,6 +79,18 @@ def _blocks(markdown: str) -> list[tuple[str, Any]]:
     return out
 
 
+# Le Markdown et le JSON gardent les codes du schéma ; le document imprimé les dit en français.
+CODES_FR = {**STATUS_FR, "TO_CONFIRM": "à confirmer", "UNKNOWN": "inconnu", "CONFLICT": "contradiction", "STALE": "périmé", "HIGH": "élevée",
+            "MEDIUM": "moyenne", "LOW": "faible", "NONE": "aucune", "NEEDS_REVIEW": "à relire", "COMPLETE": "complet", "PARTIAL": "partiel",
+            "MISSING": "absent", "PROPOSED": "proposé", "VALIDATED": "validé", "REJECTED": "refusé"}
+_CODE_RE = re.compile(r"`(critical|high|medium|low)`|(?<![\w`./-])(`?)(" + "|".join(CODES_FR) + r")\2(?![\w`./-])")
+_LEVELS_FR = {"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible"}
+
+
+def _in_french(text: str) -> str:
+    return _CODE_RE.sub(lambda m: _LEVELS_FR[m[1]] if m[1] else CODES_FR[m[3]], text)
+
+
 def _inline(text: str) -> str:
     """``_italique_`` et ``**`code`**`` s'écrivent autrement dans les styles Word du projet ; le code reste tel quel."""
     text = re.sub(r"\*\*(`[^`]+`)\*\*", r"\1", text)
@@ -120,11 +132,12 @@ def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir:
     if git.commit_sha:
         meta.append(["Version analysée", f"`{git.commit_sha[:8]}`" + (f" (branche `{git.branch}`)" if git.branch else "")])
     if model.completeness:
-        meta.append(["État de complétude", f"`{model.completeness.status}`"])
+        meta.append(["État de complétude", _in_french(f"`{getattr(model.completeness.status, 'value', model.completeness.status)}`")])
     meta += [["Instantané", f"`{model.snapshot_hash}`"], ["Questions ouvertes", str(len(model.open_questions))]]
     add_cover_page(doc, doc_title=DOC_TITLE, project_name=model.component_name, meta_rows=meta)
 
-    blocks = _blocks(markdown)
+    blocks = [(kind, body if kind in ("mermaid", "code") else ([_in_french(c) for c in body[0]], [[_in_french(c) for c in r] for r in body[1]])
+               if kind == "table" else _in_french(body)) for kind, body in _blocks(markdown)]
     folder = output_dir / "figures"
     for old in folder.glob("dat-*.png"):
         old.unlink()

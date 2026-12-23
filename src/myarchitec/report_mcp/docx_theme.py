@@ -307,7 +307,26 @@ def compute_col_widths_cm(headers: Sequence[str], rows: Sequence[Sequence[str]],
         weights.append(w)
 
     total_w = sum(weights) or 1.0
-    return [round(total_cm * w / total_w, 2) for w in weights]
+    widths = [total_cm * w / total_w for w in weights]
+    floors = [max([_longest_word_cm(headers[i], bold=True), *(_longest_word_cm(r[i], bold=clean_md_inline(r[i]).isupper()) for r in rows if i < len(r))])
+              for i in range(n)]
+    if sum(floors) >= total_cm:
+        return [round(w, 2) for w in widths]
+    # Une colonne ne descend pas sous son mot le plus long ; les autres se partagent le reste.
+    fixed: set[int] = set()
+    while short := [i for i in range(n) if i not in fixed and widths[i] < floors[i]]:
+        fixed.update(short)
+        rest = total_cm - sum(floors[i] for i in fixed)
+        free = sum(weights[i] for i in range(n) if i not in fixed)
+        widths = [floors[i] if i in fixed else rest * weights[i] / free for i in range(n)]
+    return [round(w, 2) for w in widths]
+
+
+def _longest_word_cm(text: str, *, bold: bool) -> float:
+    """Largeur du plus long mot, marges de cellule comprises. Un chemin ou un identifiant long peut se couper."""
+    words = [w for w in re.split(r"[\s/\u200b-]+", clean_md_inline(str(text))) if len(w) <= 22]
+    units = max((sum(0.74 if c.isupper() else 0.32 if c in "iljtf.,:;|'()[]" else 0.58 for c in w) for w in words), default=0.0)
+    return units * (8.8 if bold else 8.3) * 0.03528 + 0.45
 
 
 def _apply_fixed_table_layout(table, widths_cm: Sequence[float]) -> None:

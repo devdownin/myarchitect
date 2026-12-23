@@ -22,7 +22,7 @@ flowchart TD
     S3 -->|"audit-results.json, rapport .docx\naudit-dashboard.html, remediation-issues.md"| S4
 
     S4["4. Unifier, Valider & Consolider\ngraph build · validate-dossier · dossier · ui\n→ Tout est-il cohérent et présentable ?"]
-    S4 -->|"myarchitec-graph.json (AKM v2)\n5 contrôles croisés, dossier full/executive"| S5
+    S4 -->|"myarchitec-graph.json (AKM v2)\n6 contrôles croisés, dossier full/executive"| S5
 
     S5["5. Gouverner en continu sur chaque PR\nimpact-pr · compare · get_audit_history\n→ Qu'est-ce qui dérive ? (STALE)"]
     S5 -->|"Commentaire PR sans LLM\nCourbes de tendance multi-audits"| S6
@@ -94,13 +94,13 @@ flowchart TD
 
 ### Étape 4 — Unifier, Valider & Consolider le dossier complet (*« Tout est-il cohérent et présentable ? »*)
 
-- **Pourquoi cette étape pivot ?** Elle assemble **Spécifications + DAT + Audit** dans le graphe canonique **AKM v2** (`myarchitec-graph.json`), exécute les **5 contrôles bloquants de validation croisée** (OpenAPI ↔ code, C4 ↔ code, preuves `fichier:lignes`, alignement Word/HTML/JSON et commits/empreintes, reproductibilité diff), puis génère le dossier unifié prêt à partager.
+- **Pourquoi cette étape pivot ?** Elle assemble **Spécifications + DAT + Audit** dans le graphe canonique **AKM v2** (`myarchitec-graph.json`), exécute les **6 contrôles bloquants de validation croisée** (OpenAPI ↔ code, C4 ↔ code, preuves `fichier:lignes`, alignement Word/HTML/JSON et commits/empreintes, reproductibilité diff, mêmes faits dans l'audit, le DAA, le DAT et le DEX), puis génère le dossier unifié prêt à partager.
 - **Commandes CLI clés :**
   ```powershell
   # 1. Construire le graphe canonique unifié AKM v2
   myarchitec graph build ./audit-output
 
-  # 2. Exécuter les 5 contrôles de cohérence croisée inter-livrables
+  # 2. Exécuter les 6 contrôles de cohérence croisée inter-livrables
   myarchitec validate-dossier ./audit-output --source ./mon-projet
 
   # 3. Consolider le dossier complet (équipes techniques) et la synthèse exécutive (CODIR/CAT)

@@ -1278,10 +1278,12 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
     """
     # Dans l'ordre des lignes de l'appelant : le flux se lit comme le code.
     by_source: dict[str, list[tuple[int, str]]] = {}
+    sites: dict[str, list[tuple[str, int, str]]] = {}
     for target, edges in graph.reverse.items():
         for edge in edges:
             if edge.kind == "call":
                 by_source.setdefault(edge.source, []).append((edge.line, target))
+                sites.setdefault(edge.source, []).append((edge.file, edge.line, target))
     forward = {src: list(dict.fromkeys(t for _ln, t in sorted(pairs))) for src, pairs in by_source.items()}
     spans_by_path = {path: [sp for sp in parsed.spans if sp.kind == "method"] for path, parsed in graph.files.items()}
     type_spans = {path: [sp for sp in parsed.spans if sp.kind == "type"] for path, parsed in graph.files.items()}
@@ -1299,6 +1301,16 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
                 keys += [f"{sp.key}#{m}" for m in JOB_ENTRY_METHODS if f"{sp.key}#{m}" in graph.symbol_loc]
         return keys
 
+    def own_targets(item: dict[str, Any], key: str) -> list[str]:
+        """Appels du seul point d'entrée : deux surcharges partagent leur clé, pas leurs lignes."""
+        path, line = item.get("path"), int(item.get("start_line") or 0)
+        same = [sp for sp in spans_by_path.get(str(path), []) if sp.key == key]
+        here = [sp for sp in innermost_spans(same, line)]
+        if len(same) < 2 or not here:
+            return forward.get(key, [])
+        return list(dict.fromkeys(t for f, ln, t in sorted(sites.get(key, []), key=lambda s: s[1])
+                                  if f == path and any(sp.start <= ln <= sp.end for sp in here)))
+
     def short(key: str) -> str:
         owner, _, name = key.partition("#")
         return f"{owner.rsplit('.', 1)[-1]}.{name}"
@@ -1310,10 +1322,10 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
         seen = set(starts)
         frontier = list(starts)
         calls: list[dict[str, Any]] = []
-        for _ in range(CALL_DEPTH):
+        for depth in range(CALL_DEPTH):
             nxt: list[str] = []
             for key in frontier:
-                for target in forward.get(key, []):
+                for target in forward.get(key, []) if depth else own_targets(item, key):
                     if target in seen or target.endswith("#" + CONSTRUCTOR) or target not in graph.symbol_loc:
                         continue
                     seen.add(target)

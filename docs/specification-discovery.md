@@ -246,7 +246,7 @@ que le Word des spécifications lié à un audit.
   - `calm-architecture.json` (**FINOS CALM** : nodes, relationships, interfaces, provenance + validation des patterns `CALM-PAT-001..003`).
   - **ADR MADR** (`.md`) liés de façon bidirectionnelle aux composants, constats et exigences.
   - `techdocs/` (**Backstage TechDocs** : `mkdocs.yml` avec plugin `techdocs-core` et `docs/index.md`, vérifié anti-secrets).
-- **Validation croisée & Impact documentaire PR :** `myarchitec validate-dossier` (`validate_dossier_consistency`) exécute les 5 contrôles inter-livrables (`OpenAPI ↔ code`, `C4 ↔ code`, `STD-*/RG-* ↔ preuve`, `Word ↔ HTML ↔ JSON`, `v(n-1) ↔ v(n)`). `myarchitec impact-pr` (`get_documentation_impact`) identifie de façon déterministe les `RG-*`, `STD-*`, ADR et sections arc42 devenus `STALE` sur une PR.
+- **Validation croisée & Impact documentaire PR :** `myarchitec validate-dossier` (`validate_dossier_consistency`) exécute les 6 contrôles inter-livrables (`OpenAPI ↔ code`, `C4 ↔ code`, `STD-*/RG-* ↔ preuve`, `Word ↔ HTML ↔ JSON`, `v(n-1) ↔ v(n)`). `myarchitec impact-pr` (`get_documentation_impact`) identifie de façon déterministe les `RG-*`, `STD-*`, ADR et sections arc42 devenus `STALE` sur une PR.
 
 ```powershell
 # Pipeline CLI complet de bout en bout

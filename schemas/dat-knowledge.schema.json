@@ -2004,6 +2004,13 @@
           "title": "Network Policies",
           "type": "array"
         },
+        "unrendered_charts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unrendered Charts",
+          "type": "array"
+        },
         "limits": {
           "items": {
             "type": "string"

@@ -308,6 +308,7 @@ def pre_evaluate(
         _signals(heuristics, ast_analysis)
         + kafka_flow_signals(kafka_flow)
         + eol_signals(eol_assessment, source_root)
+        + _cycle_signals(dep_graph)
         + _static_analysis_signals(static_analysis)
     ):
         reqs = [r for r in sig["requirements"] if r in by_req]
@@ -394,6 +395,24 @@ def pre_evaluate(
                 strengths.append("Runtimes et frameworks détectés sur des versions supportées (catalogue EOL).")
         updated.append(ComplianceEntry.model_validate(data))
     return updated, findings, strengths
+
+
+def _cycle_signals(dep_graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """Un cycle lu dans le graphe est un constat : le dessiner en rouge et laisser STD-001 « non vérifiable » se contredit."""
+    out = []
+    for key, what, cap in (("module_graph", "modules", Severity.HIGH), ("package_graph", "paquets", Severity.MEDIUM)):
+        graph = dep_graph.get(key) or {}
+        cycles = graph.get("cycles") or []
+        if not cycles:
+            continue
+        shown = " ; ".join(" ↔ ".join(c) for c in cycles[:5]) + (" ; …" if len(cycles) > 5 else "")
+        out.append({
+            "rule_id": f"DEP-CYCLE-{'MODULE' if key == 'module_graph' else 'PACKAGE'}", "title": f"Dépendances circulaires entre {what}",
+            "requirements": ["STD-001"], "occurrences": len(cycles), "structural": True, "severity_cap": cap,
+            "matches": list(graph.get("cycle_evidence") or []),
+            "observation": f"{len(cycles)} cycle(s) entre {what}, lus dans le graphe des dépendances : {shown}.",
+        })
+    return out
 
 
 def _no_cycles(dep_graph: dict[str, Any]) -> bool:

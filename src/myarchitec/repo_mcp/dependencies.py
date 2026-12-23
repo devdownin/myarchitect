@@ -118,6 +118,7 @@ def _local_tag(tag: str) -> str:
 def _extract_module_graph(root: Path, files: list[Path]) -> dict[str, Any]:
     nodes: set[str] = set()
     edge_records: set[tuple[str, str, str]] = set()
+    written_in: dict[tuple[str, str], Path] = {}
 
     # Maven pom.xml
     poms: list[tuple[Path, str, str | None]] = []
@@ -155,6 +156,7 @@ def _extract_module_graph(root: Path, files: list[Path]) -> dict[str, Any]:
                         break
                 if dep_art and dep_art in maven_artifacts and dep_art != mod_name:
                     edge_records.add((mod_name, dep_art, "maven_dependency"))
+                    written_in.setdefault((mod_name, dep_art), pom_path)
 
     # Gradle build.gradle*
     gradle_modules: dict[Path, str] = {}
@@ -173,6 +175,7 @@ def _extract_module_graph(root: Path, files: list[Path]) -> dict[str, Any]:
             if target and target != mod_name:
                 nodes.add(target)
                 edge_records.add((mod_name, target, "gradle_project"))
+                written_in.setdefault((mod_name, target), gpath)
 
     # .NET .csproj / .fsproj
     csproj_by_rel: dict[str, str] = {}
@@ -205,6 +208,7 @@ def _extract_module_graph(root: Path, files: list[Path]) -> dict[str, Any]:
                 nodes.add(target_name)
                 if target_name != src_name:
                     edge_records.add((src_name, target_name, "dotnet_project_reference"))
+                    written_in.setdefault((src_name, target_name), path)
 
     sorted_nodes = sorted(nodes)
     sorted_edges = sorted(edge_records)
@@ -224,6 +228,7 @@ def _extract_module_graph(root: Path, files: list[Path]) -> dict[str, Any]:
     return {
         "nodes": sorted_nodes,
         "edges": [{"from": s, "to": d, "kind": k} for s, d, k in sorted_edges],
+        "cycle_evidence": _cycle_evidence(root, cycles, {e: (p, e[1].rsplit("/", 1)[-1]) for e, p in written_in.items()}),
         "cycles": cycles,
         "metrics": metrics,
         "top_hubs": hubs,
@@ -231,7 +236,21 @@ def _extract_module_graph(root: Path, files: list[Path]) -> dict[str, Any]:
     }
 
 
-def _extract_package_graph(files: list[Path]) -> dict[str, Any]:
+def _cycle_evidence(root: Path, cycles: Sequence[Sequence[str]], sites: dict[tuple[str, str], tuple[Path, str]]) -> list[dict[str, Any]]:
+    """Une ligne de fichier par dépendance qui participe à un cycle ; ``sites`` : arête -> (fichier, texte à y trouver)."""
+    out = []
+    for cycle in cycles:
+        for edge in sorted(e for e in sites if set(e) <= set(cycle)):
+            path, needle = sites[edge]
+            rel = path.resolve().relative_to(root.resolve()).as_posix()
+            for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if needle in line and not re.match(r"\s*(?:package|namespace)\b", line):
+                    out.append({"path": rel, "line": n, "excerpt": line.strip(), "from": edge[0], "to": edge[1]})
+                    break
+    return out
+
+
+def _extract_package_graph(root: Path, files: list[Path]) -> dict[str, Any]:
     java_pkgs: dict[Path, tuple[str, list[str]]] = {}
     cs_ns: dict[Path, tuple[str, list[str]]] = {}
 
@@ -259,8 +278,9 @@ def _extract_package_graph(files: list[Path]) -> dict[str, Any]:
 
     nodes = sorted(internal_java_pkgs | internal_cs_ns)
     edge_pairs: set[tuple[str, str]] = set()
+    sites: dict[tuple[str, str], tuple[Path, str]] = {}
 
-    for pkg, imports in java_pkgs.values():
+    for path, (pkg, imports) in java_pkgs.items():
         for imp in imports:
             if imp.endswith(".*"):
                 target_pkg = imp[:-2]
@@ -268,11 +288,13 @@ def _extract_package_graph(files: list[Path]) -> dict[str, Any]:
                 target_pkg = imp.rsplit(".", 1)[0] if "." in imp else imp
             if target_pkg in internal_java_pkgs and target_pkg != pkg:
                 edge_pairs.add((pkg, target_pkg))
+                sites.setdefault((pkg, target_pkg), (path, imp))
 
-    for ns, usings in cs_ns.values():
+    for path, (ns, usings) in cs_ns.items():
         for use in usings:
             if use in internal_cs_ns and use != ns:
                 edge_pairs.add((ns, use))
+                sites.setdefault((ns, use), (path, use))
 
     sorted_edges = sorted(edge_pairs)
     cycles = find_cycles_tarjan(nodes, sorted_edges)
@@ -281,6 +303,7 @@ def _extract_package_graph(files: list[Path]) -> dict[str, Any]:
     return {
         "nodes": nodes,
         "edges": [{"from": s, "to": d} for s, d in sorted_edges],
+        "cycle_evidence": _cycle_evidence(root, cycles, sites),
         "cycles": cycles,
         "metrics": metrics,
         "top_hubs": hubs,
@@ -314,5 +337,5 @@ def extract_dependency_graph(
         if granularity in ("module", "both"):
             result["module_graph"] = _extract_module_graph(root_path, files)
         if granularity in ("package", "both"):
-            result["package_graph"] = _extract_package_graph(files)
+            result["package_graph"] = _extract_package_graph(root_path, files)
         return result

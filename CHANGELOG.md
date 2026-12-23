@@ -15,8 +15,17 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Constat `SL-KAFKA-UNREAD` : un dépôt dont les flux Kafka n'ont pas pu être lus est signalé.
 - **Chapitre « Supervision » dans le DAA** : chaque métrique écrite dans le code (nom, nom Prometheus, type, description, étiquettes, preuve), les ensembles apportés par des librairies comme Spring Boot Actuator, et ce qui manque : application sans métrique, métriques non collectées, `@Timed` sans aspect, traitements non mesurés. `daa-knowledge.json` passe au schéma `1.2` (clé `metrics`).
 - Question ouverte `exploitation.metriques`, posée quand une application n'a pas de métrique spécifique ou de collecte lue.
+- **Appels entre services** dans le DAA, le DAT et le DEX, avec la preuve de chaque appel : `http://service`, `lb://service`, `@FeignClient`.
+- **Contrôle des contradictions entre livrables** : `validate-dossier` compare la version du code, les cycles, les appels entre services et le déploiement dans l'audit, le DAA, le DAT et le DEX. `dossier-index.md` liste les écarts.
+- Les cycles de dépendances pré-évaluent STD-001, avec les imports en preuve (règles `DEP-CYCLE-MODULE` et `DEP-CYCLE-PACKAGE`).
+- Word : le sommaire porte ses numéros de page dès la génération, si LibreOffice est installé.
 
 ### Corrigé
+- DAT : chaque base était reliée aux quatre premiers conteneurs, qu'ils l'utilisent ou non. Un lien demande maintenant une preuve.
+- DAT : « 0 cycle » était écrit même quand le code en contenait.
+- DAT, DEX : un dépôt avec un chart Helm était décrit comme déployé seulement par Docker Compose.
+- Flux : les surcharges d'une méthode Java étaient fondues en une seule, avec les appels de toutes.
+- Word : mots coupés dans les tableaux, statuts anglais du DAT, code brut au § 10.2, chemin local du dépôt et dépendances clés « - ».
 - Word : dans un tableau trop large, seules les colonnes de chemins rétrécissent ; les mots courts ne sont plus coupés.
 - `system-landscape` ne montrait jamais les liens Kafka : une erreur interne était ignorée sans le dire.
 - La découverte multi-dépôts omettait les projets sans `.git` dès qu'un dépôt Git était présent à côté.

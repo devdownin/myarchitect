@@ -18,17 +18,19 @@ from typing import Any
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import redact_text
-from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.metrics import extract_metrics
 from myarchitec.repo_mcp.purpose import read_purpose
+from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.3"
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
@@ -95,7 +97,8 @@ def _components(deps: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
         }
 
     m, p = view(modules, "module"), view(packages, "package")
-    return m if m["total"] > 1 else p if p["total"] else m
+    shown = m if m["total"] > 1 else p if p["total"] else m
+    return {**shown, "package_cycles": p["cycles"] if shown is m else []}
 
 
 def _entities_reached(item: dict[str, Any], model: dict[str, Any]) -> list[str]:
@@ -184,6 +187,12 @@ def _outbound(arch: dict[str, Any]) -> list[dict[str, Any]]:
         out.setdefault((o["kind"], o["path"]), {"kind": o["kind"], "component": Path(o["path"]).stem, "path": o["path"],
                                                 "line": o["line"]})
     return list(out.values())
+
+
+def _service_links(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> list[dict[str, Any]]:
+    source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
+        return extract_service_links(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], extra_excludes)
 
 
 def _datastores(arch: dict[str, Any]) -> list[dict[str, Any]]:
@@ -342,6 +351,10 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "access": _access(surfaces, http),
         "layer_leaks": [x for x in arch.get("layer_leak_signals") or [] if not is_test_path(x["path"])],
     }
+    k["service_links"] = _service_links(source_path, ref, extra_excludes)
+    by_file = {(s["path"], x["target"]) for x in k["service_links"] for s in x["sites"]}
+    for o in k["interfaces"]["outbound"]:
+        o["targets"] = sorted({t for path, t in by_file if path == o["path"]})
     k["metrics"] = extract_metrics(source_path, ref=ref, extra_excludes=extra_excludes)
     k["metrics"]["unmetered"] = _unmetered(k)
     project = current_project()
@@ -430,11 +443,26 @@ def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     what = "modules de build" if c["level"] == "module" else "paquets"
     out = [f"{c['total']} {what}" + (f", sous `{c['prefix']}`" if c["prefix"] else "") + ". Une flèche va de l'utilisateur vers "
            "l'utilisé." + (f" Le diagramme montre les {caps.nodes} plus reliés." if c["total"] > caps.nodes else ""), ""]
-    out += _mmd(_component_diagram(c, caps.nodes))
+    if c["edges"]:
+        out += _mmd(_component_diagram(c, caps.nodes))
+    elif c["total"] > 1:
+        out[0] = f"{c['total']} {what}, sans dépendance de compilation entre eux."
     with_ent = any(n["entities"] for n in c["nodes"])
     out += _table(["Composant", "Utilisé par", "Utilise", *(["Entités"] if with_ent else [])],
                   [[f"`{n['label']}`", n["used_by"], n["uses"], *([n["entities"] or "–"] if with_ent else [])]
                    for n in c["nodes"][: caps.components]], c["total"])
+    if c.get("package_cycles"):
+        out += [f"**{len(c['package_cycles'])} cycle(s) de dépendances entre paquets :**", "",
+                *(f"- {' ↔ '.join(f'`{x}`' for x in cyc)}" for cyc in c["package_cycles"][: caps.rows]), ""]
+    links = k.get("service_links") or []
+    if links:
+        names = list(dict.fromkeys(n for x in links for n in (x["source"], x["target"])))
+        ids = {n: f"s{i}" for i, n in enumerate(names)}
+        out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Le nom de l'hôte est écrit dans le code ou la configuration.", ""]
+        out += _mmd("\n".join(["flowchart LR", *(f'    {i}["{n}"]' for n, i in ids.items()),
+                               *(f"    {ids[x['source']]} --> {ids[x['target']]}" for x in links)]))
+        out += _table(["Appelant", "Appelé", "Protocole", "Preuve"],
+                      [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`"] for x in links[: caps.long_rows]], len(links))
     if c["cycles"]:
         out += [f"**{len(c['cycles'])} cycle(s) de dépendances :**", "",
                 *(f"- {' → '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
@@ -493,7 +521,7 @@ def _render_interfaces(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         out += ["### Traitements planifiés et de fond", "", *_table(["Traitement", "Type", "Preuve"],
                 [[f"`{j['name']}`", j["kind"], f"`{j['evidence']}`"] for j in i["jobs"][: caps.rows]], len(i["jobs"]))]
     ext = [[d["name"], "base de données", _few([f"`{f}`" for f in d["evidence_files"]], 3 if caps.names else None)] for d in i["datastores"]]
-    ext += [[f"via `{o['component']}`", o["kind"].replace("_", " "), f"`{o['path']}:{o['line']}`"] for o in i["outbound"]]
+    ext += [[", ".join(f"`{t}`" for t in o.get("targets") or []) + (" " if o.get("targets") else "") + f"via `{o['component']}`", o["kind"].replace("_", " "), f"`{o['path']}:{o['line']}`"] for o in i["outbound"]]
     if ext:
         out += ["### Systèmes externes", "", *_table(["Système", "Nature", "Preuve"], ext[: caps.rows], len(ext))]
     return out

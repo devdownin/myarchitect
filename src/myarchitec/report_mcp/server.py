@@ -1299,7 +1299,7 @@ def register_tools(
 
     @server.tool(
         name="validate_dossier_consistency",
-        description="Exécute les 5 contrôles de validation croisée inter-livrables (API↔Code, C4↔Code, Exigence↔Preuve, Word↔HTML↔JSON, Diff).",
+        description="Exécute les 6 contrôles de validation croisée inter-livrables (API↔Code, C4↔Code, Exigence↔Preuve, Word↔HTML↔JSON, Diff, Audit↔DAA↔DAT↔DEX).",
         annotations=READ_ONLY_ANNOTATIONS,
     )
     async def validate_dossier_consistency_tool(
@@ -1309,7 +1309,7 @@ def register_tools(
         ctx: Context | None = None,
     ) -> dict[str, Any]:
         try:
-            await emit_mcp_progress(ctx, 1, 2, "Exécution des 5 contrôles de validation croisée...")
+            await emit_mcp_progress(ctx, 1, 2, "Exécution des 6 contrôles de validation croisée...")
             res = validate_dossier_consistency_impl(
                 output_dir=output_dir,
                 source_path=source_path,
