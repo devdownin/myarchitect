@@ -49,7 +49,14 @@ def column_widths(head: list[str], rows: list[list[str]], total: float) -> tuple
     """Largeurs de colonnes, et vrai si aucun mot n'est coupé. L'espace restant va aux colonnes les plus chargées."""
     floor = [max(_longest_word_cm(h, True), *(_longest_word_cm(r[i]) for r in rows)) if rows else 2.0 for i, h in enumerate(head)]
     if sum(floor) > total:
-        return [f * total / sum(floor) for f in floor], False
+        # Seules les colonnes les plus larges (des chemins) cèdent de la place : un mot court n'est pas coupé pour elles.
+        left, cap = total, 0.0
+        for i, f in enumerate(ranked := sorted(floor)):
+            cap = left / (len(ranked) - i)
+            if f > cap:
+                break
+            left -= f
+        return [min(f, cap) for f in floor], False
     want = [max(sum(len(r[i]) for r in rows) / max(1, len(rows)) * 0.15, 0.1) for i in range(len(head))]
     spare = total - sum(floor)
     need = [max(0.0, w - f) + 0.05 for w, f in zip(want, floor, strict=True)]
