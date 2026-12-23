@@ -400,7 +400,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
         </button>
         <button type="button" class="intent-card" data-intent="portfolio" onclick="selectWizardIntent('portfolio')">
           <strong>Portefeuille SI</strong>
-          <span class="muted">Dossier multi-dépôts : Kafka Transverse + System Landscape</span>
+          <span class="muted">Dossier multi-dépôts : tous les documents de chaque projet, vues transverses Kafka et système</span>
         </button>
       </div>
       <div class="wizard-steps">
@@ -432,7 +432,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
               <option value="pre-audit+dat">Pré-audit + DAT arc42 qualifié (Auto-DAT)</option>
               <option value="dat">Générer DAT arc42 seul (Auto-DAT Engine)</option>
               <option value="spec-discover">Découverte Spécifications fonctionnelles &amp; techniques</option>
-              <option value="portfolio">Portefeuille SI multi-dépôts (Kafka + System Landscape)</option>
+              <option value="portfolio">Portefeuille SI multi-dépôts (documents par projet, Kafka, système)</option>
             </select>
             <label id="wizSpecsWrap" style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:0.82rem;">
               <input type="checkbox" id="wizWithSpecs" /> Rédiger aussi la spécification (dossier complet seulement)
@@ -2473,6 +2473,8 @@ def create_studio_app(
             (target_dir / "dat.docx", "Architecture technique (.docx)"),
             (target_dir / "dat" / "dat.docx", "Architecture technique (.docx)"),
             (target_dir / "kafka-flow.html", "Flux Kafka HTML"),
+            (target_dir / "index.html", "Projets du portefeuille"),
+            (target_dir / "_portfolio" / "index.html", "Projets du portefeuille"),
             (target_dir / "kafka" / "kafka-landscape.html", "Kafka Transverse HTML"),
             (target_dir / "_portfolio" / "kafka" / "kafka-landscape.html", "Kafka Transverse HTML"),
             (target_dir / "kafka" / "kafka-landscape.docx", "Kafka Transverse (.docx)"),
@@ -2650,23 +2652,20 @@ def create_studio_app(
                         strict_cross_validation=False,
                     )
             elif mode == "portfolio":
-                from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
-                from myarchitec.repo_mcp.system_landscape import extract_system_landscape
+                from myarchitec.cli import run_analyze
+                from myarchitec.portfolio import analyze_portfolio
+
+                def analyze_project(repo: Path, folder: Path) -> dict[str, Any]:
+                    return run_analyze(str(repo), output_dir=folder, profile="full", strict=bool(params.get("strict_mode")),
+                                       audience=params.get("audience"), packs=",".join(params.get("profiles") or []) or None,
+                                       with_specs=params.get("with_specs") or None, allow_exec=run_tools)
 
                 base_port = target_dir if target_dir.name == "_portfolio" else (target_dir / "_portfolio")
-                _update_job(job_id, phase="Phase 1/2 — Cartographie Kafka Transverse", progress=35, log="Découverte des dépôts & extraction Kafka...")
-                extract_kafka_landscape(
-                    [source_path],
-                    output_dir=base_port / "kafka",
-                    formats=["json", "md", "html", "docx", "dot"],
-                    discover=True,
-                )
-                _update_job(job_id, phase="Phase 2/2 — Cartographie System Landscape", progress=75, log="Extraction des bases partagées & dépendances...")
-                extract_system_landscape(
-                    sources=[source_path],
-                    output_dir=base_port / "system",
-                    discover=True,
-                )
+                base_port.mkdir(parents=True, exist_ok=True)
+                port = analyze_portfolio(source_path, base_port, analyze=analyze_project,
+                                         progress=lambda step: _update_job(job_id, phase=step, progress=50, log=step))
+                for note in port["notes"]:
+                    _update_job(job_id, log=f"Attention : {note}")
             else:
                 raise ValueError(f"Mode de job inconnu: {mode}")
 

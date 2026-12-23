@@ -56,7 +56,9 @@ _PROJECT_ROOT_MARKERS = (
     "build.gradle.kts",
     "package.json",
     "pyproject.toml",
+    "requirements.txt",
     "go.mod",
+    "Cargo.toml",
     "catalog-info.yaml",
     ".gitlab-ci.yml",
 )
@@ -66,7 +68,7 @@ def _is_project_root(d: Path) -> bool:
     if any((d / m).is_file() for m in _PROJECT_ROOT_MARKERS):
         return True
     try:
-        return any(d.glob("*.sln")) or any(d.glob("*.slnx")) or any(d.glob("*.pro"))
+        return any(d.glob("*.sln")) or any(d.glob("*.slnx")) or any(d.glob("*.csproj")) or any(d.glob("*.pro"))
     except OSError:
         return False
 
@@ -105,8 +107,8 @@ def discover_repositories(root: str | Path, max_depth: int = MAX_DEPTH) -> list[
 
     if _is_repo(base):
         # Un `.git` posé sur un dossier de clones ne les réunit pas : un clone a son propre dossier `.git`, un sous-module
-        # n'a qu'un fichier. Un dépôt qui porte un manifeste reste un dépôt.
-        clones = [] if _is_project_root(base) else [d for d in walk(base, 1)[0] if (d / ".git").is_dir()]
+        # n'a qu'un fichier.
+        clones = [d for d in walk(base, 1)[0] if (d / ".git").is_dir()]
         return clones if len(clones) >= 2 else [base]
 
     found, _ = walk(base, 1)

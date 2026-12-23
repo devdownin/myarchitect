@@ -149,6 +149,10 @@ flowchart TD
 - **Pourquoi en dernier ?** Une fois les applications maîtrisées individuellement, vous prenez de la hauteur sur l'ensemble du portefeuille : flux Kafka inter-dépôts, appels HTTP/REST, bases de données partagées (`SL-SHARED-DB`), dépendances Backstage non déclarées (`SL-UNDECLARED-DEP`) et contrat de supervision signé **ARGOS**.
 - **Commandes CLI clés :**
   ```powershell
+  # Tout en une fois : audit, DAA, DAT et DEX de chaque projet (à la racine ou en sous-dossier), plus les vues transverses.
+  # Page d'accueil : index.html. `--profile portfolio` force ce mode si le dossier n'est pas reconnu.
+  myarchitec analyze ./depots --out ./audit-output/_portfolio --open
+
   # Cartographie multi-dépôts généralisée (Kafka + HTTP/REST + BDD partagées + Backstage), en Word et en HTML
   myarchitec system-landscape ./depots --out ./audit-output/_transverse/system-landscape
 
