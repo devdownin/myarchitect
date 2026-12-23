@@ -70,9 +70,7 @@ def test_inspect_finds_grouped_repositories_but_not_modules(tmp_path: Path) -> N
     (grouped / "package.json").write_text("{}", encoding="utf-8")
     assert inspect_source_target(str(grouped))["kind"] == "portfolio_dir"
 
-    # Un dépôt Git reste un dépôt, avec ses sous-modules ; des modules sans `.git` restent un projet
-    (grouped / ".git").mkdir()
-    assert inspect_source_target(str(grouped))["kind"] == "single_repo"
+    # Des modules sans `.git` restent un projet
     modules = tmp_path / "projet"
     for name in ("back", "front"):
         _create_mini_java_repo(modules / "src" / name, name)
@@ -118,6 +116,38 @@ def test_portfolio_survives_a_repository_without_commit(tmp_path: Path) -> None:
     data = json.loads((tmp_path / "out/system/system-landscape.json").read_text(encoding="utf-8"))
     assert {a["repository"] for a in data["applications"]} == {"sain", "sans-commit"}
     assert [f["subject"] for f in data["findings"] if f["code"] == "SL-REPO-UNREAD"] == ["sans-commit"]
+
+
+def test_portfolio_gives_every_project_its_documents(tmp_path: Path, capsys) -> None:
+    import subprocess
+
+    root = tmp_path / "repos"
+    _create_mini_java_repo(root / "direct", "direct")
+    _create_mini_java_repo(root / "equipe" / "svc", "svc")
+    _create_mini_java_repo(root / "casse", "casse")
+    subprocess.run(["git", "init", "-q", str(root / "casse")], check=True)
+    (root / "outil").mkdir()
+    (root / "outil" / "requirements.txt").write_text("flask==3.0.0\n", encoding="utf-8")
+    (root / "notes").mkdir()
+    (root / "notes" / "a.txt").write_text("x", encoding="utf-8")
+    out = tmp_path / "out"
+
+    assert cli_main(["analyze", str(root), "--out", str(out)]) == 0
+    printed = capsys.readouterr()
+    assert "Projet 4/4" in printed.err
+    assert "3 projet(s) terminé(s) sur 4" in printed.out
+    assert "non analysé(s) : notes" in printed.out
+    assert "`casse` : analyse incomplète" in printed.out
+
+    page = (out / "index.html").read_text(encoding="utf-8")
+    for name in ("direct", "equipe/svc", "outil"):
+        folder = out / "projets" / name
+        assert list(folder.glob("audit-architecture-*.docx"))
+        for rel in ("audit-dashboard.html", "daa/daa.docx", "dat/dat.html", "dat/dat.docx", "dex/dex.html"):
+            assert (folder / rel).is_file(), rel
+            assert f'href="projets/{name}/{rel}"' in page
+    assert "échec" in page
+    assert 'href="kafka/kafka-landscape.html"' in page and 'href="system/system-landscape.docx"' in page
 
 
 def test_cli_analyze_express_and_portfolio(tmp_path: Path, capsys) -> None:

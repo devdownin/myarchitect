@@ -8,6 +8,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [Non publié]
 
 ### Ajouté
+- **Dossier multi-dépôts : tous les documents de chaque projet.** `analyze` produit l'audit, le DAA, le DAT et le DEX de chaque projet trouvé, à la racine ou dans un sous-dossier, dans `projets/<chemin>`, en plus des vues transverses Kafka et système. `index.html` réunit tous les liens. Un projet en échec est signalé et n'arrête pas les autres. Aussi dans le Studio.
 - **Versions et fin de support** dans le DAA et le DAT : langages, frameworks, bases et brokers principaux, avec version, LTS, fin de support, support étendu et preuve. Dates d'endoflife.date embarquées, sans appel réseau.
 - **« Quoi de neuf »** (`quoi-de-neuf.docx`, `.md`) : ce qui a changé depuis le dossier précédent (verdict, exigences, constats, versions, points d'entrée, tables, déploiement, questions). Résumé en une phrase dans la synthèse. `--previous DOSSIER` compare à un dossier rangé ailleurs.
 - **Réponses saisies dans le Studio** : l'onglet « Questions et réponses » d'un projet écrit dans `myarchitec.answers.yml` sans toucher au reste du fichier.
