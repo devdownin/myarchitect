@@ -24,10 +24,11 @@ from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.purpose import read_purpose
+from myarchitec.repo_mcp.support_table import collect_support_table, support_markdown
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
@@ -283,6 +284,7 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "generated_at": date.today().isoformat(),
         "source": {"location": location, "branch": source.get("branch"), "commit": source.get("commit")},
         "purpose": read_purpose(source_path, ref=ref, extra_excludes=extra_excludes),
+        "support": collect_support_table(source_path, ref=ref, extra_excludes=extra_excludes),
         "topology": spec["topology"],
         "style": arch.get("architectural_style_observation"),
         "domains": _domains(tagged, model),
@@ -529,6 +531,7 @@ def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
     sections = [
         ("Périmètre et domaines", _scope(k, caps)),
         ("Composants et dépendances", _render_components(k, caps)),
+        ("Versions et fin de support", support_markdown(k.get("support") or [])),
         ("Modèle de données", _render_model(k, caps)),
         ("Interfaces", _render_interfaces(k, caps)),
         ("Flux principaux", _render_flows(k, caps)),

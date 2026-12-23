@@ -83,9 +83,9 @@ def test_bootstrap_flags_end_of_life_versions(tmp_path: Path) -> None:
 
 
 def test_bootstrap_marks_supported_versions_compliant(tmp_path: Path) -> None:
-    src = _maven_repo(tmp_path / "new", java="21", boot="4.0.1")
+    src = _maven_repo(tmp_path / "new", java="21", boot="4.2.1")
     entry, findings = _std034(tmp_path / "out-new", src)
     assert entry["status"] == "compliant"
     assert entry["origin"] == "deterministic"
-    assert "Java 21" in entry["justification"] and "Spring Boot 4.0.1" in entry["justification"]
+    assert "Java 21" in entry["justification"] and "Spring Boot 4.2.1" in entry["justification"]
     assert findings == []

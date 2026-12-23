@@ -27,6 +27,7 @@ from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.support_table import build_support_table
 from myarchitec.repo_mcp.topology import discover_project_topology
 
 from .c4_builder import build_c4_diagrams
@@ -59,6 +60,7 @@ from .models import (
     SecurityAxisItem,
     SecurityPosture,
     SourceSyncRecord,
+    SupportedComponent,
 )
 from .open_questions import apply_answers, build_open_questions
 from .octopus import (
@@ -769,6 +771,7 @@ def build_architecture_knowledge(
             sec_surfaces = []
 
         runtime, runtime_diagrams = build_runtime_topology(root)
+        support = [SupportedComponent(**row) for row in build_support_table(root)]
 
         # Identité déclarée (catalog-info.yaml) vs inférée
         resolver = IdentityResolver(root)
@@ -1223,6 +1226,7 @@ def build_architecture_knowledge(
             runtime=runtime,
             facts=facts,
             constraints=constraints,
+            support=support,
             architecture_strategy=strategy,
             containers=raw_containers,
             dynamics=dynamics,
