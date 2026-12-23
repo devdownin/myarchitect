@@ -1,4 +1,4 @@
-"""Tests des 5 contrôles de validation croisée inter-livrables (`validate_dossier_consistency`)."""
+"""Tests des 6 contrôles de validation croisée inter-livrables (`validate_dossier_consistency`)."""
 
 from __future__ import annotations
 

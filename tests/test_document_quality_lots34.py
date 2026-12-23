@@ -272,7 +272,7 @@ def test_c4_svg_unique_markers_semantic_columns_and_spec_charts_and_compare(tmp_
         identity_declared=True,
         containers=[
             {"name": "orders-api", "technology": "Spring", "status": "DECLARED"},
-            {"name": "orders-worker", "technology": "Spring", "status": "OBSERVED"},
+            {"name": "orders-worker", "technology": "Spring", "status": "OBSERVED", "datastores": ["PostgreSQL"]},
         ],
         datastores=["PostgreSQL"],
         brokers=["Apache Kafka"],
@@ -289,6 +289,9 @@ def test_c4_svg_unique_markers_semantic_columns_and_spec_charts_and_compare(tmp_
     cnt = next(d for d in diagrams if d.level == "container")
     worker_id = next(e.id for e in cnt.elements if e.name == "orders-worker")
     assert any(r.source_id == worker_id for r in cnt.relations)
+    # Rien ne dit que orders-api utilise la base : aucun lien n'est inventé.
+    api_id = next(e.id for e in cnt.elements if e.name == "orders-api")
+    assert not any(r.source_id == api_id and r.label == "Lit / Écrit" for r in cnt.relations)
 
     # spec_charts : syntaxe [[...]] brokers + posture sécurité + state diagram > 4 états
     nid, lbl = _parse_node_token('br_kafka[["Apache Kafka"]]')

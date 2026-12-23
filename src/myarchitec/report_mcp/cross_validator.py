@@ -1,4 +1,4 @@
-"""Moteur de validation croisée inter-livrables (`validate_dossier_consistency` — 5 contrôles bloquants)."""
+"""Moteur de validation croisée inter-livrables (`validate_dossier_consistency` — 6 contrôles bloquants)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 
 from .compare import compare_audit_results
 from .evidence import verify_source_slice
+from .fact_checks import compare_facts
 from .spec_exporters import HTTP_KINDS, VALID_HTTP_METHODS
 from .spec_registry import find_spec_registry, load_spec_registry
 
@@ -90,7 +91,7 @@ def validate_dossier_consistency(
     specs_dir: str | Path | None = None,
     dat_knowledge_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Exécute les 5 contrôles de validation croisée inter-livrables sur un dossier MyArchitec."""
+    """Exécute les 6 contrôles de validation croisée inter-livrables sur un dossier MyArchitec."""
     root = Path(output_dir).expanduser().resolve()
     if not root.is_dir():
         raise AuditError(
@@ -127,6 +128,7 @@ def validate_dossier_consistency(
         "req_and_rules_vs_evidence": _make_check(),
         "word_html_json_alignment": _make_check(),
         "version_diff_reproducibility": _make_check(),
+        "facts_between_deliverables": _make_check(),
     }
     all_errors: list[dict[str, Any]] = []
     all_warnings: list[str] = []
@@ -443,6 +445,18 @@ def validate_dossier_consistency(
                 chk5["warnings"].append(w)
                 all_warnings.append(w)
             chk5["status"] = "failed" if chk5["errors"] else "passed"
+
+    # ------------------------------------------------------------------
+    # 6. Audit <-> DAA <-> DAT <-> DEX (même version du code, mêmes faits)
+    # ------------------------------------------------------------------
+    chk6 = checks["facts_between_deliverables"]
+    chk6["checked"], contradictions, doubts = compare_facts(root, audit_raw, dat_raw)
+    for message, context in contradictions:
+        _add_check_error(chk6, all_errors, "facts_between_deliverables", message, context)
+    chk6["warnings"] += doubts
+    all_warnings += doubts
+    if chk6["checked"]:
+        chk6["status"] = "failed" if chk6["errors"] else "passed"
 
     summary = {
         "passed": sum(1 for c in checks.values() if c["status"] == "passed"),

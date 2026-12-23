@@ -314,6 +314,7 @@ class RuntimeTopology(DatBaseModel):
     exposures: list[RuntimeExposure] = Field(default_factory=list)
     findings: list[RuntimeFinding] = Field(default_factory=list)
     network_policies: list[str] = Field(default_factory=list)
+    unrendered_charts: list[str] = Field(default_factory=list)
     limits: list[str] = Field(default_factory=list)
 
 

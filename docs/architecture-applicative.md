@@ -14,7 +14,7 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 ## Contenu du DAA
 
 1. Périmètre et domaines, avec les entités atteintes par chaque domaine
-2. Composants et dépendances, versions et fin de support
+2. Composants et dépendances, versions et fin de support, cycles compris, et appels entre services : `http://nom-du-service`, `lb://…`, `@FeignClient`, avec la preuve de chaque appel
 3. Modèle de données
 4. Interfaces : API, événements, traitements planifiés, systèmes externes
 5. Flux principaux, un par domaine
@@ -46,7 +46,7 @@ La barre du haut relie les six portails : audit, spécifications, architecture a
 - Les figures sont posées à l'échelle 1 : la police n'y descend pas sous 6 pt et aucun nom n'est tronqué.
 - Au-delà de 28 dépendances, le graphe des composants devient une matrice : la ligne utilise la colonne.
 - Un modèle de données trop grand pour une page ne montre que ses clés, puis que ses noms. La légende le dit. S'il ne tient toujours pas, le Word renvoie à `daa.md`.
-- À l'ouverture, Word propose de mettre à jour les champs : acceptez pour obtenir les numéros de page du sommaire.
+- Le sommaire porte ses numéros de page si LibreOffice (`soffice`) est installé. Sinon, acceptez la mise à jour des champs que Word propose à l'ouverture.
 
 ## Supervision : les métriques disponibles
 

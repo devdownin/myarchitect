@@ -19,7 +19,9 @@ from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.repo_mcp.purpose import read_purpose
+from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.topology import discover_project_topology
 
 _SENSITIVE_RE = re.compile(r"passw|pwd|secret|token|api[-_.]?key|private[-_.]?key|credential|connectionstring", re.I)
 _CONFIG_RE = re.compile(r"^(?:application|bootstrap)(?:-[\w.-]+)?\.(?:ya?ml|properties)$", re.I)
@@ -187,6 +189,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
     files = [(rel, f) for f in iter_audit_files(root, extra_excludes=extra_excludes)
              if not is_test_path(rel := f.relative_to(root).as_posix())]
 
+    apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
     every = topo.workloads if topo else []
     deployed = [w for w in every if w.platform != "compose"]
     details, env_params = _manifest_details(root, [w.evidence for w in deployed])
@@ -239,6 +242,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
                     if (files_ := [f for f in b["evidence_files"] if not is_test_path(f) and not f.startswith(".")])],
         "topics": [{"service": e["service"], "topic": e["topic"], "kind": e["kind"], "groups": e.get("groups") or [], "evidence": e["sites"][0]}
                    for e in kafka["edges"] if e["kind"] in ("produces", "consumes") and e.get("sites")],
+        "service_links": extract_service_links(root, apps, extra_excludes), "charts": topo.unrendered_charts if topo else [],
         "jobs": jobs, "health": health, "parameters": _merge_parameters([*params, *env_params]),
         "pipelines": inv["ci_cd"], "deployment_files": prod_files, "network_policies": topo.network_policies if topo else [],
         "literal_secrets": literals, "limits": [*limits, *(topo.limits if topo else [])],

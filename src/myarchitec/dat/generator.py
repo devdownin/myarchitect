@@ -86,6 +86,7 @@ def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
         **view, "diagrams": [d.model_dump(mode="json") for d in model.c4_diagrams if d.level == "deployment"],
         "more": str(len(rows) - MAX_WORKLOAD_ROWS) if len(rows) > MAX_WORKLOAD_ROWS else "",
         "compose_only": bool(topo.workloads) and all(w.platform == "compose" for w in topo.workloads),
+        "charts": ", ".join(topo.unrendered_charts) if all(w.platform == "compose" for w in topo.workloads) else "",
         "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
         "limits": topo.limits,
     }

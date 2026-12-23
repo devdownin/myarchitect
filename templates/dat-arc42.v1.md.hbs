@@ -122,10 +122,14 @@ Les flux applicatifs, lus dans le code, sont dans le dossier d'architecture appl
 ### 7.0 Déploiement déclaré dans le dépôt
 
 {{#if runtime_view}}
+{{#if runtime_view.charts}}
+Le dépôt contient une charte Helm ({{runtime_view.charts}}) pour Kubernetes. L'outil ne la rend pas : ses charges ne sont pas détaillées ici.{{#if runtime_view.compose_only}} Seul Docker Compose l'est.{{/if}}
+{{else}}
 {{#if runtime_view.compose_only}}
 Le dépôt ne décrit qu'un environnement Docker Compose. Rien ne prouve qu'il serve en production.
 {{else}}
 Ce que les manifestes demandent, pas ce qui tourne réellement.
+{{/if}}
 {{/if}}
 
 {{#each runtime_view.diagrams}}

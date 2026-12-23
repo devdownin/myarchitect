@@ -183,6 +183,7 @@ class _Doc:
                 edges += [(f"Accès externe {e['hosts'][0] if e['hosts'] and e['hosts'][0] != '*' else e['name']}", t) for t in e["targets"]]
         for t in self.f["topics"]:
             edges.append((t["service"], f"topic {t['topic']}") if t["kind"] == "produces" else (f"topic {t['topic']}", t["service"]))
+        edges += [(x["source"], x["target"]) for x in self.f["service_links"]]
         edges += [(x.source, x.destination) for x in self.d.flows]
         edges = list(dict.fromkeys(e for e in edges if e[0] != e[1]))
         if not edges:
@@ -212,6 +213,8 @@ class _Doc:
                     target = next((t for t in f["workloads"] if t["name"] == x["target"]), None)
                     rows.append((w["name"], x["target"], "", ", ".join(target["ports"]) if target else "", "Sortant",
                                  f"{x['reason']} (déduit)", "", "", _ev(w["evidence"])))
+        rows += [(x["source"], x["target"], x["protocol"], "", "Sortant", "appel entre services", "", "", _ev(f"{x['path']}:{x['line']}"))
+                 for x in f["service_links"] if (x["source"].casefold(), x["target"].casefold()) not in said]
         rows += [("Extérieur", ", ".join(e["targets"]) or e["name"], "HTTPS" if e["tls"] else e["kind"], ", ".join(e["ports"]), "Entrant",
                   ", ".join(e["hosts"]) or "accès", "", "", _ev(e["evidence"])) for e in f["exposures"] if e["external"]]
         rows += [(t["service"], t["topic"], "Kafka", "", "Sortant" if t["kind"] == "produces" else "Entrant",

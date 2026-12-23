@@ -520,5 +520,5 @@ def build_runtime_topology(root: Path) -> tuple[RuntimeTopology | None, list[C4D
         return None, []
     _links(scan)
     topo = RuntimeTopology(workloads=scan.workloads, exposures=scan.exposures, findings=_findings(scan),
-                           network_policies=scan.policies, limits=list(dict.fromkeys(scan.limits)))
+                           network_policies=scan.policies, unrendered_charts=unrendered, limits=list(dict.fromkeys(scan.limits)))
     return topo, _diagrams(topo)

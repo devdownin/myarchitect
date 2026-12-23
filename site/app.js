@@ -65,7 +65,7 @@
     { name: "get_component_context", server: "report", toolsets: ["audit", "specs"], desc: "Exploration d'un composant du graphe AKM v2 (exigences STD-*, règles RG-*, ADR, sources, STALE)." },
     { name: "get_business_rules", server: "report", toolsets: ["specs"], desc: "Interrogation paginée des règles métier RG-* depuis spec-registry.json avec provenance et limites." },
     { name: "get_documentation_impact", server: "report", toolsets: ["audit"], desc: "Calcul déterministe des éléments documentaires devenus STALE (RG-*, STD-*, ADR, arc42) sur une PR." },
-    { name: "validate_dossier_consistency", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Exécution des 5 contrôles de validation croisée inter-livrables (API, C4, preuves, Word/HTML/JSON, diff)." },
+    { name: "validate_dossier_consistency", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Exécution des 6 contrôles de validation croisée inter-livrables (API, C4, preuves, Word/HTML/JSON, diff, faits entre audit, DAA, DAT et DEX)." },
     { name: "build_architecture_graph", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Construction ou migration non destructive d'un dossier vers le graphe canonique AKM v2 (myarchitec-graph.json)." },
     { name: "get_audit_history", server: "report", toolsets: ["audit"], desc: "Historique et tendances multi-audits paginés (maturité, deltas P0/P1, taux non vérifiable, STALE)." },
     { name: "apply_batch_review", server: "report", toolsets: ["audit", "specs"], desc: "Application par lot (jusqu'à 200 items) de décisions de revue humaine sur constats, exigences et règles métier." }

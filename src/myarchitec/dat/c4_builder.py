@@ -12,8 +12,10 @@ Règles de modélisation (Section 3.3) :
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import html
 import re
+from typing import Any
 
 from .models import C4DiagramSpec, C4Element, C4Relation
 
@@ -177,6 +179,7 @@ def build_c4_diagrams(
     external_systems: list[tuple[str, str, str]],  # (name, tech, status)
     has_oidc_or_ingress: bool,
     modules_for_components: list[str],
+    service_links: Sequence[dict[str, Any]] = (),
 ) -> list[C4DiagramSpec]:
     """Construit et valide les 3 niveaux C4 (Context, Container, Component conditionnel)."""
     diagrams: list[C4DiagramSpec] = []
@@ -276,12 +279,26 @@ def build_c4_diagrams(
         app_ids.append(cid)
 
     primary_app = app_ids[0]
+
+    def _users(name: str, key: str) -> list[str]:
+        """Conteneurs dont les fichiers citent cette base ou ce broker. Un conteneur unique en est l'usager ; sinon, sans preuve, pas de lien."""
+        if len(app_ids) == 1:
+            return app_ids
+        return [cid for cid, c in zip(app_ids, raw_containers, strict=False) if name in (c.get(key) or [])]
+
+    by_name = {str(c.get("name")): cid for cid, c in reversed(list(zip(app_ids, raw_containers, strict=False)))}
+    for link in service_links:
+        if link["source"] in by_name and link["target"] in by_name:
+            cnt_relations.append(
+                C4Relation(source_id=by_name[link["source"]], target_id=by_name[link["target"]], label="Appelle",
+                           protocol=link["protocol"], status="DECLARED")
+            )
     for db in datastores[:8]:
         db_id = sanitize_mermaid_id(f"db_{db}", cnt_used)
         cnt_elements.append(
             C4Element(id=db_id, name=db, kind="database", technology="Stockage", boundary=boundary_name, status="INFERRED")
         )
-        for app_cid in app_ids[:4]:
+        for app_cid in _users(db, "datastores"):
             cnt_relations.append(
                 C4Relation(source_id=app_cid, target_id=db_id, label="Lit / Écrit", protocol="SQL/Data", status="INFERRED")
             )
@@ -291,7 +308,7 @@ def build_c4_diagrams(
         cnt_elements.append(
             C4Element(id=br_id, name=br, kind="broker", technology="Messaging", boundary="Infrastructure partagée", status="INFERRED")
         )
-        for app_cid in app_ids[:4]:
+        for app_cid in _users(br, "brokers"):
             cnt_relations.append(
                 C4Relation(source_id=app_cid, target_id=br_id, label="Publie / Consomme", protocol="Async", status="INFERRED")
             )

@@ -26,6 +26,7 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
+from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.support_table import build_support_table
 from myarchitec.repo_mcp.topology import discover_project_topology
@@ -398,6 +399,18 @@ def _build_security_posture(
     )
 
 
+def _nfr_value(nfr: dict[str, Any]) -> str:
+    """Seuil lisible : ``<= 200 ms``, que le seuil soit un nombre ou ``{comparator, value}``."""
+    raw = nfr.get("threshold")
+    comparator, value = (raw.get("comparator"), raw.get("value")) if isinstance(raw, dict) else (nfr.get("comparator"), raw)
+    return " ".join(str(x) for x in (comparator, value, nfr.get("unit")) if x not in (None, ""))
+
+
+def _broker_name(raw: str) -> str:
+    low = raw.strip().lower()
+    return "Apache Kafka" if "kafka" in low else "RabbitMQ" if "rabbit" in low or "amqp" in low else raw.strip()
+
+
 def _build_quality_dex_posture(
     nfr_specs_res: dict[str, Any],
     nfr_cand_res: dict[str, Any],
@@ -416,7 +429,7 @@ def _build_quality_dex_posture(
                 QualityDexItem(
                     metric=str(nfr.get("name") or nfr.get("id") or "ENF"),
                     category="objective",
-                    value=f"{nfr.get('comparator', '')} {nfr.get('threshold', '')} {nfr.get('unit', '')}".strip(),
+                    value=_nfr_value(nfr),
                     qualification=FactQualification.DECLARED,
                     evidence_refs=[str(nfr.get("source"))] if nfr.get("source") else [],
                     notes=f"Type : {nfr.get('type', 'application')} · Criticité : {nfr.get('criticality', 'medium')}",
@@ -428,9 +441,9 @@ def _build_quality_dex_posture(
             continue
         configs.append(
             QualityDexItem(
-                metric=str(cand.get("name") or cand.get("config_key") or "Paramètre"),
+                metric=f"`{cand['key']}`" if cand.get("key") else str(cand.get("name") or "Paramètre"),
                 category="configuration",
-                value=f"{cand.get('threshold', cand.get('value', ''))} {cand.get('unit', '')}".strip(),
+                value=" ".join(str(x) for x in (cand.get("raw_value"), cand.get("unit")) if x not in (None, "")),
                 qualification=FactQualification.INFERRED,
                 evidence_refs=[str(cand.get("source"))] if cand.get("source") else [],
                 notes="Seuil de configuration déclaré/inféré — ne constitue pas une preuve de SLA/disponibilité réelle.",
@@ -1019,11 +1032,7 @@ def build_architecture_knowledge(
             low = raw_label.strip().lower()
             if not low:
                 return
-            canonical = (
-                "Apache Kafka"
-                if "kafka" in low
-                else ("RabbitMQ" if ("rabbit" in low or "amqp" in low) else raw_label.strip())
-            )
+            canonical = _broker_name(raw_label)
             if canonical not in brokers:
                 brokers.append(canonical)
 
@@ -1054,9 +1063,12 @@ def build_architecture_knowledge(
             system_name=system_name,
             identity_declared=identity_declared,
             containers=[
-                {"name": c.name, "technology": c.technology or "Service", "status": c.qualification.value}
-                for c in raw_containers
+                {"name": c.name, "technology": c.technology or "Service", "status": c.qualification.value,
+                 "datastores": [ds_norm_map.get(str(d).strip().lower(), str(d).strip()) for d in used.get("datastores") or []],
+                 "brokers": [_broker_name(str(b)) for b in used.get("brokers") or []]}
+                for c, used in zip(raw_containers, selected_comps[:14] or [{}], strict=False)
             ],
+            service_links=extract_service_links(root, selected_comps),
             datastores=datastores,
             brokers=brokers,
             external_systems=external_systems,
@@ -1116,7 +1128,9 @@ def build_architecture_knowledge(
                 fact_id="FACT-CYCLES",
                 domain="blocks",
                 label="Cycles de dépendances",
-                value=f"{len(deps_graph.get('module_cycles', []))} cycle(s) module, {len(deps_graph.get('package_cycles', []))} cycle(s) package",
+                value=" ; ".join(f"{len(cycles)} cycle(s) entre {what}" + (f" ({', '.join(' ↔ '.join(c) for c in cycles[:3])}{'…' if len(cycles) > 3 else ''})" if cycles else "")
+                                 for what, cycles in (("modules", (deps_graph.get("module_graph") or {}).get("cycles") or []),
+                                                      ("paquets", (deps_graph.get("package_graph") or {}).get("cycles") or []))),
                 qualification=FactQualification.INFERRED,
                 confidence=ConfidenceLevel.HIGH,
                 provenance=Provenance(

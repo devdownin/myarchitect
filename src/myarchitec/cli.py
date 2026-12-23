@@ -62,6 +62,7 @@ from myarchitec.report_mcp.spec_docx_generator import SPEC_FILENAMES
 from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
 from myarchitec.report_mcp.spec_exporters import export_spec_artifacts
 from myarchitec.report_mcp.template_builder import default_template_path
+from myarchitec.report_mcp.toc_pages import fill_toc_page_numbers
 from myarchitec.tools_mcp.runner import list_tools_status
 
 INSTALL_HINTS: dict[str, str] = {
@@ -855,6 +856,7 @@ def _analyze(
         }
         result["primary_html"] = result["artifacts"].get("audit_html") or result["artifacts"].get("dat_html")
 
+    fill_toc_page_numbers(out.rglob("*.docx"))
     if stale_specs and effective_profile in ("full", "docs"):
         result["notes"] += ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
                            "Relancez avec --with-specs pour la mettre à jour."]
@@ -1387,7 +1389,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_val_dos = sub.add_parser(
         "validate-dossier",
-        help="Exécute les 5 contrôles de validation croisée inter-livrables sur un dossier MyArchitec.",
+        help="Exécute les 6 contrôles de validation croisée inter-livrables sur un dossier MyArchitec.",
     )
     p_val_dos.add_argument("output_dir", help="Dossier contenant les livrables MyArchitec.")
     p_val_dos.add_argument("--source", default=None, help="Chemin vers le dépôt source pour vérifier API/preuves.")
@@ -1637,6 +1639,7 @@ def main(argv: list[str] | None = None) -> int:
                         strict_mode=args.strict,
                         formats=fmts,  # type: ignore[arg-type]
                     )
+                fill_toc_page_numbers(res.get("generated_files", {}).values())
                 if args.open:
                     html_file = res.get("generated_files", {}).get("html")
                     _open_in_browser(Path(html_file) if html_file else Path(res["output_dir"]))
@@ -1802,6 +1805,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
             return 1
 
+        fill_toc_page_numbers(Path(args.output_dir).expanduser().rglob("*.docx"))
         if args.open:
             html_target = (
                 (res_dos.get("audit") or {}).get("generated_files", {}).get("html")
@@ -1982,6 +1986,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
             return 1
+        fill_toc_page_numbers(dex["generated_files"].values())
         s = dex["summary"]
         failed = args.fail_on_blocking and bool(s["blocking"])
         if args.json:
@@ -2013,6 +2018,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
             return 1
         if args.command == "daa":
+            fill_toc_page_numbers(daa["generated_files"].values())
             if args.json:
                 print(json.dumps(daa, indent=2, ensure_ascii=False))
                 return 0
@@ -2254,6 +2260,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
             return 1
 
+        fill_toc_page_numbers((summary.get("files") or {}).values())
         if args.open:
             html_out = summary.get("files", {}).get("html")
             open_target = Path(html_out) if html_out and Path(html_out).is_file() else Path(summary["output_dir"])

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 import json
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -193,11 +194,34 @@ def _effort_summary_rows(actions: Sequence[Any]) -> list[list[str]]:
     return rows
 
 
+_DEPLOYMENT_FR = {"kubernetes_manifest": "manifeste Kubernetes", "helm_chart": "charte Helm", "docker_compose": "Docker Compose",
+                  "dockerfile": "Dockerfile", "kustomize": "Kustomize", "terraform": "Terraform"}
+
+
+def _repository_label(location: str) -> str:
+    """Un chemin local n'a de sens que sur le poste qui a lancé l'analyse : seul le nom du dossier est imprimé."""
+    raw = str(location or "-")
+    return raw if "://" in raw or raw.startswith("git@") else re.split(r"[\\/]", raw.rstrip("\\/"))[-1] or raw
+
+
+def _fmt_deployment(items: Sequence[Any]) -> str:
+    kinds = Counter(str(x.get("kind") or x.get("name") or "-") if isinstance(x, dict) else str(x) for x in items)
+    return ", ".join(_DEPLOYMENT_FR.get(k, k) + (f" ({n} fichiers)" if n > 1 else "") for k, n in kinds.items()) or "Non détecté"
+
+
+def _key_dependencies(items: Sequence[Any]) -> list[Any]:
+    """Une ligne par dépendance : la même bibliothèque revient dans chaque module."""
+    seen: dict[str, Any] = {}
+    for x in items:
+        seen.setdefault(str(x.get("name") or x.get("artifact_id") or x) if isinstance(x, dict) else str(x), x)
+    return list(seen.values())
+
+
 def _fmt_inventory_items(items: Sequence[Any], *, limit: int = 20) -> str:
     formatted: list[str] = []
     for x in list(items)[:limit]:
         if isinstance(x, dict):
-            name = str(x.get("name") or x.get("kind") or x.get("path") or "-").strip()
+            name = str(x.get("name") or x.get("artifact_id") or x.get("kind") or x.get("path") or "-").strip()
             ver = str(x.get("version") or "").strip()
             formatted.append(f"{name} ({ver})" if ver else name)
         else:
@@ -668,7 +692,7 @@ def _build_docx(
         meta_rows=[
             ["Identifiant d'audit", results.audit_id],
             ["Projet", f"`{display_project}` (`{meta.project_slug}`)"],
-            ["Dépôt", f"`{meta.repository}`"],
+            ["Dépôt", f"`{_repository_label(meta.repository)}`"],
             ["Branche / Commit", f"`{meta.branch or '-'}` / `{(meta.commit or meta.directory_sha256 or '-')[:12]}`"],
             ["Date de l'audit", meta.audit_date.isoformat()],
             ["Référentiel", f"{meta.referential} (v{meta.referential_version})"],
@@ -821,10 +845,10 @@ def _build_docx(
         ["Bases & stockages", _fmt_inventory_items(inv.datastores)],
         ["Bus de messages", _fmt_inventory_items(inv.brokers)],
         ["Services externes", _fmt_inventory_items(inv.external_services)],
-        ["Déploiement", _fmt_inventory_items(inv.deployment)],
+        ["Déploiement", _fmt_deployment(inv.deployment)],
     ]
     if inv.dependencies:
-        tech_rows.append(["Dépendances clés", _fmt_inventory_items(inv.dependencies, limit=12)])
+        tech_rows.append(["Dépendances clés", _fmt_inventory_items(_key_dependencies(inv.dependencies), limit=12)])
     _add_styled_table(doc, ["Composant technique", "Éléments détectés"], tech_rows)
 
     # 5. Architecture existante
@@ -1211,7 +1235,7 @@ def _build_docx(
         "Traçabilité technique de l'exécution permettant de reproduire exactement cet audit à une version donnée du dépôt :"
     )
     doc.add_paragraph(
-        f"Identifiant d'audit : {results.audit_id} · Dépôt : {meta.repository} · "
+        f"Identifiant d'audit : {results.audit_id} · Dépôt : {_repository_label(meta.repository)} · "
         f"Commit : {meta.commit or '-'} · Échantillonnage : {'Oui' if meta.sampling.is_sampled else 'Non'} · "
         f"Schéma JSON : v{results.schema_version}."
     )
@@ -1342,7 +1366,7 @@ def _build_markdown_overview(
         f"# Synthèse d'audit d'architecture — {display_project}",
         "",
         f"- **Identifiant d'audit :** `{results.audit_id}`",
-        f"- **Dépôt :** `{meta.repository}` (`{meta.branch or '-'}` @ `{(meta.commit or meta.directory_sha256 or '-')[:12]}`)",
+        f"- **Dépôt :** `{_repository_label(meta.repository)}` (`{meta.branch or '-'}` @ `{(meta.commit or meta.directory_sha256 or '-')[:12]}`)",
         f"- **Date :** {meta.audit_date.isoformat()}",
         f"- **Référentiel :** {meta.referential} (v{meta.referential_version})",
         f"- **Verdict CAT :** **`{cat_verdict}`** ({len(cat_entries)} bloquante(s) : {len(cat_nc)} NC, {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s))",
