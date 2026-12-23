@@ -14,6 +14,7 @@ from typing import Any
 from myarchitec.common.redaction import redact_text
 
 from .inputs import DexInput, ProcedureSheet
+from .priorities import ANNEX, defer
 from .quality import components, engines
 from .standard import (
     ALERTS,
@@ -94,6 +95,18 @@ class _Doc:
         s = self.sheets.get(ident)
         return f"{ident} « {title} »" + (" (à rédiger)" if s is None else " (incomplète)" if s.gaps else "")
 
+    def first(self) -> list[str]:
+        """Les points sans lesquels l'application ne passe pas en production, avant tout le reste."""
+        items = self.q["priorities"]
+        if not items:
+            return ["Aucun point en attente : le dossier porte tout ce que la mise en production demande.", ""]
+        n = sum(x["blocking"] for x in items)
+        out = [f"**{len(items)} points à traiter**" + (f", dont {n} qui regroupent les {len(self.q['blocking'])} non-conformités bloquantes" if n else "") + ". Les autres champs vides sont en annexe D.", ""]
+        out += _table(["N°", "À faire", "Détail", "Effet", "Clé du fichier", "Rubrique"], [
+            (str(i), f"**{x['what']}**", _line(x["detail"]), "**Bloque**" if x["blocking"] else "Exigé" if x["required"] else "Compte dans la note", x["key"] or NONE, x["section"])
+            for i, x in enumerate(items, 1)])
+        return [*out, f"Les clés se remplissent dans `{self.k['input_file'] or 'myarchitec.dex.yml'}`, puis `myarchitec dex` régénère le dossier.", ""]
+
     # --- Fiche d'astreinte ------------------------------------------------------------------------
     def on_call(self) -> list[str]:
         d, prod = self.d, next((e for e in self.d.environments if e.name.lower() == self.p["production"].lower()), None)
@@ -134,7 +147,7 @@ class _Doc:
             (f"{s['number']}. {s['title']}", s["rule"], "Présente" if s["active"] else "Hébergement inconnu, à préciser"
              if not p["hosting"] and s["number"] != 17 else "Sans objet") for s in p["sections"]])
         out += ["Lecture du dossier : une valeur suivie d'une preuve `fichier:ligne` est lue dans le dépôt. Une valeur sans preuve est déclarée "
-                f"par une personne. {MISSING} signale une information absente.", ""]
+                f"par une personne. {MISSING} signale une information attendue avant la production ; « {NONE} » et l'annexe D, les autres informations absentes.", ""]
         out += ["Niveaux d'exigence : **[OBLIGATOIRE]** pour la mise en production, **[RECOMMANDÉ]** sauf justification, **[CONDITIONNEL]** "
                 "selon l'architecture.", ""]
         return out
@@ -609,13 +622,11 @@ class _Doc:
         return _table(["Sujet", "Référence"], [*links, ("OpenTelemetry", "https://opentelemetry.io/docs/"), ("ANSSI", "https://cyber.gouv.fr/")])
 
 
-def count_missing(markdown: str) -> int:
-    """Champs à renseigner, hors légende du §2."""
-    return markdown.count(MISSING) - 1
-
-
 def render_dex_markdown(k: dict[str, Any], d: DexInput, f: dict[str, Any], today: date, *, on_call_first: bool = False) -> str:
-    """Le dossier complet ; ``on_call_first`` place la fiche d'astreinte en tête, pour l'écran."""
+    """Le dossier complet ; ``on_call_first`` place la fiche d'astreinte en tête, pour l'écran.
+
+    Écrit dans ``k["quality"]`` le nombre de champs vides : ``missing_fields`` en tout, ``deferred_fields`` reportés en annexe D.
+    """
     doc = _Doc(k, d, f, today)
     on = {s["number"]: s["active"] for s in k["profile"]["sections"]}
     q = k["quality"]
@@ -632,11 +643,27 @@ def render_dex_markdown(k: dict[str, Any], d: DexInput, f: dict[str, Any], today
         ("21. Procédures opérationnelles", doc.procedures()), ("22. Conformité et qualité du dossier", doc.quality()),
         ("23. Cycle de vie du dossier", doc.lifecycle_doc()), ("24. Références techniques", doc.references()),
     ]
+    deferred: list[tuple[str, list[str], int]] = []
+    lightened = []
+    for title, body in sections:
+        if title.startswith(("2.", "21.", "22.")):  # légende, états des procédures et note : rien à reporter
+            lightened.append((title, body))
+            continue
+        text, found = defer(title, body)
+        lightened.append((title, text))
+        deferred += found
+    later = sum(n for _w, _f, n in deferred)
+    q["deferred_fields"] = later
+    q["missing_fields"] = later + sum(x.count(MISSING) for title, body in lightened if not title.startswith("2.") for x in body)
+    sections = [("À compléter avant la production", doc.first()), *lightened]
     sheet = ("Annexe A. Fiche d'astreinte", doc.on_call())
-    sections = [sheet, *sections] if on_call_first else [*sections, sheet]
+    sections = [sections[0], sheet, *sections[1:]] if on_call_first else [*sections, sheet]
     sections += [("Annexe B. Diagnostic rapide", _table(["Symptôme", "Premier contrôle", "Source d'information", "Escalade"], [
         r[:4] for r in QUICK_DIAGNOSIS if not r[4] or k["profile"][r[4]]])),
         ("Annexe C. Règles pour les commandes en production", [*(f"- {x}" for x in COMMAND_RULES), ""])]
+    if deferred:
+        sections.append((ANNEX, ["Champs vides retirés du texte. Ils complètent les points de la liste placée en tête du dossier, ou améliorent le dossier sans bloquer la production.", "",
+                                 *_table(["Rubrique", "Champs", "Nombre"], [(w, " ; ".join(f), str(n)) for w, f, n in deferred])]))
     commit = k["source"]["commit"]
     lines = [f"# Dossier d'exploitation : {k['project_name']}", "",
              f"_{STANDARD_REF} v{STANDARD_VERSION}, statut {STATUS[q['status']].lower()}, généré le {k['generated_at']}"

@@ -1993,7 +1993,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(dex, indent=2, ensure_ascii=False))
             return 2 if failed else 0
         print(f"Dossier d'exploitation -> {', '.join(v for n, v in dex['generated_files'].items() if n != 'template')}")
-        print(f"- {s['verdict']} : {s['score']} %, {len(s['blocking'])} point(s) bloquant(s), {s['missing_fields']} champ(s) à renseigner")
+        print(f"- {s['verdict']} : {s['score']} %, {len(s['blocking'])} point(s) bloquant(s), {s['missing_fields']} champ(s) à renseigner, dont {s['deferred_fields']} secondaires")
         for issue in s["blocking"]:
             print(f"  - {issue}")
         if template := dex["generated_files"].get("template"):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from docx import Document
@@ -18,6 +19,7 @@ from myarchitec.dex import generate_dex
 from myarchitec.dex.facts import mutable_image
 from myarchitec.dex.inputs import DEX_FILENAME, parse_dex_input, template
 from myarchitec.dex.quality import applicable, level_of
+from myarchitec.dex.priorities import defer
 from myarchitec.dex.standard import ALERTS, CRITERIA, INCIDENTS, MISSING, PROCEDURES, RACI_DEFAULT, RACI_ROLES
 
 TODAY = date(2026, 12, 23)
@@ -115,9 +117,34 @@ def test_sans_donnees_le_dossier_signale_et_n_invente_pas(repo: Path, tmp_path: 
     assert any("OPS-006" in b for b in s["blocking"]) and any("restauration" in b for b in s["blocking"])
     assert "registry.acme.fr/shop" in md and "`deploy/prod/shop.yaml:1`" in md
     assert "HTTP /actuator/health/readiness sur 8080" in md and "45 s" in md and "deployment/shop -n shop-prod" in md
-    assert s["missing_fields"] == md.count(MISSING) - 1 > 50
+    body, annex = md.split("## Annexe D. Autres champs à renseigner")
+    assert s["missing_fields"] - s["deferred_fields"] == body[:body.index("## Annexe A.")].count(MISSING) - 1 < 40 < s["deferred_fields"]
+    assert MISSING not in annex and "Seuil critique" in annex
     # La valeur par défaut d'un paramètre sensible n'est écrite nulle part.
     assert "azerty" not in md + Path(res["generated_files"]["json"]).read_text(encoding="utf-8")
+
+
+def test_les_points_a_traiter_passent_devant(repo: Path, tmp_path: Path) -> None:
+    res, md = _run(repo, tmp_path / "out")
+    q = json.loads(Path(res["generated_files"]["json"]).read_text(encoding="utf-8"))["quality"]
+    items = q["priorities"]
+    assert 5 <= len(items) <= 12 and [x["blocking"] for x in items] == sorted((x["blocking"] for x in items), reverse=True)
+    # Chaque non-conformité bloquante est couverte par la liste.
+    said = " ".join(f"{x['what']} {x['detail']}" for x in items)
+    assert all(m in said for b in q["blocking"] for m in re.findall(r"^OPS-\d{3}", b))
+    assert md.index("## À compléter avant la production") < md.index("## 1. Objet")
+    assert f"| Identifiant CMDB | {MISSING} |" in md and "| Domaine métier |" not in md
+
+
+def test_report_des_champs_vides() -> None:
+    body = ["### 4.4 Flux", "", "| Source | Port | Usage |", "|---|---|---|", f"| a | {MISSING} | x \\| y |", f"| b | {MISSING} | {MISSING} |", "",
+            "### 8.3 Certificats", "", f"Échéances : {MISSING}", "", "### 3.4 Validation", "", f"Validateur : {MISSING}", "",
+            "```bash", f"echo {MISSING}", "```"]
+    text, found = defer("4. Architecture", body)
+    assert "| Source | Usage |" in text and "| a | x \\| y |" in text and "| b | – |" in text
+    assert found == [("4.4 Flux", ["Port (2 lignes)", "b : Usage"], 3), ("8.3 Certificats", ["Échéances"], 1)]
+    assert "_À renseigner : voir l'annexe D._" in text
+    assert f"Validateur : {MISSING}" in text and f"echo {MISSING}" in text
 
 
 def test_modele_a_completer_ne_rapporte_rien(repo: Path, tmp_path: Path) -> None:
@@ -138,6 +165,7 @@ def test_dossier_complet_est_pret(repo: Path, tmp_path: Path) -> None:
     grid = json.loads(Path(res["generated_files"]["json"]).read_text(encoding="utf-8"))["quality"]["grid"]
     assert s["score"] == 100, [g for g in grid if g["missing"]]
     assert s["blocking"] == [] and s["verdict"] == "Industrialisé" and s["status"] == "valide" and s["ready"]
+    assert s["priorities"] == [] and "Aucun point en attente" in md
     assert "### OPS-006 : Retour arrière" in md and "kubectl get pods -n shop-prod" in md
 
 

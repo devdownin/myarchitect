@@ -19,8 +19,9 @@ from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 
 from .facts import collect_facts
 from .inputs import DEX_FILENAME, DexInput, load_dex_input, template
+from .priorities import priorities
 from .quality import assess, build_profile
-from .render import count_missing, render_dex_markdown
+from .render import render_dex_markdown
 from .standard import STANDARD_REF, STANDARD_VERSION
 
 SCHEMA_VERSION = "1.0"
@@ -49,6 +50,7 @@ def generate_dex(source_path: str | Path, output_dir: str | Path, ref: str | Non
         profile = build_profile(declared, facts)
         quality = assess(declared, facts, profile, day)
         quality["reserves"] = [*notes, *quality["reserves"]]
+        quality["priorities"] = priorities(declared, quality)
         k = {"schema_version": SCHEMA_VERSION, "standard": {"reference": STANDARD_REF, "version": STANDARD_VERSION},
              "project_name": project_name or declared.identity.name or project.config.project_name or facts["project_name"],
              "generated_at": day.isoformat(), "source": facts["source"], "input_file": input_file, "profile": profile, "quality": quality}
@@ -57,7 +59,6 @@ def generate_dex(source_path: str | Path, output_dir: str | Path, ref: str | Non
 
 def _write(out: Path, k: dict[str, Any], declared: DexInput, facts: dict[str, Any], formats: Sequence[str], day: date) -> dict[str, Any]:
     markdown = render_dex_markdown(k, declared, facts, day)
-    k["quality"]["missing_fields"] = count_missing(markdown)
     files: dict[str, str] = {}
     warnings: list[str] = []
     if "md" in formats:
@@ -88,5 +89,5 @@ def _write(out: Path, k: dict[str, Any], declared: DexInput, facts: dict[str, An
     q = k["quality"]
     return {"project_name": k["project_name"], "generated_files": files, "warnings": warnings, "input_file": k["input_file"],
             "summary": {"score": q["score"], "level": q["level"], "verdict": q["verdict"], "status": q["status"], "ready": q["ready"],
-                        "blocking": q["blocking"], "reserves": len(q["reserves"]), "missing_fields": q["missing_fields"],
+                        "blocking": q["blocking"], "reserves": len(q["reserves"]), "missing_fields": q["missing_fields"], "deferred_fields": q["deferred_fields"], "priorities": [x["what"] for x in q["priorities"]],
                         "sections": [s["number"] for s in k["profile"]["sections"] if s["active"]]}}

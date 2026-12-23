@@ -67,8 +67,8 @@ def write_dex_docx(k: dict[str, Any], markdown: str, output_dir: Path) -> dict[s
     add_cover_page(doc, doc_title="Dossier d'exploitation (DEX)", project_name=name, meta_rows=[
         ["Application", f"`{name}`"], ["Standard", f"{STANDARD_REF} v{STANDARD_VERSION}"], ["Statut", STATUS[q["status"]]], ["Date de génération", k["generated_at"]],
         *([["Version analysée", f"`{src['commit'][:8]}`" + (f" (branche `{src['branch']}`)" if src["branch"] else "")]] if src["commit"] else []),
-        ["Note de conformité", f"{score}, {q['level'].lower()}"], ["Verdict", f"**{q['verdict']}**"], ["Points bloquants", str(len(q["blocking"]))],
-        ["Champs à renseigner", f"{q['missing_fields']}, surlignés en jaune"]])
+        ["Note de conformité", f"{score}, {q['level'].lower()}"], ["Verdict", f"**{q['verdict']}**"], ["Points bloquants", str(len(q["blocking"]))], ["À traiter avant la production", f"{len(q['priorities'])} points, en tête du dossier"],
+        ["Champs à renseigner", f"{q['missing_fields']}, dont {q['deferred_fields']} secondaires (annexe D)"]])
     border, fill = COLORS[q["verdict"]]
     add_callout_box(doc, f"{q['verdict']} : {score}",
                     f"{len(q['blocking'])} point(s) bloquant(s) et {len(q['reserves'])} réserve(s), détaillés au chapitre 22.", border_hex=border, fill_hex=fill)
