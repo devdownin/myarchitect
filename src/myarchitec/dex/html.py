@@ -29,7 +29,9 @@ def _text(value: str) -> str:
 
 
 def _slug(title: str) -> str:
-    m = re.match(r"(?:Annexe ([A-C])|(\d+))\.", title)
+    m = re.match(r"(?:Annexe ([A-D])|(\d+))\.", title)
+    if title.startswith("À compléter"):
+        return "priorites"
     return f"annexe-{m[1].lower()}" if m and m[1] else f"s{m[2]}" if m else "s"
 
 
@@ -97,7 +99,7 @@ def render_dex_html(k: dict[str, Any], markdown: str, portal_file: Path | None =
                     if portal_file and portal_file.with_name(n).is_file())
     score = f"{q['score']:.1f} %".replace(".", ",")
     banner = (f'<div class="verdict {_LEVEL_CLASS[q["verdict"]]}" role="status"><strong>{_esc(q["verdict"])}</strong> · {score} · '
-              f'<a href="#s22">{len(q["blocking"])} point(s) bloquant(s), {len(q["reserves"])} réserve(s)</a> · {q["missing_fields"]} champ(s) à renseigner</div>')
+              f'<a href="#s22">{len(q["blocking"])} point(s) bloquant(s), {len(q["reserves"])} réserve(s)</a> · <a href="#priorites">{len(q["priorities"])} point(s) à traiter avant la production</a></div>')
     where = " · ".join(x for x in (f"{k['standard']['reference']} v{k['standard']['version']}", f"Statut : {STATUS[q['status']]}", f"Généré le {k['generated_at']}",
                                    f"Commit : {src['commit'][:8]}" if src["commit"] else "") if x)
     values = {"css": _CSS + _DEX_CSS + SHARED_DARK_AND_PRINT_CSS + _PRINT + _DEX_PRINT, "js": SHARED_PRINT_DETAILS_JS + _JS + _DEX_JS,
