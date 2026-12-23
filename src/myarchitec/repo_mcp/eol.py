@@ -1,4 +1,7 @@
-"""Référentiel local versionné d'obsolescence (EOL) pour Java/JDK, Spring Boot et .NET."""
+"""Référentiel local versionné des fins de support, et statut des versions lues dans les manifestes.
+
+Les dates viennent d'`endoflife.date` (licence MIT) et sont embarquées : aucune analyse n'appelle le réseau.
+"""
 
 from __future__ import annotations
 
@@ -19,49 +22,90 @@ def load_eol_catalog(catalog_path: Path | None = None) -> dict[str, Any]:
 
 _CATALOG = load_eol_catalog()
 
-EOL_CATALOG_VERSION: str = str(_CATALOG.get("catalog_version", "2026.12"))
-EOL_CATALOG_DATE: str = str(_CATALOG.get("catalog_date", "2026-12-06"))
-APPROACHING_DAYS: int = int(_CATALOG.get("approaching_days", 180))
-
-# Dates indicatives de fin de support (année-mois-jour)
-JAVA_EOL_DATES: dict[str, str] = {str(k): str(v) for k, v in (_CATALOG.get("java") or {}).items()}
-JAVA_LEGACY_VERSIONS: frozenset[str] = frozenset(_CATALOG.get("java_legacy_versions") or ("8", "1.8"))
-SPRING_BOOT_EOL_DATES: dict[str, str] = {
-    str(k): str(v) for k, v in (_CATALOG.get("spring_boot") or {}).items()
-}
-DOTNET_EOL_DATES: dict[str, str] = {
-    str(k): str(v) for k, v in (_CATALOG.get("dotnet") or {}).items()
-}
-ANGULAR_EOL_DATES: dict[str, str] = {
-    str(k): str(v) for k, v in (_CATALOG.get("angular") or {}).items()
-}
-NODEJS_EOL_DATES: dict[str, str] = {
-    str(k): str(v) for k, v in (_CATALOG.get("nodejs") or {}).items()
-}
-ORACLE_FORMS_EOL_DATES: dict[str, str] = {
-    str(k): str(v) for k, v in (_CATALOG.get("oracle_forms") or {}).items()
-}
+EOL_CATALOG_VERSION: str = str(_CATALOG["catalog_version"])
+EOL_CATALOG_DATE: str = str(_CATALOG["catalog_date"])
+APPROACHING_DAYS: int = int(_CATALOG["approaching_days"])
+PRODUCTS: dict[str, dict[str, Any]] = _CATALOG["products"]
+# Versions que le référentiel d'audit refuse même si un éditeur les maintient encore.
+JAVA_LEGACY_VERSIONS: frozenset[str] = frozenset(_CATALOG["java_legacy_versions"])
+JAVA_DEFAULT = "eclipse-temurin"  # distribution de référence quand le dépôt n'en nomme aucune
+_SQLSERVER_YEARS = {"2025": "17.0", "2022": "16.0", "2019": "15.0", "2017": "14.0", "2016": "13.0-sp3", "2014": "12.0-sp3", "2012": "11.0-sp4"}
 
 
-def _extract_major_version(raw: str | None) -> str | None:
-    if not raw:
+def java_major(raw: str) -> str | None:
+    m = re.search(r"(?<![\d.])(?:1[._])?(\d{1,2})(?!\d)", raw)
+    return m[1] if m else None
+
+
+def dotnet_product(framework: str) -> tuple[str, str] | None:
+    """``net8.0`` → (``dotnet``, ``8``) ; ``net48`` → (``dotnetfx``, ``4.8``). ``netstandard`` n'est pas un runtime."""
+    tf = framework.strip().lower().split("-")[0]
+    if m := re.fullmatch(r"net(\d+)\.\d+", tf):
+        return "dotnet", m[1]
+    if m := re.fullmatch(r"netcoreapp(\d+\.\d+)", tf):
+        return "dotnet", m[1]
+    if m := re.fullmatch(r"net(\d)(\d)(\d?)", tf):
+        return "dotnetfx", ".".join(x for x in m.groups() if x)
+    if m := re.fullmatch(r"v(\d+\.\d+(?:\.\d+)?)", tf):
+        return "dotnetfx", m[1]
+    return None
+
+
+def find_cycle(product: str, version: str) -> tuple[str, dict[str, Any]] | None:
+    """Ligne du catalogue pour une version : la plus précise qui la contient (``3.2.5`` → ``3.2``)."""
+    cycles: dict[str, dict[str, Any]] = (PRODUCTS.get(product) or {}).get("cycles") or {}
+    m = re.search(r"\d+(?:\.\d+)*", version)
+    if not m:
         return None
-    mm = re.search(r"(\d+)", raw)
-    return mm.group(1) if mm else None
+    if product == "mssqlserver":
+        key = _SQLSERVER_YEARS.get(m[0][:4])
+        return (key, cycles[key]) if key in cycles else None
+    parts = m[0].split(".")
+    for n in range(len(parts), 0, -1):
+        key = ".".join(parts[:n])
+        if key in cycles:
+            return key, cycles[key]
+    # ``11`` pour un produit suivi en ``11.0`` : sans ambiguïté s'il n'y a qu'une ligne ; sinon la mineure manque.
+    minors = [k for k in cycles if k.startswith(f"{parts[0]}.")] if len(parts) == 1 else []
+    return (minors[0], cycles[minors[0]]) if len(minors) == 1 else None
 
 
-def _classify_date(eol_iso: str | None, ref_date: date, legacy: bool = False) -> str:
-    if legacy:
-        return "eol"
-    if not eol_iso:
-        return "unknown"
-    eol_dt = date.fromisoformat(eol_iso)
-    delta = (eol_dt - ref_date).days
-    if delta < 0:
-        return "eol"
-    if delta <= APPROACHING_DAYS:
-        return "approaching_eol"
-    return "supported"
+def support_of(product: str, cycle: dict[str, Any], today: date) -> dict[str, Any]:
+    """``{"end", "extended", "lts"}``. ``end`` et ``extended`` : date ISO, ``"none"`` (aucune annoncée), ``"past"`` ou ``None``."""
+
+    def value(raw: Any) -> str | None:
+        return "none" if raw is False else "past" if raw is True else raw
+
+    info = PRODUCTS[product]
+    if info.get("extended_is_eol"):  # MySQL, SQL Server : support standard, puis étendu inclus dans le cycle
+        end, extended = value(cycle.get("support")), value(cycle.get("eol"))
+        if end == extended:
+            extended = value(cycle.get("extended"))
+    else:
+        end, extended = value(cycle.get("eol")), value(cycle.get("extended"))
+        if extended in (end, "past"):
+            extended = None
+    lts = cycle.get("lts")
+    since = None
+    if isinstance(lts, str):
+        since, lts = (lts, False) if lts > today.isoformat() else (None, True)
+    known = any(c.get("lts") for c in info["cycles"].values())
+    return {"end": end, "extended": extended, "lts": bool(lts) if known else None, "lts_from": since}
+
+
+def _classify(product: str, version: str, ref_date: date) -> tuple[str, str | None]:
+    found = find_cycle(product, version)
+    if not found:
+        return "unknown", None
+    end = found[1].get("eol")
+    if end is False:
+        return "supported", None
+    if end is True:
+        return "eol", None
+    if not end:
+        return "unknown", None
+    delta = (date.fromisoformat(end) - ref_date).days
+    return ("eol" if delta < 0 else "approaching_eol" if delta <= APPROACHING_DAYS else "supported"), end
 
 
 def evaluate_eol_status(
@@ -108,6 +152,13 @@ def evaluate_eol_status(
         by_key[key] = item
         items.append(item)
 
+    def _java(version: str) -> tuple[str, str | None]:
+        major = java_major(version) or ""
+        if version in JAVA_LEGACY_VERSIONS:  # fin du support public d'Oracle : la date qui a fondé la règle
+            found = find_cycle("oracle-jdk", major)
+            return "eol", found[1].get("eol") if found else None
+        return _classify(JAVA_DEFAULT, major, ref_dt)
+
     modules = inventory_data.get("modules", {})
 
     # Maven
@@ -115,56 +166,40 @@ def evaluate_eol_status(
         path = mod.get("path", "pom.xml")
         jver = str(mod.get("java_version") or "").strip()
         if jver:
-            norm_j = "1.8" if jver == "1.8" else jver.split(".")[0]
-            eol_iso = JAVA_EOL_DATES.get(jver) or JAVA_EOL_DATES.get(norm_j)
-            st = _classify_date(eol_iso, ref_dt, legacy=(jver in JAVA_LEGACY_VERSIONS))
-            _add("Java", jver, st, eol_iso, path)
+            _add("Java", jver, *_java(jver), path)
 
         parent = mod.get("parent") or {}
         if "spring-boot" in str(parent.get("artifact_id") or "").lower():
             sb_ver = str(parent.get("version") or "").strip()
-            mm = re.match(r"^(\d+\.\d+)", sb_ver)
-            if mm:
-                minor = mm.group(1)
-                eol_iso = SPRING_BOOT_EOL_DATES.get(minor)
-                _add("Spring Boot", sb_ver, _classify_date(eol_iso, ref_dt), eol_iso, path)
+            if re.match(r"\d+\.\d+", sb_ver):
+                _add("Spring Boot", sb_ver, *_classify("spring-boot", sb_ver, ref_dt), path)
 
     # Gradle
     for mod in modules.get("gradle", []):
         path = mod.get("path", "build.gradle")
         jver = str(mod.get("java_version") or "").strip()
         if jver:
-            eol_iso = JAVA_EOL_DATES.get(jver)
-            st = _classify_date(eol_iso, ref_dt, legacy=(jver in JAVA_LEGACY_VERSIONS))
-            _add("Java", jver, st, eol_iso, path)
+            _add("Java", jver, *_java(jver), path)
         sb_ver = str(mod.get("spring_boot_version") or "").strip()
-        if sb_ver:
-            mm = re.match(r"^(\d+\.\d+)", sb_ver)
-            if mm:
-                eol_iso = SPRING_BOOT_EOL_DATES.get(mm.group(1))
-                _add("Spring Boot", sb_ver, _classify_date(eol_iso, ref_dt), eol_iso, path)
+        if re.match(r"\d+\.\d+", sb_ver):
+            _add("Spring Boot", sb_ver, *_classify("spring-boot", sb_ver, ref_dt), path)
 
     # .NET
     for proj in modules.get("dotnet_projects", []):
         path = proj.get("path", "*.csproj")
         for tf in proj.get("target_frameworks", []):
-            tf_clean = tf.strip().lower().split("-")[0]
-            eol_iso = DOTNET_EOL_DATES.get(tf_clean)
-            _add(".NET", tf, _classify_date(eol_iso, ref_dt), eol_iso, path)
+            known = dotnet_product(tf)
+            _add(".NET", tf, *(_classify(*known, ref_dt) if known else ("unknown", None)), path)
 
     # Node / Frontend (Angular, Node.js)
     for nmod in modules.get("node", []):
         path = nmod.get("path", "package.json")
         ang_raw = str(nmod.get("angular_version") or "").strip()
         if ang_raw:
-            major = _extract_major_version(ang_raw)
-            eol_iso = ANGULAR_EOL_DATES.get(major or "")
-            _add("Angular", ang_raw, _classify_date(eol_iso, ref_dt), eol_iso, path)
+            _add("Angular", ang_raw, *_classify("angular", ang_raw, ref_dt), path)
         node_raw = str(nmod.get("node_engine") or "").strip()
         if node_raw:
-            major = _extract_major_version(node_raw)
-            eol_iso = NODEJS_EOL_DATES.get(major or "")
-            _add("Node.js", node_raw, _classify_date(eol_iso, ref_dt), eol_iso, path)
+            _add("Node.js", node_raw, *_classify("nodejs", node_raw, ref_dt), path)
 
     # Composants legacy explicites (Oracle Forms, DataStage, Struts...)
     for leg in inventory_data.get("legacy_components", []):

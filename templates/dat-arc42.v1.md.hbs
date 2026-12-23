@@ -37,6 +37,18 @@
 {{else}}
 _Rien d'établi par le dépôt : voir les questions ouvertes (§ 11.3)._
 {{/if}}
+{{#if support_rows}}
+
+### 2.1 Versions et fin de support
+
+| Composant | Version | LTS | Fin de support | Support étendu | Source |
+|---|---|---|---|---|---|
+{{#each support_rows}}| {{component}} | {{version}} | {{lts}} | {{end}} | {{extended}} | {{source}} |
+{{/each}}
+
+{{#each support_notes}}- {{this}}
+{{/each}}
+{{/if}}
 
 ---
 

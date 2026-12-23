@@ -48,6 +48,8 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
      - `dat.docx` (Word : même contenu que `dat.md`, diagrammes C4 et de déploiement en images à taille d'impression) ;
      - `dat.html` (portail HTML autonome 100 % offline : diagrammes C4 SVG zoom/pan, mode sombre, filtrage, badges ADR & divergences, revue interactive).
 
+Le DAT et le DAA portent aussi le tableau **Versions et fin de support** des composants principaux (`support_table.py`), avec les dates d'endoflife.date embarquées dans `eol_catalog.json`. `Support étendu` précise s'il est commercial. Une version lue dans Docker Compose est signalée « à confirmer pour la production ».
+
 ### 2.1 Déploiement déclaré et questions ouvertes
 
 La section 7 du DAT montre ce que le dépôt demande : charges, images, instances, sondes, dépendances, points d'exposition et points d'attention, chacun avec sa preuve `fichier:ligne`. Elle ne dit pas ce qui tourne réellement.
