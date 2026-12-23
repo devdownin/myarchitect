@@ -48,7 +48,7 @@ CONFIG_TEMPLATE = """# Réglages de MyArchitec pour ce dépôt. Tout est faculta
 version: 1
 
 # project_name: Commandes            # nom affiché dans les documents
-# profile: full                      # full (audit, DAA, DAT) | docs (DAA, DAT) | express (synthèse CODIR)
+# profile: full                      # full (audit, DAA, DAT, DEX) | docs (DAA, DAT, DEX) | express (synthèse CODIR)
 # packs: [auto]                      # référentiels d'audit ; `myarchitec packs` les liste
 # audience: full                     # full | executive
 # with_specs: false                  # rédiger aussi la spécification (01 à 03)

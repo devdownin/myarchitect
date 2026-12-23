@@ -87,6 +87,8 @@ Une revue, une justification, un risque ou une action ajoutés à l'audit surviv
 
 Une option de la ligne de commande l'emporte. Une clé inconnue arrête l'analyse avec un message précis. Ce fichier vient du dépôt analysé : il ne peut ni activer l'exécution d'outils, ni choisir où écrire.
 
+Les données d'exploitation ont leur propre fichier, `myarchitec.dex.yml` : voir [`dossier-exploitation.md`](dossier-exploitation.md).
+
 ## Preuves cliquables
 
 `chemin:ligne` mène au fichier, au commit analysé, dans les HTML, les Word, `synthese.md` et `questions.md`. GitHub, GitLab, Bitbucket et Azure DevOps sont reconnus.

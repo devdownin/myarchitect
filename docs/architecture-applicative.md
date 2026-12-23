@@ -36,7 +36,7 @@ Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus 
 - **Preuve de chaque appel** sous chaque flux.
 - **Recherche** dans les lignes, les puces et les fiches ; `/` ou `Ctrl+K` y place le curseur.
 
-La barre du haut relie les cinq portails : audit, spécifications, architecture applicative, DAT et Kafka. Elle est remise à jour dans chacun quand un portail s'ajoute, quel que soit l'ordre de génération.
+La barre du haut relie les six portails : audit, spécifications, architecture applicative, DAT, dossier d'exploitation et Kafka. Elle est remise à jour dans chacun quand un portail s'ajoute, quel que soit l'ordre de génération.
 
 ### Version Word
 

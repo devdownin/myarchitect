@@ -8,6 +8,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [Non publié]
 
 ### Ajouté
+- **Dossier d'exploitation** (`myarchitec dex`, outil MCP `generate_dex`) en HTML, Word, Markdown et JSON, selon la structure du standard DEX-STD-001. Il réunit ce que le dépôt établit, avec preuves, et ce que l'équipe déclare dans `myarchitec.dex.yml` ; le reste est marqué « à renseigner ». Note sur 100, points bloquants et `--fail-on-blocking` pour la CI. Produit aussi par `myarchitec analyze` et le Studio. Voir [`docs/dossier-exploitation.md`](docs/dossier-exploitation.md).
 - **DAT en Word** (`dat.docx`) : tout le contenu de `dat.md`, avec les diagrammes C4 et de déploiement en images à taille d'impression. Lié depuis `dat.html`, le Studio et `dossier-index.md`.
 - **Graphe producteurs / consommateurs dans `kafka-landscape.docx`**. Un grand graphe est partagé en plusieurs figures ; au-delà de 60 topics, le document dit combien ne sont pas dessinés.
 - **Vue système en Word et en HTML** (`system-landscape.docx`, `system-landscape.html`), avec graphe des dépendances, produite par défaut et accessible depuis le Studio.

@@ -697,6 +697,7 @@ def _analyze(
 ) -> dict[str, Any]:
     from myarchitec.daa import generate_daa
     from myarchitec.dat import generate_dat
+    from myarchitec.dex import generate_dex
     from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
     from myarchitec.repo_mcp.system_landscape import extract_system_landscape
 
@@ -778,7 +779,9 @@ def _analyze(
             strict_mode=strict,
         )
         daa_res = generate_daa(source_path, out / "daa", ref=ref)
+        dex_res = generate_dex(source_path, out / "dex", ref=ref, project_name=config.project_name)
         result["daa"] = daa_res["generated_files"]
+        result["dex"] = dex_res["generated_files"]
         front = write_dossier_front(out, config.project_name)
         result["specs"] = spec.get("rendered") or spec.get("files")
         result["dat"] = dat_res.get("generated_files")
@@ -787,6 +790,7 @@ def _analyze(
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
             "dat_docx": (dat_res.get("generated_files") or {}).get("docx"),
             **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
+            **{f"dex_{f}": dex_res["generated_files"].get(f) for f in ("html", "md", "docx", "template")},
         }
         result["artifacts"].update(front)
         result["primary_html"] = (dat_res.get("generated_files") or {}).get("html") or (
@@ -818,6 +822,7 @@ def _analyze(
             strict_mode=strict,
         )
         daa_res = generate_daa(source_path, out / "daa", ref=ref)
+        dex_res = generate_dex(source_path, out / "dex", ref=ref, project_name=config.project_name)
         dos = build_project_dossier(
             output_dir=out,
             audience=audience,
@@ -835,6 +840,7 @@ def _analyze(
             "dat_html": (dat_res.get("generated_files") or {}).get("html"),
             "dat_docx": (dat_res.get("generated_files") or {}).get("docx"),
             **{f"daa_{f}": daa_res["generated_files"].get(f) for f in ("html", "md", "docx")},
+            **{f"dex_{f}": dex_res["generated_files"].get(f) for f in ("html", "md", "docx", "template")},
             "kafka_html": str(out / "kafka-flow.html") if (out / "kafka-flow.html").is_file() else None,
             "index": dos.get("index_path"),
             **dos.get("front", {}),
@@ -874,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
         "--profile",
         choices=["auto", "full", "express", "docs", "portfolio"],
         default=None,
-        help="auto (défaut), full (Audit+DAA+DAT+Dossier), express (CODIR rapide), docs (DAA+DAT), portfolio (multi-dépôts).",
+        help="auto (défaut), full (Audit+DAA+DAT+DEX+Dossier), express (CODIR rapide), docs (DAA+DAT+DEX), portfolio (multi-dépôts).",
     )
     p_an.add_argument("--audience", choices=["full", "executive"], default=None, help="Format du Word d'audit (défaut : full).")
     p_an.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
@@ -1153,6 +1159,19 @@ def main(argv: list[str] | None = None) -> int:
     p_daa.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
     p_daa.add_argument("--formats", default=None, help="Formats à écrire (défaut : md,json,docx,html).")
     p_daa.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_dex = sub.add_parser(
+        "dex",
+        help="Dossier d'exploitation (DEX-STD-001) : faits du dépôt et données de myarchitec.dex.yml, note et points bloquants.",
+    )
+    p_dex.add_argument("source", help="Chemin local ou URL Git.")
+    p_dex.add_argument("--out", default="./audit-output/dex", help="Dossier de sortie (dex.html, dex.docx, dex.md, dex-knowledge.json).")
+    p_dex.add_argument("--data", default=None, help="Données d'exploitation (défaut : myarchitec.dex.yml du dépôt, puis du dossier de sortie).")
+    p_dex.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_dex.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
+    p_dex.add_argument("--formats", default=None, help="Formats à écrire (défaut : md,json,docx,html).")
+    p_dex.add_argument("--fail-on-blocking", action="store_true", help="Code de sortie 2 s'il reste une non-conformité bloquante.")
+    p_dex.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_kland = sub.add_parser(
         "kafka-landscape",
@@ -1939,6 +1958,31 @@ def main(argv: list[str] | None = None) -> int:
             )
         print("Fichiers : " + ", ".join(land["artifacts"].values()))
         return 0
+
+    if args.command == "dex":
+        from myarchitec.dex import generate_dex
+
+        try:
+            dex = generate_dex(args.source, args.out, ref=args.ref, project_name=args.project_name, data_path=args.data,
+                               formats=None if args.formats is None else [f.strip() for f in args.formats.split(",") if f.strip()])
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        s = dex["summary"]
+        failed = args.fail_on_blocking and bool(s["blocking"])
+        if args.json:
+            print(json.dumps(dex, indent=2, ensure_ascii=False))
+            return 2 if failed else 0
+        print(f"Dossier d'exploitation -> {', '.join(v for n, v in dex['generated_files'].items() if n != 'template')}")
+        print(f"- {s['verdict']} : {s['score']} %, {len(s['blocking'])} point(s) bloquant(s), {s['missing_fields']} champ(s) à renseigner")
+        for issue in s["blocking"]:
+            print(f"  - {issue}")
+        if template := dex["generated_files"].get("template"):
+            print(f"- À compléter : {template}, puis à placer à la racine du dépôt")
+        return 2 if failed else 0
 
     if args.command in ("data-model", "daa"):
         try:
