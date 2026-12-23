@@ -857,6 +857,7 @@ function applyGalleryFilters() {
     if (p.daa_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
     if (p.dat_html_rel && p.dat_html_rel !== p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.dat_html_rel) + '">Auto-DAT HTML</a>');
     if (p.kafka_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.kafka_html_rel) + '">Flux Kafka HTML</a>');
+    if (p.dat_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.dat_docx_rel) + '">Architecture technique (.docx)</a>');
     if (p.docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Word complet (.docx)</a>');
     if (p.exec_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
     else if (p.results_rel_path) secondary.push('<button type="button" class="btn" data-exec-dir="' + escHtml(p.rel_dir) + '">Générer Synthèse CODIR</button>');
@@ -1097,6 +1098,8 @@ function renderPortfolioSystem(sls) {
       { v: s.findings_count ?? (sl.findings || []).length, l: 'Constats' },
     ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
     const links = [];
+    if (sl.rel_html) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + escHtml(sl.rel_html) + '">Vue système (HTML)</a>');
+    if (sl.rel_docx) links.push('<a class="btn" href="/reports/' + escHtml(sl.rel_docx) + '">Vue système (.docx)</a>');
     if (sl.rel_md) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(sl.rel_md) + '">Rapport Markdown (.md)</a>');
     if (sl.rel_mmd) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(sl.rel_mmd) + '">Diagramme Mermaid (.mmd)</a>');
     if (sl.rel_json) links.push('<a class="btn" target="_blank" href="/reports/' + escHtml(sl.rel_json) + '">JSON brut</a>');
@@ -1360,6 +1363,7 @@ function renderHubTab(tabId) {
   if (p.exec_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
   if (p.docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Rapport Audit complet (.docx)</a>');
   if (p.daa_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
+  if (p.dat_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.dat_docx_rel) + '">Architecture technique (.docx)</a>');
   if (p.specs_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.specs_docx_rel) + '">Spécifications (.docx)</a>');
   if (p.index_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.index_rel) + '">Index Dossier (.md)</a>');
   if (p.md_rel) dl.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.md_rel) + '">Vue d’ensemble (.md)</a>');
@@ -2328,11 +2332,17 @@ def create_studio_app(
             (target_dir / "daa" / "daa.docx", "Architecture applicative (.docx)"),
             (target_dir / "dat.html", "Ouvrir DAT arc42"),
             (target_dir / "dat" / "dat.html", "Ouvrir DAT arc42"),
+            (target_dir / "dat.docx", "Architecture technique (.docx)"),
+            (target_dir / "dat" / "dat.docx", "Architecture technique (.docx)"),
             (target_dir / "kafka-flow.html", "Flux Kafka HTML"),
             (target_dir / "kafka" / "kafka-landscape.html", "Kafka Transverse HTML"),
             (target_dir / "_portfolio" / "kafka" / "kafka-landscape.html", "Kafka Transverse HTML"),
-            (target_dir / "system" / "system-landscape.md", "System Landscape (.md)"),
-            (target_dir / "_portfolio" / "system" / "system-landscape.md", "System Landscape (.md)"),
+            (target_dir / "kafka" / "kafka-landscape.docx", "Kafka Transverse (.docx)"),
+            (target_dir / "_portfolio" / "kafka" / "kafka-landscape.docx", "Kafka Transverse (.docx)"),
+            (target_dir / "system" / "system-landscape.html", "Vue système HTML"),
+            (target_dir / "_portfolio" / "system" / "system-landscape.html", "Vue système HTML"),
+            (target_dir / "system" / "system-landscape.docx", "Vue système (.docx)"),
+            (target_dir / "_portfolio" / "system" / "system-landscape.docx", "Vue système (.docx)"),
         ]
         out_links: list[dict[str, str]] = []
         for path, label in candidates:

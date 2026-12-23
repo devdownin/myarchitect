@@ -7,6 +7,19 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ## [Non publié]
 
+### Ajouté
+- **DAT en Word** (`dat.docx`) : tout le contenu de `dat.md`, avec les diagrammes C4 et de déploiement en images à taille d'impression. Lié depuis `dat.html`, le Studio et `dossier-index.md`.
+- **Graphe producteurs / consommateurs dans `kafka-landscape.docx`**. Un grand graphe est partagé en plusieurs figures ; au-delà de 60 topics, le document dit combien ne sont pas dessinés.
+- **Vue système en Word et en HTML** (`system-landscape.docx`, `system-landscape.html`), avec graphe des dépendances, produite par défaut et accessible depuis le Studio.
+- Constat `SL-KAFKA-UNREAD` : un dépôt dont les flux Kafka n'ont pas pu être lus est signalé.
+
+### Corrigé
+- `system-landscape` ne montrait jamais les liens Kafka : une erreur interne était ignorée sans le dire.
+- La découverte multi-dépôts omettait les projets sans `.git` dès qu'un dépôt Git était présent à côté.
+- `KAFKA-009` (groupe sans topic) se déclenchait sur tous les groupes de consommateurs, et le résumé annonçait 0 groupe.
+- `kafka-landscape.html` : le trait entre une application et son groupe passait derrière un topic. L'application est maintenant écrite dans la boîte du groupe.
+- `myarchitec analyze` n'annonçait pas les fichiers de la vue système.
+
 ---
 
 ## [0.8.0] — 2026-12-22

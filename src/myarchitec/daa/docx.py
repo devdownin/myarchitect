@@ -7,11 +7,11 @@ import re
 from typing import Any
 
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import Pt, RGBColor
+from docx.shared import Pt
 
 from myarchitec.report_mcp.docx_theme import (
     add_cover_page,
+    add_figure,
     add_rich_runs,
     add_styled_table,
     clean_md_inline,
@@ -21,7 +21,6 @@ from myarchitec.report_mcp.docx_theme import (
     populate_toc,
     safe_save_docx,
     set_header_text,
-    set_picture_alt_text,
     verify_docx_no_secrets,
 )
 from myarchitec.report_mcp.template_builder import build_default_template, default_template_path
@@ -41,12 +40,12 @@ def _longest_word_cm(cell: str, header: bool = False) -> float:
                default=0) + 0.45
 
 
-def _breakable(cell: str) -> str:
+def breakable(cell: str) -> str:
     """Autorise le retour à la ligne après ``/`` et entre ``Classe.méthode`` dans les fragments longs."""
     return re.sub(r"[^\s`]{24,}", lambda m: re.sub(r"(/|\.(?=[A-Za-z_]\w*(?:$|\.)))", "\\1\u200b", m.group()), cell)
 
 
-def _column_widths(head: list[str], rows: list[list[str]], total: float) -> tuple[list[float], bool]:
+def column_widths(head: list[str], rows: list[list[str]], total: float) -> tuple[list[float], bool]:
     """Largeurs de colonnes, et vrai si aucun mot n'est coupé. L'espace restant va aux colonnes les plus chargées."""
     floor = [max(_longest_word_cm(h, True), *(_longest_word_cm(r[i]) for r in rows)) if rows else 2.0 for i, h in enumerate(head)]
     if sum(floor) > total:
@@ -55,26 +54,6 @@ def _column_widths(head: list[str], rows: list[list[str]], total: float) -> tupl
     spare = total - sum(floor)
     need = [max(0.0, w - f) + 0.05 for w, f in zip(want, floor, strict=True)]
     return [f + spare * n / sum(need) for f, n in zip(floor, need, strict=True)], True
-
-
-def _add_figure(doc: Any, fig: RenderedFigure, caption: str, number: int) -> None:
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.keep_with_next = True
-    set_picture_alt_text(p.add_run().add_picture(str(fig.path)), caption)  # largeur lue dans le PNG : échelle 1
-    cap = doc.add_paragraph()
-    cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    cap.paragraph_format.space_after = Pt(8)
-    run = cap.add_run(f"Figure {number} — {clean_md_inline(caption)}")
-    run.italic = True
-    run.font.size = Pt(8.5)
-    run.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
-    if fig.note:
-        cap.paragraph_format.keep_with_next = True
-        note = doc.add_paragraph()
-        note.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        note.paragraph_format.space_after = Pt(8)
-        add_rich_runs(note, fig.note, font_size=8.5)
 
 
 def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -> dict[str, Any]:
@@ -109,7 +88,7 @@ def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -
             # Une seule orientation par rubrique : pas d'alternance portrait et paysage d'une page à l'autre.
             end = next((j for j in range(k + 1, len(blocks)) if blocks[j][0] == "h1"), len(blocks))
             wide = any(any(f.landscape for f in figures.get(j, []))
-                       or blocks[j][0] == "table" and not _column_widths(*blocks[j][1], PAGE_CM[False])[1] for j in range(k, end))
+                       or blocks[j][0] == "table" and not column_widths(*blocks[j][1], PAGE_CM[False])[1] for j in range(k, end))
             if wide:
                 # Une figure haute, prévue pour une page portrait, serait rognée ici : elle est redessinée en paysage.
                 for j in range(k, end):
@@ -134,12 +113,12 @@ def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -
                 number += 1
                 if wide:
                     ensure_orientation(doc, fig.height <= LANDSCAPE[1])
-                _add_figure(doc, fig, sub or section, number)
+                add_figure(doc, fig, sub or section, number)
             ensure_orientation(doc, wide)
         elif kind == "table":
             head, rows = body
             wide = is_landscape_active(doc)
-            add_styled_table(doc, head, rows, landscape=wide, col_widths_cm=_column_widths(head, rows, PAGE_CM[wide])[0],
+            add_styled_table(doc, head, rows, landscape=wide, col_widths_cm=column_widths(head, rows, PAGE_CM[wide])[0],
                              semantic_cols={head.index("Gravité")} if "Gravité" in head else None)
         elif kind == "bullet":
             p = doc.add_paragraph(style="List Bullet")

@@ -814,6 +814,39 @@ def embed_picture(
     return 1
 
 
+def add_figure(doc: Document, fig, caption: str, number: int) -> None:
+    """Pose une figure de ``daa.figures`` : sa largeur imprimée est inscrite dans le PNG, l'échelle reste 1."""
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.keep_with_next = True
+    set_picture_alt_text(p.add_run().add_picture(str(fig.path)), caption)
+    cap = doc.add_paragraph()
+    cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    cap.paragraph_format.space_after = Pt(8)
+    run = cap.add_run(f"Figure {number} — {clean_md_inline(caption)}")
+    run.italic = True
+    run.font.size = Pt(8.5)
+    run.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
+    if fig.note:
+        cap.paragraph_format.keep_with_next = True
+        note = doc.add_paragraph()
+        note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        note.paragraph_format.space_after = Pt(8)
+        add_rich_runs(note, fig.note, font_size=8.5)
+
+
+def add_figures(doc: Document, figures: Sequence, caption: str, legend: str = "", number: int = 0) -> int:
+    """Pose une série de figures sous leur légende ; rend le numéro de la dernière."""
+    if legend and figures:
+        p = doc.add_paragraph()
+        p.paragraph_format.keep_with_next = True
+        add_rich_runs(p, legend, font_size=9.5)
+    for k, fig in enumerate(figures, 1):
+        number += 1
+        add_figure(doc, fig, caption + (f" ({k}/{len(figures)})" if len(figures) > 1 else ""), number)
+    return number
+
+
 def add_logo(doc: Document, data: bytes, *, max_width_cm: float = 5.0, max_height_cm: float = 2.2) -> None:
     """Logo du projet, à ses proportions, dans une zone fixe."""
     try:

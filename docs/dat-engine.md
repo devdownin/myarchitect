@@ -10,7 +10,7 @@ flowchart LR
     Code["Code & Configs\n(OBSERVED)"] --> Engine["Moteur Auto-DAT\nreconcile_knowledge()"]
     Decl["catalog-info / ADR / VAP\n(DECLARED)"] --> Engine
     Octo["Octopus Deploy RO\n(optionnel)"] --> Engine
-    Engine --> Out["dat-knowledge.json\ndat.md (arc42)\ndat.html (C4 SVG interactif)"]
+    Engine --> Out["dat-knowledge.json\ndat.md (arc42)\ndat.docx (Word)\ndat.html (C4 SVG interactif)"]
 ```
 
 ---
@@ -45,6 +45,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
    - Livrables produits :
      - `dat-knowledge.json` (source de vérité validée par `schemas/dat-knowledge.schema.json`) ;
      - `dat.md` (dossier Markdown arc42 prêt pour Git / Confluence / GitLab) ;
+     - `dat.docx` (Word : même contenu que `dat.md`, diagrammes C4 et de déploiement en images à taille d'impression) ;
      - `dat.html` (portail HTML autonome 100 % offline : diagrammes C4 SVG zoom/pan, mode sombre, filtrage, badges ADR & divergences, revue interactive).
 
 ### 2.1 Déploiement déclaré et questions ouvertes
@@ -60,7 +61,7 @@ La section 7 du DAT montre ce que le dépôt demande : charges, images, instance
 
 - L'environnement vient du chemin du fichier (`overlays/prod`, `values-staging.yaml`). Les fichiers de test sont ignorés.
 - Une valeur de secret n'est jamais conservée : seuls le nom de la charge et celui de la variable sont cités.
-- Les lignes `UNKNOWN` ne sont plus écrites dans `dat.md` et `dat.html`. Elles deviennent des questions avec destinataire (§ 11.3 du DAT) et restent entières dans `dat-knowledge.json`.
+- Les lignes `UNKNOWN` ne sont plus écrites dans `dat.md`, `dat.docx` et `dat.html`. Elles deviennent des questions avec destinataire (§ 11.3 du DAT) et restent entières dans `dat-knowledge.json`.
 
 ---
 
@@ -88,10 +89,10 @@ myarchitec graph migrate .\audit-output
 
 | Catégorie | Identifiant | Rôle |
 |---|---|---|
-| **Outil MCP** | `generate_dat` | Génère `dat-knowledge.json`, `dat.md` et `dat.html` (avec notifications de progression et `report_urls` si `--serve-reports` est actif). |
+| **Outil MCP** | `generate_dat` | Génère `dat-knowledge.json`, `dat.md`, `dat.docx` et `dat.html` (avec notifications de progression et `report_urls` si `--serve-reports` est actif). |
 | **Outil MCP** | `compare_dat` | Compare deux fichiers `dat-knowledge.json` (nouveaux composants, écarts résolus, dérives). |
 | **Outil MCP** | `manage_dat_mapping` | Gère le registre validé des mappings composant ↔ fournisseur (protégé en `governed-only` dans Kex-anHarness). |
-| **Outil MCP** | `review_dat_decision` | Valide ou rejette une ADR proposée (`kind="adr"`) ou acquitte une divergence (`kind="divergence"`), puis régénère `dat.md` et `dat.html` (`governed-only` dans Kex-anHarness). |
+| **Outil MCP** | `review_dat_decision` | Valide ou rejette une ADR proposée (`kind="adr"`) ou acquitte une divergence (`kind="divergence"`), puis régénère `dat.md`, `dat.docx` et `dat.html` (`governed-only` dans Kex-anHarness). |
 | **Outil MCP** | `run_pre_audit(..., include_dat=True)` | Enchaîne le pré-audit complet et la génération du DAT en un seul appel MCP. |
 | **Resource MCP** | `myarchitec://schemas/dat-knowledge` | JSON Schema officiel de `dat-knowledge.json`. |
 | **Resource MCP** | `myarchitec://templates/dat-arc42` | Gabarit Handlebars arc42 utilisé pour le rendu. |

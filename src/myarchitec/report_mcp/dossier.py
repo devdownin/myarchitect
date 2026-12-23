@@ -243,6 +243,7 @@ def _build_project_dossier(
     dat_links: list[str] = []
     for lbl, cands in (
         ("Portail HTML Auto-DAT (C4 interactif)", [out / "dat" / "dat.html", out / "dat.html"]),
+        ("Dossier Word (.docx)", [out / "dat" / "dat.docx", out / "dat.docx"]),
         ("DAT Markdown (arc42)", [out / "dat" / "dat.md", out / "dat.md"]),
         ("Modèle AKM DAT JSON", [out / "dat" / "dat-knowledge.json", out / "dat-knowledge.json"]),
     ):

@@ -73,8 +73,8 @@ def _is_project_root(d: Path) -> bool:
 def discover_repositories(root: str | Path, max_depth: int = MAX_DEPTH) -> list[Path]:
     """Les dépôts sous ``root`` : chaque dossier qui porte un ``.git``, sans descendre dedans.
 
-    ``root`` lui-même s'il est un dépôt. Sans aucun ``.git`` (copies exportées), recherche les
-    racines de projets (manifeste build / `.sln`) jusqu'à ``max_depth`` ; à défaut, chaque
+    ``root`` lui-même s'il est un dépôt. Une copie exportée sans ``.git`` compte aussi, à la racine de son projet
+    (manifeste build / ``.sln``), même quand ses voisins sont des dépôts Git. À défaut de tout cela, chaque
     sous-dossier direct — et ``root`` seul s'il n'en a pas.
     """
     base = Path(root)
@@ -82,44 +82,31 @@ def discover_repositories(root: str | Path, max_depth: int = MAX_DEPTH) -> list[
         raise AuditError(ErrorCode.REPO_INACCESSIBLE, f"Dossier introuvable : {base}")
     if _is_repo(base):
         return [base]
-    found: list[Path] = []
 
-    def walk(d: Path, depth: int) -> None:
+    def walk(d: Path, depth: int) -> tuple[list[Path], bool]:
+        """Dépôts et projets sous ``d``, et vrai si l'un d'eux porte un ``.git``."""
         try:
             children = sorted(p for p in d.iterdir() if p.is_dir())
         except OSError:
-            return
+            return [], False
+        found: list[Path] = []
+        has_git = False
         for child in children:
             if child.name.startswith(".") or child.name in SKIP_DIRS:
                 continue
             if _is_repo(child):
                 found.append(child)
-            elif depth < max_depth:
-                walk(child, depth + 1)
+                has_git = True
+                continue
+            below, git_below = walk(child, depth + 1) if depth < max_depth else ([], False)
+            # Un dossier de regroupement peut porter un manifeste : ses dépôts Git passent avant lui.
+            found += [child] if _is_project_root(child) and not git_below else below
+            has_git = has_git or git_below
+        return found, has_git
 
-    walk(base, 1)
+    found, _ = walk(base, 1)
     if found:
         return found
-
-    # Copies exportées sans `.git` : découvrir les projets imbriqués (ex. Domaine/Sous-domaine/Projet)
-    projects: list[Path] = []
-
-    def walk_projects(d: Path, depth: int) -> None:
-        try:
-            children = sorted(p for p in d.iterdir() if p.is_dir())
-        except OSError:
-            return
-        for child in children:
-            if child.name.startswith(".") or child.name in SKIP_DIRS:
-                continue
-            if _is_project_root(child):
-                projects.append(child)
-            elif depth < max_depth:
-                walk_projects(child, depth + 1)
-
-    walk_projects(base, 1)
-    if projects:
-        return projects
 
     direct = sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name not in SKIP_DIRS)
     return direct or [base]
@@ -137,6 +124,15 @@ def _repo_label(path: Path, root: Path | None) -> str:
 
 
 # --- Fusion ------------------------------------------------------------------------------------
+
+
+def unique_label(label: str, seen: set[str]) -> str:
+    """Nom d'un dépôt dans la vue ; un homonyme reçoit un numéro."""
+    name, n = label, 2
+    while name in seen:
+        name, n = f"{label} ({n})", n + 1
+    seen.add(name)
+    return name
 
 
 def _app_key(repo: str, service: str) -> str:
@@ -922,10 +918,7 @@ def extract_kafka_landscape(
     errors: dict[str, str] = {}
     seen: set[str] = set()
     for label, src in repos:
-        name, n = label, 2
-        while name in seen:
-            name, n = f"{label} ({n})", n + 1
-        seen.add(name)
+        name = unique_label(label, seen)
         try:
             flows.append((name, extract_kafka_flow(src, extra_excludes=extra_excludes)))
         except AuditError as exc:
@@ -1187,6 +1180,8 @@ var colX=[24,360,720],rowH=56,boxW=240,boxH=40;
 var maxRows=Math.max(1,appCol.length,cols.TOPIC.length,cols.CONSUMER_GROUP.length);
 var W=1000,H=Math.max(240,maxRows*rowH+44);
 var pos={};
+// Un trait application → groupe passerait derrière un topic et se lirait comme un envoi : le groupe nomme ses applications.
+var owners=groupOwners();
 colList.forEach(function(arr,ci){arr.forEach(function(n,ri){pos[n.id]={x:colX[ci],y:22+ri*rowH,n:n};});});
 var ns=svg.namespaceURI;
 svg.setAttribute('viewBox','0 0 '+W+' '+H);
@@ -1196,6 +1191,7 @@ var defs=document.createElementNS(ns,'defs');
 defs.innerHTML='<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>';
 svg.appendChild(defs);
 edges.forEach(function(e){
+if(e.type==='DEPLOYS')return;
 var a=pos[e.source],b=pos[e.target];if(!a||!b)return;
 var x1=a.x+(b.x>=a.x?boxW:0),y1=a.y+boxH/2,x2=b.x+(b.x>=a.x?0:boxW),y2=b.y+boxH/2;
 var mx=(x1+x2)/2;
@@ -1205,7 +1201,7 @@ p.setAttribute('fill','none');
 var isHi=traceEdges.has(e.source+'->'+e.target)||(selectedId&&(e.source===selectedId||e.target===selectedId));
 p.setAttribute('stroke',isHi?'#d97706':(e.qualification==='OBSERVED'?'#16a34a':'#94a3b8'));
 p.setAttribute('stroke-width',isHi?'2.6':'1.4');
-if(e.type==='DEPLOYS'||e.type==='CONFIGURES')p.setAttribute('stroke-dasharray','5 3');
+if(e.type==='CONFIGURES')p.setAttribute('stroke-dasharray','5 3');
 p.setAttribute('marker-end','url(#arr)');
 svg.appendChild(p);
 });
@@ -1224,16 +1220,23 @@ t.setAttribute('font-size','11');t.setAttribute('font-weight','600');t.setAttrib
 var lbl=n.name.length>30?n.name.slice(0,29)+'…':n.name;t.textContent=lbl;g.appendChild(t);
 var sub=document.createElementNS(ns,'text');sub.setAttribute('x',pt.x+10);sub.setAttribute('y',pt.y+31);
 sub.setAttribute('font-size','9.5');sub.setAttribute('fill','#475569');
-var sTxt=n.type==='TOPIC'?(n.role+(n.message_types&&n.message_types.length?' · '+n.message_types.slice(0,2).join(', '):'')):n.type;
+var sTxt=n.type==='TOPIC'?(n.role+(n.message_types&&n.message_types.length?' · '+n.message_types.slice(0,2).join(', '):'')):(owners[n.id]?'groupe · '+owners[n.id].join(', '):n.type);
+var tip=document.createElementNS(ns,'title');tip.textContent=n.name+' — '+sTxt;g.appendChild(tip);
 sub.textContent=sTxt.length>36?sTxt.slice(0,35)+'…':sTxt;g.appendChild(sub);
 g.addEventListener('click',function(){selectedId=n.id;showInspector(n);renderSvg();});
 svg.appendChild(g);
 });
 }
+function groupOwners(){
+var names={},out={};topo.nodes.forEach(function(n){names[n.id]=n.name;});
+topo.edges.forEach(function(e){if(e.type==='DEPLOYS')(out[e.target]=out[e.target]||[]).push(names[e.source]||e.source);});
+return out;
+}
 function showInspector(n){
 var box=document.getElementById('node-inspector');if(!box)return;
 var lines=['<h3>'+n.name+'</h3>','<div><strong>Type :</strong> '+n.type+'</div>'];
 if(n.role)lines.push('<div><strong>Rôle :</strong> '+n.role+'</div>');
+var own=groupOwners()[n.id];if(own)lines.push('<div><strong>Applications :</strong> '+own.join(', ')+'</div>');
 if(n.repository)lines.push('<div><strong>Dépôt :</strong> '+n.repository+'</div>');
 if(n.message_types&&n.message_types.length)lines.push('<div><strong>Messages :</strong> '+n.message_types.join(', ')+'</div>');
 if(n.serializers&&n.serializers.length)lines.push('<div><strong>Sérialiseurs :</strong> '+n.serializers.join(', ')+'</div>');
@@ -1358,13 +1361,45 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _add_landscape_figures(doc: Any, landscape: dict[str, Any], figures_dir: Path) -> None:
+    """Graphe producteurs → topics → consommateurs, en autant de figures qu'il faut pour rester lisible."""
+    from myarchitec.daa.figures import DiagramEdge, DiagramNode, render_split
+    from myarchitec.report_mcp.docx_theme import add_figures
+
+    topics, config_only = _drawable_topics(landscape)
+    shown = topics[:MAX_MERMAID_TOPICS]
+    nodes: dict[str, DiagramNode] = {}
+    edges: list[DiagramEdge] = []
+    for t in shown:
+        tid = f"t:{t['name']}"
+        nodes[tid] = DiagramNode(tid, t["name"], ", ".join(t["message_types"][:2]), "topic")
+        for m in t["configured_by"] if config_only else t["producers"]:
+            pid = f"p:{m['application']}"
+            nodes[pid] = DiagramNode(pid, m["application"], "", "app")
+            edges.append(DiagramEdge(pid, tid, dashed=config_only, group=tid))
+        for m in [] if config_only else t["consumers"]:
+            label = ", ".join(m.get("groups") or [])
+            cid = f"c:{m['application']}|{label}"
+            nodes[cid] = DiagramNode(cid, m["application"], f"groupe : {label}" if label else "groupe non lu", "app")
+            edges.append(DiagramEdge(tid, cid, group=tid))
+    legend = "En bleu les applications, en vert les topics. " + (
+        "Pointillé : l'application configure le topic, aucun envoi ni lecture n'a été lu." if config_only else
+        "Une flèche va du producteur vers le topic, puis du topic vers chaque consommateur ; une application qui fait les deux figure des deux côtés.")
+    if len(topics) > len(shown):
+        legend += f" {len(topics) - len(shown)} topic(s) au-delà de {MAX_MERMAID_TOPICS} ne sont pas dessinés : ils sont dans la matrice."
+    add_figures(doc, render_split(list(nodes.values()), edges, figures_dir, "kafka-landscape"),
+                "Producteurs, topics et consommateurs Kafka", legend)
+
+
 def render_landscape_docx(landscape: dict[str, Any], path: str | Path) -> Path:
     from docx import Document
+    from docx.shared import Cm
 
     from myarchitec.report_mcp.docx_theme import add_callout_box, add_kpi_cards, add_styled_table, ensure_a4_section
 
     doc = Document()
     ensure_a4_section(doc.sections[0], landscape=True)
+    doc.sections[0].left_margin = doc.sections[0].right_margin = Cm(1.8)
     doc.add_heading("Vue transverse Kafka — producteurs, consommateurs et topics", level=0)
     add_callout_box(doc, "Lecture statique", landscape["coverage"]["note"])
     s = landscape["summary"]
@@ -1382,6 +1417,8 @@ def render_landscape_docx(landscape: dict[str, Any], path: str | Path) -> Path:
         if not rows and empty:
             doc.add_paragraph(empty)
             continue
+        if key == "topics":
+            _add_landscape_figures(doc, landscape, Path(path).parent / "figures")
         add_styled_table(doc, headers, rows, landscape=True, rich_inline=False)
     doc.add_heading("Périmètre de lecture", level=1)
     for item in LIMITS:
@@ -1398,8 +1435,8 @@ def _mid(prefix: str, value: str) -> str:
     return prefix + "_" + "".join(c if c.isalnum() else "_" for c in value)
 
 
-def render_landscape_mermaid(landscape: dict[str, Any]) -> str:
-    """Applications regroupées par dépôt → topics → applications ; borné à ``MAX_MERMAID_TOPICS`` topics."""
+def _drawable_topics(landscape: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+    """Topics à dessiner, et vrai s'il n'y a que des topics configurés."""
     topics = [t for t in landscape["topics"] if t["producers"] or t["consumers"]]
     config_fallback = False
     if not topics:
@@ -1407,6 +1444,12 @@ def render_landscape_mermaid(landscape: dict[str, Any]) -> str:
         config_fallback = bool(topics)
     # Les topics inter-dépôts d'abord : ce sont eux que cette vue existe pour montrer.
     topics.sort(key=lambda t: (not t["cross_repository"], t["name"]))
+    return topics, config_fallback
+
+
+def render_landscape_mermaid(landscape: dict[str, Any]) -> str:
+    """Applications regroupées par dépôt → topics → applications ; borné à ``MAX_MERMAID_TOPICS`` topics."""
+    topics, config_fallback = _drawable_topics(landscape)
     shown = topics[:MAX_MERMAID_TOPICS]
     lines = ["flowchart LR"]
     if len(topics) > len(shown):

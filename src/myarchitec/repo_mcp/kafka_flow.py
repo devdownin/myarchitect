@@ -475,7 +475,8 @@ def build_kafka_flow(
             "consumes": sorted({t for ss, t, k in edges if ss == s and k == "consumes"}),
             "configures": sorted({t for ss, t, k in edges if ss == s and k == "configures"}),
             "consumer_groups": [
-                {"group": g, "sites": sites} for g, sites in svc_groups
+                {"group": g, "sites": sites, "topics": sorted(t for (ss, t), gs in edge_groups.items() if ss == s and g in gs)}
+                for g, sites in svc_groups
             ],
             "unresolved": sum(1 for u in unresolved if u["service"] == s),
             "database": summarize_database(databases.get(s, []), (drivers or {}).get(s)),
@@ -556,6 +557,14 @@ def build_kafka_flow(
         "topics": topic_rows,
         # Catalogue des événements : un type sans topic lisible n'y entre pas, il resterait sans adresse.
         "events": event_rows,
+        "consumer_groups": [
+            {
+                "group": g,
+                "services": sorted(s["name"] for s in service_rows if any(x["group"] == g for x in s["consumer_groups"])),
+                "topics": sorted({t for s in service_rows for x in s["consumer_groups"] if x["group"] == g for t in x["topics"]}),
+            }
+            for g in sorted({x["group"] for s in service_rows for x in s["consumer_groups"]})
+        ],
         "edges": edge_rows,
         "method_links": method_links,
         "unresolved": unresolved,
