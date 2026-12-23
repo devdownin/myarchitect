@@ -372,8 +372,10 @@ def _build_project_dossier(
     if front:
         at = next(i for i, line in enumerate(lines) if line.startswith("## "))
         intro = ["## À lire d'abord", ""]
-        for key, label in (("synthesis", "Synthèse d'une page"), ("questions", "Questions ouvertes, par destinataire")):
+        for key, label in (("synthesis", "Synthèse d'une page"), ("news", "Quoi de neuf depuis le dossier précédent"), ("questions", "Questions ouvertes, par destinataire")):
             links = " · ".join(f"[`{_rel_link(Path(front[k]))}`]({_rel_link(Path(front[k]))})" for k in (f"{key}_docx", f"{key}_md") if k in front)
+            if not links:
+                continue
             intro.append(f"- **{label} :** {links}")
         if "answers" in front:
             intro.append(f"- **Réponses à compléter :** [`{Path(front['answers']).name}`]({Path(front['answers']).name})")

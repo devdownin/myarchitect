@@ -14,7 +14,7 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 ## Contenu du DAA
 
 1. Périmètre et domaines, avec les entités atteintes par chaque domaine
-2. Composants et dépendances
+2. Composants et dépendances, versions et fin de support
 3. Modèle de données
 4. Interfaces : API, événements, traitements planifiés, systèmes externes
 5. Flux principaux, un par domaine

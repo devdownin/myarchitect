@@ -37,6 +37,8 @@ from myarchitec.report_mcp.requirements import (
     recommend_packs_for_inventory,
 )
 from myarchitec.report_mcp.review import export_human_review_sheet
+from myarchitec.report_mcp.answer_desk import dossier_root, list_answers, save_answer
+from myarchitec.report_mcp.whats_new import remember_dossier
 from myarchitec.report_mcp.review_queue import apply_review_decision, build_review_queue
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.studio_gallery import (
@@ -203,6 +205,14 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .wizard-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
   .step-box { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--even); }
   .step-box h3 { margin: 0 0 10px 0; font-size: 0.96rem; color: var(--primary); }
+  .ans-item { border: 1px solid var(--border); border-radius: 8px; background: var(--card); margin-top: 8px; }
+  .ans-item summary { cursor: pointer; padding: 10px 12px; font-size: 0.9rem; }
+  .ans-meta { display: block; font-size: 0.78rem; margin-top: 3px; }
+  .ans-form { padding: 0 12px 12px; max-width: 760px; }
+  .ans-form .row-inline { margin-top: 12px; }
+  .ans-err { color: #B91C1C; font-size: 0.86rem; }
+  body.dark-mode .ans-err { color: #FCA5A5; }
+  .ans-form input[type=date] { display: block; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font: inherit; }
   label.fld { display: block; font-size: 0.84rem; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
   input[type=text], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.88rem; background: #fff; color: #1E293B; font-family: inherit; }
   body.dark-mode input[type=text], body.dark-mode select, body.dark-mode textarea { background: #0F172A; border-color: #475569; color: #F1F5F9; }
@@ -1339,6 +1349,7 @@ function openProjectHub(key) {
   if (p.dat_html_rel) tabs.push({ id: 'dat', label: 'Auto-DAT C4', url: '/reports/' + encodeURI(p.dat_html_rel) });
   if (p.dex_html_rel) tabs.push({ id: 'dex', label: 'Dossier d’exploitation', url: '/reports/' + encodeURI(p.dex_html_rel) });
   if (p.kafka_html_rel) tabs.push({ id: 'kafka', label: 'Flux Kafka', url: '/reports/' + encodeURI(p.kafka_html_rel) });
+  if (p.index_rel || p.synthesis_docx_rel || p.dat_json_rel) tabs.push({ id: 'answers', label: 'Questions et réponses' });
   window._HUB_TABS = tabs;
   document.getElementById('hubTabs').innerHTML = tabs.map((t, i) =>
     '<button type="button" class="hub-tab' + (i === 0 ? ' active' : '') + '" data-hub-tab="' + escHtml(t.id) + '" onclick="renderHubTab(\\'' + escHtml(t.id) + '\\')">' + escHtml(t.label) + '</button>'
@@ -1355,6 +1366,7 @@ function renderHubTab(tabId) {
   if (!p) return;
   document.querySelectorAll('#hubTabs .hub-tab').forEach(b => b.classList.toggle('active', b.dataset.hubTab === tabId));
   const body = document.getElementById('hubBody');
+  if (tabId === 'answers') { renderAnswers(p.rel_dir); return; }
   const tab = (window._HUB_TABS || []).find(t => t.id === tabId);
   if (tab && tab.url) {
     body.innerHTML = '<div class="row-inline" style="margin-bottom:8px;justify-content:flex-end;"><a class="btn" target="_blank" href="' + tab.url + '">Ouvrir en plein écran ↗</a></div>'
@@ -1363,6 +1375,7 @@ function renderHubTab(tabId) {
   }
   const dl = [];
   if (p.synthesis_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.synthesis_docx_rel) + '">Synthèse d’une page (.docx)</a>');
+  if (p.news_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.news_docx_rel) + '">Quoi de neuf (.docx)</a>');
   if (p.questions_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.questions_docx_rel) + '">Questions ouvertes (.docx)</a>');
   if (p.exec_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.exec_docx_rel) + '">Synthèse CODIR (.docx)</a>');
   if (p.docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.docx_rel) + '">Rapport Audit complet (.docx)</a>');
@@ -1385,6 +1398,122 @@ function renderHubTab(tabId) {
     + '<div class="step-box"><h3>Livrables &amp; Exports disponibles</h3><div class="row-inline" style="margin-top:8px;">' + dl.join('') + '</div></div>';
 }
 
+let ANSWERS = null;
+const ANSWER_STATES = { open: ['À répondre', 'pill-warn'], problem: ['Non reprise', 'pill-bad'], saved: ['Enregistrée', 'pill-ok'], applied: ['Dans les documents', 'pill-ok'], repository: ['Versionnée dans le dépôt', 'pill-muted'] };
+const ANSWER_STATUS = { compliant: 'Conforme', partially_compliant: 'Partiellement conforme', non_compliant: 'Non conforme', not_applicable: 'Non applicable', waived: 'Dérogation' };
+function localToday() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+async function renderAnswers(dir) {
+  const body = document.getElementById('hubBody');
+  body.innerHTML = '<p class="muted">Chargement des questions…</p>';
+  const resp = await fetch('/api/answers?dir=' + encodeURIComponent(dir));
+  const data = await resp.json();
+  if (!HUB_PROJECT || HUB_PROJECT.rel_dir !== dir || !document.querySelector('#hubTabs .hub-tab.active[data-hub-tab="answers"]')) return;
+  if (!resp.ok) { body.innerHTML = '<p class="muted">' + escHtml(data.message || data.error) + '</p>'; return; }
+  ANSWERS = { dir, data };
+  const who = [...new Set(data.items.map(i => i.recipient).filter(Boolean))].sort();
+  let author = '';
+  try { author = localStorage.getItem('myarchitec-reviewer') || ''; } catch (e) {}
+  body.innerHTML = '<div class="step-box"><div id="ansSummary"></div>'
+    + '<div class="row-inline" style="margin-top:10px;align-items:flex-end;">'
+    + '<div style="flex:1;min-width:170px;"><label class="fld" for="ansAuthor">Votre nom, repris comme auteur</label><input type="text" id="ansAuthor" value="' + escHtml(author) + '" /></div>'
+    + '<div style="flex:1;min-width:170px;"><label class="fld" for="ansWho">Destinataire</label><select id="ansWho" onchange="filterAnswers()"><option value="">Tous</option>' + who.map(w => '<option>' + escHtml(w) + '</option>').join('') + '</select></div>'
+    + '<div style="flex:1;min-width:170px;"><label class="fld" for="ansState">Afficher</label><select id="ansState" onchange="filterAnswers()"><option value="todo">À répondre</option><option value="done">Déjà répondues</option><option value="">Toutes</option></select></div>'
+    + '<button type="button" class="btn btn-primary" onclick="relaunchFromAnswers()">Mettre à jour le dossier</button></div></div>'
+    + '<div id="ansList"></div>';
+  document.getElementById('ansList').innerHTML = data.items.map(i => '<details class="ans-item" data-ans="' + escHtml(i.id) + '">' + answerCard(i) + '</details>').join('');
+  updateAnswerSummary();
+  if (!data.items.some(i => i.state === 'open' || i.state === 'problem')) document.getElementById('ansState').value = '';
+  filterAnswers();
+}
+function updateAnswerSummary() {
+  const c = ANSWERS.data.counts;
+  const n = c.open + c.problem;
+  document.getElementById('ansSummary').innerHTML = '<strong>' + n + ' question' + (n > 1 ? 's' : '') + ' à répondre</strong>'
+    + (c.saved ? ', ' + c.saved + ' enregistrée' + (c.saved > 1 ? 's' : '') + ', à reprendre dans les documents' : '')
+    + '. <span class="muted">Vos réponses vont dans <code>' + escHtml(ANSWERS.data.file) + '</code>. Copiez ce fichier à la racine du dépôt pour le versionner.</span>'
+    + (ANSWERS.data.exists ? ' <a href="/reports/' + encodeURI((ANSWERS.data.rel_dir === '.' ? '' : ANSWERS.data.rel_dir + '/') + ANSWERS.data.file) + '" download>Télécharger</a>' : '');
+}
+function answerCard(i) {
+  const st = ANSWER_STATES[i.state];
+  const ro = i.state === 'repository' ? ' disabled' : '';
+  const f = (name, label, input) => '<label class="fld">' + label + input.replace('@', ' data-f="' + name + '"' + ro) + '</label>';
+  let html = '<summary><span class="pill ' + st[1] + '">' + st[0] + '</span> ' + (i.blocking ? '<span class="pill pill-bad">Bloquante</span> ' : '')
+    + '<span class="ans-q">' + escHtml(i.question) + '</span><span class="muted ans-meta">' + escHtml(i.id) + (i.recipient ? ' · ' + escHtml(i.recipient) : '') + '</span></summary><div class="ans-form">';
+  if (i.why) html += '<p class="muted">' + escHtml(i.why) + '</p>';
+  if (i.problem) html += '<p class="ans-err">' + escHtml(i.problem) + '</p>';
+  if (i.source) html += '<p class="muted">Réponse versionnée : <code>' + escHtml(i.source) + '</code>. Modifiez-la dans le dépôt.</p>';
+  if (i.kind !== 'question') {
+    const opts = i.kind === 'rule' ? { validated: 'Constat validé', contested: 'Constat contesté', waived: 'Dérogation' } : ANSWER_STATUS;
+    html += f('status', 'Statut', '<select@ onchange="toggleExpires(this)"><option value="">Choisir…</option>' + Object.entries(opts).map(([k, v]) => '<option value="' + k + '"' + (i.status === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select>');
+    html += '<div class="ans-exp"' + (i.status === 'waived' ? '' : ' hidden') + '>' + f('expires', 'Fin de la dérogation', '<input type="date"@ value="' + escHtml(i.expires) + '" />') + '</div>';
+  }
+  html += f('answer', i.kind === 'question' ? 'Réponse' : 'Justification', '<textarea rows="3"@>' + escHtml(i.answer) + '</textarea>');
+  html += f('evidence', 'Référence (facultatif)', '<input type="text"@ placeholder="Lien ou document" value="' + escHtml(i.evidence) + '" />');
+  if (i.author) html += '<p class="muted">Signée par ' + escHtml(i.author) + (i.date ? ', le ' + escHtml(i.date) : '') + '</p>';
+  html += '<p class="ans-err" data-err hidden></p>';
+  if (!ro) html += '<div class="row-inline"><button type="button" class="btn btn-primary" onclick="saveAnswer(this)">Enregistrer</button>'
+    + (i.answer ? '<button type="button" class="btn" onclick="saveAnswer(this, true)">Effacer la réponse</button>' : '') + '</div>';
+  return html + '</div>';
+}
+function toggleExpires(sel) { sel.closest('.ans-form').querySelector('.ans-exp').hidden = sel.value !== 'waived'; }
+function filterAnswers() {
+  const who = document.getElementById('ansWho').value;
+  const state = document.getElementById('ansState').value;
+  const byId = Object.fromEntries(ANSWERS.data.items.map(i => [i.id, i]));
+  let shown = 0;
+  document.querySelectorAll('#ansList .ans-item').forEach(el => {
+    const i = byId[el.dataset.ans];
+    const todo = i.state === 'open' || i.state === 'problem';
+    el.hidden = !((!who || i.recipient === who) && (!state || (state === 'todo') === todo));
+    if (!el.hidden) shown += 1;
+  });
+  let none = document.getElementById('ansNone');
+  if (!none) { none = document.createElement('p'); none.id = 'ansNone'; none.className = 'muted'; document.getElementById('ansList').appendChild(none); }
+  none.textContent = shown ? '' : 'Aucune question dans cette sélection.';
+}
+async function saveAnswer(btn, erase) {
+  const el = btn.closest('.ans-item');
+  const val = n => el.querySelector('[data-f="' + n + '"]')?.value.trim() || '';
+  const err = el.querySelector('[data-err]');
+  const author = document.getElementById('ansAuthor').value.trim();
+  const fail = msg => { err.textContent = msg; err.hidden = false; };
+  err.hidden = true;
+  if (!erase && !author) { fail('Indiquez votre nom en haut de la page : une réponse non signée n\\'est pas reprise.'); return; }
+  if (!erase && !val('answer')) { fail('Écrivez une réponse.'); return; }
+  const status = el.querySelector('[data-f="status"]');
+  if (!erase && status && !status.value) { fail('Choisissez un statut.'); return; }
+  try { localStorage.setItem('myarchitec-reviewer', author); } catch (e) {}
+  const payload = { dir: ANSWERS.dir, id: el.dataset.ans };
+  if (!erase) Object.assign(payload, { answer: val('answer'), evidence: val('evidence'), status: val('status'), expires: val('status') === 'waived' ? val('expires') : '', author, date: localToday() });
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await resp.json();
+    if (!resp.ok) { fail(data.message || data.error); return; }
+    ANSWERS.data = data;
+    // Seule la carte enregistrée est redessinée : les brouillons des autres restent.
+    const item = data.items.find(i => i.id === payload.id);
+    if (item) { el.innerHTML = answerCard(item); el.open = false; }
+    updateAnswerSummary();
+    filterAnswers();
+    toast(erase ? 'Réponse effacée.' : 'Réponse enregistrée.');
+  } catch (e) {
+    fail('Le Studio ne répond pas : réponse non enregistrée.');
+  } finally { btn.disabled = false; }
+}
+function relaunchFromAnswers() {
+  const d = ANSWERS.data;
+  closeProjectHub();
+  showTab('panelWizard');
+  selectWizardIntent('all-in-one');
+  document.getElementById('wizSource').value = d.source_path || '';
+  document.getElementById('wizOutSubdir').value = d.rel_dir === '.' ? '' : d.rel_dir;
+  updateWizardStepper();
+  toast('Vérifiez la source, puis lancez : les réponses enregistrées seront reprises.');
+}
 function selectedProfiles() {
   const s = document.getElementById('wizPackStrategy').value;
   if (s !== 'custom') return [s];
@@ -2327,6 +2456,7 @@ def create_studio_app(
     def _artifact_links_for_dir(target_dir: Path) -> list[dict[str, str]]:
         candidates: list[tuple[Path | None, str]] = [
             (target_dir / "synthese.docx", "Synthèse d'une page (.docx)"),
+            (target_dir / "quoi-de-neuf.docx", "Quoi de neuf (.docx)"),
             (target_dir / "questions.docx", "Questions ouvertes (.docx)"),
             (target_dir / "audit-dashboard.html", "Ouvrir Portail HTML"),
             (next(iter(sorted(target_dir.glob("audit-executive-*.docx"), reverse=True)), None), "Synthèse CODIR (.docx)"),
@@ -2476,6 +2606,7 @@ def create_studio_app(
                 from myarchitec.dat import generate_dat
                 from myarchitec.dex import generate_dex
 
+                remember_dossier(target_dir)
                 with use_project(source_path, ref=ref, output_dirs=(target_dir,)) as project:
                     _update_job(job_id, phase="Phase 1/4 — Pré-audit d'architecture", progress=20, log="Lancement bootstrap_audit...")
                     boot = bootstrap_audit_workspace(
@@ -2829,6 +2960,39 @@ def create_studio_app(
             rel_out = out_file.relative_to(root).as_posix()
             res["download_url"] = f"/reports/{rel_out}"
             return JSONResponse(res)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    def _answers_dir(raw: Any) -> Path:
+        rel = str(raw or "").strip()
+        return root if rel == "." else dossier_root(_safe_subdir_within_root(root, rel))
+
+    def _answers_payload(folder: Path, data: dict[str, Any]) -> JSONResponse:
+        data.pop("folder", None)
+        return JSONResponse({**data, "rel_dir": folder.relative_to(root).as_posix()})
+
+    async def api_answers_get(request: Request) -> Response:
+        try:
+            folder = _answers_dir(request.query_params.get("dir"))
+            return _answers_payload(folder, list_answers(folder))
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    async def api_answers_post(request: Request) -> Response:
+        # Un formulaire d'un autre site ne peut pas envoyer ce type sans accord préalable du Studio.
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"error": "invalid_input", "message": "Contenu JSON attendu."}, status_code=415)
+        data = await request.json()
+        if not isinstance(data, dict):
+            return JSONResponse({"error": "invalid_input", "message": "Objet JSON attendu."}, status_code=400)
+        try:
+            folder = _answers_dir(data.get("dir"))
+            with review_lock:
+                return _answers_payload(folder, save_answer(folder, data))
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
         except AuditError as exc:
             return _audit_error_response(exc)
 
@@ -3234,6 +3398,8 @@ def create_studio_app(
         Route("/api/dat/review/decision", api_dat_review_decision, methods=["POST"]),
         Route("/api/kafka-flow", api_kafka_flow, methods=["GET"]),
         Route("/api/export-issues", api_export_issues, methods=["POST"]),
+        Route("/api/answers", api_answers_get, methods=["GET"]),
+        Route("/api/answers", api_answers_post, methods=["POST"]),
         Route("/api/review/queue", api_review_queue, methods=["GET"]),
         Route("/api/review/decision", api_review_decision, methods=["POST"]),
         Route("/api/review/batch", api_review_batch, methods=["POST"]),
