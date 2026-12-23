@@ -333,6 +333,7 @@ jobs:
             type=raw,value=latest,enable=${{ steps.version.outputs.publish_latest == 'true' }}
           labels: |
             org.opencontainers.image.title=MyArchitec
+            org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.description=Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
@@ -416,6 +417,7 @@ jobs:
             type=raw,value=latest,enable=${{ steps.version.outputs.publish_latest == 'true' }}
           labels: |
             org.opencontainers.image.title=MyArchitec
+            org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.description=Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}

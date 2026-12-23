@@ -282,7 +282,7 @@ Chaque skill devra formaliser ses entrées, sorties attendues, critères de fin,
 *Estimations indicatives pour une équipe connaissant le dépôt, à affiner lors du découpage en tickets techniques.*
 
 ### 8.2 Garde-fous architecturaux
-- **Licence Apache-2.0 stricte :** conserver le cœur `myarchitec` sous Apache-2.0 ; tout outil tiers sous licence copyleft forte (ex. AGPL) reste isolé en conteneur sidecar opt-in (modèle Repowise déjà acté dans `docs/decisions-alignement.md`).
+- **Licence AGPL-3.0-only :** le cœur `myarchitec` est sous AGPL v3 ; toute dépendance embarquée doit avoir une licence compatible, et les outils tiers optionnels comme Repowise restent isolés en conteneur sidecar opt-in (modèle Repowise déjà acté dans `docs/decisions-alignement.md`).
 - **Traçabilité ciblée (arc42) :** concentrer la traçabilité fine sur les composants critiques, les exigences `STD-*` à fort enjeu et les règles métier clés afin d'éviter le bruit et le coût de maintenance d'une traçabilité exhaustive.
 - **Maîtrise des limites LLM (ESEM 2026) :** jamais de reconstruction « boîte noire » ; chaque inférence IA reste explicitement qualifiée (`INFERRED`), bornée par les faits déterministes et soumise à validation humaine.
 - **Rétrocompatibilité des contrats :** préserver la compatibilité des schémas `audit-results` v1.2, `dat-knowledge` v1.0 et `supervision-manifest`, ainsi que le mode CI sans LLM (`myarchitec pre-audit`) et les portails HTML offline.

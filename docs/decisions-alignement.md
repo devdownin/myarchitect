@@ -99,7 +99,7 @@ Ce document formalise les arbitrages pris pour résoudre les écarts entre la sp
 
 ## 8. Isolation stricte des dépendances & licences (sidecar Repowise `AGPL-3.0-or-later`)
 
-- **Décision licence :** le cœur `myarchitec` reste strictement sous licence **Apache-2.0** et n'embarque ni `repowise` (`AGPL-3.0-or-later`, épinglant par ailleurs `mcp<2` incompatible avec `mcp>=2.0.0`) ni `GitNexus`.
+- **Décision licence :** le cœur `myarchitec` est sous licence **AGPL-3.0-only** (Apache-2.0 jusqu'à la version 0.8.0) et n'embarque ni `repowise` (`AGPL-3.0-or-later`, épinglant par ailleurs `mcp<2` incompatible avec `mcp>=2.0.0`) ni `GitNexus`.
 - **Isolation opt-in :** l'intégration Repowise est déportée dans un conteneur Docker sidecar optionnel ([`compose/Dockerfile.repowise-sidecar`](../compose/Dockerfile.repowise-sidecar), [`compose/repowise-sidecar.yml`](../compose/repowise-sidecar.yml)) qui échoue au démarrage sans `REPOWISE_ACCEPT_AGPL_LICENSE=true`, copie la cible montée `:ro` vers `/work/repo` sans jamais la modifier et n'expose par défaut que les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`).
 
 ---

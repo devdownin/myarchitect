@@ -1,6 +1,6 @@
 # MyArchitec — De votre code source à une architecture gouvernée, prouvée et vivante
 
-**Site web :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Code source :** [github.com/devdownin/myarchitect](https://github.com/devdownin/myarchitect) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Miroir GHCR :** `ghcr.io/devdownin/myarchitect` · **Licence :** Apache 2.0
+**Site web :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Code source :** [github.com/devdownin/myarchitect](https://github.com/devdownin/myarchitect) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Miroir GHCR :** `ghcr.io/devdownin/myarchitect` · **Licence :** AGPL v3
 
 **MyArchitec** transforme n'importe quel dépôt de code en **spécifications fonctionnelles & techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source (**Java / Spring Boot**, **.NET / ASP.NET Core**, **Python**, **TypeScript**).
 
@@ -121,4 +121,4 @@ docker run --rm -p 8090:8090 \
 - **Réglages, réponses aux questions et « quoi de neuf » :** [reglages-et-reponses.md](https://github.com/devdownin/myarchitect/blob/main/docs/reglages-et-reponses.md)
 - **Guides par document :** [architecture-applicative.md](https://github.com/devdownin/myarchitect/blob/main/docs/architecture-applicative.md) · [dossier-exploitation.md](https://github.com/devdownin/myarchitect/blob/main/docs/dossier-exploitation.md) · [specification-discovery.md](https://github.com/devdownin/myarchitect/blob/main/docs/specification-discovery.md) · [dat-engine.md](https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md) · [audit.md](https://github.com/devdownin/myarchitect/blob/main/docs/audit.md)
 - **Supervision ARGOS :** [docs/supervision-manifest.md](https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md)
-- **Licence :** [Apache License 2.0](https://github.com/devdownin/myarchitect/blob/main/LICENSE)
+- **Licence :** [GNU AGPL v3.0](https://github.com/devdownin/myarchitect/blob/main/LICENSE)
