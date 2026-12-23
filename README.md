@@ -1,6 +1,6 @@
 # MyArchitec — De votre code source à une architecture gouvernée, prouvée et vivante
 
-> **Site web & documentation :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Docker GHCR :** `ghcr.io/devdownin/myarchitect:latest` · **Licence :** [Apache 2.0](LICENSE)
+> **Site web & documentation :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Docker GHCR :** `ghcr.io/devdownin/myarchitect:latest` · **Licence :** [AGPL v3](LICENSE)
 
 **MyArchitec** transforme n'importe quel dépôt de code en **spécifications fonctionnelles et techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source.
 
@@ -162,4 +162,6 @@ flowchart LR
 
 ## Licence
 
-Distribué sous licence **Apache License 2.0** — voir [`LICENSE`](LICENSE).
+Distribué sous licence **GNU Affero General Public License v3.0** (`AGPL-3.0-only`) — voir [`LICENSE`](LICENSE).
+
+Si vous distribuez MyArchitec, ou si vous proposez une version modifiée à des utilisateurs à travers un réseau (Studio, serveurs MCP en HTTP), vous devez leur donner accès au code source correspondant sous la même licence. Les versions publiées jusqu'à la 0.8.0 restent disponibles sous Apache License 2.0.

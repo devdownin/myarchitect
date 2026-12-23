@@ -5,7 +5,7 @@
 #
 # AVERTISSEMENT LICENCE (AGPL-3.0-or-later) :
 #   `repowise` est distribué sous licence AGPL-3.0-or-later (copyleft réseau).
-#   Ce sidecar est strictement optionnel et isolé du cœur `myarchitec` (Apache-2.0).
+#   Ce sidecar est strictement optionnel et isolé du cœur `myarchitec` (AGPL-3.0-only).
 #   La cible `${AUDIT_TARGET:-.}` reste montée en lecture seule (`:/target:ro`).
 #
 # Usage :

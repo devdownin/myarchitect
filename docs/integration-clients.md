@@ -136,7 +136,7 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 
 Pour enrichir `Kex-anHarness` et `software-specification-discovery` avec un graphe d'appels inter-symboles, des flux d'exécution (`get_execution_flows`) et la détection de code mort (`get_dead_code`) sur 30 langages (dont Java, Kotlin, C#, VB.NET, TypeScript, Python) :
 
-> **Séparation stricte de licence :** le cœur `myarchitec` reste distribué sous licence **Apache-2.0**. `repowise==0.63.0` étant distribué sous licence **`AGPL-3.0-or-later`** (copyleft réseau) et épinglant `mcp<2`, il est strictement isolé dans le conteneur opt-in [`compose/Dockerfile.repowise-sidecar`](../compose/Dockerfile.repowise-sidecar) et refuse de démarrer sans `REPOWISE_ACCEPT_AGPL_LICENSE=true`. La cible `${AUDIT_TARGET:-.}` reste montée en lecture seule (`:/target:ro`) et seuls les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`) sont exposés par défaut.
+> **Isolation du sidecar :** le cœur `myarchitec` est distribué sous licence **AGPL-3.0-only**. `repowise==0.63.0` étant distribué sous licence **`AGPL-3.0-or-later`** (copyleft réseau) et épinglant `mcp<2`, il est strictement isolé dans le conteneur opt-in [`compose/Dockerfile.repowise-sidecar`](../compose/Dockerfile.repowise-sidecar) et refuse de démarrer sans `REPOWISE_ACCEPT_AGPL_LICENSE=true`. La cible `${AUDIT_TARGET:-.}` reste montée en lecture seule (`:/target:ro`) et seuls les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`) sont exposés par défaut.
 
 ```bash
 # Linux / macOS

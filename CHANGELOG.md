@@ -29,6 +29,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Word : le sommaire porte ses numéros de page dès la génération, si LibreOffice est installé.
 
 ### Modifié
+- **Licence : passage d'Apache-2.0 à l'AGPL v3** (`AGPL-3.0-only`). Les versions publiées jusqu'à la 0.8.0 restent sous Apache-2.0.
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
 
 ### Corrigé

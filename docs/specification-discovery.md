@@ -284,7 +284,7 @@ que le Word des spécifications lié à un audit.
 
 Pour obtenir un graphe d'appels inter-symboles, des flux d'exécution bout en bout (`get_execution_flows`) et la détection de code mort (`get_dead_code`) sur 30 langages (dont **VB.NET** `.vb`, C#, Java, Kotlin, TypeScript, Python), le sidecar Docker isolé [`compose/repowise-sidecar.yml`](../compose/repowise-sidecar.yml) peut être activé en complément :
 
-- Le cœur `myarchitec` reste strictement **Apache-2.0** sans dépendance à `repowise`.
+- Le cœur `myarchitec` est sous licence **AGPL-3.0-only**, sans dépendance à `repowise`.
 - Le démarrage du sidecar échoue tant que `REPOWISE_ACCEPT_AGPL_LICENSE=true` n'est pas défini (*fail-closed*).
 - Le code cible reste monté en lecture seule (`:/target:ro`) et seuls les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`) sont exposés par défaut.
 - Toute information issue de Repowise reste soumise à vérification `fichier:lignes` par `validate_and_render_specs(..., verify_references=True)`.

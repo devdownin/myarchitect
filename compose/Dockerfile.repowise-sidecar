@@ -3,8 +3,8 @@
 # =============================================================================
 # AVERTISSEMENT LICENCE :
 #   `repowise` (https://github.com/repowise-dev/repowise) est distribué sous
-#   licence AGPL-3.0-or-later (copyleft réseau). Pour préserver la licence
-#   Apache-2.0 du cœur `myarchitec` et éviter tout conflit de dépendance
+#   licence AGPL-3.0-or-later (copyleft réseau), compatible avec la licence
+#   AGPL-3.0-only du cœur `myarchitec`. Pour éviter tout conflit de dépendance
 #   (`mcp>=1.30.0,<2` vs `mcp>=2.0.0`), ce composant est 100 % optionnel et
 #   strictement isolé dans ce conteneur sidecar.
 #   Le démarrage échoue tant que `REPOWISE_ACCEPT_AGPL_LICENSE=true` n'est pas
