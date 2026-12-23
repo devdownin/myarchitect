@@ -1,0 +1,40 @@
+# MyArchitec + agent Kex-anHarness préréglé sur OpenRouter : une seule valeur à fournir, la clé.
+#
+#   OPENROUTER_API_KEY=sk-or-v1-... AUDIT_TARGET=/chemin/du/depot \
+#     docker compose -f docker-compose.openrouter.yml up -d
+#
+# Puis http://localhost:8081/app (clé de l'espace utilisateur : KEX_AGENT_API_KEY, `changeme` par défaut).
+# Les autres réglages (.env, surcouches compose/*.yml) sont ceux de docker-compose.kex-anharness.yml.
+#
+# Confidentialité : les demandes et les résultats d'outils, extraits de code compris, partent chez OpenRouter
+# puis chez le fournisseur du modèle. Pour un code qui ne doit pas sortir : Ollama, dans l'autre fichier.
+services:
+  myarchitec-mcp:
+    extends:
+      file: docker-compose.kex-anharness.yml
+      service: myarchitec-mcp
+
+  kex-anharness:
+    extends:
+      file: docker-compose.kex-anharness.yml
+      service: kex-anharness
+    environment:
+      # Fixés ici, pas lus du .env : un reste de configuration Anthropic ou Ollama ne détourne pas l'agent
+      KEX_AGENT_LLM_PROVIDER: openai
+      SPRING_PROFILES_ACTIVE: ""
+      ANTHROPIC_API_KEY: ""
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?Renseigner OPENROUTER_API_KEY (https://openrouter.ai/keys)}
+      # Le modèle doit savoir appeler des outils, sinon l'agent ne peut pas auditer
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-oss-120b:free}
+
+  myarchitec-pre-audit:
+    extends:
+      file: docker-compose.kex-anharness.yml
+      service: myarchitec-pre-audit
+
+volumes:
+  kex_agent_state:
+
+networks:
+  myarchitec-net:
+    driver: bridge

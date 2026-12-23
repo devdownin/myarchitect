@@ -28,6 +28,14 @@ set "KEX_GOVERN_MYARCHITEC_EXEC=true"
 set "KEX_GOVERN_MYARCHITEC_REVIEW=true"
 set "KEX_AGENT_TOOLS_READ_CACHE_ENABLED=true"
 
+rem Vues des resultats d'audit sous les reponses de Kex, avec liens vers les livrables
+set "KEX_UI_A2UI_ENABLED=true"
+rem Cle des liens vers les livrables. Vide : les liens cessent de marcher au redemarrage de Kex
+set "KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY="
+
+rem Outils MyArchitec exposes a Kex : all, ou une liste parmi audit,specs,dat,kafka,argos,exec
+set "MYARCHITEC_TOOLSETS=all"
+
 rem Depot / dossier cible monte en lecture seule dans /target et dossier de livrables /audit-output
 set "AUDIT_TARGET=."
 set "AUDIT_OUTPUT_DIR=./audit-output"

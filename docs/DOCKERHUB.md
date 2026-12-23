@@ -18,7 +18,7 @@
 - **Prête à l'emploi & isolée (*air-gapped*)** — Tourne sans accès Internet (`--network none`), avec votre dépôt cible monté en lecture seule (`:ro`) et sous un utilisateur non-root (`auditor`).
 - **Zéro hallucination, 100 % traçable** — Chaque constat, cas d'usage (`UC-*`) ou règle métier (`RG-*`) cite un chemin et des lignes vérifiés ; les secrets potentiels sont masqués automatiquement et bloqués par la QA (`SECRET_EXPOSURE_BLOCKED`).
 - **Conformité modulaire & sectorielle** — **35 exigences** par défaut extensibles à **60 exigences** via **10 packs YAML** (`DORA`, `HDS`, `NIS2`, `RGAA`, `FinOps / GreenIT`, `AI / MCP`, `Souveraineté`, `Release Ops`).
-- **IA-natif (MCP) ET autonome en CI/CD sans LLM** — Expose **62 outils MCP**, **12 Resources**, **11 Prompts** et **13 Agent Skills** pour Gemini, Claude, ChatGPT, Codex et [Kex-anHarness](https://github.com/devdownin/Kex-anHarness), tout en fonctionnant de façon 100 % déterministe en pipeline CI/CD.
+- **IA-natif (MCP) ET autonome en CI/CD sans LLM** — Expose **62 outils MCP**, **12 Resources**, **11 Prompts** et **14 Agent Skills** pour Gemini, Claude, ChatGPT, Codex et [Kex-anHarness](https://github.com/devdownin/Kex-anHarness), tout en fonctionnant de façon 100 % déterministe en pipeline CI/CD.
 - **Chaîne d'approvisionnement signée** — Image publiée avec **SBOM**, provenance **SLSA** et signature **Cosign (keyless)**.
 
 ---

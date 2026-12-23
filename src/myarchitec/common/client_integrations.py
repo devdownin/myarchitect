@@ -316,6 +316,40 @@ def build_chatgpt_bundle_config(
     }
 
 
+def build_kex_snippet(profile: Literal["read-only", "full"] = "read-only") -> dict[str, Any]:
+    """Fiche Kex-anHarness : une pile à démarrer puis à vérifier, pas un fichier de configuration à écrire."""
+    return {
+        "title": "Kex-anHarness (agent gouverné)",
+        "config_file": "docker-compose.kex-anharness.yml",
+        "hint": (
+            "Kex démarre avec MyArchitec déjà raccordé. Les décisions humaines et l'exécution de code y attendent "
+            "une approbation ; les livrables s'ouvrent depuis ses réponses."
+        ),
+        "blocks": [
+            {
+                "label": "1. Réglages (.env)",
+                "text": (
+                    "KEX_AGENT_API_KEY=<openssl rand -hex 32>\n"
+                    "MYARCHITEC_MCP_AUTH_TOKEN=<openssl rand -hex 32>\n"
+                    "ANTHROPIC_API_KEY=<votre clé>\n"
+                    "AUDIT_TARGET=<dossier du projet>\n"
+                    "AUDIT_OUTPUT_DIR=./audit-output\n"
+                    f"MYARCHITEC_PROFILE={profile}"
+                ),
+            },
+            {"label": "2. Démarrer", "text": "docker compose -f docker-compose.kex-anharness.yml up -d"},
+            {
+                "label": "Ou, avec OpenRouter (OPENROUTER_API_KEY dans .env)",
+                "text": "docker compose -f docker-compose.openrouter.yml up -d",
+            },
+            {
+                "label": "3. Vérifier et proposer les compétences",
+                "text": "myarchitec kex-probe --kex-url http://127.0.0.1:8081 --import-skills",
+            },
+        ],
+    }
+
+
 def build_all_client_snippets(
     profile: Literal["read-only", "full"] = "read-only",
     mode: Literal["unified", "split"] = "unified",
@@ -387,4 +421,5 @@ def build_all_client_snippets(
             "config_toml": codex_stdio_block,
             "instructions_markdown": build_agent_instructions_markdown("codex", skills="all"),
         },
+        "kex-anharness": build_kex_snippet(profile),
     }

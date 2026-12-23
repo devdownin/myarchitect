@@ -1002,13 +1002,23 @@ def register_tools(
         name="get_review_queue",
         description=(
             "Retourne la file d'instruction priorisée (bloquantes CAT, exigences non vérifiables, "
-            "indices F-AUTO-*) d'un fichier `audit-results.json` pour revue interactive."
+            "indices F-AUTO-*) d'un fichier `audit-results.json` pour revue interactive. "
+            "`limit` rend les premiers éléments seulement (10 suffisent à un agent) ; la suite par `cursor`."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
-    def get_review_queue_tool(audit_results_path: str) -> dict[str, Any]:
+    def get_review_queue_tool(
+        audit_results_path: str,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.common.pagination import DEFAULT_PAGE_LIMIT, paginate_items
+
         try:
-            return build_review_queue(audit_results_path)
+            queue = build_review_queue(audit_results_path)
+            if limit is None and cursor is None:
+                return queue
+            return {**queue, **paginate_items(queue["items"], cursor=cursor, limit=limit or DEFAULT_PAGE_LIMIT)}
         except AuditError as exc:
             return exc.to_dict()
 
@@ -1137,7 +1147,7 @@ def register_tools(
         annotations=READ_ONLY_ANNOTATIONS,
     )
     def get_audit_summary_tool(audit_results_path: str) -> dict[str, Any]:
-        from myarchitec.common.governance import compute_cat_verdict
+        from myarchitec.common.governance import compute_cat_verdict, evaluated_coverage, format_score
         from myarchitec.common.models import AuditResults
 
         try:
@@ -1146,6 +1156,9 @@ def register_tools(
                 raise AuditError(ErrorCode.VALIDATION_FAILED, f"audit-results.json introuvable: '{target}'.")
             parsed = AuditResults.model_validate(json.loads(target.read_text(encoding="utf-8")))
             cat = compute_cat_verdict(parsed.compliance_matrix)
+            score, score_label = format_score(parsed.summary)
+            stats = parsed.summary.compliance_stats
+            coverage = evaluated_coverage(parsed.summary.not_verifiable_rate, stats.evaluable)
             return {
                 "schema_version": parsed.schema_version,
                 "audit_id": parsed.audit_id,
@@ -1154,6 +1167,10 @@ def register_tools(
                 "commit": parsed.metadata.commit,
                 "audit_date": parsed.metadata.audit_date.isoformat(),
                 "referential": f"{parsed.metadata.referential} v{parsed.metadata.referential_version}",
+                # Ce qu'il faut afficher : `overall_maturity` garde un chiffre même quand il ne veut rien dire.
+                "score": score,
+                "score_label": score_label,
+                "coverage_pct": round(coverage * 100.0, 1),
                 "overall_maturity": parsed.summary.overall_maturity.model_dump(mode="json"),
                 "compliance_stats": parsed.summary.compliance_stats.model_dump(mode="json"),
                 "findings_by_severity": parsed.summary.findings_by_severity.model_dump(mode="json"),

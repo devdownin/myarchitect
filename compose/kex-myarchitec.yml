@@ -27,6 +27,9 @@ kex:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
         apply_batch_review:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
+        # Statuer ou déroger sur un constat : sans cette règle, le modèle lèverait seul le plafond critique
+        set_human_review:
+          governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
         manage_dat_mapping:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
         review_dat_decision:

@@ -282,6 +282,119 @@ def test_kex_compact_skill_and_probe_and_cli(tmp_path: Path, capsys) -> None:
     assert exported_spec.is_file()
 
 
+def _kex_api(tools: list[str], *, reported: int, approved: list[str], pending: list[str], initialized: bool = True):
+    """L'API de Kex telle qu'elle répond : `connection`, pas `name`, et 404 sur /preview d'une connexion déclarée."""
+    seen: list[str] = []
+
+    def fetch(url: str, headers: dict[str, str], timeout: int) -> tuple[int, str]:
+        path = url.removeprefix("http://kex:8081")
+        seen.append(path)
+        if path == "/api/agent/mcp/servers":
+            return 200, json.dumps([
+                {"connection": "kafka-explorer", "serverName": None, "initialized": False, "tools": []},
+                {"connection": "myarchitec", "serverName": "myarchitec-mcp", "version": "0.8.0", "initialized": initialized,
+                 "tools": [{"name": t} for t in tools], "reportedToolCount": reported},
+            ])
+        if path == "/api/agent/mcp/servers/myarchitec/resources":
+            return 200, json.dumps([{"uri": "kex://skills"}])
+        if path == "/api/agent/skills/available":
+            return 200, json.dumps([{"title": f"{n} — description (serveur MCP myarchitec)"} for n in approved])
+        if path == "/api/agent/skills/review-queue":
+            return 200, json.dumps([{"title": f"{n} — description (serveur MCP myarchitec)"} for n in pending])
+        return 404, "{}"
+
+    return fetch, seen
+
+
+def test_kex_probe_reads_a_declared_connection_and_its_governance() -> None:
+    fetch, seen = _kex_api(["bootstrap_audit", "get_audit_summary"], reported=9, approved=["software-architecture-audit"],
+                           pending=["project-dossiers", "software-architecture-audit"])
+    res = probe_kex_integration("http://kex:8081", "cle", fetch_fn=fetch)
+    assert res["ok"] is True and res["errors"] == []
+    assert (res["tools_count"], res["tools_reported"], res["tools_withheld"]) == (2, 9, 7)
+    assert res["ungoverned_tools"] == [] and res["warnings"] == []
+    assert res["skills_approved"] == ["software-architecture-audit"]
+    assert res["skills_pending"] == ["project-dossiers"]
+    assert not any(path.endswith("/preview") for path in seen)
+
+
+def test_kex_probe_warns_when_the_model_can_decide_alone_and_when_the_panel_is_hidden() -> None:
+    fetch, _ = _kex_api(["set_human_review", "get_audit_summary"], reported=2, approved=[], pending=[])
+    res = probe_kex_integration("http://kex:8081", "cle", fetch_fn=fetch)
+    assert res["ok"] is True, "un avertissement ne casse pas la connexion"
+    assert res["ungoverned_tools"] == ["set_human_review"]
+    assert any("governed-only" in step for step in res["next_steps"])
+    assert any("--import-skills" in step for step in res["next_steps"])
+
+
+def test_kex_probe_names_the_cause_when_nothing_answers() -> None:
+    fetch, _ = _kex_api([], reported=0, approved=[], pending=[], initialized=False)
+    down = probe_kex_integration("http://kex:8081", "cle", fetch_fn=fetch)
+    assert down["ok"] is False and "MYARCHITEC_MCP_AUTH_TOKEN" in down["next_steps"][0]
+
+    refused = probe_kex_integration("http://kex:8081", "", fetch_fn=lambda *_: (401, ""))
+    assert refused["ok"] is False and "KEX_AGENT_API_KEY" in refused["next_steps"][0]
+
+    # Une lecture secondaire refusée reste inconnue : jamais « zéro compétence ».
+    base_fetch, _ = _kex_api(["bootstrap_audit"], reported=1, approved=[], pending=[])
+    partial = probe_kex_integration(
+        "http://kex:8081", "cle", fetch_fn=lambda u, h, t: (403, "") if "/skills/" in u else base_fetch(u, h, t)
+    )
+    assert partial["ok"] is True and partial["skills_approved"] is None
+
+
+def test_audit_summary_and_review_queue_fit_an_agent_context(tmp_path: Path) -> None:
+    src = tmp_path / "app"
+    src.mkdir()
+    (src / "pom.xml").write_text("<project><artifactId>app</artifactId></project>", encoding="utf-8")
+    srv = create_unified_server(profile="read-only")
+
+    def call(name: str, args: dict) -> dict:
+        result = asyncio.run(srv.call_tool(name, args))
+        return result[1] if isinstance(result, tuple) else result.structured_content
+
+    out = tmp_path / "out"
+    call("bootstrap_audit", {"source_path": str(src), "output_dir": str(out)})
+    results = {"audit_results_path": str(out / "audit-results.json")}
+
+    summary = call("get_audit_summary", results)
+    assert summary["score"] == "N/S" and summary["score_label"].startswith("Score non significatif")
+    assert summary["coverage_pct"] < 60
+
+    full = call("get_review_queue", results)
+    assert "next_cursor" not in full, "sans limite, la file garde sa forme d'origine"
+    page = call("get_review_queue", {**results, "limit": 3})
+    assert [i["id"] for i in page["items"]] == [i["id"] for i in full["items"][:3]]
+    assert page["total"] == len(full["items"]) and page["has_more"] is True
+    following = call("get_review_queue", {**results, "limit": 3, "cursor": page["next_cursor"]})
+    assert following["items"][0]["id"] == full["items"][3]["id"]
+    assert len(json.dumps(call("get_review_queue", {**results, "limit": 10}), ensure_ascii=False)) < 12_000
+
+
+def test_studio_probes_kex_without_keeping_the_key(tmp_path: Path, monkeypatch) -> None:
+    from starlette.testclient import TestClient
+
+    from myarchitec.common import kex_integration
+    from myarchitec.web_ui import create_studio_app
+
+    order: list[str] = []
+    monkeypatch.setattr(kex_integration, "import_kex_skills",
+                        lambda url, key: order.append("import") or {"ok": True, "proposed_count": 14, "error": None})
+    monkeypatch.setattr(kex_integration, "probe_kex_integration", lambda url, key: order.append(f"probe {key}") or {"ok": True})
+    client = TestClient(create_studio_app(tmp_path))
+
+    body = client.post("/api/kex/probe", json={"kex_url": "http://kex:8081", "api_key": "cle-secrete", "import_skills": True})
+    assert body.status_code == 200 and body.json()["skills_import"]["proposed_count"] == 14
+    assert order == ["import", "probe cle-secrete"] and "cle-secrete" not in body.text
+    assert client.post("/api/kex/probe", json={"kex_url": "file:///etc/passwd"}).status_code == 400
+    assert client.post("/api/kex/probe", content="{}", headers={"Content-Type": "text/plain"}).status_code == 415
+
+    card = client.get("/api/integrations").json()["kex-anharness"]
+    assert "docker compose -f docker-compose.kex-anharness.yml up" in card["blocks"][1]["text"]
+    assert "docker-compose.openrouter.yml" in card["blocks"][2]["text"]
+    assert 'data-int-client="kex-anharness"' in client.get("/").text
+
+
 def test_transport_security_helper_and_cli_mcp_help(capsys) -> None:
     assert build_transport_security(None) is None
     sec = build_transport_security("myarchitec-mcp:8090, localhost:8090")
@@ -334,7 +447,10 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     rules = gov["kex"]["agent"]["tools"]["rules"]
     assert "governed-only" in rules["run_static_analysis"]
     assert "governed-only" in rules["run_architecture_rules"]
-    assert "governed-only" in rules["apply_human_review"]
+    from myarchitec.common.kex_integration import KEX_DECISION_TOOLS, KEX_EXEC_TOOLS
+
+    for tool in (*KEX_DECISION_TOOLS, *KEX_EXEC_TOOLS):
+        assert "governed-only" in rules[tool], f"{tool} appelable par le modèle sans approbation"
     ttl = gov["kex"]["agent"]["tools"]["read-cache"]["ttl"]
     assert {"repository_inventory", "dependency_graph", "analyze_ast", "analyze_context_signals"} <= set(
         ttl.keys()
@@ -372,6 +488,10 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert "./skills:/app/skills:ro" in kex_svc["volumes"]
     assert "/dev/tcp/127.0.0.1/8081" in " ".join(kex_svc["healthcheck"]["test"])
     env_map = dict(kex_svc["environment"])
+    # Les vues et les liens vers les livrables marchent sans réglage, jeton gardé côté Kex.
+    assert env_map["KEX_UI_A2UI_ENABLED"] == "${KEX_UI_A2UI_ENABLED:-true}"
+    assert env_map["KEX_UI_A2UI_AUDIT_REPORTS_UPSTREAM_URL"] == "http://myarchitec-mcp:8090/reports/"
+    assert env_map["KEX_UI_A2UI_AUDIT_REPORTS_OUTPUT_ROOT"] == "/audit-output"
     assert env_map["SPRING_CONFIG_IMPORT"] == "optional:file:/app/config/kex-myarchitec.yml"
     assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL"] == "http://myarchitec-mcp:8090"
     assert env_map["SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT"] == "/mcp"
@@ -404,6 +524,7 @@ def test_unified_mcp_publishes_kex_skills_catalogue_and_templates() -> None:
         "adr-lifecycle",
         "architecture-review-brief",
         "multi-repository-mapping",
+        "project-dossiers",
     }
     assert {e["frontmatter"]["name"] for e in entries} == expected_names
 
@@ -497,3 +618,24 @@ def test_uvicorn_log_config_filters_benign_h2c_upgrade_warnings() -> None:
         err_logger.removeHandler(handler)
 
     assert captured == ["Alerte réelle à conserver", "Erreur réelle à conserver"]
+
+
+def test_openrouter_compose_needs_only_the_key_and_ignores_other_providers() -> None:
+    root = Path(__file__).resolve().parents[1]
+    raw = (root / "docker-compose.openrouter.yml").read_text(encoding="utf-8")
+    assert contains_unredacted_secret(raw) == []
+    compose = yaml.safe_load(raw)
+    base = yaml.safe_load((root / "docker-compose.kex-anharness.yml").read_text(encoding="utf-8"))
+
+    # Mêmes services que la pile de référence, hérités et non recopiés.
+    assert compose["services"].keys() == base["services"].keys()
+    for name, service in compose["services"].items():
+        assert service["extends"] == {"file": "docker-compose.kex-anharness.yml", "service": name}
+    assert compose["volumes"].keys() == base["volumes"].keys()
+    assert compose["networks"].keys() == base["networks"].keys()
+
+    env = compose["services"]["kex-anharness"]["environment"]
+    assert env["KEX_AGENT_LLM_PROVIDER"] == "openai"
+    assert env["SPRING_PROFILES_ACTIVE"] == ""
+    assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["OPENROUTER_API_KEY"].startswith("${OPENROUTER_API_KEY:?")
