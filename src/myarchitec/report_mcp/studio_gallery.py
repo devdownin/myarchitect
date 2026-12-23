@@ -187,6 +187,8 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "questions_docx_rel": _rel_posix(proj_dir / "questions.docx", root),
                 "daa_html_rel": _rel_posix(proj_dir / "daa" / "daa.html", root),
                 "daa_docx_rel": _rel_posix(proj_dir / "daa" / "daa.docx", root),
+                "dex_html_rel": _rel_posix(proj_dir / "dex" / "dex.html", root),
+                "dex_docx_rel": _rel_posix(proj_dir / "dex" / "dex.docx", root),
                 "dat_html_rel": _rel_posix(dat_html_path, root),
                 "dat_docx_rel": _rel_posix(dat_html_path.with_name("dat.docx"), root),
                 "dat_json_rel": _rel_posix(dat_json_path, root),
@@ -354,6 +356,8 @@ def render_reports_gallery_html(
             ("exec_docx_rel", "Synthèse CODIR (.docx)", False),
             ("daa_html_rel", "Architecture applicative", False),
             ("daa_docx_rel", "Architecture applicative Word (.docx)", False),
+            ("dex_html_rel", "Dossier d'exploitation", False),
+            ("dex_docx_rel", "Dossier d'exploitation Word (.docx)", False),
             ("specs_html_rel", "Portail Specs", False),
             ("specs_docx_rel", "Specs Word (.docx)", False),
             ("md_rel", "Synthèse MD", False),
@@ -390,7 +394,7 @@ def render_reports_gallery_html(
             *(
                 p[k]
                 for p in projects
-                for k in ("html_rel", "docx_rel", "exec_docx_rel", "daa_html_rel", "daa_docx_rel", "specs_html_rel", "specs_docx_rel", "md_rel", "results_rel_path")
+                for k in ("html_rel", "docx_rel", "exec_docx_rel", "daa_html_rel", "daa_docx_rel", "dex_html_rel", "dex_docx_rel", "specs_html_rel", "specs_docx_rel", "md_rel", "results_rel_path")
                 if p.get(k)
             ),
         }
