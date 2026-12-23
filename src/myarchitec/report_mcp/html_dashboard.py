@@ -27,7 +27,7 @@ from myarchitec.common.labels import (
 )
 from myarchitec.common.models import AuditResults, ComplianceStatus
 from myarchitec.common.project import current_project
-from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.common.redaction import contains_unredacted_secret_in_html
 from myarchitec.repo_mcp.kafka_flow import kafka_client_tables, kafka_flow_table, load_kafka_flow
 
 from .docx_theme import clean_md_inline
@@ -1825,7 +1825,7 @@ window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_ctx_json};
 
     # Contrôle sur le texte déséchappé : `&quot;****…&quot;` (extrait déjà masqué puis échappé HTML)
     # ne doit pas être pris pour un secret en clair, et un secret échappé ne doit pas passer inaperçu.
-    leaked = contains_unredacted_secret(html.unescape(page))
+    leaked = contains_unredacted_secret_in_html(page)
     if leaked:
         raise AuditError(
             ErrorCode.SECRET_EXPOSURE_BLOCKED,
@@ -1976,7 +1976,7 @@ try {
 
     # Contrôle sur le texte déséchappé : `&quot;****…&quot;` (extrait déjà masqué puis échappé HTML)
     # ne doit pas être pris pour un secret en clair, et un secret échappé ne doit pas passer inaperçu.
-    leaked = contains_unredacted_secret(html.unescape(page))
+    leaked = contains_unredacted_secret_in_html(page)
     if leaked:
         raise AuditError(
             ErrorCode.SECRET_EXPOSURE_BLOCKED,

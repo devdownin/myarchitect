@@ -33,6 +33,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
 
 ### Corrigé
+- DAT, DAA, DEX et vue système : le contrôle des secrets lit le texte affiché par la page HTML, pas son encodage. Une variable citée entre guillemets (`password: "${DB_PWD}"`) ne bloque plus l'analyse. Un vrai secret bloque toujours, et l'erreur donne son type et la section, jamais la valeur.
+- Masquage : un secret écrit après un `\n` dans une chaîne de code (`"\nsecret: …"`) est maintenant masqué dans les rapports.
+- Vue système : un dépôt illisible (sans commit, vide…) n'arrête plus l'analyse des autres. Il est signalé par le constat `SL-REPO-UNREAD`.
+- `analyze` reconnaît aussi un dossier de clones qui porte lui-même un `.git`, et des copies sans `.git` dont le projet est un niveau plus bas. En cas d'échec, l'erreur indique la cible détectée.
 - `analyze` n'échoue plus avec « Placeholder(s) résiduel(s) » quand un dépôt contient des variables de déploiement `{{ VAR }}` (Jinja, Ansible, Helm) : elles sont restituées telles quelles. Le contrôle porte sur le template du DAT.
 - `analyze` reconnaît un dossier multi-dépôts quand les dépôts Git sont rangés dans des sous-dossiers, ou quand un manifeste traîne à la racine.
 - Paramétrage Kafka : une valeur `{{ VAR }}` est inconnue, comme `${VAR}`. Elle ne donne plus de constat « une seule adresse » ni « secret en clair ».

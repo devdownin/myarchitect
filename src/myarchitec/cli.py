@@ -556,6 +556,13 @@ def _is_project_dir(folder: Path) -> bool:
     return False
 
 
+def _holds_project(folder: Path) -> bool:
+    """Vrai pour un dépôt ou un projet, faux pour un simple dossier que la découverte renvoie faute de mieux."""
+    from myarchitec.repo_mcp.kafka_landscape import _is_project_root
+
+    return _is_project_dir(folder) or _is_project_root(folder)
+
+
 def _slugify_target_name(raw: str) -> str:
     import re
 
@@ -617,17 +624,19 @@ def inspect_source_target(source_path: str) -> dict[str, Any]:
     except OSError:
         pass
 
-    # Dépôts rangés par équipe, ou manifeste isolé à la racine : seuls des dossiers `.git` prouvent alors plusieurs dépôts,
-    # car un projet unique peut aussi contenir plusieurs modules.
+    # Dépôts rangés par équipe, manifeste ou `.git` isolé à la racine : plusieurs dépôts Git le prouvent. Sans `.git`,
+    # il faut des projets dans au moins deux sous-dossiers : `src/back` et `src/front` restent un seul projet.
     is_portfolio = not root_is_proj and len(child_repos) >= 2
-    if not is_portfolio and not (p / ".git").exists():
+    if not is_portfolio:
         from myarchitec.repo_mcp.kafka_landscape import discover_repositories
 
-        git_repos = [d for d in discover_repositories(p) if (d / ".git").exists()]
-        if len(git_repos) >= 2:
+        repos = [d for d in discover_repositories(p) if d != p and _holds_project(d)]
+        git_repos = [d for d in repos if (d / ".git").exists()]
+        branches = {d.relative_to(p).parts[0] for d in repos}
+        if len(git_repos) >= 2 or (not root_is_proj and len(branches) >= 2):
             is_portfolio = True
-            child_repos = [d.relative_to(p).as_posix() for d in git_repos]
-            child_stacks = {s for d in git_repos for s in _detect_dir_stacks(d)}
+            child_repos = [d.relative_to(p).as_posix() for d in repos]
+            child_stacks = {s for d in repos for s in _detect_dir_stacks(d)}
 
     if is_portfolio:
         stacks_list = sorted(child_stacks)
@@ -1453,6 +1462,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
             else:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+                print(f"- Cible : {inspect_source_target(args.source)['label']}", file=sys.stderr)
             return 1
 
         if args.json:

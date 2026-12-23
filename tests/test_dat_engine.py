@@ -567,3 +567,22 @@ def test_dat_of_repository_with_deployment_placeholders(tmp_path: Path) -> None:
     assert "{{ BROKER_ENDPOINT }}" in text
     assert "une seule adresse" not in text
     assert {"md", "html", "docx", "json"} <= set(files)
+
+
+def test_analyze_repository_quoting_secret_variables(tmp_path: Path) -> None:
+    from myarchitec.cli import run_analyze
+
+    repo = tmp_path / "svc"
+    (repo / "docs/adr").mkdir(parents=True)
+    (repo / "pom.xml").write_text(
+        "<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>svc</artifactId><version>1</version></project>",
+        encoding="utf-8",
+    )
+    (repo / "docs/adr/0001-secrets.md").write_text(
+        '# 1. Secrets\n## Statut\nAccepté\n## Contexte\nOn écrit password: "${DB_PWD}".\n'
+        '## Décision\nLire password="${DB_PWD}" au démarrage.\n',
+        encoding="utf-8",
+    )
+    res = run_analyze(str(repo), output_dir=tmp_path / "out", profile="docs")
+    page = Path(res["artifacts"]["dat_html"]).read_text(encoding="utf-8")
+    assert "password=&quot;${DB_PWD}&quot;" in page or "password: &quot;${DB_PWD}&quot;" in page

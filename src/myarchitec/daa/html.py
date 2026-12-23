@@ -16,7 +16,7 @@ from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import current_project
-from myarchitec.common.redaction import contains_unredacted_secret, redact_text
+from myarchitec.common.redaction import html_secret_error, redact_text
 from myarchitec.repo_mcp.data_model import display_names, group_entities
 from myarchitec.report_mcp.portal_theme import (
     SHARED_DARK_AND_PRINT_CSS,
@@ -261,8 +261,8 @@ def write_daa_html(k: dict[str, Any], output_dir: Path) -> str:
     """Écrit ``daa.html`` et ajoute son lien aux portails déjà présents dans le dossier."""
     path = output_dir / "daa.html"
     text = render_daa_html(k, path)
-    if contains_unredacted_secret(text):
-        raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans daa.html.")
+    if leak := html_secret_error(text, "daa.html"):
+        raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
     path.write_text(text, encoding="utf-8")
     refresh_portal_navs(output_dir.parent if output_dir.name == "daa" else output_dir)
     return str(path)
