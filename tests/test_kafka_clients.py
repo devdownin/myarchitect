@@ -274,3 +274,14 @@ def test_review_rows_name_a_few_clients_only(tmp_path: Path) -> None:
     _write(tmp_path, "app.py", f"from kafka import KafkaProducer\n{calls}")
     rows = review_rows(extract_kafka_flow(tmp_path)["client_settings"]["findings"])
     assert rows and all(len(r[2]) < 200 for r in rows)
+
+
+def test_deployment_placeholder_is_unknown_not_a_clear_text_value() -> None:
+    from myarchitec.repo_mcp.kafka_clients import MASKED, make_setting
+
+    broker = make_setting("bootstrap.servers", "{{ BROKER_ENDPOINT }}", "a.yml:1")
+    assert (broker.shown, broker.value, broker.state) == ("{{ BROKER_ENDPOINT }}", None, "unresolved")
+    password = make_setting("ssl.keystore.password", "{{ KS_PASSWORD }}", "a.yml:2")
+    assert password.state == "unresolved" and not password.secret_literal
+    mixed = make_setting("ssl.keystore.password", "abc{{ SUFFIX }}", "a.yml:3")
+    assert mixed.shown == MASKED

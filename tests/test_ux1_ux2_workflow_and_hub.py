@@ -57,6 +57,29 @@ def test_inspect_source_target_variants(tmp_path: Path) -> None:
     assert set(p_diag["child_repos"]) == {"svc-a", "svc-b"}
 
 
+def test_inspect_finds_grouped_repositories_but_not_modules(tmp_path: Path) -> None:
+    grouped = tmp_path / "repos"
+    for name in ("equipe-a/svc-a", "equipe-b/svc-b"):
+        _create_mini_java_repo(grouped / name, name.split("/")[1])
+        (grouped / name / ".git").mkdir(exist_ok=True)
+    diag = inspect_source_target(str(grouped))
+    assert diag["kind"] == "portfolio_dir"
+    assert diag["child_repos"] == ["equipe-a/svc-a", "equipe-b/svc-b"]
+
+    # Un manifeste isolé à la racine n'en fait pas un projet unique
+    (grouped / "package.json").write_text("{}", encoding="utf-8")
+    assert inspect_source_target(str(grouped))["kind"] == "portfolio_dir"
+
+    # Un dépôt Git reste un dépôt, avec ses sous-modules ; des modules sans `.git` restent un projet
+    (grouped / ".git").mkdir()
+    assert inspect_source_target(str(grouped))["kind"] == "single_repo"
+    modules = tmp_path / "projet"
+    for name in ("back", "front"):
+        _create_mini_java_repo(modules / "src" / name, name)
+        assert not (modules / "src" / name / ".git").exists()
+    assert inspect_source_target(str(modules))["kind"] == "single_repo"
+
+
 def test_cli_analyze_express_and_portfolio(tmp_path: Path, capsys) -> None:
     single = tmp_path / "demo-svc"
     _create_mini_java_repo(single, "demo-svc")
