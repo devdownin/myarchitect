@@ -12,7 +12,8 @@ Invariants bloquants :
 - Syntaxe mixte (`#IF`, `#EACH`, `ELSE` hors balises Handlebars) rejetée à la compilation.
 - Balises non fermées ou fermetures croisées rejetées à la compilation.
 - Collections vides / valeurs absentes / `None` gérés explicitement (jamais `"None"`).
-- Zéro placeholder résiduel `{{...}}` dans le rendu final.
+- Zéro balise mal formée dans le texte du template. Les valeurs ne sont pas concernées : un `{{ VAR }}` lu dans un
+  dépôt (Jinja, Ansible, Helm) est une donnée, restituée telle quelle et jamais réinterprétée.
 - Zéro secret non masqué (`contains_unredacted_secret`) dans le rendu final.
 """
 
@@ -32,7 +33,7 @@ _TOKEN_RE = re.compile(
 )
 _LEGACY_DIRECTIVE_RE = re.compile(r"(?m)^\s*#(?:IF|EACH|ENDIF|ENDEACH|ELSE)\b")
 _FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
-_RESIDUAL_PLACEHOLDER_RE = re.compile(r'\{\{(?!\s*"|\s*&quot;)[^{}\n]{1,120}\}\}')
+_MALFORMED_TAG_RE = re.compile(r"\{\{[^\n]{0,120}")
 
 
 class TemplateRenderError(AuditError):
@@ -247,6 +248,17 @@ def _render_nodes(nodes: list[Any], stack: list[dict[str, Any]], *, escape_html:
     return "".join(out)
 
 
+def _static_text(nodes: list[Any]) -> str:
+    """Le texte écrit dans le template, sans aucune valeur du contexte."""
+    out: list[str] = []
+    for node in nodes:
+        if isinstance(node, _TextNode):
+            out.append(node.text)
+        elif isinstance(node, _BlockNode):
+            out += [_static_text(node.body), _static_text(node.else_body)]
+    return "".join(out)
+
+
 def render_dat_template(
     template: str,
     context: dict[str, Any],
@@ -255,22 +267,20 @@ def render_dat_template(
     forbid_residual_placeholders: bool = True,
     forbid_secrets: bool = True,
 ) -> str:
-    """Compile et rend un template Handlebars DAT avec vérifications post-rendu bloquantes."""
+    """Compile et rend un template Handlebars DAT avec vérifications bloquantes."""
     ast = _compile_template(template)
+    if forbid_residual_placeholders:
+        # Sur le template seul : le rendu contient aussi des valeurs lues dans les dépôts, où `{{ VAR }}` est légitime.
+        residuals = _MALFORMED_TAG_RE.findall(_FENCED_CODE_RE.sub("", _static_text(ast)))
+        if residuals:
+            raise TemplateRenderError(
+                f"Balise(s) mal formée(s) dans le template DAT : {', '.join(residuals[:5])}",
+                {"residuals": residuals[:10]},
+            )
+
     root_frame = dict(context)
     root_frame["this"] = context
     rendered = _render_nodes(ast, [root_frame], escape_html=escape_html)
-
-    if forbid_residual_placeholders:
-        check_text = _FENCED_CODE_RE.sub("", rendered)
-        residuals = _RESIDUAL_PLACEHOLDER_RE.findall(check_text)
-        if residuals:
-            raise TemplateRenderError(
-                f"Placeholder(s) résiduel(s) détecté(s) après rendu : {', '.join(residuals[:5])}",
-                {"residuals": residuals[:10]},
-            )
-        if _LEGACY_DIRECTIVE_RE.search(check_text):
-            raise TemplateRenderError("Directive héritée (#IF/#EACH) résiduelle après rendu.")
 
     if forbid_secrets:
         secrets = contains_unredacted_secret(rendered)

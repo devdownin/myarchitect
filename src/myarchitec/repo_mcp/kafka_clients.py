@@ -178,6 +178,11 @@ def make_setting(key: str, raw: str, site: str, *, literal: bool = True, ctx: di
         return Setting(key, MASKED if secret else redact_text(raw).text[:80], None, site, "unresolved", secret)
     if "${" in resolved:
         return Setting(key, redact_text(raw).text[:80], None, site, "unresolved", secret)
+    if "{{" in resolved:
+        # Variable posée au déploiement (Jinja, Ansible, Helm) : inconnue comme un ``${VAR}``. Un secret n'est montré que
+        # s'il se réduit à cette variable.
+        hidden = secret and not re.fullmatch(r"\{\{[^{}]*\}\}", resolved)
+        return Setting(key, MASKED if hidden else redact_text(raw).text[:80], None, site, "unresolved", secret)
     if secret:
         inline = raw if m is None else ""
         # Un jaas.config écrit en clair mais dont le mot de passe vient d'une variable n'expose rien.

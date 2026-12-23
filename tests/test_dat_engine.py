@@ -516,7 +516,7 @@ def test_full_dat_generation_reconciliation_reproducibility_compare_cli_and_mcp(
     assert Path(mcp_payload["generated_files"]["md"]).is_file()
 
 
-def test_dat_template_allows_mermaid_hexagon_and_blocks_real_placeholder(tmp_path: Path) -> None:
+def test_dat_template_keeps_repository_placeholders_and_blocks_malformed_tags(tmp_path: Path) -> None:
     from myarchitec.common.errors import ErrorCode
     from myarchitec.dat.template_engine import TemplateRenderError, render_dat_template
     from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
@@ -529,12 +529,41 @@ def test_dat_template_allows_mermaid_hexagon_and_blocks_real_placeholder(tmp_pat
     )
     assert '{{"Apache Kafka / Messaging [INFERRED]"}}' in rendered
 
-    # 2. Vrai placeholder Handlebars résiduel hors bloc code : doit rester bloqué
-    with pytest.raises(TemplateRenderError):
-        render_dat_template("Intro {{{raw_val}}}", {"raw_val": "Texte avec {{missing.var}}"})
+    # 2. Un placeholder lu dans un dépôt (Jinja, Ansible, Helm) est une donnée : gardé tel quel, jamais réinterprété
+    data = {"broker": "{{ BROKER_ENDPOINT }}", "secret_name": "x", "sql": "#IF a\n{{ secret_name }}"}
+    assert render_dat_template("{{broker}} {{{broker}}}\n{{sql}}", data) == (
+        "{{ BROKER_ENDPOINT }} {{ BROKER_ENDPOINT }}\n#IF a\n{{ secret_name }}"
+    )
+
+    # Une balise mal formée du template lui-même reste bloquée, même dans une branche non rendue
+    for bad in ("Intro {{nom", "Intro {{nom} fin", "{{#if absent}}{{nom{{/if}}"):
+        with pytest.raises(TemplateRenderError):
+            render_dat_template(bad, {"nom": "x"})
 
     # 3. ErrorCode.INVALID_INPUT existe et generate_spec_docx le lève proprement (pas AttributeError)
     assert ErrorCode.INVALID_INPUT.value == "INVALID_INPUT"
     with pytest.raises(AuditError) as exc_info:
         generate_spec_docx(tmp_path / "empty-specs")
     assert exc_info.value.code == ErrorCode.INVALID_INPUT
+
+
+def test_dat_of_repository_with_deployment_placeholders(tmp_path: Path) -> None:
+    from myarchitec.dat import generate_dat
+
+    repo = tmp_path / "svc"
+    (repo / "src/main/resources").mkdir(parents=True)
+    (repo / "pom.xml").write_text(
+        "<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>svc</artifactId><version>1</version>"
+        "<dependencies><dependency><groupId>org.springframework.kafka</groupId><artifactId>spring-kafka</artifactId>"
+        "</dependency></dependencies></project>",
+        encoding="utf-8",
+    )
+    (repo / "src/main/resources/application.yml").write_text(
+        'spring:\n  kafka:\n    bootstrap-servers: "{{ BROKER_ENDPOINT }}"\n    producer:\n      acks: "1"\n',
+        encoding="utf-8",
+    )
+    files = generate_dat(source_path=str(repo), output_dir=tmp_path / "out")["generated_files"]
+    text = Path(files["md"]).read_text(encoding="utf-8")
+    assert "{{ BROKER_ENDPOINT }}" in text
+    assert "une seule adresse" not in text
+    assert {"md", "html", "docx", "json"} <= set(files)
