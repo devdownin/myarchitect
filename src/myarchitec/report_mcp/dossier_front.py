@@ -73,7 +73,7 @@ def collect_questions(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str,
         q["requirements"] = [r for r in TOPIC_REQUIREMENTS.get(q["topic"], ()) if applicable.get(r, {}).get("status") == "not_verifiable"]
     waived = {id(e) for e in compute_cat_verdict(applicable.values()).waived}
     requirements = [{"topic": e["req_id"], "question": e["requirement"], "recipient": _BY_DOMAIN.get(e["domain"], "Équipe de développement"),
-                     "blocking": e.get("gate") == "blocking_cat"}
+                     "blocking": e.get("gate") == "blocking_cat", "not_applicable": (e.get("examination") or {}).get("verdict") == "not_applicable"}
                     for e in applicable.values() if e["status"] == "not_verifiable" and id(e) not in waived]
     requirements.sort(key=lambda r: not r["blocking"])
     return {"questions": list(merged.values()), "stale": list(stale.values()), "requirements": requirements}
@@ -110,6 +110,11 @@ def render_questions(project: str, found: dict[str, list[dict[str, Any]]], probl
     if stale:
         out += ["## Réponses à reconfirmer", "", *_table(["Identifiant", "Question", "Réponse", "Répondu par", "Date"],
                 [[f"`{a['topic']}`", a["question"], a["answer"], a["author"], a["date"]] for a in stale])]
+    if unneeded := [r for r in reqs if r.get("not_applicable")]:
+        out += [f"## Exigences proposées « sans objet » ({len(unneeded)})", "",
+                "Un LLM n'a trouvé dans le dépôt aucune trace de la technique visée. Pour confirmer, donnez à chacune le `status` `not_applicable`.", "",
+                *_table(["Identifiant", "Exigence", "Bloquante"], [[f"`{r['topic']}`", r["question"], "oui" if r["blocking"] else "non"] for r in unneeded])]
+        reqs = [r for r in reqs if not r.get("not_applicable")]
     if reqs:
         out += [f"## Exigences d'audit sans preuve ({len(reqs)})", "",
                 "Indiquez un `status` et sa justification. Une exigence « bloquante » empêche le CAT de statuer.", ""]
@@ -251,6 +256,9 @@ def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], d
             decisions.append("**Dater la correction** du risque élevé, ou accorder une dérogation.")
     else:
         out += ["## Risques", "", "Aucun risque critique, élevé ou moyen n'a été relevé dans le code.", ""]
+    if unneeded := [r for r in found["requirements"] if r.get("not_applicable")]:
+        decisions.append(f"**Confirmer** que {_sum(len(unneeded), 'exigence est', 'exigences sont')} sans objet ({', '.join(r['topic'] for r in unneeded[:5])}"
+                         + (f" et {_sum(len(unneeded) - 5, 'autre', 'autres')}" if len(unneeded) > 5 else "") + "), comme le propose la relecture par un LLM.")
     if found["questions"]:
         who = ", ".join(f"{w} ({len(r)})" for w, r in _by_recipient(found["questions"])[:4])
         decisions.append(f"**Répondre à {_sum(len(found['questions']), 'question ouverte', 'questions ouvertes')}** : {who}. Liste dans `questions.md`.")

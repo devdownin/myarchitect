@@ -215,7 +215,7 @@ def test_studio_ux1_ux2_endpoints_html_and_jobs(tmp_path: Path) -> None:
     assert j_resp.status_code == 202
     jid = j_resp.json()["job_id"]
     final_job = {}
-    for _ in range(120):
+    for _ in range(400):  # l'analyse seule prend près de 20 s sur une machine lente
         final_job = client.get(f"/api/jobs/{jid}").json()
         if final_job.get("status") != "running":
             break

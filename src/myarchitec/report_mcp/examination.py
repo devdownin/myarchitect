@@ -28,7 +28,7 @@ from .remediation_guide import rule_theme
 from .requirements import all_requirements
 from .state import _load_audit_results, _save_with_recalculated_summary
 
-VERDICT_FR = {"confirmed": "Confirmé", "nuanced": "Nuancé", "refuted": "Écarté", "nothing_found": "Rien trouvé"}
+VERDICT_FR = {"confirmed": "Confirmé", "nuanced": "Nuancé", "refuted": "Écarté", "nothing_found": "Rien trouvé", "not_applicable": "Sans objet proposé"}
 MIN_TEXT = 40
 _RANK = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
 _GATES = ("blocking_cat", "recommended", "advisory")
@@ -70,23 +70,32 @@ def _open_requirement(c: ComplianceEntry) -> bool:
     return c.status == ComplianceStatus.NOT_VERIFIABLE and c.origin == "deterministic" and c.examination is None and c.human_review.status == HumanReviewStatus.PENDING
 
 
+def proposed_not_applicable(matrix: Sequence[ComplianceEntry]) -> list[ComplianceEntry]:
+    """Exigences que le LLM juge sans objet et sur lesquelles personne n'a encore tranché."""
+    return [c for c in matrix if c.examination and c.examination.verdict == "not_applicable" and c.status == ComplianceStatus.NOT_VERIFIABLE
+            and c.human_review.status == HumanReviewStatus.PENDING]
+
+
 def examination_stats(results: AuditResults) -> dict[str, int]:
     """Ce qui a été relu, pour que le rapport ne laisse pas croire à une instruction complète."""
     candidates = [f for f in results.findings if f.origin in ("deterministic", "tool")]
     done = [f.examination.verdict for f in candidates if f.examination]
     return {"findings": len(candidates), "examined": len(done), **{v: done.count(v) for v in ("confirmed", "nuanced", "refuted")},
-            "searched_requirements": sum(1 for c in results.compliance_matrix if c.examination)}
+            "searched_requirements": sum(1 for c in results.compliance_matrix if c.examination and c.examination.verdict == "nothing_found"),
+            "not_applicable": len(proposed_not_applicable(results.compliance_matrix))}
 
 
 def examination_sentence(results: AuditResults) -> str:
     """La part relue, en une phrase. Vide tant que personne n'a relu : le rapport sans LLM ne change pas."""
     s = examination_stats(results)
-    if not s["examined"] and not s["searched_requirements"]:
+    if not s["examined"] and not s["searched_requirements"] and not s["not_applicable"]:
         return ""
     parts = [f"{s[k]} {label}" for k, label in (("confirmed", "confirmé(s)"), ("nuanced", "nuancé(s)"), ("refuted", "écarté(s)")) if s[k]]
     text = f"Un LLM a relu {s['examined']} des {s['findings']} constats automatiques dans le code" + (f" : {', '.join(parts)}." if parts else ".")
     if s["searched_requirements"]:
         text += f" Il a cherché sans succès la preuve de {s['searched_requirements']} exigence(s)."
+    if s["not_applicable"]:
+        text += f" Il propose de déclarer {s['not_applicable']} exigence(s) sans objet, parce que rien dans le dépôt ne s'y rapporte."
     return text + " Ses avis ne changent ni le score ni les verdicts ; une personne doit les valider."
 
 
@@ -146,7 +155,9 @@ def build_audit_plan(audit_results_path: str | Path, source_path: str | Path, *,
             "finding": "Lire `read`, chercher avec `search_code` ce qui répond à `look_for_the_opposite`, puis `record_examination`. "
                        "`why`, `scenario` et `fix` parlent de ce code : noms, valeurs, conséquences réelles. Un texte général est inutile, le rapport l'a déjà.",
             "requirement": "Preuve trouvée : `set_compliance_status`, avec un constat si elle est négative. Rien trouvé après une vraie recherche : `record_examination`, "
-                           "verdict `nothing_found`, avec les textes cherchés. Une absence ne prouve pas une non-conformité.",
+                           "verdict `nothing_found`, avec les textes cherchés. Une absence ne prouve pas une non-conformité. "
+                           "L'exigence porte sur une technique que l'application n'emploie pas (voir `applicability`) : verdict `not_applicable`, avec `why` et, dans "
+                           "`counter_terms`, les textes qui la révéleraient. L'outil refuse si l'un d'eux existe.",
         },
         "next": items, "total": page["total"], "next_cursor": page["next_cursor"],
     }
@@ -165,16 +176,18 @@ def _norm(text: str) -> str:
     return re.sub(r"\W+", " ", text).casefold().strip()
 
 
-def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path, examiner: str) -> Examination:
+def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path, examiner: str, applicability: str = "") -> Examination:
     read = source_reader(root)
     verdict = str(raw.get("verdict") or "")
     finding = target if isinstance(target, Finding) else None
-    allowed = ("confirmed", "nuanced", "refuted") if finding else ("nothing_found",)
+    allowed = ("confirmed", "nuanced", "refuted") if finding else ("nothing_found", "not_applicable")
     if verdict not in allowed:
         raise ValueError(f"`verdict` attendu : {', '.join(allowed)}" + ("" if finding else " ; une preuve trouvée s'enregistre par `set_compliance_status`"))
     if finding is None and isinstance(target, ComplianceEntry) and target.status != ComplianceStatus.NOT_VERIFIABLE:
         raise ValueError("cette exigence a déjà un statut")
-    why = _said(raw, "why", required=finding is not None)
+    if verdict == "not_applicable" and applicability.strip().casefold().startswith("toujours"):
+        raise ValueError("le référentiel applique cette exigence à toute application : `nothing_found` si la preuve manque")
+    why = _said(raw, "why", required=finding is not None or verdict == "not_applicable")
     scenario = _said(raw, "scenario", required=verdict == "confirmed")
     fix = _said(raw, "fix", required=verdict in ("confirmed", "nuanced"))
     grave = finding is not None and finding.severity in _GRAVE
@@ -207,6 +220,8 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
     if leak := contains_unredacted_secret(" ".join([why, scenario, fix, counter, *terms])):
         raise ValueError(f"secret en clair ({', '.join(leak)}) : le décrire sans le citer")
     counts = count_terms(root, terms)
+    if verdict == "not_applicable" and (seen := [f"« {t} » ({n})" for t, n in counts.items() if n]):
+        raise ValueError(f"présent dans le dépôt : {', '.join(seen)} ; l'exigence n'est donc pas sans objet, ou le texte cherché est trop large")
     return Examination(
         verdict=verdict, why=why, scenario=scenario, fix=fix, counter=counter, searches=[ExaminationSearch(term=t, matches=n) for t, n in counts.items()],
         evidence=[r for r, _d, _t in found], digests=[d for _r, d, _t in found], proofs_read=_proofs_read(finding, [r for r, _d, _t in found]) if finding else 0,
@@ -231,6 +246,7 @@ def record_examinations(audit_results_path: str | Path, source_path: str | Path,
     if not 1 <= len(examinations) <= 20:
         raise AuditError(ErrorCode.INVALID_INPUT, "`examinations` attend de 1 à 20 relectures par appel.")
     target, results = _load_audit_results(audit_results_path)
+    catalog = all_requirements()
     accepted, refused = [], []
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         for raw in examinations:
@@ -242,7 +258,7 @@ def record_examinations(audit_results_path: str | Path, source_path: str | Path,
                     (c for c in results.compliance_matrix if c.req_id == key), None)
                 if item is None:
                     raise ValueError("ni un constat ni une exigence de cet audit")
-                item.examination = _examine(raw, item, Path(root), examiner)
+                item.examination = _examine(raw, item, Path(root), examiner, known.applicability if (known := catalog.get(key)) else "")
                 accepted.append(key)
             except ValidationError as exc:
                 refused.append({"id": key, "reason": exc.errors()[0]["msg"]})
@@ -291,6 +307,8 @@ def examination_rows(e: Examination, proofs: int = 0) -> list[tuple[str, str]]:
 def search_sentence(c: ComplianceEntry) -> str:
     """Ce qu'un LLM a cherché pour une exigence restée sans preuve : une absence documentée vaut mieux qu'un « non vérifiable »."""
     e = c.examination
+    if e and e.verdict == "not_applicable" and c.status == ComplianceStatus.NOT_VERIFIABLE:
+        return f"Un LLM propose « sans objet », à confirmer par une personne : {e.why} {e.counter} Textes cherchés : {_search_text(e)}."
     return f"Recherche par un LLM, sans résultat probant : {e.counter} Textes cherchés : {_search_text(e)}." if e and c.status == ComplianceStatus.NOT_VERIFIABLE else ""
 
 
@@ -298,4 +316,4 @@ def examination_text(e: Examination | None, proofs: int = 0) -> str:
     return "\n".join(f"{label} : {text}" for label, text in examination_rows(e, proofs)) if e else ""
 
 
-__all__ = ["VERDICT_FR", "build_audit_plan", "examination_rows", "examination_sentence", "examination_stats", "examination_text", "record_examinations", "search_sentence", "still_valid"]
+__all__ = ["VERDICT_FR", "build_audit_plan", "examination_rows", "examination_sentence", "examination_stats", "examination_text", "proposed_not_applicable", "record_examinations", "search_sentence", "still_valid"]

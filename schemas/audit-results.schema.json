@@ -351,7 +351,8 @@
             "confirmed",
             "nuanced",
             "refuted",
-            "nothing_found"
+            "nothing_found",
+            "not_applicable"
           ],
           "title": "Verdict",
           "type": "string"

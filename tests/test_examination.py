@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace as bootstrap_audit
+from myarchitec.report_mcp.dossier_front import write_dossier_front
 from myarchitec.report_mcp.examination import _merged, build_audit_plan, record_examinations
 from myarchitec.report_mcp.report_generator import generate_report
 from myarchitec.report_mcp.review_queue import build_review_queue
@@ -122,3 +123,20 @@ def test_reading_survives_a_new_analysis_only_if_the_code_did_not_move(audit: tu
 
 def test_overlapping_passages_are_read_once() -> None:
     assert _merged(["a.yml:13-31", "b.java:4", "a.yml:16-40", "a.yml:60-70", "c.tf"]) == ["c.tf", "a.yml:13-40", "a.yml:60-70", "b.java:4"]
+
+
+def test_not_applicable_needs_a_real_absence(audit: tuple[Path, Path]) -> None:
+    repo, results = audit
+    before = _load(results)["summary"]
+    raw = {"id": "STD-013", "verdict": "not_applicable", "why": "La boutique n'échange aucun message : tout passe par ses pages web.",
+           "counter": "Aucun client de messagerie dans les dépendances ni le code.", "counter_terms": ["kafka", "rabbitmq"]}
+    for bad, reason in (({"counter_terms": ["kafka", "actuator"]}, "« actuator »"), ({"id": "STD-016"}, "toute application"), ({"why": ""}, "`why`")):
+        assert reason in record_examinations(results, repo, [{**raw, **bad}])["refused"][0]["reason"]
+    assert record_examinations(results, repo, [raw])["accepted"] == ["STD-013"]
+    data = _load(results)
+    assert data["summary"] == before, "une proposition ne change ni le statut ni la couverture"
+    assert "sans objet" in next(i for i in build_review_queue(results)["items"] if i["id"] == "STD-013")["examination"].casefold()
+    front = write_dossier_front(results.parent, "shop")
+    assert "sans objet" in Path(front["synthesis_md"]).read_text(encoding="utf-8")
+    questions = Path(front["questions_md"]).read_text(encoding="utf-8")
+    assert "Exigences proposées « sans objet » (1)" in questions and questions.count("`STD-013`") == 1

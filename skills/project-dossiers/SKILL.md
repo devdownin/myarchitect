@@ -7,15 +7,16 @@ description: Produit les dossiers d'un projet déjà codé - architecture applic
 
 ## Entrées attendues
 - `source_path` : dépôt ou dossier du projet, lu seulement.
-- `output_dir` : dossier des livrables. Un sous-dossier par document : `daa`, `dat`, `dex`.
+- `output_dir` : dossier des livrables. Sous-dossiers `daa`, `dat`, `dex`.
 
 ## Procédure
 1. Si aucun audit n'existe dans `output_dir`, appeler `run_pre_audit(source_path=..., output_dir=...)`.
 2. Comprendre le code avant de générer :
    - `get_reading_plan(source_path=..., output_dir=...)` donne les lignes à lire ; `read_source_slice` les lit, `search_code` suit un appel.
-   - `record_code_notes(source_path=..., output_dir=..., notes=[...], reader="<modèle>")` : `quote` se copie mot pour mot ; corriger une note refusée.
-   - Recommencer jusqu'à `coverage` complet, ou dire ce qui reste. Ajouter les `risk`, `decision`, `error` et `operation` vus.
-   - Raconter : `get_story_brief`, puis `record_application_story`. Des phrases qui relient et expliquent, jamais un inventaire.
+   - `record_code_notes(source_path=..., output_dir=..., notes=[...], reader="<modèle>")` : `quote` se copie mot pour mot ; corriger un refus ; reporter `to_cover` dans `covers`.
+   - DEX : une note `procedure` (`covers: ["OPS-001"]`) ou `incident` (`covers: ["base"]`) donne un brouillon tiré des manifestes, `<à préciser>` là où ils se taisent. Une personne l'adopte, jamais l'agent.
+   - Recommencer jusqu'à `coverage` complet, ou dire ce qui reste. Noter aussi `risk`, `decision`, `error`, `operation`.
+   - Raconter : `get_story_brief`, puis `record_application_story`. Des phrases, jamais un inventaire.
    - Plusieurs dépôts d'une application : `source_path` = leur dossier commun, lire les deux côtés de chaque `exchange`, puis `generate_application_dossier`.
 3. Générer seulement les documents demandés ; sans précision, les trois :
    - `generate_daa(source_path=..., output_dir="<output_dir>/daa")`
@@ -23,7 +24,7 @@ description: Produit les dossiers d'un projet déjà codé - architecture applic
    - `generate_dex(source_path=..., output_dir="<output_dir>/dex")`
 4. Réunir le tout avec `build_project_dossier(output_dir=...)` : sommaire, synthèse et questions ouvertes.
 5. Contrôler avec `validate_dossier_consistency(output_dir=..., source_path=...)` et corriger la source d'un écart, pas le document.
-6. Rapporter, pour chaque document, son état puis ce qui lui manque : `blocking` du DEX, `human_validations_required` du DAT, `questions` du DAA.
+6. Rapporter l'état de chaque document et ce qui lui manque : `blocking` du DEX, `human_validations_required` du DAT, `questions` du DAA.
 
 ## Compléter un document
 - L'exploitation se déclare dans `myarchitec.dex.yml`, passé ensuite par `data_path`. Les réponses aux questions vont dans `myarchitec.answers.yml`.
@@ -36,4 +37,4 @@ description: Produit les dossiers d'un projet déjà codé - architecture applic
 - Limites : un document généré est un brouillon. Un contrôle `skipped` n'est pas un contrôle réussi.
 
 ## Exemple
-> « Produis le DAT et le dossier d'exploitation de `/target` dans `/audit-output`. »
+> « Produis le DAT et le DEX de `/target`. »

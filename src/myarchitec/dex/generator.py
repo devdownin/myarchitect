@@ -12,11 +12,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+from myarchitec.common.code_notes import CodeNote
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import use_project
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 
+from .drafts import DRAFTS_FILENAME, drafts, drafts_yaml
 from .facts import collect_facts
 from .inputs import DEX_FILENAME, DexInput, load_dex_input, template
 from .priorities import priorities
@@ -50,12 +52,16 @@ def generate_dex(source_path: str | Path, output_dir: str | Path, ref: str | Non
         profile = build_profile(declared, facts)
         quality = assess(declared, facts, profile, day)
         quality["reserves"] = [*notes, *quality["reserves"]]
-        quality["priorities"] = priorities(declared, quality)
+        need = quality["applicable"]
+        proposed = {"procedures": drafts(project.code_notes, "procedure", need["procedures"], {p.id for p in declared.procedures}),
+                    "incidents": drafts(project.code_notes, "incident", need["incidents"], {s.scenario for s in declared.incidents if s.scenario})}
+        quality["priorities"] = priorities(declared, quality, proposed["procedures"], proposed["incidents"])
         k = {"schema_version": SCHEMA_VERSION, "standard": {"reference": STANDARD_REF, "version": STANDARD_VERSION},
              "project_name": project_name or declared.identity.name or project.config.project_name or facts["project_name"],
              "generated_at": day.isoformat(), "source": facts["source"], "input_file": input_file, "profile": profile, "quality": quality,
              "story": project.story.model_dump(mode="json", exclude_defaults=True) if project.story else None, "outdated_evidence": sorted(project.outdated),
-             "code_notes": [n.model_dump(mode="json") for n in project.code_notes if n.kind in ("operation", "error", "security", "flow")]}
+             "code_notes": [n.model_dump(mode="json") for n in project.code_notes if n.kind in ("operation", "error", "security", "flow")],
+             "drafts": {part: {key: n.model_dump(mode="json") for key, n in found.items()} for part, found in proposed.items()}}
         return _write(out, k, declared, facts, chosen, day)
 
 
@@ -73,6 +79,12 @@ def _write(out: Path, k: dict[str, Any], declared: DexInput, facts: dict[str, An
             raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, f"Secret détecté dans les données du DEX ({', '.join(found)}).")
         (out / "dex-knowledge.json").write_text(payload + "\n", encoding="utf-8")
         files["json"] = str(out / "dex-knowledge.json")
+    if any(k["drafts"].values()):
+        found = {part: {key: CodeNote.model_validate(n) for key, n in rows.items()} for part, rows in k["drafts"].items()}
+        (out / DRAFTS_FILENAME).write_text(drafts_yaml(found["procedures"], found["incidents"]), encoding="utf-8")
+        files["drafts"] = str(out / DRAFTS_FILENAME)
+    else:
+        (out / DRAFTS_FILENAME).unlink(missing_ok=True)
     if "docx" in formats:
         from .docx import write_dex_docx
 
