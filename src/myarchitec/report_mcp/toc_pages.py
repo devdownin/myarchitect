@@ -47,6 +47,24 @@ def _entries(doc) -> list[tuple[str, object]]:
     return out
 
 
+def run_soffice_to_pdf(soffice: str, sources: Iterable[Path], outdir: Path, timeout: int = 120) -> str:
+    """Convertit des Word en PDF dans ``outdir`` ; rend ce que LibreOffice a dit, utile s'il manque un PDF.
+
+    Chaque appel a son profil jetable. Le profil par défaut vit dans ``$HOME`` : LibreOffice ne démarre pas s'il
+    est en lecture seule (pré-audit isolé), et deux conversions simultanées se le disputent, l'une rendant 0 sans PDF.
+    """
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        try:
+            proc = subprocess.run([soffice, f"-env:UserInstallation={Path(profile).as_uri()}", "--headless", "--convert-to", "pdf",
+                                   "--outdir", str(outdir), *map(str, sources)],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return f"délai de {timeout} s dépassé"
+        except OSError as exc:
+            return str(exc)
+    return (proc.stderr.strip() or proc.stdout.strip() or f"code de sortie {proc.returncode}")[-500:]
+
+
 def fill_toc_page_numbers(paths: Iterable[str | Path | None], timeout: int = 120) -> int:
     """Écrit les numéros de page dans le sommaire de chaque Word ; rend le nombre de documents complétés."""
     soffice = shutil.which("soffice")
@@ -60,11 +78,7 @@ def fill_toc_page_numbers(paths: Iterable[str | Path | None], timeout: int = 120
         for i, (path, _doc) in enumerate(docs):
             sources.append(Path(tmp) / f"{i}.docx")  # deux livrables peuvent porter le même nom
             shutil.copyfile(path, sources[-1])
-        try:
-            subprocess.run([soffice, f"-env:UserInstallation={(Path(tmp) / 'profil').as_uri()}", "--headless", "--convert-to", "pdf",
-                            "--outdir", tmp, *map(str, sources)], capture_output=True, check=False, timeout=timeout)
-        except (OSError, subprocess.TimeoutExpired):
-            pass  # les documents déjà convertis restent utilisables
+        run_soffice_to_pdf(soffice, sources, Path(tmp), timeout)  # en cas d'échec, les documents déjà convertis servent
         for source, (path, doc) in zip(sources, docs, strict=True):
             pdf = source.with_suffix(".pdf")
             outline = _outline(pdf) if pdf.is_file() else []

@@ -309,6 +309,7 @@ def register_tools(
                 "overview": boot["overview"],
                 "files": files,
                 "qa_valid": rep.get("qa_valid"),
+                "limitations": rep.get("limitations") or [],
                 "dat": dat_res,
             }
             urls = build_served_report_urls(server, files)
@@ -953,7 +954,7 @@ def register_tools(
                 convert_pdf=convert_pdf,
                 audience=audience,
             )
-            audit_files = (res.get("audit") or {}).get("files") or {}
+            audit_files = (res.get("audit") or {}).get("generated_files") or {}
             specs_info = res.get("specs") or {}
             urls = build_served_report_urls(
                 server,
@@ -961,8 +962,10 @@ def register_tools(
                     "index": res.get("index_path"),
                     "graph": res.get("graph_path"),
                     "audit_docx": audit_files.get("docx"),
+                    "audit_pdf": audit_files.get("pdf"),
                     "dashboard_html": audit_files.get("html"),
                     "specs_docx": specs_info.get("docx_path"),
+                    "specs_pdf": specs_info.get("pdf_path"),
                     "specs_html": specs_info.get("html_path"),
                 },
             )
