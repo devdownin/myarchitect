@@ -40,10 +40,13 @@ READ_ONLY_ANNOTATIONS = ToolAnnotations(
 
 
 TOOLSET_GROUPS: dict[str, set[str]] = {
-    "core": {"server_info", "read_source_slice"},
+    "core": {"server_info", "read_source_slice", "search_code"},
     "audit": {
         "server_info",
         "read_source_slice",
+        "search_code",
+        "get_reading_plan",
+        "record_code_notes",
         "repository_inventory",
         "dependency_graph",
         "architecture_map",
@@ -84,6 +87,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
     "specs": {
         "server_info",
         "read_source_slice",
+        "search_code",
+        "get_reading_plan",
+        "record_code_notes",
         "discover_topology",
         "extract_spec_surfaces",
         "data_model_graph",
@@ -103,6 +109,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
     "dat": {
         "server_info",
         "read_source_slice",
+        "search_code",
+        "get_reading_plan",
+        "record_code_notes",
         "generate_dat",
         "generate_dex",
         "compare_dat",
@@ -116,6 +125,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
     "kafka": {
         "server_info",
         "read_source_slice",
+        "search_code",
         "kafka_flow_graph",
         "kafka_landscape",
         "import_kafka_crosscheck",
@@ -124,6 +134,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
     "argos": {
         "server_info",
         "read_source_slice",
+        "search_code",
         "commit_impact",
         "propose_nfr_candidates",
         "extract_nfr_specs",

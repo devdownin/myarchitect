@@ -25,6 +25,8 @@ from myarchitec.report_mcp.docx_theme import (
 )
 from myarchitec.report_mcp.template_builder import build_default_template, default_template_path
 
+from .generator import _origin
+
 from .blocks import parse_blocks
 from .figures import LANDSCAPE, RenderedFigure, render_figure
 
@@ -72,11 +74,12 @@ def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -
         ensure_a4_section(section)
         set_header_text(section, f"Architecture applicative — {project}")
     src, comp, model = knowledge["source"], knowledge["components"], knowledge["data_model"]["summary"]
+    origin = _origin(knowledge)
     meta = [["Projet", f"`{project}`"], ["Date", knowledge["generated_at"]]]
     if src["commit"]:
         meta.append(["Version analysée", f"`{src['commit'][:8]}`" + (f" (branche `{src['branch']}`)" if src["branch"] else "")])
     meta += [["Taille", f"{comp['total']} composants, {len(knowledge['interfaces']['endpoints'])} points d'entrée HTTP, {model['entities']} entités"],
-             ["Origine", "Lecture statique du code, sans LLM. Chaque ligne cite sa preuve."],
+             ["Origine", f"{origin[0].upper()}{origin[1:]}. Chaque ligne cite sa preuve."],
              ["Questions ouvertes", str(len(knowledge["questions"]))]]
     add_cover_page(doc, doc_title=DOC_TITLE, project_name=project, meta_rows=meta)
 

@@ -88,6 +88,9 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
     dat_srv = create_unified_server(profile="read-only", toolsets=["dat"])
     dat_tools = {t.name for t in asyncio.run(dat_srv.list_tools())}
     assert dat_tools == {
+        "search_code",
+        "get_reading_plan",
+        "record_code_notes",
         "server_info",
         "read_source_slice",
         "generate_dat",

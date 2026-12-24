@@ -7,7 +7,7 @@ Ce guide explique comment brancher les skills [`software-architecture-audit`](..
 > | Besoin | Mode recommandé | Pourquoi ? |
 > |---|---|---|
 > | **Analyser vite en local ou sans LLM** | CLI `myarchitec` + Studio (`myarchitec ui`) | Déterministe, 100 % offline, idéal pour démarrer en 2 min |
-> | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 62 outils MCP + 14 skills en lecture seule |
+> | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 65 outils MCP + 14 skills en lecture seule |
 > | **Contrôler chaque Pull Request automatiquement** | GitHub Actions (`pre-audit`, `impact-pr`) | Zéro coût LLM, détection `STALE` et portes qualité bloquantes |
 > | **Exécuter en environnement isolé / air-gapped** | Docker (`docker-compose.audit.yml`) | Cible montée `:ro`, réseau coupé, image GHCR reproductible |
 > | **Gouverner une équipe avec validation humaine** | Stack `Kex-anHarness` + MCP HTTP (`--serve-reports`) | Politique `governed-only`, Bearer/OIDC, cache lecture et galerie `/reports/` |

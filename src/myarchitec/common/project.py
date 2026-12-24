@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 
 from .answers import ANSWERS_FILENAME, DEFAULT_VALIDITY_DAYS, AnswerBook, merge_books, parse_answers
+from .code_notes import NOTES_FILENAME, CodeNote, current_notes, load_notes
 from .errors import AuditError, ErrorCode
 from .evidence_links import EvidenceLinker, build_linker
 from .exclusions import project_excludes
@@ -134,6 +135,9 @@ class ProjectContext:
     answers: AnswerBook = field(default_factory=AnswerBook)
     linker: EvidenceLinker | None = None
     logo: bytes | None = None
+    # Lectures du code par un LLM (`code-notes.json` du dossier de sortie), et celles que le code a rendues caduques.
+    code_notes: list[CodeNote] = field(default_factory=list)
+    stale_notes: list[CodeNote] = field(default_factory=list)
 
     def link_html(self, page: str) -> str:
         return self.linker.html(page) if self.linker else page
@@ -202,6 +206,8 @@ def load_project(source: str | Path, *, ref: str | None = None, output_dirs: Seq
             if path.is_file() and path.resolve() != (base / ANSWERS_FILENAME).resolve():
                 texts.append((f"{folder.name}/{ANSWERS_FILENAME}", path.read_text(encoding="utf-8-sig", errors="replace")))
         ctx.answers = merge_books([parse_answers(t, n, validity_days=ctx.config.answers_validity_days) for n, t in texts])
+        if (notes := next((Path(d) for d in output_dirs if (Path(d) / NOTES_FILENAME).is_file()), None)) is not None:
+            ctx.code_notes, ctx.stale_notes = current_notes(load_notes(notes), _reader(root, root, at))
 
     if descriptor.kind == SourceKind.GIT_REMOTE:
         with IsolatedWorkspace(descriptor) as root:

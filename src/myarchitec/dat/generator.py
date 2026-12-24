@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 import yaml
 
+from myarchitec.common.code_notes import DOCUMENT_KINDS, render_notes, stale_line
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.project import current_project, use_project
@@ -543,6 +544,20 @@ def regenerate_dat_from_snapshot(
     return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)
 
 
+def _with_code_notes(markdown: str) -> str:
+    """Ajoute les lectures du code par un LLM avant les annexes ; sans lecture, le document ne change pas."""
+    project = current_project()
+    if project is None:
+        return markdown
+    kinds = DOCUMENT_KINDS["dat"]
+    body = [*render_notes(project.code_notes, kinds), *stale_line(project.stale_notes, kinds)]
+    if not body:
+        return markdown
+    section = "\n".join(["## Lecture du code par un LLM", "", *body])
+    at = re.search(r"^## Annexe", markdown, re.MULTILINE)
+    return f"{markdown[: at.start()]}{section}\n{markdown[at.start() :]}" if at else f"{markdown.rstrip()}\n\n{section}"
+
+
 def render_dat_outputs(
     model: ArchitectureKnowledgeModel,
     output_dir: str | Path,
@@ -564,6 +579,7 @@ def render_dat_outputs(
         forbid_secrets=True,
     )
     rendered_md = re.sub(r"\n{3,}", "\n\n", rendered_md)
+    rendered_md = _with_code_notes(rendered_md)
     _validate_rendered_dat_markdown(rendered_md, model)
 
     generated: dict[str, str] = {}

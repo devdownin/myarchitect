@@ -11,6 +11,7 @@ from datetime import date
 import re
 from typing import Any
 
+from myarchitec.common.code_notes import CodeNote, notes_banner, notes_table
 from myarchitec.common.redaction import redact_text
 
 from .inputs import DexInput, ProcedureSheet
@@ -369,7 +370,7 @@ class _Doc:
         elif self.f["health"]:
             out += _table(["Point de contrôle", "Preuve"], [(f"`{h['path']}`", _ev(h["evidence"])) for h in self.f["health"]])
         out += _note("un redémarrage ne remplace pas un diagnostic ; pas d'arrêt forcé hors procédure d'urgence.")
-        return out
+        return out + self.reading("Comportement au démarrage, à l'arrêt et en surveillance, lu dans le code", self.notes("operation"))
 
     # --- Rubriques par plateforme -----------------------------------------------------------------
     def _service(self, runtime: str) -> str:
@@ -500,7 +501,16 @@ class _Doc:
         out += ["### 16.3 À collecter avant l'escalade", "", "- horodatage avec fuseau, environnement, composant et version ;", "- symptômes, impact et périmètre ;",
                 "- logs, métriques et traces de la période, identifiant de corrélation ;", "- changements récents, commandes exécutées et résultats.", "",
                 *_note("ni dump, ni configuration sensible, ni donnée personnelle dans un ticket.")]
-        return out
+        # Un flux n'intéresse l'astreinte que par ce qui arrive quand il échoue.
+        flows = [n.model_copy(update={"statement": n.errors}) for n in self.notes("flow") if n.errors]
+        return out + self.reading("16.4 Comportement en erreur, lu dans le code", [*self.notes("error"), *flows])
+
+    def notes(self, kind: str) -> list[CodeNote]:
+        return [n for x in self.k.get("code_notes") or [] if (n := CodeNote.model_validate(x)).kind == kind]
+
+    def reading(self, title: str, notes: list[CodeNote]) -> list[str]:
+        """Lectures du code par un LLM. Elles aident au diagnostic, mais ne remplissent aucun champ et ne changent pas la note."""
+        return [f"### {title}", "", notes_banner(notes), "", *notes_table(notes)] if notes else []
 
     def asynchronous(self) -> list[str]:
         rows = [(b.name, b.type, b.schedule, b.duration, b.volume, b.dependencies, b.owner, b.replay, NONE) for b in self.d.batches]
@@ -531,7 +541,7 @@ class _Doc:
             out.append(f"- {label} : {self.said(topic) or MISSING}")
         old = [v for v in self.f["versions"] if v["status"] in ("eol", "approaching_eol")]
         out += [f"- {v['technology']} `{v['version']}` : fin de support le {v['eol_date']} (`{v['evidence_path']}`)" for v in old]
-        return [*out, ""]
+        return [*out, "", *self.reading("Contrôles d'accès, lus dans le code", self.notes("security"))]
 
     def changes(self) -> list[str]:
         return ["Chaque changement a une fiche : référence, versions source et cible, fenêtre, risque, sauvegarde, contrôles de succès et retour arrière.", "",

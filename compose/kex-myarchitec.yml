@@ -50,6 +50,7 @@ kex:
           discover_topology: 5m
           extract_spec_surfaces: 5m
           read_source_slice: 5m
+          search_code: 5m
           compare_dat: 5m
           get_review_queue: 2m
           list_audits: 2m

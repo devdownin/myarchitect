@@ -33,6 +33,7 @@ from .kafka_flow import extract_kafka_flow
 from .kafka_landscape import extract_kafka_landscape
 from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
+from .reading_plan import build_reading_plan, search_code
 from .supervision_export import export_supervision_manifests
 from .spec_surfaces import extract_specification_surfaces
 from .data_model import extract_data_model
@@ -67,6 +68,8 @@ IMPLEMENTED_TOOLS = [
     "extract_nfr_specs",
     "export_supervision_manifest",
     "read_source_slice",
+    "search_code",
+    "get_reading_plan",
     "system_landscape",
 ]
 
@@ -627,7 +630,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         description=(
             "Lit en lecture seule une plage de lignes bornée d'un fichier du dépôt cible "
             "(avec protection anti path-traversal et masquage automatique des secrets). "
-            "Indispensable pour les agents distants (HTTP) qui qualifient les indices F-AUTO-*."
+            "Indispensable pour les agents distants (HTTP) qui qualifient les indices F-AUTO-*. `max_lines` : 200 par défaut, 600 au plus."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -651,7 +654,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 raw_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
                 total = len(raw_lines)
                 s_idx = max(1, int(start_line))
-                cap = max(1, min(int(max_lines), 200))
+                cap = max(1, min(int(max_lines), 600))
                 e_idx = min(total, max(s_idx, int(end_line)), s_idx + cap - 1)
                 slice_text = "\n".join(
                     f"{ln}: {raw_lines[ln - 1]}" for ln in range(s_idx, e_idx + 1)
@@ -666,6 +669,53 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                     "redacted_secrets_count": redacted.redaction_count,
                     "excerpt": redacted.text,
                 }
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="search_code",
+        description=(
+            "Cherche jusqu'à 10 textes exacts (casse ignorée, sans expression rationnelle) dans les fichiers du dépôt et renvoie "
+            "`chemin`, ligne et texte, secrets masqués. Sert à suivre un appel, une constante ou un message d'erreur avant de lire "
+            "le passage avec `read_source_slice`. Tests exclus par défaut."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def search_code_tool(
+        source_path: str,
+        terms: list[str],
+        path_contains: str = "",
+        include_tests: bool = False,
+        context: int = 0,
+        limit: int = 40,
+        cursor: str | None = None,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return search_code(source_path, terms, ref=ref, path_contains=path_contains, include_tests=include_tests, context=context,
+                               limit=limit, cursor=cursor)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_reading_plan",
+        description=(
+            "Dit à l'agent quoi lire pour comprendre l'application : objet, règles, traitements, erreurs, sécurité, exploitation, "
+            "avec les lignes exactes et ce qu'il faut expliquer. Avec `output_dir`, écarte ce qui est déjà expliqué dans `code-notes.json`, "
+            "signale les lectures périmées et les exigences d'audit sans preuve. Rendre ensuite les explications par `record_code_notes`."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_reading_plan_tool(
+        source_path: str,
+        output_dir: str | None = None,
+        limit: int = 10,
+        cursor: str | None = None,
+        include_done: bool = False,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return build_reading_plan(source_path, output_dir, ref=ref, limit=limit, cursor=cursor, include_done=include_done)
         except AuditError as exc:
             return exc.to_dict()
 

@@ -878,6 +878,64 @@ def _analyze(
     return result
 
 
+def _code_notes_command(args: argparse.Namespace) -> int:
+    from myarchitec.common.code_notes import current_notes, load_notes, review_notes
+    from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+    from myarchitec.repo_mcp.reading_plan import build_reading_plan, record_source_notes, source_reader
+
+    folder = Path(args.output_dir).expanduser()
+    if (args.plan or args.import_file) and not args.source:
+        raise AuditError(ErrorCode.INVALID_INPUT, "`--source` est nécessaire avec `--plan` et `--import`.")
+    if args.import_file:
+        try:
+            data = json.loads(Path(args.import_file).expanduser().read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise AuditError(ErrorCode.INVALID_INPUT, f"`{args.import_file}` est illisible.") from exc
+        notes = data.get("notes") if isinstance(data, dict) else data
+        if not isinstance(notes, list) or not notes:
+            raise AuditError(ErrorCode.INVALID_INPUT, "Une liste de lectures est attendue.")
+        results = [record_source_notes(args.source, folder, notes[i : i + 40], reader=args.reader, ref=args.ref) for i in range(0, len(notes), 40)]
+        refused = [{**r, "index": r["index"] + 40 * i} for i, res in enumerate(results) for r in res["refused"]]
+        accepted = [a for res in results for a in res["accepted"]]
+        if args.json:
+            print(json.dumps({"accepted": accepted, "refused": refused, "coverage": results[-1]["coverage"]}, indent=2, ensure_ascii=False))
+        else:
+            print(f"{len(accepted)} lecture(s) enregistrée(s), {len(refused)} refusée(s).")
+            for r in refused:
+                print(f"  - {r['subject'] or 'lecture ' + str(r['index'] + 1)} : {r['reason']}")
+        return 1 if refused else 0
+    for ids, decision in ((args.validate, "validated"), (args.reject, "rejected")):
+        if ids:
+            chosen = {n.id for n in load_notes(folder) if n.review == "pending"} if ids == ["all"] else set(ids)
+            print(f"{review_notes(folder, chosen, decision, args.author)} lecture(s) {'validée(s)' if decision == 'validated' else 'rejetée(s)'}. "
+                  "Régénérer les documents pour les mettre à jour.")
+    if args.validate or args.reject:
+        return 0
+    if args.plan:
+        plan = build_reading_plan(args.source, folder, ref=args.ref, limit=20)
+        if args.json:
+            print(json.dumps(plan, indent=2, ensure_ascii=False))
+            return 0
+        c = plan["coverage"]
+        print(f"Passages expliqués : {c['explained']}/{c['total']}")
+        for t in plan["next"]:
+            print(f"  - {t['kind']:<9} {t['subject']} : {', '.join(t['read'])}")
+        return 0
+    notes, stale = load_notes(folder), []
+    if args.source:
+        with IsolatedWorkspace(resolve_source(args.source, ref=args.ref)) as root:
+            stale = current_notes(notes, source_reader(root))[1]
+    gone = {n.id for n in stale}
+    if args.json:
+        print(json.dumps([{**n.model_dump(mode="json"), "stale": n.id in gone} for n in notes], indent=2, ensure_ascii=False))
+        return 0
+    state = {"pending": "à valider", "validated": "validée", "rejected": "rejetée"}
+    print(f"{len(notes)} lecture(s) dans {folder}")
+    for n in notes:
+        print(f"  - {n.id} [{'périmée' if n.id in gone else state[n.review]}] {n.kind} {n.subject}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="myarchitec",
@@ -1408,6 +1466,21 @@ def main(argv: list[str] | None = None) -> int:
     p_val_dos.add_argument("--source", default=None, help="Chemin vers le dépôt source pour vérifier API/preuves.")
     p_val_dos.add_argument("--baseline", default=None, help="Dossier baseline pour vérifier la reproductibilité du diff.")
     p_val_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_notes = sub.add_parser(
+        "code-notes",
+        help="Lectures du code par un LLM : plan de lecture, import, validation humaine.",
+    )
+    p_notes.add_argument("output_dir", help="Dossier des livrables (contient `code-notes.json`).")
+    p_notes.add_argument("--source", default=None, help="Dépôt analysé ; nécessaire pour --plan et --import, et pour repérer les lectures périmées.")
+    p_notes.add_argument("--plan", action="store_true", help="Affiche les prochains passages à lire et l'avancement.")
+    p_notes.add_argument("--import", dest="import_file", default=None, help="Fichier JSON de lectures (liste, ou objet avec `notes`).")
+    p_notes.add_argument("--reader", default="", help="Nom du modèle qui a rédigé les lectures importées.")
+    p_notes.add_argument("--validate", nargs="+", default=[], metavar="ID", help="Valide ces lectures (`all` pour toutes celles en attente).")
+    p_notes.add_argument("--reject", nargs="+", default=[], metavar="ID", help="Rejette ces lectures : elles quittent les documents.")
+    p_notes.add_argument("--author", default="", help="Nom de la personne qui valide ou rejette.")
+    p_notes.add_argument("--ref", default=None, help="Référence Git à lire.")
+    p_notes.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_sland = sub.add_parser(
         "system-landscape",
@@ -2061,6 +2134,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Relevé partiel : {s['limits']} élément(s) non résolu(s), listés dans le JSON")
         print("Fichiers : " + ", ".join([*model["artifacts"]["mmd_files"], model["artifacts"]["json"]]))
         return 2 if failed else 0
+
+    if args.command == "code-notes":
+        try:
+            return _code_notes_command(args)
+        except AuditError as exc:
+            print(f"Erreur : {exc.message}", file=sys.stderr)
+            return 1
 
     if args.command == "kafka-flow":
         from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow

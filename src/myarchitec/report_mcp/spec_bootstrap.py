@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.code_notes import CodeNote, find_note, level_of
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
@@ -595,6 +597,7 @@ def build_draft_spec_data(
     audit_data: dict[str, Any] | None = None,
     project_name: str | None = None,
     nfr_candidates: list[dict[str, Any]] | None = None,
+    code_notes: list[CodeNote] | None = None,
 ) -> dict[str, Any]:
     """Assemble un dictionnaire `spec_data` complet pré-rempli à partir des extractions statiques."""
     proj = _derive_project_name(project_name, topology, audit_data, source_path)
@@ -924,7 +927,7 @@ def build_draft_spec_data(
     else:
         in_scope_list = [f"`{a.get('name')}` ({a.get('role')}, {a.get('path', '.')})" for a in apps] or ["Code source analysé statiquement."]
 
-    return {
+    draft = {
         "coverage": coverage,
         "project_name": proj,
         "topology": str(topology.get("topology") or "single_repo_local"),
@@ -969,6 +972,61 @@ def build_draft_spec_data(
         },
         "technical_risks": risks,
     }
+    return _apply_code_notes(draft, code_notes or [])
+
+
+def _apply_code_notes(draft: dict[str, Any], notes: list[CodeNote]) -> dict[str, Any]:
+    """Remplace les textes à compléter par ce que le LLM a lu ; les faits extraits (acteurs, accès, preuves) restent."""
+    if not notes:
+        return draft
+    used: set[str] = set()
+
+    def proof(own: list[str], note: CodeNote) -> list[str]:
+        return list(dict.fromkeys([*own, *(f"`{e}`" for e in note.evidence)]))
+
+    for uc in draft["use_cases"]:
+        anchor = next((f"{a['file']}:{a['start_line']}-{a['end_line']}" for a in uc.get("source_anchors") or []), "")
+        # Le titre porte la route, que le plan de lecture prend pour sujet.
+        names = [uc["symbol"], uc["title"], uc["trigger"], *re.findall(r"`([^`]+)`", f"{uc['title']} {uc['trigger']}")]
+        note = find_note(notes, "flow", names=names, ref=anchor)
+        if note is None:
+            continue
+        used.add(note.id)
+        uc["info_level"] = level_of(note)
+        uc["evidence"] = proof(uc["evidence"], note)
+        uc["main_flow"] = "\n".join([note.statement, *(f"{i}. {s}" for i, s in enumerate(note.steps, 1))])
+        uc["error_flows"] = note.errors or uc["error_flows"]
+        uc["postconditions"] = note.postconditions or uc["postconditions"]
+        if note.preconditions:
+            # Un contrôle d'accès lu dans le code ne s'efface pas devant une interprétation.
+            known = "" if "compléter" in uc["preconditions"] else uc["preconditions"] + " "
+            uc["preconditions"] = known + note.preconditions
+    rules = [n for n in notes if n.kind == "rule"]
+    for rg in draft["business_rules"]:
+        note = find_note(rules, "rule", names=[str(rg.get("symbol") or ""), *re.findall(r"`([^`]+)`", str(rg["rule"]))], ref=str(rg["evidence"]))
+        if note is None:
+            continue
+        used.add(note.id)
+        rg["info_level"] = level_of(note)
+        rg["rule"] = f"{str(rg['rule']).replace(' (contenu à détailler)', '')} : {note.statement}"
+    for note in (n for n in rules if n.id not in used):
+        path, start, end = note.ranges()[0]
+        used.add(note.id)
+        draft["business_rules"].append({
+            "id": f"RG-{len(draft['business_rules']) + 1:03d}", "rule": f"{note.subject} : {note.statement}", "values": "-", "info_level": level_of(note),
+            "evidence": f"`{note.evidence[0]}`", "symbol": note.subject,
+            "source_anchors": [{"file": path, "symbol": note.subject, "start_line": start, "end_line": end}]})
+    if purpose := next((n for n in notes if n.kind == "purpose"), None):
+        used.add(purpose.id)
+        draft["purpose"] = f"{purpose.statement} ({', '.join(f'`{e}`' for e in purpose.evidence)})"
+    if errors := [n for n in notes if n.kind == "error"]:
+        used.update(n.id for n in errors)
+        draft["degraded_modes"] = [f"{n.subject} : {n.statement} ({', '.join(f'`{e}`' for e in n.evidence)})" for n in errors]
+    if done := [n for n in notes if n.id in used]:
+        readers = ", ".join(sorted({n.reader for n in done if n.reader}))
+        draft["hypotheses"].insert(0, f"[DÉDUCTION] {len(done)} textes ont été rédigés par un LLM{f' ({readers})' if readers else ''} à partir du code cité ; "
+                                      f"{sum(n.review == 'validated' for n in done)} sont validés par une personne. Les autres restent à relire.")
+    return draft
 
 
 def bootstrap_spec_workspace(
@@ -1011,6 +1069,8 @@ def bootstrap_spec_workspace(
     topo_file.write_text(redact_text(json.dumps(topo, indent=2, ensure_ascii=False)).text, encoding="utf-8")
     surf_file.write_text(redact_text(json.dumps(surf, indent=2, ensure_ascii=False)).text, encoding="utf-8")
 
+    with use_project(source_path, ref=ref, output_dirs=(out, out.parent)) as project:
+        code_notes = list(project.code_notes)
     nfr = propose_nfr_candidates(source_path, ref=ref)
     draft = build_draft_spec_data(
         topo,
@@ -1019,6 +1079,7 @@ def bootstrap_spec_workspace(
         audit_data=audit_data,
         project_name=project_name,
         nfr_candidates=nfr.get("candidates") or [],
+        code_notes=code_notes,
     )
     draft_file.write_text(redact_text(json.dumps(draft, indent=2, ensure_ascii=False)).text, encoding="utf-8")
 
@@ -1050,5 +1111,6 @@ def bootstrap_spec_workspace(
             "draft": str(draft_file),
             "registry": str(registry_file),
         },
+        "code_notes": len(code_notes),
         "rendered": rendered,
     }

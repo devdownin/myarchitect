@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [Non publié]
 
 ### Ajouté
+- **Lecture du code par le LLM, reprise dans tous les documents.** `get_reading_plan` dit à l'agent quoi lire, `search_code` l'aide à suivre un appel, `record_code_notes` enregistre ce qu'il a compris si la citation est exacte. Le DAA, le DAT, le DEX, l'audit, la synthèse et les spécifications reprennent ces lectures, signalées comme interprétation à valider. `myarchitec code-notes` affiche le plan, importe des lectures et enregistre la validation humaine. Sans lecture, les documents restent les mêmes. Voir `docs/lecture-du-code.md`.
+- `read_source_slice` lit jusqu'à 600 lignes par appel (200 par défaut).
 - **Docker Compose préréglé sur OpenRouter** (`docker-compose.openrouter.yml`) : MyArchitec et l'agent Kex raccordés, seule la clé `OPENROUTER_API_KEY` est à fournir.
 - **Kex-anHarness dans le Studio** : l'onglet Intégrations donne les étapes, teste la connexion et propose les compétences à Kex.
 - **Skill `project-dossiers`** : produire et contrôler le DAA, le DAT et le DEX d'un projet (14 skills au total).

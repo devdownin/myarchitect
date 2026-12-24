@@ -1,7 +1,8 @@
 """Générateur du dossier d'architecture applicative (DAA).
 
 Le DAA ne contient que ce que le dépôt permet d'établir. Une rubrique sans matière n'est pas imprimée :
-l'inconnue devient une question, avec la personne à qui la poser. Rien n'est rédigé par un LLM.
+l'inconnue devient une question, avec la personne à qui la poser. MyArchitec n'appelle aucun LLM : une lecture du code rédigée
+par l'agent (``code-notes.json``) est reprise si ses citations sont exactes, et signalée comme telle.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.code_notes import DOCUMENT_KINDS, CodeNote, find_note, render_notes, stale_line
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import redact_text
@@ -31,7 +33,7 @@ from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
@@ -363,6 +365,8 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
     # Une personne le dit mieux que le README : sa réponse est reprise même si la question ne se posait pas.
     asked = _questions(k, declared=bool(project and project.answers.get("application.objet")))
     k["questions"], k["answers"] = project.answers.split(asked) if project else (asked, [])
+    k["code_notes"] = [n.model_dump(mode="json") for n in project.code_notes if n.kind in DOCUMENT_KINDS["daa"]] if project else []
+    k["stale_code_notes"] = [n.model_dump(mode="json") for n in project.stale_notes if n.kind in DOCUMENT_KINDS["daa"]] if project else []
     return k
 
 
@@ -426,6 +430,9 @@ def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         out.insert(0, f"- **Objet :** {said['answer']} ({said['author']}, {said['date']})")
     elif k.get("purpose"):
         out.insert(0, f"- **Objet déclaré :** « {k['purpose']['text']} » (`{k['purpose']['evidence']}`)")
+    # Une réponse humaine l'emporte ; sinon la lecture complète la phrase du README, qui dit rarement ce que fait le code.
+    if not said and (read := next((n for n in _notes(k) if n.kind == "purpose"), None)):
+        out.insert(0, f"- **Objet, selon la lecture du code par un LLM :** {read.statement} ({', '.join(f'`{e}`' for e in read.evidence)})")
     if k["style"]:
         out.append(f"- **Style observé :** {k['style']}")
     out.append("")
@@ -542,11 +549,35 @@ def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
+def _notes(k: dict[str, Any], key: str = "code_notes") -> list[CodeNote]:
+    return [CodeNote.model_validate(n) for n in k.get(key) or []]
+
+
+def _rule_value(rule: dict[str, Any], notes: Sequence[CodeNote]) -> str:
+    """Valeur lue dans le code ; pour un composant dont on n'a que le nom, l'explication du LLM si elle existe."""
+    if rule["values"] != "-":
+        return str(rule["values"])
+    note = find_note(notes, "rule", names=re.findall(r"`([^`]+)`", str(rule["rule"])), ref=str(rule["evidence"]))
+    return f"{note.statement} (lecture LLM)" if note else "à lire"
+
+
+def _render_reading(k: dict[str, Any]) -> list[str]:
+    kinds = [x for x in DOCUMENT_KINDS["daa"] if x != "purpose"]
+    return [*render_notes(_notes(k), kinds), *stale_line(_notes(k, "stale_code_notes"), kinds)]
+
+
+def _origin(k: dict[str, Any]) -> str:
+    if k.get("code_notes"):
+        return "lecture statique du code, complétée par les lectures d'un LLM, signalées comme telles"
+    return "lecture statique du code, sans LLM"
+
+
 def _render_rules(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     out: list[str] = []
+    notes = _notes(k)
     if k["rules"]:
         out += _table(["Règle lue dans le code", "Valeur", "Preuve"],
-                      [[r["rule"].replace(" (contenu à détailler)", ""), "à lire" if r["values"] == "-" else r["values"], f"`{str(r['evidence']).strip('`')}`"] for r in k["rules"][: caps.rows]], len(k["rules"]))
+                      [[r["rule"].replace(" (contenu à détailler)", ""), _rule_value(r, notes), f"`{str(r['evidence']).strip('`')}`"] for r in k["rules"][: caps.rows]], len(k["rules"]))
     a = k["access"]
     if a["components"] or a["guarded_endpoints"]:
         out += ["### Contrôles d'accès", ""]
@@ -680,6 +711,7 @@ def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
         ("Interfaces", _render_interfaces(k, caps)),
         ("Flux principaux", _render_flows(k, caps)),
         ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
+        ("Lecture du code par un LLM", _render_reading(k)),
         ("Supervision", _render_metrics(k, caps)),
         ("Écarts et dettes", _render_gaps(k, caps)),
         ("Réponses apportées", _render_answers(k.get("answers", []))),
@@ -689,7 +721,7 @@ def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
          if k["questions"] else []),
     ]
     lines = [f"# Dossier d'architecture applicative : {k['project_name']}", "",
-             f"_Généré le {k['generated_at']} par lecture statique du code, sans LLM. Chaque ligne cite sa preuve._", ""]
+             f"_Généré le {k['generated_at']} par {_origin(k)}. Chaque ligne cite sa preuve._", ""]
     for n, (title, body) in enumerate(((t, b) for t, b in sections if b), 1):
         lines += [f"## {n}. {title}", "", *body]
     return redact_text("\n".join(lines).rstrip() + "\n", code_context=True).text
@@ -737,4 +769,4 @@ def _write_daa(out: Path, k: dict[str, Any], formats: Sequence[str]) -> dict[str
     return {"project_name": k["project_name"], "generated_files": files, "warnings": warnings,
             "summary": {"domains": len(k["domains"]), "components": k["components"]["total"],
                         "endpoints": len(k["interfaces"]["endpoints"]), "flows": len(k["flows"]), "rules": len(k["rules"]),
-                        "questions": len(k["questions"]), "metrics": k["metrics"]["summary"], **k["data_model"]["summary"]}}
+                        "questions": len(k["questions"]), "code_notes": len(k.get("code_notes") or []), "stale_code_notes": len(k.get("stale_code_notes") or []), "metrics": k["metrics"]["summary"], **k["data_model"]["summary"]}}
