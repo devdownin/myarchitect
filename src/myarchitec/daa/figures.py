@@ -59,7 +59,7 @@ class RenderedFigure:
 
 
 @lru_cache(maxsize=16384)
-def _width(text: str, size: float = FONT, bold: bool = False) -> float:
+def text_width(text: str, size: float = FONT, bold: bool = False) -> float:
     """Largeur réelle du texte, en points, avec la police effectivement utilisée."""
     if not text:
         return 0.0
@@ -69,15 +69,15 @@ def _width(text: str, size: float = FONT, bold: bool = False) -> float:
     return float(wide - bars) * size / prop.get_size_in_points()
 
 
-def _split_name(name: str, width: float, size: float = FONT, bold: bool = True) -> list[str]:
+def split_name(name: str, width: float, size: float = FONT, bold: bool = True) -> list[str]:
     """Coupe un identifiant entre ses mots (``OrderItemService``, ``a.b.c``) sans rien en retirer."""
     parts = re.findall(r"[^\s._/-]*?[a-z0-9)](?=[A-Z])|[^\s._/-]+[\s._/-]*|[\s._/-]+", name) or [name]
     lines, cur = [], ""
     for p in parts:
-        while _width(p, size, bold) > width and len(p) > 4:  # mot seul plus large que la boîte
-            cut = max(4, int(len(p) * width / _width(p, size, bold)))
+        while text_width(p, size, bold) > width and len(p) > 4:  # mot seul plus large que la boîte
+            cut = max(4, int(len(p) * width / text_width(p, size, bold)))
             lines, cur, p = [*lines, *([cur] if cur else []), p[:cut]], "", p[cut:]
-        if cur and _width(cur + p, size, bold) > width:
+        if cur and text_width(cur + p, size, bold) > width:
             lines.append(cur)
             cur = p
         else:
@@ -85,7 +85,7 @@ def _split_name(name: str, width: float, size: float = FONT, bold: bool = True) 
     return [*lines, cur] if cur else lines
 
 
-class _Canvas:
+class Canvas:
     """Repère en points, origine en haut à gauche."""
 
     def __init__(self, width: float, height: float) -> None:
@@ -145,7 +145,7 @@ def _steps(p: tuple[float, float], q: tuple[float, float]) -> list[tuple[float, 
 
 
 class _SvgCanvas:
-    """Même repère que ``_Canvas``, en SVG : texte sélectionnable, éléments nommés pour la mise en évidence."""
+    """Même repère que ``Canvas``, en SVG : texte sélectionnable, éléments nommés pour la mise en évidence."""
 
     def __init__(self, width: float, height: float) -> None:
         self.w, self.h = width, height
@@ -156,7 +156,7 @@ class _SvgCanvas:
         if not s.strip():
             return
         s = s.rstrip()
-        w = _width(s, size, bold)
+        w = text_width(s, size, bold)
         if halo:
             left = x - {"left": 0, "center": w / 2, "right": w}[ha]
             self.out.append(f'<rect x="{left - 1:.1f}" y="{y - size * 0.62:.1f}" width="{w + 2:.1f}" height="{size * 1.24:.1f}" fill="{css_color("#FFFFFF")}"/>')
@@ -210,8 +210,8 @@ def _is_screen(path: Path | None) -> bool:
     return path is not None and path.suffix == ".svg"
 
 
-def _canvas(path: Path, width: float, height: float) -> _Canvas | _SvgCanvas:
-    return _SvgCanvas(width, height) if _is_screen(path) else _Canvas(width, height)
+def _canvas(path: Path, width: float, height: float) -> Canvas | _SvgCanvas:
+    return _SvgCanvas(width, height) if _is_screen(path) else Canvas(width, height)
 
 
 # --- Schéma en couches -------------------------------------------------------------------------------------
@@ -497,7 +497,7 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
             c.text(x + (0 if not role else 13 if role in ROLES else 20), y, label, NOTE, color=SLATE, ha="left")
             x += w
     out = c.save(path)
-    _set_print_width(out, full[0] * scale)
+    set_print_width(out, full[0] * scale)
     return RenderedFigure(out, landscape, height=full[1] * scale)
 
 
@@ -510,7 +510,7 @@ def _legend_rows(nodes: list[_Node], edges: list[_Edge], legend: str, room: floa
     rows: list[list[tuple[str, str, float]]] = [[]]
     x = 0.0
     for role, label in items:
-        w = _width(label, NOTE) + (0 if not role else 13 if role in ROLES else 20) + 16
+        w = text_width(label, NOTE) + (0 if not role else 13 if role in ROLES else 20) + 16
         if x and x + w - 16 > room:
             rows.append([])
             x = 0.0
@@ -519,7 +519,7 @@ def _legend_rows(nodes: list[_Node], edges: list[_Edge], legend: str, room: floa
     return rows if rows[0] else []
 
 
-def _set_print_width(path: Path, points: float) -> None:
+def set_print_width(path: Path, points: float) -> None:
     """Inscrit dans le PNG la résolution qui donne ``points`` de large une fois posé dans Word."""
     if _is_screen(path):
         return
@@ -540,8 +540,8 @@ def _matrix(names: list[str], edges: list[_Edge], path: Path) -> RenderedFigure:
     pairs = {(int(e.source), int(e.target)) for e in edges if e.source != e.target}
     cell = 14.0
     room = 260.0 if _is_screen(path) else PORTRAIT[0] - cell * (len(ids) + 1) - 24
-    label = min(max(_width(n, NOTE) for n in names), room)
-    wrapped = [_split_name(n, label, NOTE, bold=False) for n in names]
+    label = min(max(text_width(n, NOTE) for n in names), room)
+    wrapped = [split_name(n, label, NOTE, bold=False) for n in names]
     heights = [max(cell, len(w) * NOTE * 1.25 + 3) for w in wrapped]
     x0, y0 = label + 24, 16.0
     c = _canvas(path, x0 + cell * len(ids) + 6, y0 + sum(heights) + 6)
@@ -562,7 +562,7 @@ def _matrix(names: list[str], edges: list[_Edge], path: Path) -> RenderedFigure:
                 c.rect(x, y, cell, h, fill, BORDER_GRAY, 0.4, 3)
         y += h
     out = c.save(path)
-    _set_print_width(out, c.w)
+    set_print_width(out, c.w)
     mutual = any((b, a) in pairs for a, b in pairs)
     return RenderedFigure(out, False, "Une case pleine : le composant de la ligne utilise celui de la colonne."
                           + (" En rouge, la dépendance va dans les deux sens." if mutual else ""), height=c.h, matrix=True)
@@ -574,8 +574,8 @@ def _components(src: str, path: Path, only_landscape: bool = False) -> RenderedF
     if len(edges) <= MAX_ARROWS:
         nodes = []
         for i, name in names.items():
-            lines = _split_name(name, 105)
-            nodes.append(_Node(i, "\n".join(lines), w=max(_width(s, bold=True) for s in lines) + 14, h=len(lines) * FONT * LINE + 11))
+            lines = split_name(name, 105)
+            nodes.append(_Node(i, "\n".join(lines), w=max(text_width(s, bold=True) for s in lines) + 14, h=len(lines) * FONT * LINE + 11))
         if fig := _draw_layered(nodes, edges, path, gap_x=42, only_landscape=only_landscape,
                                 screen=_is_screen(path)):
             return fig
@@ -608,8 +608,8 @@ class DiagramEdge:
 def _boxes(nodes: Iterable[DiagramNode]) -> list[_Node]:
     out = []
     for n in nodes:
-        lines, note = _split_name(n.title, 135), _split_name(n.note, 135, NOTE, bold=False) if n.note else []
-        width = max([_width(s, bold=True) for s in lines] + [_width(s, NOTE) for s in note])
+        lines, note = split_name(n.title, 135), split_name(n.note, 135, NOTE, bold=False) if n.note else []
+        width = max([text_width(s, bold=True) for s in lines] + [text_width(s, NOTE) for s in note])
         out.append(_Node(n.id, "\n".join(lines), w=width + 16, h=(len(lines) * FONT + len(note) * NOTE) * LINE + 11, note=note,
                          colors=ROLES[n.tone], dashed=n.dashed, attrs=n.attrs, full=n.full))
     return out
@@ -716,7 +716,7 @@ def _entities(src: str, path: Path, only_landscape: bool = False) -> list[Render
 
 def _entity(name: str, rows: list[tuple[str, str]], detail: str) -> _Node:
     shown = rows if detail == "all" else [r for r in rows if detail == "keys" and r[1].endswith((" PK", " FK"))]
-    w = max([_width(name, bold=True) + 14, *(_width(a, bold=b.endswith("PK")) + _width(b, NOTE) + 20 for a, b in shown)])
+    w = max([text_width(name, bold=True) + 14, *(text_width(a, bold=b.endswith("PK")) + text_width(b, NOTE) + 20 for a, b in shown)])
     return _Node(name, name, shown, w, FONT * LINE + 5 + (6 + len(shown) * FONT * LINE if shown else 6))
 
 
@@ -749,7 +749,7 @@ def _entity_parts(order: list[str], rows: dict[str, list[tuple[str, str]]], edge
         nodes = [_entity(n, rows[n], detail) for n in groups[k]]
         for n in nodes:
             n.rows = n.rows or [("sans clé ni attribut lu" if detail == "all" else "aucune clé lue", "")]
-            n.w = max(n.w, _width(n.rows[0][0]) + 20)
+            n.w = max(n.w, text_width(n.rows[0][0]) + 20)
             n.h = FONT * LINE + 11 + len(n.rows) * FONT * LINE
         fig = _draw_layered([*nodes, *(_entity(n, [], "names") for n in others)], mine, target, gap_x=58, only_landscape=only_landscape,
                             screen=_is_screen(path), force=force)
@@ -775,7 +775,7 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
     page = SCREEN[0] if _is_screen(path) else (LANDSCAPE if landscape else PORTRAIT)[0]
     step_x = min(page / len(ids), 132.0)
     box_w = step_x - 8
-    heads = {i: _split_name(n, box_w - 6, size) for i, n in names.items()}
+    heads = {i: split_name(n, box_w - 6, size) for i, n in names.items()}
     head_h = max(len(h) for h in heads.values()) * size * 1.3 + 8
     width = max(step_x * len(ids), 250.0)
     xs = {i: step_x * (k + 0.5) for k, i in enumerate(ids)}
@@ -784,7 +784,7 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
         # Le texte part de la ligne de vie la plus à gauche et peut dépasser la flèche, pas la figure.
         left = min(xs[a], xs[b])
         room = max(width - left - 24, 120.0)
-        wrapped.append(_split_name(m, room, size, bold=False))
+        wrapped.append(split_name(m, room, size, bold=False))
     heights = [len(w) * size * 1.3 + (18 if a == b else 11) for (a, b, _m), w in zip(steps, wrapped, strict=True)]
     c = _canvas(path, width, head_h + sum(heights) + 14)
     for i in ids:
@@ -805,7 +805,7 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
     for n, ((a, b, _m), lines, h) in enumerate(zip(steps, wrapped, heights, strict=True), 1):
         text_h = len(lines) * size * 1.3
         left = min(xs[a], xs[b]) + 6
-        need = max(_width(s, size) for s in lines) + 14
+        need = max(text_width(s, size) for s in lines) + 14
         left = max(2.0, min(left, width - need - 2))
         for k, s in enumerate(lines):
             c.text(left, y + (k + 0.5) * size * 1.3, (f"{n}. " if k == 0 else "    ") + s, size, ha="left", halo=True, color=SLATE if a == b else "#0F172A")
@@ -819,7 +819,7 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
             c.arrow(xs[b] - d * 2.5, ay, d)
         y += h
     out = c.save(path)
-    _set_print_width(out, width)
+    set_print_width(out, width)
     return RenderedFigure(out, landscape, height=c.h)
 
 

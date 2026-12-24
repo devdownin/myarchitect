@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 import html
 import json
 from pathlib import Path
@@ -32,6 +32,7 @@ from myarchitec.common.redaction import contains_unredacted_secret_in_html
 from myarchitec.common.visual_theme import page_svg
 from myarchitec.repo_mcp.kafka_flow import kafka_client_tables, kafka_flow_table, load_kafka_flow
 
+from .audit_cards import CARDS_CSS, CARDS_JS, compliance_card, findings_card, hotspots_card, risk_card, roadmap_card
 from .docx_theme import clean_md_inline
 from .examination import VERDICT_FR, examination_rows, examination_sentence, search_sentence
 from .graph_view import build_component_context_index
@@ -461,7 +462,7 @@ _BASE_CSS = """
   section {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 22px; overflow-x: auto; }}
   h2 {{ margin-top: 0; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; font-size: 1.15rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
   .count-pill {{ font-size: 0.78rem; font-weight: 600; background: var(--code-bg); color: var(--muted); border: 1px solid var(--border); padding: 2px 9px; border-radius: 10px; }}
-  .vis-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }}
+  .vis-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; align-items: start; }}
   .vis-grid.vis-wide {{ grid-template-columns: minmax(0, 1fr); }}
   .vis-card {{ border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--card); text-align: center; }}
   .vis-card h4 {{ margin: 0 0 8px 0; color: var(--secondary); font-size: 0.95rem; }}
@@ -1093,70 +1094,6 @@ def _build_next_steps_html(results: AuditResults, cat: Any, score_is_ns: bool) -
     )
 
 
-_STATUS_SEGMENTS: tuple[tuple[ComplianceStatus, str, str], ...] = (
-    (ComplianceStatus.COMPLIANT, "seg-c", "conforme"),
-    (ComplianceStatus.PARTIALLY_COMPLIANT, "seg-p", "partiel"),
-    (ComplianceStatus.NON_COMPLIANT, "seg-n", "non conforme"),
-    (ComplianceStatus.NOT_APPLICABLE, "seg-a", "N/A"),
-    (ComplianceStatus.NOT_VERIFIABLE, "seg-v", "à instruire"),
-)
-
-
-def _compliance_by_domain_card(results: AuditResults) -> str:
-    """Barres empilées HTML par domaine (libellés lisibles, clic = filtre de la matrice)."""
-    by_domain: dict[str, dict[ComplianceStatus, int]] = {}
-    for c in results.compliance_matrix:
-        by_domain.setdefault(c.domain, {}).setdefault(c.status, 0)
-        by_domain[c.domain][c.status] += 1
-    rows: list[str] = []
-    for domain in sorted(by_domain):
-        counts = by_domain[domain]
-        total = sum(counts.values())
-        segs = "".join(
-            f'<span class="{cls}" style="width:{_pct(counts.get(st, 0), total):.2f}%" '
-            f'title="{counts.get(st, 0)} {_esc(lbl)}"></span>'
-            for st, cls, lbl in _STATUS_SEGMENTS
-            if counts.get(st, 0)
-        )
-        detail = ", ".join(f"{counts.get(st, 0)} {lbl}" for st, _cls, lbl in _STATUS_SEGMENTS if counts.get(st, 0))
-        rows.append(
-            f'<button type="button" class="hbar" data-domain="{_esc(domain)}" '
-            f'onclick="filterByDomain(this.dataset.domain)" title="{_esc(domain)} : {_esc(detail)}">'
-            f'<span class="lbl">{_esc(domain)}</span><span class="trk">{segs}</span><span class="num">{total}</span></button>'
-        )
-    legend = "".join(f'<span><i class="{cls}"></i>{_esc(lbl)}</span>' for _st, cls, lbl in _STATUS_SEGMENTS)
-    return (
-        '<div class="vis-card" id="chartComplianceByDomain"><h4>Conformité par domaine</h4>'
-        f'<div class="hbars">{"".join(rows) or "<p>Aucune exigence.</p>"}</div>'
-        f'<div class="cov-legend" style="margin-top:10px;">{legend}</div>'
-        '<div class="vis-hint">Cliquer un domaine filtre la matrice.</div></div>'
-    )
-
-
-def _findings_severity_card(results: AuditResults) -> str:
-    """Barres HTML des constats par criticité (clic = filtre du registre des constats)."""
-    fbs = results.summary.findings_by_severity
-    items = [
-        ("critical", "Critique", fbs.critical),
-        ("high", "Élevée", fbs.high),
-        ("medium", "Moyenne", fbs.medium),
-        ("low", "Faible", fbs.low),
-        ("info", "Information", fbs.info),
-    ]
-    peak = max((n for _k, _l, n in items), default=0) or 1
-    rows = "".join(
-        f'<button type="button" class="hbar" onclick="filterBySeverity(\'{key}\')" title="{n} constat(s) {lbl.lower()}">'
-        f'<span class="lbl">{lbl}</span><span class="trk"><span class="sev-{key}" style="width:{_pct(n, peak):.2f}%"></span></span>'
-        f'<span class="num">{n}</span></button>'
-        for key, lbl, n in items
-    )
-    return (
-        '<div class="vis-card" id="chartFindingsSeverity"><h4>Constats par criticité</h4>'
-        f'<div class="hbars">{rows}</div>'
-        '<div class="vis-hint tech-only">Cliquer une criticité filtre le registre des constats.</div></div>'
-    )
-
-
 def _review_select_options(current_val: str) -> str:
     labels = [
         ("pending", "À valider"),
@@ -1207,13 +1144,13 @@ def _code_notes_html(notes: Sequence[CodeNote]) -> str:
 def build_html_dashboard(
     results: AuditResults,
     output_dir: Path,
-    chart_paths: Mapping[str, Path],
     diagram_paths: list[Path],
     html_path: Path | None = None,
     specs_dir: Path | None = None,
     baseline_results: AuditResults | None = None,
     code_notes: Sequence[CodeNote] = (),
     story: Sequence[tuple[str, list[str]]] = (),
+    hotspots: Sequence[dict[str, Any]] = (),
 ) -> Path:
     """Construit le portail HTML unique offline (Audit d'architecture + onglets Spécifications si présents)."""
     target = html_path or (Path(output_dir) / "audit-dashboard.html")
@@ -1230,29 +1167,14 @@ def build_html_dashboard(
 
     score_val, score_lbl = format_score(results.summary)
     score_is_ns = score_val == "N/S"
-    gallery_cards: list[str] = []
     diagram_cards: list[str] = []
-    visual_items = [
-        # Jauge masquée tant que le score n'est pas significatif : la barre de couverture la remplace.
-        ("Indice de maturité", chart_paths["maturity_gauge"]) if "maturity_gauge" in chart_paths and not score_is_ns else None,
-        # « Constats par criticité » et « Conformité par domaine » sont rendus en HTML interactif ci-dessous.
-        ("Radar par domaine", chart_paths["domain_radar"]) if "domain_radar" in chart_paths else None,
-        ("Cartographie des risques", chart_paths["risk_heatmap"]) if "risk_heatmap" in chart_paths else None,
-        ("Feuille de route P0–P3", chart_paths["remediation_roadmap"]) if "remediation_roadmap" in chart_paths else None,
-        ("Hotspots de dette technique", chart_paths["debt_hotspots"]) if "debt_hotspots" in chart_paths else None,
-    ]
-    gallery_cards.append(_findings_severity_card(results))
-    gallery_cards.append(_compliance_by_domain_card(results))
-    for item in visual_items:
-        if item is None:
-            continue
-        title, p = item
-        uri = _img_data_uri(p)
-        if uri:
-            gallery_cards.append(
-                f'<div class="vis-card"><h4>{_esc(title)}</h4>'
-                f'<img src="{uri}" alt="{_esc(title)}" onclick="openLightbox(this.src, this.alt)" /></div>'
-            )
+    gallery_cards = [card for card in (
+        compliance_card(results, baseline_results),
+        roadmap_card(results),
+        risk_card(results),
+        hotspots_card(hotspots),
+        findings_card(results),
+    ) if card]
 
     for diag in diagram_paths:
         screen = diag.with_suffix(".svg")
@@ -1571,6 +1493,7 @@ def build_html_dashboard(
 <style>
 {css}
 {SHARED_DARK_AND_PRINT_CSS}
+{CARDS_CSS}
 </style>
 </head>
 <body>
@@ -1776,6 +1699,7 @@ window.__MYARCHITEC_AUDIT_META__ = {audit_meta_json};
 window.__MYARCHITEC_GRAPH_CONTEXT__ = {graph_ctx_json};
 {js}
 {SHARED_PRINT_DETAILS_JS}
+{CARDS_JS}
 {SHARED_C4_DRAWER_JS}
 (function() {{
   function _e(s) {{ return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c])); }}

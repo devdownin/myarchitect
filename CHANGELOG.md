@@ -49,6 +49,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Word : le sommaire porte ses numéros de page dès la génération, si LibreOffice est installé.
 
 ### Modifié
+- **Figures d'audit redessinées**, avec un titre qui dit le résultat. La conformité montre une case par exigence et remplace la jauge, le radar et les barres. La feuille de route donne l'action, puis une fourchette d'effort sur une échelle commune. La matrice des risques porte des noms courts. Les points chauds sont classés par score de risque de dette, avec le détail de chaque fichier. L'état se lit aussi sans la couleur.
+- **Tableau de bord d'audit : figures en HTML** à la place des images, adaptées au téléphone et au mode sombre. Toucher une action, un risque, un fichier ou un domaine en donne le détail.
+- `maturity-gauge.png` et `domain-maturity-radar.png` ne sont plus produits ; les clés `maturity_gauge` et `domain_radar` disparaissent de `charts` dans le résultat de `generate_report`.
+- La tendance entre audits en PNG n'a plus deux échelles sur un même graphique.
 - **Schémas redessinés.** Vues C4, contexte, conteneurs, dépendances et séquences partagent un même moteur et une même charte : une couleur par rôle, un trait pointillé pour ce qui est déduit, une légende limitée à ce qui est dessiné. Le préfixe commun des noms est retiré et annoncé, deux paquets de même nom gardent leur contexte, et un service utilisé par presque tous les autres est cité une fois au lieu d'être relié partout. Les cycles de dépendances ressortent en rouge.
 - **Schémas vectoriels dans le tableau de bord**, lisibles en mode sombre et au zoom. `architecture_map` écrit un `.svg` à côté de chaque `.png`.
 - **Police Inter livrée avec l'outil** (licence SIL OFL 1.1), dans les figures Word comme dans les pages HTML, sans appel réseau. Les textes des schémas d'architecture sont imprimés à 8 points au moins, et Word n'agrandit plus une petite figure.
