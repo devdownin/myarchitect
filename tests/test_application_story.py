@@ -12,9 +12,11 @@ from myarchitec.common.application_story import STORY_FILENAME, load_story, revi
 from myarchitec.common.errors import AuditError
 from myarchitec.common.project import use_project
 from myarchitec.daa import generate_daa
+from myarchitec.dat import generate_dat
 from myarchitec.dex import generate_dex
 from myarchitec.portfolio import analyze_portfolio
 from myarchitec.repo_mcp.application_map import APPLICATIONS_FILENAME, application_view, build_application_map, outages
+from myarchitec.repo_mcp.db_access import split_declared
 from myarchitec.repo_mcp.reading_plan import build_reading_plan, record_source_notes
 from myarchitec.repo_mcp.storytelling import record_application_story, story_brief
 from myarchitec.repo_mcp.system_landscape import extract_system_landscape
@@ -210,6 +212,21 @@ def test_a_driver_alone_is_not_a_database(shop: Path) -> None:
     settings.write_text(before, encoding="utf-8")
     _write(shop, {"shop-front/src/main/scala/Db.scala": "object Db\n"})
     assert stores()["shop-front"] == (["MySQL"], []), "un langage qui n'est pas lu interdit de conclure"
+
+
+def test_the_dat_does_not_link_a_block_to_a_database_it_never_reads(tmp_path: Path) -> None:
+    root, driver = tmp_path / "mono", "<dependency><groupId>com.mysql</groupId><artifactId>mysql-connector-j</artifactId></dependency></dependencies>"
+    main = "package x;\n@SpringBootApplication\nclass Main { public static void main(String[] a) { SpringApplication.run(Main.class, a); } }\n"
+    _write(root, {"pom.xml": "<project><groupId>x</groupId><artifactId>mono</artifactId><version>1</version><packaging>pom</packaging>"
+                             "<modules><module>orders</module><module>bot</module></modules></project>\n",
+                  **{f"{m}/pom.xml": POM.format(m).replace("</dependencies>", driver) for m in ("orders", "bot")},
+                  **{f"{m}/src/main/java/x/Main.java": main for m in ("orders", "bot")},
+                  "orders/src/main/java/x/Order.java": "package x;\nimport jakarta.persistence.Entity;\n@Entity\nclass Order { }\n"})
+    generate_dat(root, tmp_path / "dat")
+    links = [line for line in (tmp_path / "dat/dat.md").read_text(encoding="utf-8").splitlines() if "db_MySQL" in line and ".->" in line]
+    assert any("orders" in line for line in links) and not any("bot" in line for line in links)
+    assert split_declared(root / "bot", ["MySQL"]) == ([], ["MySQL"])
+    assert split_declared(root / "bot", ["MySQL"], libraries=[root / "orders"]) == (["MySQL"], []), "l'accès peut passer par un module commun"
 
 
 def test_portfolio_projects_know_their_place(shop: Path, tmp_path: Path) -> None:

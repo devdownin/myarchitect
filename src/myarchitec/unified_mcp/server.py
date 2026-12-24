@@ -238,7 +238,8 @@ def _slim(schema: Any) -> Any:
         return [_slim(x) for x in schema]
     if not isinstance(schema, dict):
         return schema
-    out = {k: _slim(v) for k, v in schema.items()}
+    # Le titre répète le nom du paramètre (« Output Dir » pour `output_dir`) ; un paramètre nommé `title` est un objet, il reste.
+    out = {k: v if k in ("default", "enum", "const", "examples") else _slim(v) for k, v in schema.items() if not (k == "title" and isinstance(v, str))}
     options = out.get("anyOf")
     if isinstance(options, list) and {"type": "null"} in options and "default" in out and out["default"] is None:
         del out["default"]

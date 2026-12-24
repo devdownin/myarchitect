@@ -220,12 +220,15 @@ _JS = frozenset({".js", ".jsx", ".mjs", ".cjs"})
 _JVM_UNREAD = frozenset({".scala", ".groovy"})
 
 
-def split_declared(root: Path, engines: Sequence[str], extra_excludes: Sequence[str] = ()) -> tuple[list[str], list[str]]:
+def split_declared(root: Path, engines: Sequence[str], extra_excludes: Sequence[str] = (), libraries: Sequence[Path] = ()) -> tuple[list[str], list[str]]:
     """``(employées, déclarées seulement)`` : un pilote dans le manifeste, sans accès lu, n'est pas une base employée.
 
     Ne conclut que pour les bases relationnelles, et seulement si tout langage qui pourrait y accéder est lu.
+    ``libraries`` : modules du même dépôt ; si l'un d'eux porte l'accès, un service peut passer par lui.
     """
     if not RELATIONAL.intersection(engines):
+        return list(engines), []
+    if any(not split_declared(lib, engines, extra_excludes)[1] for lib in libraries):
         return list(engines), []
     from .inventory import DATASTORE_PATTERNS
     from .stack_evidence import stack_text

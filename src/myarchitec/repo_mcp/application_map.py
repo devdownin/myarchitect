@@ -147,6 +147,7 @@ def _parts(root: Path, extra_excludes: Sequence[str], label: str) -> list[dict[s
         except AuditError:
             apps = []
         run = [a for a in apps if a.get("role") not in ("test", "library")]
+        libraries = [repo / str(a.get("path") or ".") for a in apps if a.get("role") == "library"]
         if len(run) <= 1 and base:
             run = [{**(run[0] if run else {}), "name": base, "path": "."}]
         for a in run:
@@ -154,7 +155,7 @@ def _parts(root: Path, extra_excludes: Sequence[str], label: str) -> list[dict[s
                 a = {**a, "name": label}
             path = "/".join(x for x in (base, "" if str(a.get("path") or ".") == "." else str(a["path"])) if x)
             name = str(a["name"]) if alone or a["name"] == base else f"{base}/{a['name']}"
-            used, idle = split_declared(root / path, sorted(set(a.get("datastores") or [])), extra_excludes)
+            used, idle = split_declared(root / path, sorted(set(a.get("datastores") or [])), extra_excludes, libraries)
             out.append({"name": name, "path": path or ".", "repository": base or label, "stack": sorted(set(a.get("frameworks") or [])),
                         "datastores": used, "declared_datastores": idle})
     return out

@@ -50,7 +50,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
-- Dossier d'application : une base relationnelle dont seul le pilote figure dans les dépendances n'est plus annoncée comme employée. Le dossier dit qu'elle est déclarée, sans accès lu.
+- Dossier d'application : une base relationnelle dont seul le pilote figure dans les dépendances n'est plus annoncée comme employée. Le dossier dit qu'elle est déclarée, sans accès lu. Le schéma C4 des conteneurs du DAT ne relie plus un tel service à la base.
+- Contrats des outils MCP : les titres automatiques des paramètres, de retour avec `mcp` 2.3.0, sont de nouveau retirés.
 - **Export PDF dans les conteneurs.** Le pré-audit isolé (`--convert-pdf`) ne rendait aucun PDF et ne le disait pas : LibreOffice voulait écrire dans un dossier en lecture seule. Deux exports simultanés n'en rendaient parfois qu'un. Un PDF manquant est maintenant signalé, avec sa cause, dans la CLI et dans `limitations` de `run_pre_audit`.
 - **Le sommaire du PDF porte ses numéros de page** ; il montrait « — » partout.
 - `build_project_dossier` rend enfin les liens `/reports/` du rapport d'audit, PDF compris.
