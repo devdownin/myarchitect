@@ -164,6 +164,55 @@ PACKAGES: tuple[tuple[str, str, tuple[_Family, ...]], ...] = (
 )
 
 
+# --- Santé, journaux, traces ----------------------------------------------------------------------
+# (motif de dépendance, motif de code) : ce qui prouve qu'une application porte déjà ce signal.
+_HEALTH = (r"spring-boot-starter-actuator|spring-boot-actuator|quarkus-smallrye-health|micronaut-management|@nestjs/terminus|@godaddy/terminus|django-health-check",
+           r"\.MapHealthChecks\s*\(|\bimplements\s+HealthIndicator\b|[\"'`]/(?:health|healthz|livez|readyz|ready|live)[\"'`]")
+_JSON_LOGS = (r"logstash-logback-encoder|log4j-layout-template-json|logback-ecs-encoder|quarkus-logging-json|Serilog\.Formatting\.Compact|python-json-logger|structlog|pino|nestjs-pino|go\.uber\.org/zap",
+              r"\bAddJsonConsole\s*\(|\bslog\s*\.\s*NewJSONHandler\s*\(")
+_TRACES = (r"micrometer-tracing-bridge-.+|spring-boot-starter-opentelemetry|spring-boot-starter-zipkin|spring-cloud-starter-(?:sleuth|zipkin)|opentelemetry-spring-boot-starter"
+           r"|quarkus-opentelemetry|micronaut-tracing-.+|@opentelemetry/(?:sdk-node|sdk-trace-.+|auto-instrumentations-node)|opentelemetry-instrumentation.*|go\.opentelemetry\.io/otel/sdk"
+           r"|dd-trace|elastic-apm-node",
+           r"\bWithTracing\s*\(")
+_PLATFORM: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("probes", re.compile(r"^\s*(?:-\s*)?(?:liveness|readiness|startup)Probe\s*:", re.M)),
+    ("workloads", re.compile(r"^kind\s*:\s*[\"']?(?:Deployment|StatefulSet|DaemonSet)\b", re.M)),
+    ("alerts", re.compile(r"^\s*-\s*alert\s*:\s*\S+(?=[\s\S]{0,400}?\bexpr\s*:)", re.M)),
+)
+_LOG_CONFIG = re.compile(r"LogstashEncoder|JsonLayout|JsonTemplateLayout|StructuredLogEncoder|EcsLayout|EcsEncoder")
+_STACKS = (("spring", r"spring-(?:boot|cloud).*"), ("quarkus", r"quarkus-.+"), ("micronaut", r"micronaut-.+"))
+
+
+def _stack(m: _Module, app: _App) -> str:
+    """La pile de l'application : elle décide de l'exemple donné dans une recommandation."""
+    if found := next((name for name, pattern in _STACKS if app.dep(pattern)), None):
+        return found
+    name = PurePosixPath(m.manifest).name
+    if name.endswith((".csproj", ".fsproj")):
+        return "dotnet"
+    return {"package.json": "node", "pyproject.toml": "python", "requirements.txt": "python", "go.mod": "go",
+            "pom.xml": "java", "build.gradle": "java", "build.gradle.kts": "java"}.get(name, "")
+
+
+def _observability(app: _App, search: Callable[[str], tuple[str, int] | None], log_config: tuple[str, int] | None) -> dict[str, str | None]:
+    """Preuve de chaque signal lu dans l'application ; ``None`` : rien n'a été lu."""
+
+    def signal(rules: tuple[str, str]) -> tuple[str, int] | None:
+        return app.dep(rules[0]) or search(rules[1])
+
+    def setting(pattern: str, value: str = r".+") -> tuple[str, int] | None:
+        return next(((p, ln) for k, vals in app.config.items() if re.fullmatch(pattern, k) for v, p, ln in vals if re.fullmatch(value, _default(v)[0])), None)
+
+    found = {
+        "health": signal(_HEALTH),
+        "logs": signal(_JSON_LOGS) or setting(r"logging\.structured\.format\..+") or log_config,
+        "traces": signal(_TRACES),
+        "histograms": setting(r"management\.metrics\.distribution\.(?:percentiles-histogram|percentiles|slo)\..+", r"(?!false$).+"),
+        "open_endpoints": setting(re.escape(_EXPOSURE), r"(?:.*[,\s])?\*(?:[,\s].*)?"),
+    }
+    return {name: _evidence(at) if at else None for name, at in found.items()}
+
+
 # --- Modules et dépendances -----------------------------------------------------------------------
 @dataclass
 class _Module:
@@ -319,7 +368,7 @@ def _read_config(text: str, rel: str) -> list[tuple[str, str, int]]:
 
 
 # --- Exposition ------------------------------------------------------------------------------------
-_CONFIG_KEYS = re.compile(r"^(?:management\.|server\.tomcat\.mbeanregistry|spring\.config\.import|spring\.cloud\.config\.(?:uri|server)|quarkus\.micrometer|endpoints\.prometheus)")
+_CONFIG_KEYS = re.compile(r"^(?:management\.|logging\.structured\.|server\.tomcat\.mbeanregistry|spring\.config\.import|spring\.cloud\.config\.(?:uri|server)|quarkus\.micrometer|endpoints\.prometheus)")
 _EXPOSURE = "management.endpoints.web.exposure.include"
 _ENV_EXPOSURE = re.compile(r"MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE[\"']?(?:\s*[:=]\s*|\s*\n\s*value\s*:\s*)[\"']?([\w*,\s-]+?)[\"']?\s*$", re.M)
 
@@ -405,6 +454,7 @@ def _scan(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str
     config_files: list[tuple[str, str]] = []
     agents: list[tuple[int, str, int]] = []
     env: list[tuple[str, str, int]] = []
+    platform: dict[str, list[tuple[str, int]]] = {"probes": [], "workloads": [], "alerts": [], "dashboards": [], "log_config": []}
     with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (_topology, roots):
         for root, prefix, label in roots:
             found: list[tuple[str, Path]] = [(f"{prefix}/{r}" if prefix else r, f) for f in iter_audit_files(root, extra_excludes=extra_excludes)
@@ -439,15 +489,24 @@ def _scan(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str
                     text = read(f)
                     if ext in _CONFIG_EXT:
                         config_files.append((rel, text))
+                        for kind, rx in _PLATFORM:
+                            if x := rx.search(text):
+                                platform[kind].append((rel, _line(text, x.start() + len(x[0]) - len(x[0].lstrip()))))
                     agents += [(i, rel, _line(text, x.start())) for i, a in enumerate(_AGENTS) if (x := a[3].search(text)) and not _commented(text, x.start())]
                     env += [(x[1], rel, _line(text, x.start())) for x in _ENV_EXPOSURE.finditer(text) if not _commented(text, x.start())]
+                elif ext == ".xml" and name.startswith(("logback", "log4j2")):
+                    text = read(f)
+                    if x := _LOG_CONFIG.search(text):
+                        platform["log_config"].append((rel, _line(text, x.start())))
+                elif ext == ".json" and re.search(r"dashboard|grafana", rel, re.I) and '"panels"' in read(f):
+                    platform["dashboards"].append((rel, 1))
     for rel, text in config_files:
         if "/resources/" in f"/{rel}" or PurePosixPath(rel).name.startswith(("application", "bootstrap")):
             target = modules[_module_of(rel, modules)].config
             for key, value, line in _read_config(text, rel):
                 if _CONFIG_KEYS.match(key):
                     target.setdefault(key, []).append((value, rel, line))
-    return {"modules": modules, "texts": texts, "agents": agents, "env": env}
+    return {"modules": modules, "texts": texts, "agents": agents, "env": env, "platform": platform}
 
 
 def _search(rx: re.Pattern[str], text: str, ext: str) -> re.Match[str] | None:
@@ -603,6 +662,12 @@ def extract_metrics(source_path: str | Path, ref: str | None = None, extra_exclu
         if any("prometheus" in d for d in deps) and micrometer:
             prom_modules |= paths
 
+        observability = _observability(app, search, next((e for e in src["platform"]["log_config"] if _module_of(e[0], modules) in paths), None))
+        if actuator:  # certaines librairies amènent Actuator, donc le contrôle de santé, sans le nommer
+            observability["health"] = observability["health"] or _evidence(actuator)
+        if not observability["traces"] and (agent := next((e for e in src["agents"] if e[0] == 0 and any(s["library"] == _AGENTS[0][0] for s in sets)), None)):
+            observability["traces"] = _evidence(agent[1:])
+
         # Absences
         if not mine and not sets:
             exposure = {"status": "sans objet", "ways": [], "evidence": [], "detail": ""}
@@ -629,6 +694,7 @@ def extract_metrics(source_path: str | Path, ref: str | None = None, extra_exclu
         rows.append({"name": name, "path": m.path, "whole_repository": whole, "entry": _evidence(m.entry) if m.entry else None,
                      "modules": sorted(paths),
                      "custom": len(mine), "sets": len(sets), "libraries": sorted({s["library"] for s in sets}),
+                     "set_names": sorted({s["set"] for s in sets}), "stack": _stack(m, app), "observability": observability,
                      "exposure": {**exposure, "evidence": [_evidence(e) for e in exposure["evidence"]]}})
         for c in mine:
             c.setdefault("apps", []).append(name)
@@ -650,6 +716,7 @@ def extract_metrics(source_path: str | Path, ref: str | None = None, extra_exclu
                     "without_custom": sum(a["kind"] in ("no_metrics", "no_custom") for a in absences),
                     "not_exported": sum(a["kind"] == "not_exported" for a in absences)},
         "applications": rows, "custom": custom, "packages": list(packages.values()), "absences": absences,
+        "platform": {kind: [_evidence(e) for e in found] for kind, found in src["platform"].items() if kind != "log_config"},
         "coverage": {"files_scanned": len(src["texts"]),
                      "note": "Lecture statique : une métrique ajoutée par un agent, une librairie interne compilée ou une configuration "
                              "hors du dépôt n'est pas vue."},

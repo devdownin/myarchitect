@@ -19,7 +19,7 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 4. Interfaces : API, événements, traitements planifiés, systèmes externes
 5. Flux principaux, un par domaine
 6. Règles de gestion et contrôles d'accès lus dans le code
-7. Supervision : métriques disponibles, et celles qui manquent
+7. Supervision applicative : ce qui existe, ce qui manque, puis des recommandations signalées comme telles
 8. Écarts et dettes
 9. Questions ouvertes, chacune avec son destinataire
 
@@ -48,7 +48,7 @@ La barre du haut relie les six portails : audit, spécifications, architecture a
 - Un modèle de données trop grand pour une page ne montre que ses clés, puis que ses noms. La légende le dit. S'il ne tient toujours pas, le Word renvoie à `daa.md`.
 - Le sommaire porte ses numéros de page si LibreOffice (`soffice`) est installé. Sinon, acceptez la mise à jour des champs que Word propose à l'ouverture.
 
-## Supervision : les métriques disponibles
+## Supervision applicative : ce qui existe
 
 Le chapitre est écrit dès que le dépôt contient du code, même sans métrique : l'absence y est dite.
 
@@ -56,6 +56,7 @@ Le chapitre est écrit dès que le dépôt contient du code, même sans métriqu
 - **Métriques spécifiques** : toutes celles du code, sans plafond de lignes. Pour chacune : nom, nom vu dans Prometheus, type, unité, description, étiquettes et leurs valeurs écrites, preuves.
 - **Ensembles fournis par des librairies** : familles de noms (`jvm.memory.*`…) et ce qu'elles mesurent. Elles dépendent de ce qui accompagne la librairie : Actuator n'annonce `kafka.consumer.*` que si Spring Kafka est présent.
 - **Absences constatées** : application sans aucune métrique, sans métrique spécifique, ou dont les métriques ne sont pas collectées ; `@Timed` sans `TimedAspect` ; métrique sans description.
+- **Santé, journaux, traces et alertes** : contrôle de santé, journaux structurés, traces distribuées, sondes Kubernetes, règles d'alerte et tableaux de bord versionnés, avec leur preuve ou « rien lu ».
 - **Traitements sans métrique spécifique** : tâches planifiées, messages et appels sortants dont la classe ne porte aucune métrique, avec l'ensemble de librairie qui les mesure s'il existe.
 
 | Source | Lu |
@@ -73,6 +74,17 @@ Le chapitre est écrit dès que le dépôt contient du code, même sans métriqu
 Ne sont pas vus : une librairie interne compilée, une librairie absente de cette liste, une configuration hors du dépôt. Avec un serveur de configuration, la collecte est dite « à vérifier ».
 
 Tout est dans `daa-knowledge.json`, clé `metrics`.
+
+### Recommandations de supervision
+
+La fin du chapitre propose ce qu'il faudrait mettre en place. Chaque titre porte le mot « recommandation », et le texte rappelle que l'équipe et l'exploitation valident.
+
+- **Mise en place, dans l'ordre** : collecter, restreindre les endpoints ouverts, contrôler la santé, mesurer au 95e centile, tracer, structurer les journaux, mesurer le métier, versionner les alertes. Une action n'apparaît que si le manque a été constaté, avec un exemple pour la pile de l'application.
+- **KPI à suivre** : métier (volume et réussite des opérations d'écriture, quatre volumes au plus), service (disponibilité, part des réponses rapides, messages, traitements planifiés) et exploitation (temps de rétablissement). Chacun a son calcul, sa source et la personne qui fixe l'objectif.
+- **Indicateurs à suivre et alertes** : seulement ce que l'application fait (HTTP, base, messages, traitements planifiés, appels sortants). La colonne « Aujourd'hui » dit si l'indicateur est collecté, mesuré sans collecte lue, ou à créer.
+- **Métriques métier à ajouter** : une par écriture ou traitement que rien ne mesure, avec un nom proposé d'après la route, la question à laquelle elle répond et la méthode où la poser.
+
+Aucun seuil chiffré n'est proposé : il vient des objectifs de service et des mesures de l'équipe. Les recommandations sont déterministes, sans LLM, et ne changent ni la note de l'audit ni celle du DEX. Elles sont dans `daa-knowledge.json`, clé `supervision_advice`, avec `origin: recommendation`.
 
 ## Ce que lit le modèle de données
 
