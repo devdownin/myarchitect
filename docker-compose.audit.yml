@@ -1,6 +1,26 @@
 services:
+  # Sous Linux, Docker crée au nom de root le dossier de sortie qui n'existe pas : MyArchitec (utilisateur
+  # `auditor`) ne pouvait rien y écrire. Cette étape le lui donne, puis s'arrête. Un dossier qui appartient
+  # déjà à quelqu'un d'autre n'est pas touché : elle dit seulement ce qu'il faut corriger.
+  myarchitec-output:
+    image: ${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - ./audit-output:/audit-output
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ "$$(stat -c %u /audit-output)" = 0 ]; then chown auditor: /audit-output || true; fi
+        su auditor -s /bin/sh -c 'test -w /audit-output' \
+          || echo "ATTENTION : dossier de sortie non inscriptible par l'uid $$(id -u auditor), à qui il faut le donner (chown)." >&2
+    restart: "no"
+
   myarchitec-pre-audit:
     image: ${MYARCHITEC_IMAGE:-ghcr.io/devdownin/myarchitect:latest}
+    depends_on:
+      myarchitec-output:
+        condition: service_completed_successfully
     network_mode: none
     read_only: true
     tmpfs:

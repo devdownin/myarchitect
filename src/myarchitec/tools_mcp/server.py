@@ -15,6 +15,7 @@ from myarchitec.common.mcp_transport import (
     register_health_route,
     run_mcp_server,
 )
+from myarchitec.common.tool_errors import explain_tool_failures
 
 from .arch_rules import execute_architecture_rules
 from .runner import list_tools_status
@@ -165,6 +166,7 @@ def create_server(allow_exec: bool = False) -> MCPServer:
         ),
     )
     register_tools(server, allow_exec=allow_exec, include_server_info=True)
+    explain_tool_failures(server)
     register_health_route(server, lambda: get_server_info(allow_exec=allow_exec))
     return server
 
