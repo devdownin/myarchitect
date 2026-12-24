@@ -18,6 +18,7 @@ from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .eol import evaluate_eol_status
 from .frontend import scan_frontend
+from .stack_evidence import stack_text
 
 LANGUAGE_BY_EXT: dict[str, str] = {
     ".java": "Java",
@@ -90,7 +91,7 @@ DATASTORE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Oracle", re.compile(r"ojdbc|oracle\.entityframeworkcore|jdbc:oracle", re.I)),
     ("SQL Server", re.compile(r"mssql-jdbc|sqlserver|Microsoft\.Data\.SqlClient", re.I)),
     ("MongoDB", re.compile(r"mongodb|spring-boot-starter-data-mongodb|MongoDB\.Driver", re.I)),
-    ("Redis", re.compile(r"redis|lettuce|jedis|StackExchange\.Redis", re.I)),
+    ("Redis", re.compile(r"(?<![a-z])(?:redis(?!cover|trib)|lettuce|jedis)", re.I)),
     ("Elasticsearch", re.compile(r"elasticsearch|opensearch", re.I)),
     ("H2", re.compile(r"com\.h2database|jdbc:h2", re.I)),
 ]
@@ -525,14 +526,15 @@ def _inspect_root(
 
         # Détection frameworks / datastores / brokers / outils qualité sur manifests & configs
         if suffix in (".xml", ".gradle", ".kts", ".csproj", ".props", ".yml", ".yaml", ".properties", ".json"):
+            used = stack_text(rel_posix, text)
             for fw_name, _, pat in FRAMEWORK_PATTERNS:
-                if pat.search(text):
+                if pat.search(used):
                     _add_hit(detected_frameworks, fw_name, rel_posix)
             for ds_name, pat in DATASTORE_PATTERNS:
-                if pat.search(text):
+                if pat.search(used):
                     _add_hit(detected_datastores, ds_name, rel_posix)
             for br_name, pat in BROKER_PATTERNS:
-                if pat.search(text):
+                if pat.search(used):
                     _add_hit(detected_brokers, br_name, rel_posix)
             for q_name, pat in QUALITY_PATTERNS:
                 if pat.search(text):

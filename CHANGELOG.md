@@ -38,6 +38,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- **Bases, brokers et frameworks fantômes** : un nom lu dans un test, la CI, la documentation, un commentaire ou une dépendance de portée test n'est plus pris pour une brique de l'application. « contredisent » ne donne plus Redis.
 - **Vue des conteneurs : bases et brokers reliés au bon module.** Ils étaient tous rattachés au premier module, quel qu'il soit. Chacun est maintenant relié aux modules dont les fichiers le citent ; sans module identifié, il reste sans lien et le schéma le dit.
 - Un dossier qui contient un `pom.xml` et un `build.gradle` compte pour un seul module.
 - Le DAT ne déborde plus de l'écran d'un téléphone.
