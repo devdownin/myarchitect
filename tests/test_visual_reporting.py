@@ -209,9 +209,7 @@ def test_native_diagram_png_rendering_and_charts_generation(tmp_path: Path, monk
     results = AuditResults.model_validate(json.loads(results_path.read_text(encoding="utf-8")))
     charts = generate_all_charts(results, out, baseline_results=results)
     assert {
-        "maturity_gauge",
         "findings_severity",
-        "domain_radar",
         "compliance_by_domain",
         "risk_heatmap",
         "remediation_roadmap",
@@ -235,7 +233,7 @@ def test_enriched_docx_landscape_kpis_and_offline_html_dashboard(tmp_path: Path,
     assert gen["qa_valid"] is True
     assert gen["checks"]["docx"]["total_sections"] == 13
     assert gen["checks"]["docx"]["landscape_sections"] >= 2
-    assert gen["checks"]["docx"]["images_embedded"] >= 8
+    assert gen["checks"]["docx"]["images_embedded"] >= 7
 
     doc = Document(gen["generated_files"]["docx"])
     assert any(s.orientation == WD_ORIENT.LANDSCAPE for s in doc.sections)
@@ -280,7 +278,7 @@ def test_enriched_docx_landscape_kpis_and_offline_html_dashboard(tmp_path: Path,
     # Offline strict : aucun script ou CDN externe
     assert "https://cdn" not in html_text
     assert "<script src=" not in html_text
-    assert "data:image/png;base64," in html_text
+    assert 'id="chartRoadmap"' in html_text and 'data:image/png' not in html_text  # figures en HTML, plus en images
     # Anti-XSS : <script>alert(1)</script> doit être échappé
     assert "<script>alert(1)</script>" not in html_text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_text

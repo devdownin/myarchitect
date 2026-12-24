@@ -30,6 +30,23 @@ RISKS = {
     "accessibilite": "Des utilisateurs en situation de handicap ne peuvent pas se servir de l'application, malgré l'obligation légale.",
 }
 
+# Thème -> nom court, pour la matrice des risques.
+RISK_NAMES = {
+    "secrets": "Secrets exposés",
+    "intrusion": "Intrusion",
+    "tiers": "Composant tiers piégé",
+    "conteneurs": "Conteneurs mal bornés",
+    "rgpd": "Données personnelles",
+    "cascade": "Panne en cascade",
+    "messages": "Messages perdus",
+    "donnees": "Données incohérentes",
+    "lenteur": "Lenteur sous charge",
+    "obsolescence": "Fin de support",
+    "evolution": "Évolutions coûteuses",
+    "diagnostic": "Incidents mal tracés",
+    "accessibilite": "Accessibilité",
+}
+
 
 @dataclass(frozen=True)
 class Guide:

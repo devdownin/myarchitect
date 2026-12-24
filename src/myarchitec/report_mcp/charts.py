@@ -1,30 +1,22 @@
-"""Génération de graphiques analytiques haute résolution (PNG) via matplotlib (headless)."""
+"""Figures d'audit en PNG, dessinées à leur taille imprimée : le contenu vient de ``audit_figures``."""
 
 from __future__ import annotations
 
-from collections import defaultdict
-import math
 from pathlib import Path
-import textwrap
+import re
 from typing import Any
 
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.patches as patches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import MaxNLocator  # noqa: E402
 import numpy as np  # noqa: E402
 
-from myarchitec.common.governance import format_score, is_score_significant  # noqa: E402
-from myarchitec.common.labels import MATURITY_LEVEL_FR, SEVERITY_FR  # noqa: E402
-from myarchitec.common.models import (  # noqa: E402
-    AuditResults,
-    ComplianceStatus,
-    Severity,
-)
+from myarchitec.common.models import AuditResults, ComplianceStatus  # noqa: E402
 from myarchitec.common.visual_theme import (  # noqa: E402
     AMBER,
+    BORDER_GRAY,
     DARK_RED,
     GRAY,
     GREEN,
@@ -37,556 +29,279 @@ from myarchitec.common.visual_theme import (  # noqa: E402
     save_figure,
 )
 
-from .docx_theme import clean_md_inline  # noqa: E402
+from .audit_figures import (  # noqa: E402
+    STATUS_WORDS,
+    action_title,
+    compliance_view,
+    days,
+    findings_view,
+    hotspot_view,
+    level_word,
+    risk_name,
+    risk_view,
+    roadmap_view,
+)
 
 configure_matplotlib()
 
-
-def _save_fig(fig: plt.Figure, output_path: Path) -> Path:
-    return save_figure(fig, output_path)
-
-
-def render_maturity_gauge(results: AuditResults, output_path: Path) -> Path:
-    """Jauge semi-circulaire 0–100 avec zones de maturité, aiguille et badges."""
-    mat = results.summary.overall_maturity
-    score = float(mat.score_0_100)
-    nv_rate = float(results.summary.not_verifiable_rate) * 100.0
-    significant = is_score_significant(
-        results.summary.not_verifiable_rate, results.summary.compliance_stats.evaluable
-    )
-
-    fig, ax = plt.subplots(figsize=(6.4, 3.8), subplot_kw={"aspect": "equal"})
-    ax.set_xlim(-1.25, 1.25)
-    ax.set_ylim(-0.35, 1.25)
-    ax.axis("off")
-
-    zones = [
-        (180, 108, RED, "Faible (<40)"),        # 0..40 -> 180°..108°
-        (108, 54, AMBER, "Moyenne (40-69)"),   # 40..70 -> 108°..54°
-        (54, 18, "#22C55E", "Bonne (70-89)"),  # 70..90 -> 54°..18°
-        (18, 0, GREEN, "Élevée (≥90)"),        # 90..100 -> 18°..0°
-    ]
-    for start_deg, end_deg, color, _ in zones:
-        wedge = patches.Wedge(
-            (0, 0),
-            1.0,
-            end_deg,
-            start_deg,
-            width=0.28,
-            facecolor=color if significant else "#CBD5E1",
-            edgecolor="white",
-            linewidth=2.0,
-            alpha=0.88,
-        )
-        ax.add_patch(wedge)
-
-    # Marqueur radial sur la bande de jauge (n'écrase jamais le score central)
-    # Masqué lorsque la couverture est insuffisante : un score non significatif n'est pas positionné.
-    angle_rad = math.radians(180.0 - (score / 100.0) * 180.0)
-    r_inner, r_outer, r_dot = 0.66, 1.02, 0.86
-    if significant:
-        needle_color = DARK_RED if mat.capped_by_critical_finding else PRIMARY
-        ax.plot(
-            [r_inner * math.cos(angle_rad), r_outer * math.cos(angle_rad)],
-            [r_inner * math.sin(angle_rad), r_outer * math.sin(angle_rad)],
-            color=needle_color,
-            linewidth=3.4,
-            solid_capstyle="round",
-            zorder=5,
-        )
-        ax.add_patch(
-            patches.Circle(
-                (r_dot * math.cos(angle_rad), r_dot * math.sin(angle_rad)),
-                0.052,
-                facecolor="white",
-                edgecolor=needle_color,
-                linewidth=2.6,
-                zorder=6,
-            )
-        )
-        if mat.capped_by_critical_finding:
-            cap_rad = math.radians(180.0 - (69.0 / 100.0) * 180.0)
-            ax.plot(
-                [0.68 * math.cos(cap_rad), 1.04 * math.cos(cap_rad)],
-                [0.68 * math.sin(cap_rad), 1.04 * math.sin(cap_rad)],
-                color=DARK_RED,
-                linewidth=2.0,
-                linestyle="--",
-                zorder=4,
-            )
-
-    # Labels extrêmes et repères
-    for val in (0, 40, 70, 90, 100):
-        ang = math.radians(180.0 - (val / 100.0) * 180.0)
-        tx = 1.13 * math.cos(ang)
-        ty = 1.13 * math.sin(ang)
-        ax.text(tx, ty, str(val), ha="center", va="center", fontsize=8.5, color=SLATE, fontweight="bold")
-
-    level_fr = MATURITY_LEVEL_FR[mat.level]
-    score_val, score_lbl = format_score(results.summary)
-    if not significant:
-        level_fr = score_lbl
-    ax.text(0, 0.34, score_val, ha="center", va="center", fontsize=23, fontweight="bold", color=PRIMARY)
-    ax.text(
-        0, 0.12, level_fr if not significant else f"Maturité : {level_fr}",
-        ha="center", va="center", fontsize=11.5 if significant else 10, fontweight="bold", color=SECONDARY,
-    )
-
-    sub_parts = [f"Non vérifiable : {nv_rate:.1f} %"]
-    if mat.is_indicative and significant:
-        sub_parts.append("Score indicatif (>25 % NV)")
-    if mat.capped_by_critical_finding:
-        sub_parts.append("Plafonné par CRITIQUE ouvert")
-    ax.text(0, -0.18, " · ".join(sub_parts), ha="center", va="center", fontsize=9, color=DARK_RED if mat.capped_by_critical_finding else SLATE)
-    ax.set_title("Indice de maturité architecturale", fontsize=12, fontweight="bold", color=PRIMARY, pad=6)
-
-    return _save_fig(fig, output_path)
+WIDTH = 440.0  # points : tient dans une page Word sans réduction
+MARGIN = 3.0
+INK = "#0F172A"
+TITLE, BODY, SMALL = 10.5, 9.0, 8.4
+TRACK = "#E9EEF5"
+BLUE = "#2F6DB5"
+SEVERITY_COLORS = {"critical": DARK_RED, "high": RED, "medium": AMBER, "low": "#60A5FA", "info": GRAY}
+RISK_TINTS = ("#F5F7FA", "#F5F7FA", "#FCEFEF", "#F9DFE1", "#F5CCD1", "#EFB4BC", "#EFB4BC")  # par probabilité + impact
 
 
-def render_compliance_by_domain(results: AuditResults, output_path: Path) -> Path:
-    """Barres horizontales empilées des 5 statuts de conformité par domaine."""
-    by_dom: dict[str, dict[ComplianceStatus, int]] = defaultdict(
-        lambda: {s: 0 for s in ComplianceStatus}
-    )
-    for entry in results.compliance_matrix:
-        by_dom[entry.domain][entry.status] += 1
+def _wrap(text: str, width: float, size: float = SMALL, bold: bool = False) -> list[str]:
+    from myarchitec.daa.figures import split_name, text_width
 
-    domains = sorted(by_dom.keys())
-    if not domains:
-        domains = ["Aucun domaine"]
-
-    fig_h = max(3.6, 0.48 * len(domains) + 1.8)
-    fig, ax = plt.subplots(figsize=(7.2, fig_h))
-
-    series_spec = [
-        (ComplianceStatus.COMPLIANT, "CONFORME", GREEN, None),
-        (ComplianceStatus.PARTIALLY_COMPLIANT, "PARTIELLEMENT CONFORME", AMBER, None),
-        (ComplianceStatus.NON_COMPLIANT, "NON CONFORME", RED, None),
-        (ComplianceStatus.NOT_VERIFIABLE, "NON VÉRIFIABLE", GRAY, "///"),
-        (ComplianceStatus.NOT_APPLICABLE, "NON APPLICABLE", LIGHT_GRAY, None),
-    ]
-
-    row_totals = np.array([sum(by_dom[d].values()) for d in domains], dtype=float)
-    y = np.arange(len(domains))
-    left = np.zeros(len(domains))
-    for status, label, color, hatch in series_spec:
-        vals = np.array([by_dom[d][status] for d in domains], dtype=float)
-        bars = ax.barh(
-            y,
-            vals,
-            left=left,
-            height=0.62,
-            label=label,
-            color=color,
-            edgecolor="white",
-            hatch=hatch,
-        )
-        for idx, bar in enumerate(bars):
-            tot = row_totals[idx] if row_totals[idx] > 0 else 1.0
-            if vals[idx] >= 1 and (vals[idx] / tot) >= 0.08:
-                cx = left[idx] + vals[idx] / 2.0
-                txt_color = "white" if status in (ComplianceStatus.COMPLIANT, ComplianceStatus.NON_COMPLIANT) else "#111827"
-                bbox_kw = {"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 1.2} if hatch else None
-                ax.text(cx, y[idx], f"{int(vals[idx])}", ha="center", va="center", fontsize=8.5, fontweight="bold", color=txt_color, bbox=bbox_kw)
-        left += vals
-
-    ax.set_yticks(y)
-    ax.set_yticklabels(domains, fontsize=9.5, color="#1F2937")
-    ax.invert_yaxis()
-    ax.set_xlabel("Nombre d'exigences", fontsize=9.5, color=SLATE)
-    ax.set_title("Répartition des statuts de conformité par domaine", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=26)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.grid(axis="x", linestyle="--", alpha=0.35)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.13), ncol=3, frameon=False, fontsize=8.5)
-
-    return _save_fig(fig, output_path)
-
-
-def _domain_scores(results: AuditResults) -> dict[str, float]:
-    points_by_dom: dict[str, float] = defaultdict(float)
-    weight_by_dom: dict[str, float] = defaultdict(float)
-    status_scores = {
-        ComplianceStatus.COMPLIANT: 100.0,
-        ComplianceStatus.PARTIALLY_COMPLIANT: 50.0,
-        ComplianceStatus.NON_COMPLIANT: 0.0,
-    }
-    for entry in results.compliance_matrix:
-        if entry.status in status_scores:
-            w = float(getattr(entry, "weight", 1.0) or 1.0)
-            points_by_dom[entry.domain] += w * status_scores[entry.status]
-            weight_by_dom[entry.domain] += w
-    return {
-        dom: round(points_by_dom[dom] / weight_by_dom[dom], 1)
-        for dom in sorted(weight_by_dom)
-        if weight_by_dom[dom] > 0
-    }
-
-
-def render_domain_radar(
-    results: AuditResults,
-    output_path: Path,
-    baseline_results: AuditResults | None = None,
-) -> Path:
-    """Radar polaire par domaine (ou barres horizontales si < 5 domaines évaluables)."""
-    scores = _domain_scores(results)
-    base_scores = _domain_scores(baseline_results) if baseline_results else {}
-
-    domains = sorted(set(scores.keys()) | set(base_scores.keys()))
-    if len(domains) < 5:
-        # Repli lisible en barres horizontales si < 5 domaines évaluables (un radar à 3-4 axes est trompeur)
-        fig, ax = plt.subplots(figsize=(6.8, max(3.2, len(domains) * 0.65 + 1.4)))
-        labels = domains or ["Aucune exigence évaluable"]
-        vals = [scores.get(d, 0.0) for d in labels]
-        y = np.arange(len(labels))
-        if base_scores:
-            b_vals = [base_scores.get(d, 0.0) for d in labels]
-            ax.barh(y - 0.18, b_vals, color="#94A3B8", height=0.34, label="Référence")
-            ax.barh(y + 0.18, vals, color=SECONDARY, height=0.34, label="Audit courant")
-            ax.legend(loc="upper right", frameon=False, fontsize=8.5)
+    lines: list[str] = []
+    for word in text.split():
+        joined = f"{lines[-1]} {word}" if lines else word
+        if lines and text_width(joined, size, bold) <= width:
+            lines[-1] = joined
         else:
-            ax.barh(y, vals, color=SECONDARY, height=0.5)
-        ax.set_yticks(y)
-        ax.set_yticklabels(labels, fontsize=9.5)
-        ax.set_xlim(0, 108)
-        ax.set_xlabel("Score (%)")
-        ax.set_title("Maturité par domaine évaluable", fontsize=11.5, fontweight="bold", color=PRIMARY)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        for i, v in enumerate(vals):
-            ax.text(v + 2, i + (0.18 if base_scores else 0), f"{v:.0f}%", va="center", fontsize=8.8, fontweight="bold", color=PRIMARY)
-        return _save_fig(fig, output_path)
-
-    n = len(domains)
-    angles = np.linspace(0, 2 * np.pi, n, endpoint=False).tolist()
-    angles += angles[:1]
-
-    curr_vals = [scores.get(d, 0.0) for d in domains]
-    curr_vals += curr_vals[:1]
-
-    fig_w, fig_h = (9.2, 7.6) if n >= 9 else (7.4, 6.2)
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h), subplot_kw={"polar": True})
-    ax.set_theta_offset(np.pi / 2)
-    ax.set_theta_direction(-1)
-    ax.set_ylim(0, 100)
-    ax.set_yticks([25, 50, 75, 100])
-    ax.set_yticklabels(["25%", "50%", "75%", "100%"], fontsize=7.5, color=SLATE)
-    ax.set_rlabel_position(180.0 / max(n, 3))
-    ax.set_xticks(angles[:-1])
-    ax.set_xticklabels([])
-
-    ax.plot(angles, curr_vals, color=PRIMARY, linewidth=2.2, label=f"Audit courant ({results.metadata.audit_date})")
-    ax.fill(angles, curr_vals, color=SECONDARY, alpha=0.22)
-
-    if baseline_results is not None and base_scores:
-        b_vals = [base_scores.get(d, 0.0) for d in domains]
-        b_vals += b_vals[:1]
-        ax.plot(
-            angles,
-            b_vals,
-            color=AMBER,
-            linewidth=2.0,
-            linestyle="--",
-            label=f"Baseline ({baseline_results.metadata.audit_date})",
-        )
-        ax.fill(angles, b_vals, color=AMBER, alpha=0.08)
-
-    # Placement radial extérieur sans chevauchement pour 9..15+ domaines
-    for ang, dom in zip(angles[:-1], domains):
-        wrapped = "\n".join(textwrap.wrap(dom, width=18))
-        x_dir = math.sin(ang)
-        y_dir = math.cos(ang)
-        ha = "left" if x_dir > 0.16 else ("right" if x_dir < -0.16 else "center")
-        va = "bottom" if y_dir > 0.72 else ("top" if y_dir < -0.72 else "center")
-        ax.text(
-            ang,
-            110,
-            wrapped,
-            ha=ha,
-            va=va,
-            fontsize=8.2 if n >= 9 else 8.8,
-            fontweight="bold",
-            color="#1F2937",
-            clip_on=False,
-        )
-
-    ax.set_title("Profil de conformité par domaine (%)", fontsize=12.0, fontweight="bold", color=PRIMARY, pad=36)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, frameon=False, fontsize=8.5)
-    fig.subplots_adjust(top=0.84, bottom=0.14, left=0.18, right=0.82)
-    return _save_fig(fig, output_path)
+            lines += split_name(word, width, size, bold)
+    return lines
 
 
-def render_risk_heatmap(results: AuditResults, output_path: Path) -> Path | None:
-    """Heatmap 4x4 Probabilité × Impact avec placement des IDs de risques R-XXX."""
-    if not results.risks:
-        return None
+class _Sheet:
+    """Feuille à hauteur libre : les tracés sont notés, puis joués une fois la hauteur connue."""
 
-    levels = [Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
-    idx_map = {sev: idx for idx, sev in enumerate(levels)}
-    labels_fr = [SEVERITY_FR[s].capitalize() for s in levels]
+    def __init__(self, title: str, subtitle: str = "") -> None:
+        self.y = 4.0
+        self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+        for line in _wrap(title, WIDTH, TITLE, True):
+            self.text(0, line, TITLE, bold=True, color=PRIMARY, dy=6)
+            self.y += 14
+        for line in _wrap(subtitle, WIDTH):
+            self.text(0, line, SMALL, color=SLATE, dy=5)
+            self.y += 12
+        self.y += 6
 
-    cell_colors = [
-        ["#DCFCE7", "#DCFCE7", "#FEF3C7", "#FED7AA"],
-        ["#DCFCE7", "#FEF3C7", "#FED7AA", "#FECACA"],
-        ["#FEF3C7", "#FED7AA", "#FECACA", "#FCA5A5"],
-        ["#FED7AA", "#FECACA", "#FCA5A5", "#F87171"],
-    ]
+    def text(self, x: float, s: str, size: float = BODY, *, bold: bool = False, color: str = INK, ha: str = "left", dy: float = 0) -> None:
+        self.calls.append(("text", (x + MARGIN, self.y + dy, s), {"size": size, "bold": bold, "color": color, "ha": ha}))
 
-    placed: dict[tuple[int, int], list[str]] = defaultdict(list)
-    for r in results.risks:
-        row = idx_map.get(r.likelihood, 1)
-        col = idx_map.get(r.impact, 1)
-        placed[(row, col)].append(r.risk_id)
+    def rect(self, x: float, w: float, h: float, fill: str, *, dy: float = 0, edge: str = "none", lw: float = 0.0, r: float = 0) -> None:
+        self.calls.append(("rect", (x + MARGIN, self.y + dy, w, h, fill), {"edge": edge, "lw": lw, "r": r}))
 
-    fig, ax = plt.subplots(figsize=(6.4, 5.0))
-    for r_idx in range(4):
-        for c_idx in range(4):
-            rect = patches.Rectangle(
-                (c_idx, r_idx),
-                1,
-                1,
-                facecolor=cell_colors[r_idx][c_idx],
-                edgecolor="white",
-                linewidth=2.0,
-            )
-            ax.add_patch(rect)
-            ids = placed.get((r_idx, c_idx), [])
-            if ids:
-                txt = "\n".join(ids[:4]) + ("\n…" if len(ids) > 4 else "")
-                ax.text(
-                    c_idx + 0.5,
-                    r_idx + 0.5,
-                    txt,
-                    ha="center",
-                    va="center",
-                    fontsize=8.5,
-                    fontweight="bold",
-                    color="#111827",
-                )
+    def line(self, *pts: tuple[float, float], color: str = "#FFFFFF", lw: float = 1.0) -> None:
+        self.calls.append(("line", ([(x + MARGIN, self.y + y) for x, y in pts],), {"color": color, "lw": lw, "z": 5}))
 
-    ax.set_xlim(0, 4)
-    ax.set_ylim(0, 4)
-    ax.set_xticks([0.5, 1.5, 2.5, 3.5])
-    ax.set_xticklabels(labels_fr, fontsize=9, color="#1F2937")
-    ax.set_yticks([0.5, 1.5, 2.5, 3.5])
-    ax.set_yticklabels(labels_fr, fontsize=9, color="#1F2937")
-    ax.set_xlabel("Impact", fontsize=10, fontweight="bold", color=PRIMARY)
-    ax.set_ylabel("Probabilité", fontsize=10, fontweight="bold", color=PRIMARY)
-    ax.set_title("Cartographie des risques (Probabilité × Impact)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
+    def heading(self, text: str) -> None:
+        self.y += 6
+        self.text(0, text, BODY, bold=True, dy=5)
+        self.y += 15
 
-    return _save_fig(fig, output_path)
+    def save(self, path: Path) -> Path:
+        from myarchitec.daa.figures import Canvas, set_print_width
+
+        canvas = Canvas(WIDTH + 2 * MARGIN, self.y + 4)
+        for name, args, kwargs in self.calls:
+            getattr(canvas, name)(*args, **kwargs)
+        canvas.save(path)
+        set_print_width(path, WIDTH + 2 * MARGIN)
+        return path
+
+
+def _status_box(sheet: _Sheet, x: float, status: ComplianceStatus, dy: float = 0) -> None:
+    """L'état se lit aussi sans la couleur : plein, à moitié plein, barré ou vide."""
+    size = 9.0
+    if status is ComplianceStatus.COMPLIANT:
+        sheet.rect(x, size, size, GREEN, dy=dy, r=1.5)
+    elif status is ComplianceStatus.PARTIALLY_COMPLIANT:
+        sheet.rect(x, size, size, "#FDEFD3", dy=dy, edge=AMBER, lw=0.8)
+        sheet.rect(x, size, size / 2, AMBER, dy=dy + size / 2, edge=AMBER, lw=0.8)
+    elif status is ComplianceStatus.NON_COMPLIANT:
+        sheet.rect(x, size, size, RED, dy=dy, r=1.5)
+        sheet.line((x + 2.5, dy + 2.5), (x + size - 2.5, dy + size - 2.5))
+        sheet.line((x + size - 2.5, dy + 2.5), (x + 2.5, dy + size - 2.5))
+    elif status is ComplianceStatus.NOT_VERIFIABLE:
+        sheet.rect(x, size, size, "#FFFFFF", dy=dy, edge="#94A3B8", lw=0.8, r=1.5)
+    else:
+        sheet.rect(x, size, size, LIGHT_GRAY, dy=dy, r=1.5)
+
+
+def render_compliance(results: AuditResults, output_path: Path, baseline_results: AuditResults | None = None) -> Path:
+    """Une case par exigence, les domaines à compléter d'abord."""
+    from myarchitec.daa.figures import text_width
+
+    view = compliance_view(results, baseline_results)
+    sheet = _Sheet(view.title, view.subtitle)
+    left, step = 210.0, 12.0
+    per_line = int((WIDTH - left - 48) // step)
+    for label, rows in view.groups:
+        sheet.heading(label)
+        for row in rows:
+            names = _wrap(row.domain, left - 12, BODY)
+            for k, line in enumerate(names):
+                sheet.text(0, line, dy=6 + 12 * k)
+            for k, entry in enumerate(row.entries):
+                _status_box(sheet, left + step * (k % per_line), entry.status, 1.5 + step * (k // per_line))
+            if row.change_text:
+                sheet.text(WIDTH, row.change_text, SMALL, color=SLATE, ha="right", dy=6)
+            sheet.y += max(12 * len(names), step * -(-len(row.entries) // per_line)) + 4
+    for label, rows in view.waiting:
+        sheet.heading(label)
+        for line in _wrap(", ".join(f"{r.domain} ({len(r.entries)})" for r in rows), WIDTH):
+            sheet.text(0, line, SMALL, color=SLATE, dy=5)
+            sheet.y += 12
+    if view.statuses:
+        sheet.y += 8
+        x = 0.0
+        for status in view.statuses:
+            _status_box(sheet, x, status, 0.5)
+            sheet.text(x + 13, STATUS_WORDS[status], SMALL, color=SLATE, dy=5)
+            x += 13 + text_width(STATUS_WORDS[status], SMALL) + 16
+        sheet.y += 12
+    return sheet.save(output_path)
 
 
 def render_findings_by_severity(results: AuditResults, output_path: Path) -> Path:
-    """Barres horizontales du nombre de constats par niveau de criticité."""
-    fbs = results.summary.findings_by_severity
-    items = [
-        ("CRITIQUE", fbs.critical, DARK_RED),
-        ("ÉLEVÉE", fbs.high, RED),
-        ("MOYENNE", fbs.medium, AMBER),
-        ("FAIBLE", fbs.low, SECONDARY),
-        ("INFORMATION", fbs.info, GRAY),
-    ]
-    labels = [it[0] for it in items]
-    counts = [it[1] for it in items]
-    colors = [it[2] for it in items]
-
-    fig, ax = plt.subplots(figsize=(6.4, 3.2))
-    y = np.arange(len(labels))
-    bars = ax.barh(y, counts, color=colors, height=0.58)
-    ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=9, fontweight="bold", color="#1F2937")
-    ax.invert_yaxis()
-    max_val = max(counts) if counts else 1
-    ax.set_xlim(0, max(3, max_val + 1.5))
-    ax.set_xlabel("Nombre de constats", fontsize=9.5, color=SLATE)
-    ax.set_title("Répartition des constats par criticité", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=8)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.grid(axis="x", linestyle="--", alpha=0.35)
-
-    for idx, bar in enumerate(bars):
-        ax.text(counts[idx] + 0.15, y[idx], str(counts[idx]), va="center", fontsize=9, fontweight="bold", color="#111827")
-
-    return _save_fig(fig, output_path)
+    title, rows = findings_view(results)
+    sheet = _Sheet(title, "Nombre de constats par criticité")
+    peak = max((n for _k, _l, n in rows), default=0) or 1
+    left, room = 74.0, WIDTH - 74 - 30
+    for key, label, n in rows:
+        sheet.text(0, label, dy=6)
+        width = room * n / peak
+        if n:
+            sheet.rect(left, width, 8, SEVERITY_COLORS[key], dy=2, r=min(2, width / 2))
+        sheet.text(left + width + (6 if n else 0), str(n), bold=True, dy=6)
+        sheet.y += 17
+    return sheet.save(output_path)
 
 
-def render_remediation_roadmap(
-    results: AuditResults,
-    output_path: Path,
-    *,
-    priorities_filter: set[str] | None = None,
-) -> Path | None:
-    """Feuille de route visuelle P0–P3 avec fourchettes d'effort estimées (j-h) et Quick Wins."""
-    if not results.remediation_plan:
+def render_remediation_roadmap(results: AuditResults, output_path: Path, *, priorities_filter: set[str] | None = None) -> Path | None:
+    """Ce qu'il faut faire, puis la fourchette d'effort sur une échelle commune."""
+    view = roadmap_view(results, priorities_filter)
+    if view is None:
         return None
+    sheet = _Sheet(view.title, view.subtitle)
+    left, right = 232.0, 62.0
+    room = WIDTH - left - right
+    for label, actions in view.groups:
+        sheet.heading(label)
+        for action in actions:
+            low, high = action.effort_estimate.min_days, action.effort_estimate.max_days
+            names = _wrap(action_title(action), left - 14, BODY)
+            for k, line in enumerate(names):
+                sheet.text(0, line, dy=6 + 12 * k)
+            sheet.rect(left, room, 6, TRACK, dy=3, r=3)
+            start = min(room * low / view.scale, room - 6) if low < high else 0
+            sheet.rect(left + start, max(6, room * high / view.scale - start), 6, BLUE, dy=3, r=3)
+            sheet.text(WIDTH, days(low, high), bold=True, ha="right", dy=6)
+            sheet.y += 12 * len(names) + 5
+    if view.hidden:
+        sheet.y += 4
+        sheet.text(0, f"{view.hidden} autre{'s' if view.hidden > 1 else ''} action{'s' if view.hidden > 1 else ''} dans le tableau du plan.", SMALL, color=SLATE, dy=5)
+        sheet.y += 12
+    return sheet.save(output_path)
 
-    filtered = [
-        a
-        for a in results.remediation_plan
-        if not priorities_filter or a.priority.value in priorities_filter
-    ]
-    if not filtered:
+
+def render_risk_heatmap(results: AuditResults, output_path: Path) -> Path | None:
+    """Matrice probabilité et impact, avec le nom des risques ; une ligne vide reste basse."""
+    view = risk_view(results)
+    if view is None:
         return None
-    total_actions = len(filtered)
-    ordered = sorted(
-        filtered,
-        key=lambda a: (a.priority.value, not a.is_quick_win, a.action_id),
-    )[:15]
-
-    prio_colors = {"P0": DARK_RED, "P1": RED, "P2": AMBER, "P3": SECONDARY}
-    fig_h = max(3.4, 0.48 * len(ordered) + 1.5)
-    fig, ax = plt.subplots(figsize=(9.5, fig_h))
-
-    y = np.arange(len(ordered))
-    labels: list[str] = []
-    max_days = 0.0
-    for idx, act in enumerate(ordered):
-        qw = " [QW]" if act.is_quick_win else ""
-        cleaned_t = clean_md_inline(act.title)
-        short_title = textwrap.shorten(cleaned_t, width=52, placeholder="…")
-        labels.append(f"[{act.priority.value}] {act.action_id}{qw} — {short_title}")
-        lo = float(act.effort_estimate.min_days)
-        hi = float(act.effort_estimate.max_days)
-        max_days = max(max_days, hi)
-        color = prio_colors.get(act.priority.value, SECONDARY)
-        # Barre pleine jusqu'à min, barre transparente jusqu'à max
-        ax.barh(idx, lo, height=0.52, color=color, alpha=0.92)
-        if hi > lo:
-            ax.barh(idx, hi - lo, left=lo, height=0.52, color=color, alpha=0.38, hatch="///", edgecolor=color)
-        ax.text(hi + 0.25, idx, f"{lo:g}–{hi:g} j-h", va="center", fontsize=8.5, color="#1F2937", fontweight="bold")
-
-    ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=9, color="#1F2937")
-    ax.invert_yaxis()
-    ax.set_xlim(0, max(5.0, max_days * 1.25))
-    ax.set_xlabel("Effort estimé (j-h · valeur indicative [QW] = Quick Win)", fontsize=9.5, color=SLATE)
-    trunc_note = f" (Top 15 / {total_actions} actions)" if total_actions > 15 else ""
-    ax.set_title(f"Feuille de route de remédiation P0–P3{trunc_note}", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.grid(axis="x", linestyle="--", alpha=0.35)
-
-    return _save_fig(fig, output_path)
+    sheet = _Sheet(view.title, view.subtitle)
+    left = 62.0
+    cell = (WIDTH - left) / 4
+    sheet.text(0, "Probabilité", SMALL, bold=True, color=PRIMARY, dy=5)
+    sheet.y += 14
+    for i in (3, 2, 1, 0):
+        texts = [[_wrap(risk_name(r), cell - 12, SMALL, True) for r in view.cells.get((i, j), ())] for j in range(4)]
+        tall = [sum(11 * len(name) + 5 for name in names) for names in texts]
+        height = max(24.0, max(tall) + 7)
+        sheet.text(0, level_word(i), SMALL, color=SLATE, dy=height / 2)
+        for j, names in enumerate(texts):
+            sheet.rect(left + j * cell, cell - 2, height - 2, RISK_TINTS[i + j], r=2)
+            y = (height - 2 - tall[j] + 5) / 2 + 5.5
+            for name in names:
+                for line in name:
+                    sheet.text(left + j * cell + cell / 2 - 1, line, SMALL, bold=True, ha="center", dy=y)
+                    y += 11
+                y += 5
+        sheet.y += height
+    for j in range(4):
+        sheet.text(left + (j + 0.5) * cell, level_word(j), SMALL, color=SLATE, ha="center", dy=7)
+    sheet.y += 14
+    sheet.text(left + 2 * cell, "Impact", SMALL, bold=True, color=PRIMARY, ha="center", dy=6)
+    sheet.y += 16
+    for risk in view.unnamed:
+        for line in _wrap(f"{risk.risk_id} : {re.sub(r'[*`]', '', risk.description)}", WIDTH):
+            sheet.text(0, line, SMALL, color=SLATE, dy=5)
+            sheet.y += 12
+    return sheet.save(output_path)
 
 
-def generate_all_charts(
-    results: AuditResults,
-    output_dir: Path,
-    baseline_results: AuditResults | None = None,
-) -> dict[str, Path]:
-    """Génère tous les graphiques analytiques dans `<output_dir>/evidence/charts/`."""
+def render_debt_hotspots_chart(hotspots_items: list[dict[str, Any]], output_path: Path) -> Path | None:
+    """Classement par score de risque : le score réunit déjà taille, modifications, complexité, alertes et couplage."""
+    view = hotspot_view(hotspots_items)
+    if view is None:
+        return None
+    sheet = _Sheet(view.title, view.subtitle)
+    left, room = 232.0, WIDTH - 232 - 30
+    for row in view.rows:
+        names = _wrap(row.name, left - 14, BODY, True)
+        for k, line in enumerate(names):
+            sheet.text(0, line, bold=True, dy=6 + 12 * k)
+        sheet.rect(left, room, 6, TRACK, dy=3, r=3)
+        sheet.rect(left, max(6, room * min(row.score, 100) / 100), 6, BLUE, dy=3, r=3)
+        sheet.text(WIDTH, f"{row.score:.0f}", bold=True, ha="right", dy=6)
+        sheet.y += 12 * len(names)
+        sheet.text(0, row.detail, SMALL, color=SLATE, dy=5)
+        sheet.y += 17
+    return sheet.save(output_path)
+
+
+def generate_all_charts(results: AuditResults, output_dir: Path, baseline_results: AuditResults | None = None) -> dict[str, Path]:
+    """Écrit les figures d'audit dans ``<output_dir>/evidence/charts/``."""
     charts_dir = Path(output_dir) / "evidence" / "charts"
     charts_dir.mkdir(parents=True, exist_ok=True)
-    generated: dict[str, Path] = {}
-
-    generated["maturity_gauge"] = render_maturity_gauge(results, charts_dir / "maturity-gauge.png")
-    generated["findings_severity"] = render_findings_by_severity(results, charts_dir / "findings-severity.png")
-    generated["domain_radar"] = render_domain_radar(
-        results, charts_dir / "domain-maturity-radar.png", baseline_results=baseline_results
-    )
-    generated["compliance_by_domain"] = render_compliance_by_domain(
-        results, charts_dir / "compliance-by-domain.png"
-    )
-
-    heatmap = render_risk_heatmap(results, charts_dir / "risk-heatmap.png")
-    if heatmap is not None:
-        generated["risk_heatmap"] = heatmap
-
-    roadmap = render_remediation_roadmap(results, charts_dir / "remediation-roadmap.png")
-    if roadmap is not None:
-        generated["remediation_roadmap"] = roadmap
-
-    return generated
+    # Figures d'une version précédente : laissées en place, elles contrediraient les nouvelles.
+    for old in ("maturity-gauge.png", "domain-maturity-radar.png"):
+        (charts_dir / old).unlink(missing_ok=True)
+    made = {
+        "compliance_by_domain": render_compliance(results, charts_dir / "compliance-by-domain.png", baseline_results),
+        "findings_severity": render_findings_by_severity(results, charts_dir / "findings-severity.png"),
+        "risk_heatmap": render_risk_heatmap(results, charts_dir / "risk-heatmap.png"),
+        "remediation_roadmap": render_remediation_roadmap(results, charts_dir / "remediation-roadmap.png"),
+    }
+    return {key: path for key, path in made.items() if path is not None}
 
 
-def render_debt_hotspots_chart(
-    hotspots_items: list[dict[str, Any]],
-    output_path: Path,
-) -> Path | None:
-    """Graphique à bulles des hotspots de dette (Complexité/Couplage × Churn Git × Taille)."""
-    if not hotspots_items:
-        return None
-
-    fig, ax = plt.subplots(figsize=(7.6, 5.0))
-    xs = [float(it["max_complexity"]) + float(it["package_coupling"]) for it in hotspots_items]
-    ys = [float(it["git_touches"]) for it in hotspots_items]
-    sizes = [max(80.0, min(900.0, float(it["lines"]) * 2.5)) for it in hotspots_items]
-    colors = [float(it["total_alerts"]) for it in hotspots_items]
-
-    sc = ax.scatter(xs, ys, s=sizes, c=colors, cmap="YlOrRd", alpha=0.78, edgecolors=PRIMARY, linewidth=1.2)
-    cbar = fig.colorbar(sc, ax=ax)
-    cbar.set_label("Nombre d'alertes (AST + heuristiques)", fontsize=8.5, color=SLATE)
-
-    for idx, it in enumerate(hotspots_items[:6]):
-        short = Path(it["path"]).name
-        # Décalage alterné haut/bas : évite la superposition des libellés sur une même ligne de churn.
-        ax.annotate(
-            short,
-            (xs[idx], ys[idx]),
-            textcoords="offset points",
-            xytext=(6, 10 if idx % 2 == 0 else -16),
-            fontsize=8,
-            fontweight="bold",
-            color="#111827",
-        )
-
-    ax.set_xlabel("Complexité cyclomatique max + Couplage package", fontsize=9.5, color=SLATE)
-    ax.set_ylabel("Churn Git (nb commits récents)", fontsize=9.5, color=SLATE)
-    if len(set(ys)) <= 1:
-        ax.text(
-            0.5, 0.04, "Churn Git uniforme : historique indisponible ou clone superficiel",
-            transform=ax.transAxes, ha="center", fontsize=8.5, color=SLATE, style="italic",
-        )
-    ax.set_title("Matrice Hotspots de dette technique (taille = lignes)", fontsize=11.5, fontweight="bold", color=PRIMARY, pad=10)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.grid(True, linestyle="--", alpha=0.35)
-
-    return _save_fig(fig, output_path)
-
-
-def render_history_trend_png(
-    points: list[dict[str, Any]],
-    output_path: Path,
-    *,
-    title: str = "Tendance multi-audits",
-) -> Path | None:
-    """Graphique PNG 240 DPI d'évolution multi-audits (maturité 0–100 + constats P0/P1 ouverts + taux NV)."""
+def render_history_trend_png(points: list[dict[str, Any]], output_path: Path, *, title: str = "Tendance multi-audits") -> Path | None:
+    """Évolution entre audits : deux graphiques l'un sous l'autre, car les pourcentages et les constats n'ont pas la même échelle."""
     if not points:
         return None
-
     labels = [str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}") for i, p in enumerate(points)]
     scores = [float(p.get("maturity_score") or 0.0) for p in points]
     p01 = [int(p.get("open_p0_p1_findings") or 0) for p in points]
     nv_pct = [float(p.get("not_verifiable_rate") or 0.0) * 100.0 for p in points]
     x = np.arange(len(points))
 
-    fig, ax1 = plt.subplots(figsize=(7.6, 4.0))
-    ax1.plot(x, scores, marker="o", linewidth=2.4, color=PRIMARY, label="Maturité (/100)")
-    ax1.plot(x, nv_pct, marker="s", linewidth=1.6, linestyle="--", color=AMBER, label="Non vérifiable (%)")
-    ax1.set_ylim(0, 105)
-    ax1.set_ylabel("Score / Pourcentage", fontsize=9.5, color=PRIMARY)
-    ax1.set_xticks(x)
-    if len(points) >= 6:
-        ax1.set_xticklabels(labels, fontsize=8.5, color=SLATE, rotation=30, ha="right")
-    else:
-        ax1.set_xticklabels(labels, fontsize=8.5, color=SLATE)
-    ax1.grid(True, linestyle="--", alpha=0.35)
-    ax1.spines["top"].set_visible(False)
-
-    ax2 = ax1.twinx()
-    ax2.bar(x, p01, width=0.28, alpha=0.25, color=RED, label="Constats Critiques/Élevés ouverts")
-    ax2.yaxis.set_major_locator(MaxNLocator(integer=True))
-    ax2.set_ylabel("Constats Critiques/Élevés", fontsize=9.5, color=RED)
-    ax2.spines["top"].set_visible(False)
-
-    h1, l1 = ax1.get_legend_handles_labels()
-    h2, l2 = ax2.get_legend_handles_labels()
-    ax1.legend(h1 + h2, l1 + l2, loc="upper center", bbox_to_anchor=(0.5, 1.15), ncol=3, fontsize=8.5, frameon=False)
-    ax1.set_title(title, fontsize=11.5, fontweight="bold", color=PRIMARY, pad=26)
-
-    return _save_fig(fig, output_path)
+    fig, (top, low) = plt.subplots(2, 1, figsize=(WIDTH / 72, 4.0), sharex=True, height_ratios=(3, 1.4))
+    top.plot(x, scores, marker="o", linewidth=2, color=PRIMARY, label="Maturité (sur 100)")
+    top.plot(x, nv_pct, marker="s", linewidth=1.6, linestyle="--", color=SLATE, label="À instruire (%)")
+    top.set_ylim(0, 105)
+    top.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, fontsize=SMALL, frameon=False, borderaxespad=0.2)
+    top.set_title(title, fontsize=TITLE, fontweight="bold", color=PRIMARY, pad=24, loc="left")
+    low.bar(x, p01, width=0.28, color=SECONDARY)
+    low.set_title("Constats critiques ou élevés ouverts", fontsize=SMALL, color=SLATE, loc="left")
+    low.set_ylim(0, max(p01 + [1]) * 1.35)
+    for i, n in enumerate(p01):
+        low.text(i, n, f" {n}", ha="center", va="bottom", fontsize=SMALL, fontweight="bold", color=INK)
+    low.yaxis.set_major_locator(MaxNLocator(integer=True, nbins=3))
+    low.set_xticks(x)
+    low.set_xticklabels(labels, fontsize=SMALL, color=SLATE, **({"rotation": 30, "ha": "right"} if len(points) >= 6 else {}))
+    for ax in (top, low):
+        ax.spines[["top", "right", "left"]].set_visible(False)
+        ax.spines["bottom"].set_color(BORDER_GRAY)
+        ax.tick_params(length=0, labelsize=SMALL, labelcolor=SLATE)
+        ax.grid(axis="y", color=LIGHT_GRAY, linewidth=0.8)
+        ax.set_axisbelow(True)
+    fig.tight_layout()
+    return save_figure(fig, output_path)

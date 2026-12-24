@@ -31,6 +31,7 @@ from myarchitec.common.models import AuditResults, ComplianceStatus, Finding, Hu
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
+from .audit_figures import compliance_view, findings_view, risk_view, roadmap_view
 from .charts import generate_all_charts
 from .docx_theme import (
     add_callout_box as _add_callout_box,
@@ -425,6 +426,25 @@ def _build_pillar_syntheses(results: AuditResults) -> list[tuple[str, str, list[
     return out
 
 
+def _roadmap_alt(results: AuditResults) -> str:
+    view = roadmap_view(results)
+    return view.title if view else "Feuille de route"
+
+
+def _risk_alt(results: AuditResults) -> str:
+    view = risk_view(results)
+    return view.title if view else "Matrice des risques"
+
+
+def _discovered_hotspots(out: Path) -> list[dict[str, Any]]:
+    """Fichiers à risque relevés par la pré-évaluation ; sans elle, le tableau de bord n'en montre pas."""
+    try:
+        bundle = json.loads((out / "work" / "discovery-bundle.json").read_text(encoding="utf-8"))
+        return list((bundle.get("debt_hotspots") or {}).get("hotspots") or [])
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
 def _build_executive_docx(
     results: AuditResults,
     docx_path: Path,
@@ -518,16 +538,12 @@ def _build_executive_docx(
             fill_hex="FFFBEB",
         )
 
-    for key, cap, alt in (
-        ("maturity_gauge", "Indice de maturité architecturale", "Jauge de maturité 0-100"),
-        ("findings_severity", "Répartition des constats par criticité", "Graphique des constats"),
-    ):
-        if key == "maturity_gauge" and not score_sig:
-            continue
-        if key in chart_paths:
-            added = _embed_picture(doc, chart_paths[key], cap, alt, figure_counter, width_inches=5.0)
-            images_embedded += added
-            figure_counter += added
+    if "findings_severity" in chart_paths:
+        added = _embed_picture(
+            doc, chart_paths["findings_severity"], "Constats par criticité", findings_view(results)[0], figure_counter, width_inches=6.3
+        )
+        images_embedded += added
+        figure_counter += added
 
     if summary.strengths:
         shown_s = summary.strengths[:6]
@@ -563,10 +579,10 @@ def _build_executive_docx(
     else:
         doc.add_paragraph("Aucune exigence bloquante CAT définie dans le référentiel actif.")
 
-    if "domain_radar" in chart_paths:
-        doc.add_heading("2.2 Couverture et maturité par domaine", level=2)
+    if "compliance_by_domain" in chart_paths:
+        doc.add_heading("2.2 Conformité par domaine", level=2)
         added = _embed_picture(
-            doc, chart_paths["domain_radar"], "Couverture et maturité par axe", "Radar par domaine", figure_counter, width_inches=5.2
+            doc, chart_paths["compliance_by_domain"], "Conformité par domaine", compliance_view(results).title, figure_counter, width_inches=6.3
         )
         images_embedded += added
         figure_counter += added
@@ -616,8 +632,8 @@ def _build_executive_docx(
         added = _embed_picture(
             doc,
             chart_paths["remediation_roadmap"],
-            "Feuille de route de remédiation P0–P3",
-            "Feuille de route de remédiation",
+            "Actions de remédiation et effort estimé",
+            _roadmap_alt(results),
             figure_counter,
             width_inches=8.0,
         )
@@ -743,7 +759,6 @@ def _build_docx(
     )
 
     cat_verdict, cat_entries, cat_nc, cat_partial, cat_nv = _compute_cat_verdict(results)
-    score_sig = is_score_significant(summary.not_verifiable_rate, stats.evaluable)
     is_red_verdict = mat.capped_by_critical_finding or bool(cat_nc) or bool(cat_nv)
     _add_callout_box(
         doc,
@@ -774,26 +789,14 @@ def _build_docx(
             fill_hex="F0FDF4" if delta >= 0 else "FEF2F2",
         )
 
-    if "maturity_gauge" in chart_paths and score_sig:
-        added = _embed_picture(
-            doc,
-            chart_paths["maturity_gauge"],
-            "Indice de maturité architecturale",
-            "Jauge de maturité architecturale 0-100",
-            figure_counter,
-            width_inches=5.2,
-        )
-        images_embedded += added
-        figure_counter += added
-
     if "findings_severity" in chart_paths:
         added = _embed_picture(
             doc,
             chart_paths["findings_severity"],
-            "Répartition des constats par criticité",
-            "Graphique des constats par criticité",
+            "Constats par criticité",
+            findings_view(results)[0],
             figure_counter,
-            width_inches=5.2,
+            width_inches=6.3,
         )
         images_embedded += added
         figure_counter += added
@@ -954,9 +957,8 @@ def _build_docx(
         "avant les points conformes. Les exigences non vérifiables dans le code sont regroupées en fin de section dans « À instruire »."
     )
     for chart_key, cap_txt in (
-        ("domain_radar", "Profil de conformité par domaine (%)"),
-        ("compliance_by_domain", "Répartition des statuts de conformité par domaine"),
-        ("debt_hotspots", "Matrice des hotspots de dette technique (Complexité/Couplage × Churn Git)"),
+        ("compliance_by_domain", "Conformité par domaine, une case par exigence"),
+        ("debt_hotspots", "Fichiers à reprendre en premier, par score de risque de dette"),
     ):
         if chart_key in chart_paths:
             added = _embed_picture(
@@ -965,7 +967,7 @@ def _build_docx(
                 cap_txt,
                 cap_txt,
                 figure_counter,
-                width_inches=5.6,
+                width_inches=6.3,
             )
             images_embedded += added
             figure_counter += added
@@ -1148,10 +1150,10 @@ def _build_docx(
         added = _embed_picture(
             doc,
             chart_paths["risk_heatmap"],
-            "Cartographie des risques (Probabilité × Impact)",
-            "Heatmap des risques 4x4",
+            "Risques selon leur probabilité et leur impact",
+            _risk_alt(results),
             figure_counter,
-            width_inches=5.2,
+            width_inches=6.3,
         )
         images_embedded += added
         figure_counter += added
@@ -1238,8 +1240,8 @@ def _build_docx(
         added = _embed_picture(
             doc,
             chart_paths["remediation_roadmap"],
-            "Feuille de route de remédiation P0–P3 (efforts estimés)",
-            "Feuille de route P0-P3",
+            "Actions de remédiation et effort estimé",
+            _roadmap_alt(results),
             figure_counter,
             width_inches=8.6,
         )
@@ -1697,7 +1699,7 @@ def generate_report(
         html_path = build_html_dashboard(
             results=results,
             output_dir=out,
-            chart_paths=chart_paths,
+            hotspots=_discovered_hotspots(out),
             diagram_paths=diag_pngs,
             baseline_results=baseline_results,
             code_notes=code_notes,

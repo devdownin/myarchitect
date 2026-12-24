@@ -36,7 +36,7 @@ from myarchitec.common.models import (
 from myarchitec.dat.generator import _render_offline_html
 from myarchitec.dat.models import ArchitectureKnowledgeModel, GenerationMetadata, GitMetadata
 from myarchitec.report_mcp.calm_exporter import export_calm_architecture
-from myarchitec.report_mcp.charts import _domain_scores
+from myarchitec.report_mcp.audit_figures import domain_scores
 from myarchitec.report_mcp.doc_impact import render_pr_impact_markdown
 from myarchitec.report_mcp.docx_theme import semantic_fill
 from myarchitec.report_mcp.html_dashboard import _badge_class, build_specs_html_dashboard
@@ -256,7 +256,7 @@ def test_cat_verdict_respects_active_waiver_and_rejects_expired() -> None:
     assert len(cat_bad.waived) == 0
 
 
-def test_domain_scores_weighted_and_semantic_fill_distinguishes_severity_and_confidence() -> None:
+def testdomain_scores_weighted_and_semantic_fill_distinguishes_severity_and_confidence() -> None:
     matrix = [
         ComplianceEntry(
             req_id="STD-001", domain="Sécurité", requirement="R1",
@@ -289,7 +289,7 @@ def test_domain_scores_weighted_and_semantic_fill_distinguishes_severity_and_con
         compliance_matrix=matrix,
         findings=[],
     )
-    scores = _domain_scores(results)
+    scores = domain_scores(results)
     assert scores["Sécurité"] == 75.0
 
     # CRITIQUE != ÉLEVÉE ; Confiance ÉLEVÉE = vert (pas rouge)
