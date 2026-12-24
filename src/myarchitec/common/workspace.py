@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 from pathlib import Path
 import re
@@ -80,19 +82,53 @@ def _is_git_repo(path: Path) -> bool:
     return proc.returncode == 0 and proc.stdout.strip().lower() == "true"
 
 
-def _is_untracked_subdirectory(path: Path) -> bool:
-    """Dossier situé sous un dépôt Git qui ne le suit pas (ignoré, exclu ou jamais ajouté).
+def _git_root(path: Path) -> Path | None:
+    """Racine du dépôt Git qui suit `path`, ou None s'il n'est pas dans un dépôt.
 
-    Sans ce test, la racine Git englobante serait analysée à sa place : un dossier de dépôts
-    déposé dans un clone (et exclu par .git/info/exclude) devenait l'audit du clone entier.
+    Un dossier situé sous un dépôt qui ne le suit pas (ignoré, exclu ou jamais ajouté) rend None. Sans
+    ce test, la racine Git englobante serait analysée à sa place : un dossier de dépôts déposé dans un
+    clone (et exclu par .git/info/exclude) devenait l'audit du clone entier.
     """
-    top_proc = _run_git(path, ["rev-parse", "--show-toplevel"])
-    if top_proc.returncode != 0:
-        return False
-    if Path(top_proc.stdout.strip()).resolve() == path:
-        return False
-    tracked = _run_git(path, ["ls-files", "--", "."])
-    return tracked.returncode == 0 and not tracked.stdout.strip()
+    proc = _run_git(path, ["rev-parse", "--is-inside-work-tree", "--show-toplevel"])
+    inside, _, top = proc.stdout.strip().partition("\n")
+    if proc.returncode != 0 or inside.strip().lower() != "true" or not top.strip():
+        return None
+    root = Path(top.strip()).resolve()
+    if root != path:
+        tracked = _run_git(path, ["ls-files", "--", "."])
+        if tracked.returncode == 0 and not tracked.stdout.strip():
+            return None
+    return root
+
+
+def _submodules(git_root: Path) -> list[str]:
+    """Chemins des sous-modules. `git submodule` lance plusieurs processus : évité quand rien n'en déclare."""
+    if not (git_root / ".gitmodules").exists() and not _run_git(git_root, ["ls-files", "--", ".gitmodules"]).stdout.strip():
+        return []
+    proc = _run_git(git_root, ["submodule", "status"])
+    if proc.returncode != 0:
+        return []
+    return [parts[1] for parts in (line.split() for line in proc.stdout.splitlines()) if len(parts) >= 2]
+
+
+_RESOLVED: ContextVar[dict[tuple[str, str, str | None], SourceDescriptor] | None] = ContextVar("resolved_sources", default=None)
+
+
+@contextmanager
+def resolve_sources_once() -> Iterator[None]:
+    """Dans ce bloc, un dépôt local n'est résolu qu'une fois : tous les documents décrivent le même commit.
+
+    Une analyse complète résout la même source plusieurs dizaines de fois, à quatre processus `git` par
+    appel. Les dossiers sans Git ne sont pas retenus : leur empreinte dépend des exclusions demandées.
+    """
+    if _RESOLVED.get() is not None:
+        yield
+        return
+    token = _RESOLVED.set({})
+    try:
+        yield
+    finally:
+        _RESOLVED.reset(token)
 
 
 def _resolve_remote_git(url: str, ref: str | None) -> SourceDescriptor:
@@ -192,10 +228,13 @@ def resolve_source(
             {"resolved_root": str(resolved_root)},
         )
 
-    if _is_git_repo(resolved_root) and not _is_untracked_subdirectory(resolved_root):
-        top_proc = _run_git(resolved_root, ["rev-parse", "--show-toplevel"])
-        git_root = Path(top_proc.stdout.strip()).resolve() if top_proc.returncode == 0 else resolved_root
+    memo = _RESOLVED.get()
+    memo_key = (str(target), str(resolved_root), ref)
+    if memo is not None and memo_key in memo:
+        return memo[memo_key].model_copy(deep=True)
 
+    git_root = _git_root(resolved_root)
+    if git_root is not None:
         target_ref = ref or "HEAD"
         commit_proc = _run_git(git_root, ["rev-parse", "--verify", f"{target_ref}^{{commit}}"])
         if commit_proc.returncode != 0:
@@ -222,23 +261,18 @@ def resolve_source(
             if tag_check.returncode == 0:
                 tag_name = ref
 
-        submodules: list[str] = []
-        sub_proc = _run_git(git_root, ["submodule", "status"])
-        if sub_proc.returncode == 0:
-            for line in sub_proc.stdout.splitlines():
-                parts = line.strip().split()
-                if len(parts) >= 2:
-                    submodules.append(parts[1])
-
-        return SourceDescriptor(
+        descriptor = SourceDescriptor(
             kind=SourceKind.GIT_LOCAL,
             location=str(target),
             resolved_root=str(git_root),
             branch=branch_name,
             tag=tag_name,
             commit=commit_sha,
-            submodules=submodules,
+            submodules=_submodules(git_root),
         )
+        if memo is not None:
+            memo[memo_key] = descriptor.model_copy(deep=True)
+        return descriptor
 
     if ref is not None:
         raise AuditError(

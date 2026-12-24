@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "myarchitec"
-version = "0.8.0"
+version = "0.9.0"
 description = "Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés (Java, .NET)"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -27,6 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0",
+    "pytest-xdist>=3.6.0",
     "ruff>=0.9.0",
 ]
 polyglot = [

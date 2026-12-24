@@ -5,7 +5,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [Non publié]
+## [0.9.0] — Non publié
 
 ### Ajouté
 - **DAA : supervision applicative complétée par des recommandations.** Le chapitre lit aussi le contrôle de santé, les journaux structurés, les traces, les sondes, les alertes et les tableaux de bord. Il propose ensuite, sous des titres « recommandation », la mise en place dans l'ordre, les KPI métier et de service, les indicateurs à suivre et les métriques métier à ajouter. Aucun seuil n'est inventé. `daa-knowledge.json` passe au schéma `1.5` (clé `supervision_advice`).
@@ -25,6 +25,32 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Skill `project-dossiers`** : produire et contrôler le DAA, le DAT et le DEX d'un projet (14 skills au total).
 - `get_review_queue` accepte `limit` et `cursor`, `get_audit_summary` rend `score`, `score_label` et `coverage_pct`.
 - Pile Kex : vues des résultats et relais des livrables activés par défaut, `MYARCHITEC_TOOLSETS` pour restreindre les outils.
+
+### Modifié
+- **Figures d'audit redessinées**, avec un titre qui dit le résultat. La conformité montre une case par exigence et remplace la jauge, le radar et les barres. La feuille de route donne l'action, puis une fourchette d'effort sur une échelle commune. La matrice des risques porte des noms courts. Les points chauds sont classés par score de risque de dette, avec le détail de chaque fichier. L'état se lit aussi sans la couleur.
+- **Tableau de bord d'audit : figures en HTML** à la place des images, adaptées au téléphone et au mode sombre. Toucher une action, un risque, un fichier ou un domaine en donne le détail.
+- `maturity-gauge.png` et `domain-maturity-radar.png` ne sont plus produits ; les clés `maturity_gauge` et `domain_radar` disparaissent de `charts` dans le résultat de `generate_report`.
+- La tendance entre audits en PNG n'a plus deux échelles sur un même graphique.
+- **Analyse plus rapide, surtout sous Windows** : le dépôt n'est identifié qu'une fois par analyse, au lieu de plusieurs dizaines, et tous les documents décrivent ainsi le même commit.
+- **Schémas redessinés.** Vues C4, contexte, conteneurs, dépendances et séquences partagent un même moteur et une même charte : une couleur par rôle, un trait pointillé pour ce qui est déduit, une légende limitée à ce qui est dessiné. Le préfixe commun des noms est retiré et annoncé, deux paquets de même nom gardent leur contexte, et un service utilisé par presque tous les autres est cité une fois au lieu d'être relié partout. Les cycles de dépendances ressortent en rouge.
+- **Schémas vectoriels dans le tableau de bord**, lisibles en mode sombre et au zoom. `architecture_map` écrit un `.svg` à côté de chaque `.png`.
+- **Police Inter livrée avec l'outil** (licence SIL OFL 1.1), dans les figures Word comme dans les pages HTML, sans appel réseau. Les textes des schémas d'architecture sont imprimés à 8 points au moins, et Word n'agrandit plus une petite figure.
+- États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
+
+### Corrigé
+- **Vue des conteneurs : bases et brokers reliés au bon module.** Ils étaient tous rattachés au premier module, quel qu'il soit. Chacun est maintenant relié aux modules dont les fichiers le citent ; sans module identifié, il reste sans lien et le schéma le dit.
+- Un dossier qui contient un `pom.xml` et un `build.gradle` compte pour un seul module.
+- Le DAT ne déborde plus de l'écran d'un téléphone.
+- La vue système ne trouvait pas un appel HTTP quand le service ne porte pas le nom de son dépôt (`http://orders-service` pour le dépôt `shop-orders`). `spring.application.name` est maintenant lu.
+- **`kex-probe` échouait toujours contre un vrai Kex** : elle lit maintenant la connexion déclarée, et signale les outils de décision non gouvernés, les compétences en attente et l'étape suivante.
+- **Pile Kex : `set_human_review` était laissé au modèle**, qui pouvait déroger seul à une exigence ; il attend désormais une approbation.
+- `get_audit_summary` donnait un score chiffré quand la file de revue le disait N/S.
+
+---
+
+## [0.8.1] — 2026-12-23
+
+### Ajouté
 - **Kendo UI et sa licence commerciale** : Kendo UI for Angular, React, Vue et jQuery, Telerik UI for ASP.NET Core, MVC et JSP, lus dans npm, NuGet, Maven, un CDN ou un fichier copié. L'audit, le DAA, le DAT et le DEX donnent la version, rappellent la licence par développeur et signalent une clé présente dans le dossier, sans la citer. Le DAT pose la question `application.licences`. Kendo UI Core et les thèmes, libres, ne sont pas comptés comme commerciaux.
 - **AngularJS** (1.x) : détecté via npm, Bower, WebJars, NuGet, CDN ou fichier copié, et classé hors support depuis le 2021-12-31.
 - **Dossier multi-dépôts : tous les documents de chaque projet.** `analyze` produit l'audit, le DAA, le DAT et le DEX de chaque projet trouvé, à la racine ou dans un sous-dossier, dans `projets/<chemin>`, en plus des vues transverses Kafka et système. `index.html` réunit tous les liens. Un projet en échec est signalé et n'arrête pas les autres. Aussi dans le Studio.
@@ -49,25 +75,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Word : le sommaire porte ses numéros de page dès la génération, si LibreOffice est installé.
 
 ### Modifié
-- **Figures d'audit redessinées**, avec un titre qui dit le résultat. La conformité montre une case par exigence et remplace la jauge, le radar et les barres. La feuille de route donne l'action, puis une fourchette d'effort sur une échelle commune. La matrice des risques porte des noms courts. Les points chauds sont classés par score de risque de dette, avec le détail de chaque fichier. L'état se lit aussi sans la couleur.
-- **Tableau de bord d'audit : figures en HTML** à la place des images, adaptées au téléphone et au mode sombre. Toucher une action, un risque, un fichier ou un domaine en donne le détail.
-- `maturity-gauge.png` et `domain-maturity-radar.png` ne sont plus produits ; les clés `maturity_gauge` et `domain_radar` disparaissent de `charts` dans le résultat de `generate_report`.
-- La tendance entre audits en PNG n'a plus deux échelles sur un même graphique.
-- **Schémas redessinés.** Vues C4, contexte, conteneurs, dépendances et séquences partagent un même moteur et une même charte : une couleur par rôle, un trait pointillé pour ce qui est déduit, une légende limitée à ce qui est dessiné. Le préfixe commun des noms est retiré et annoncé, deux paquets de même nom gardent leur contexte, et un service utilisé par presque tous les autres est cité une fois au lieu d'être relié partout. Les cycles de dépendances ressortent en rouge.
-- **Schémas vectoriels dans le tableau de bord**, lisibles en mode sombre et au zoom. `architecture_map` écrit un `.svg` à côté de chaque `.png`.
-- **Police Inter livrée avec l'outil** (licence SIL OFL 1.1), dans les figures Word comme dans les pages HTML, sans appel réseau. Les textes des schémas d'architecture sont imprimés à 8 points au moins, et Word n'agrandit plus une petite figure.
-- États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 - **Licence : passage d'Apache-2.0 à l'AGPL v3** (`AGPL-3.0-only`). Les versions publiées jusqu'à la 0.8.0 restent sous Apache-2.0.
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
 
 ### Corrigé
-- **Vue des conteneurs : bases et brokers reliés au bon module.** Ils étaient tous rattachés au premier module, quel qu'il soit. Chacun est maintenant relié aux modules dont les fichiers le citent ; sans module identifié, il reste sans lien et le schéma le dit.
-- Un dossier qui contient un `pom.xml` et un `build.gradle` compte pour un seul module.
-- Le DAT ne déborde plus de l'écran d'un téléphone.
-- La vue système ne trouvait pas un appel HTTP quand le service ne porte pas le nom de son dépôt (`http://orders-service` pour le dépôt `shop-orders`). `spring.application.name` est maintenant lu.
-- **`kex-probe` échouait toujours contre un vrai Kex** : elle lit maintenant la connexion déclarée, et signale les outils de décision non gouvernés, les compétences en attente et l'étape suivante.
-- **Pile Kex : `set_human_review` était laissé au modèle**, qui pouvait déroger seul à une exigence ; il attend désormais une approbation.
-- `get_audit_summary` donnait un score chiffré quand la file de revue le disait N/S.
 - **Version d'Angular** : la version installée vient du fichier de verrouillage (npm, Yarn, pnpm, Bun) ; `^15.2.0` n'est plus donné comme version. Même règle pour React, Vue et Next.js dans le tableau des versions. Un `package.json` avec BOM, une dépendance `peer` ou un catalogue pnpm sont lus. Angular 2 à 8 sont hors support au lieu d'« absents du catalogue ». Citer `@angular/core` dans un autre fichier JSON ne suffit plus à déclarer Angular.
 - DAT, DAA, DEX et vue système : le contrôle des secrets lit le texte affiché par la page HTML, pas son encodage. Une variable citée entre guillemets (`password: "${DB_PWD}"`) ne bloque plus l'analyse. Un vrai secret bloque toujours, et l'erreur donne son type et la section, jamais la valeur.
 - Masquage : un secret écrit après un `\n` dans une chaîne de code (`"\nsecret: …"`) est maintenant masqué dans les rapports.

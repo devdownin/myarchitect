@@ -38,7 +38,7 @@ from myarchitec.common.llm_usage import write_usage
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.project import CONFIG_FILENAME, CONFIG_TEMPLATE, ProjectConfig, current_project, use_project
-from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
+from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir, resolve_sources_once
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
@@ -664,6 +664,7 @@ def inspect_source_target(source_path: str) -> dict[str, Any]:
     }
 
 
+@resolve_sources_once()
 def run_analyze(
     source_path: str,
     *,

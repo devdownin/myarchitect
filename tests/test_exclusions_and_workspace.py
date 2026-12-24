@@ -24,6 +24,7 @@ from myarchitec.common.workspace import (
     _robust_rmtree,
     prepare_output_dir,
     resolve_source,
+    resolve_sources_once,
 )
 
 
@@ -230,3 +231,59 @@ def test_resolve_source_untracked_subdirectory_is_a_plain_directory(tmp_path: Pa
     tracked = resolve_source(repo / "tracked-sub")
     assert tracked.kind == SourceKind.GIT_LOCAL
     assert Path(tracked.resolved_root) == repo.resolve()
+
+
+def _depot(root: Path) -> str:
+    root.mkdir(parents=True)
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "user.email", "t@example.org")
+    _git(root, "config", "user.name", "T")
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("a = 1\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    return _git(root, "rev-parse", "HEAD")
+
+
+def test_racine_git_selon_le_dossier_vise(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    head = _depot(repo)
+    (repo / "clones").mkdir()
+    (repo / "clones" / "b.py").write_text("b = 1\n", encoding="utf-8")
+
+    for target in (repo, repo / "src"):
+        source = resolve_source(target)
+        assert (source.kind, source.resolved_root, source.commit, source.branch) == (SourceKind.GIT_LOCAL, str(repo.resolve()), head, "main")
+    assert resolve_source(repo / "clones").kind == SourceKind.LOCAL_DIR  # non suivi : pas le dépôt englobant
+    assert resolve_source(repo / ".git").kind == SourceKind.LOCAL_DIR
+
+
+def test_sous_modules_lus_meme_si_gitmodules_est_efface(tmp_path: Path) -> None:
+    _depot(tmp_path / "lib")
+    repo = tmp_path / "repo"
+    _depot(repo)
+    assert resolve_source(repo).submodules == []
+    _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(tmp_path / "lib"), "vendor/lib")
+    _git(repo, "commit", "-q", "-m", "lib")
+    assert resolve_source(repo).submodules == ["vendor/lib"]
+    (repo / ".gitmodules").unlink()
+    assert resolve_source(repo).submodules == ["vendor/lib"]
+
+
+def test_un_depot_n_est_resolu_qu_une_fois_par_analyse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "repo"
+    first = _depot(repo)
+    calls: list[list[str]] = []
+    run_git = workspace_mod._run_git
+    monkeypatch.setattr(workspace_mod, "_run_git", lambda root, args, **kw: (calls.append(args), run_git(root, args, **kw))[1])
+
+    with resolve_sources_once():
+        source = resolve_source(repo)
+        source.submodules.append("modifié par l'appelant")
+        spawned = len(calls)
+        _git(repo, "commit", "-q", "--allow-empty", "-m", "pendant l'analyse")
+        with resolve_sources_once():
+            again = resolve_source(repo)
+        assert (again.commit, again.submodules, len(calls)) == (first, [], spawned)
+        assert resolve_source(repo, ref="main").commit != first  # une autre référence est une autre question
+    assert resolve_source(repo).commit != first  # hors analyse, toujours l'état du moment
