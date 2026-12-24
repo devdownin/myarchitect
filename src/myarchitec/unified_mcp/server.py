@@ -10,6 +10,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
+from myarchitec.common.code_notes import READ_FIRST
 from myarchitec.common.graph_models import GRAPH_SCHEMA_VERSION
 from myarchitec.common.mcp_transport import (
     add_transport_args,
@@ -312,7 +313,7 @@ def create_unified_server(
         version=__version__,
         instructions=(
             "Serveur MCP unifié MyArchitec (inventaire, graphes, cartographie, "
-            "heuristiques, preuves, QA Phase 8, génération DOCX/MD/DAT et outils isolés)."
+            "heuristiques, preuves, QA Phase 8, génération DOCX/MD/DAT et outils isolés). " + READ_FIRST
         ),
     )
 

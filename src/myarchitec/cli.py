@@ -208,6 +208,9 @@ def _resolve_skill_dirs(skills_mode: Literal["audit", "specs", "all"]) -> list[P
         for sub in sorted(skills_root.glob("spec-*")):
             if sub.is_dir():
                 selected.append(sub)
+    if skills_mode == "all":
+        # Dossiers, ADR, multi-dépôts : sans elles, l'agent ne sait pas qu'un DAT demande de lire le code.
+        selected += [p.parent for p in sorted(skills_root.glob("*/SKILL.md")) if p.parent not in selected]
     return selected
 
 
@@ -225,6 +228,7 @@ def _resolve_setup_config_path(
         "claude": target_root / ".mcp.json",
         "claude-desktop": target_root / "claude_desktop_config.json",
         "gemini": target_root / ".gemini" / "settings.json",
+        "antigravity": target_root / ".agents" / "mcp_config.json",
         "codex": target_root / ".codex" / "config.toml",
         "chatgpt": target_root / ".chatgpt" / "chatgpt-mcp.json",
     }
@@ -237,6 +241,8 @@ def _resolve_setup_skills_dir(client: str, scope: ScopeName, target_root: Path) 
         return (base_root / ".claude" / "skills").resolve()
     if client == "gemini":
         return (base_root / ".gemini" / "skills").resolve()
+    if client == "antigravity" and scope == "user":
+        return (base_root / ".gemini" / "config" / "skills").resolve()
     return (base_root / ".agents" / "skills").resolve()
 
 
@@ -245,7 +251,7 @@ def _resolve_setup_instructions_path(client: str, target_root: Path) -> Path:
         return (target_root / "CLAUDE.md").resolve()
     if client == "claude-desktop":
         return (target_root / ".claude" / "claude-project-instructions.md").resolve()
-    if client == "gemini":
+    if client in ("gemini", "antigravity"):
         return (target_root / "GEMINI.md").resolve()
     if client == "chatgpt":
         return (target_root / ".chatgpt" / "chatgpt-instructions.md").resolve()
@@ -269,7 +275,7 @@ def run_setup(
 ) -> dict[str, Any]:
     """Génère la config MCP fusionnée et installe les skills demandés pour le client."""
     if client == "all":
-        multi_clients: tuple[ClientName, ...] = ("claude", "gemini", "codex", "chatgpt")
+        multi_clients: tuple[ClientName, ...] = ("claude", "gemini", "antigravity", "codex", "chatgpt")
         results = [
             run_setup(
                 client=sub_client,
@@ -1022,7 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
     p_set = sub.add_parser("setup", help="Génère la config MCP et installe le skill.")
     p_set.add_argument(
         "--client",
-        choices=["generic", "claude", "claude-desktop", "gemini", "codex", "chatgpt", "kex-anharness", "all"],
+        choices=["generic", "claude", "claude-desktop", "gemini", "antigravity", "codex", "chatgpt", "kex-anharness", "all"],
         default="generic",
         help="Client cible (défaut: generic).",
     )

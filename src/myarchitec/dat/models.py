@@ -7,8 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-DAT_SCHEMA_VERSION = "1.3.0"
-DAT_TEMPLATE_VERSION = "1.3.0"
+DAT_SCHEMA_VERSION = "1.4.0"
+DAT_TEMPLATE_VERSION = "1.4.0"
 DAT_GENERATOR_NAME = "MyArchitec Auto-DAT Engine"
 
 
@@ -425,6 +425,29 @@ class ExternalSystem(DatBaseModel):
     evidence_refs: list[str] = Field(default_factory=list)
 
 
+class ChapterReading(DatBaseModel):
+    """Lecture du code par un LLM, écrite dans son chapitre."""
+
+    kind: str
+    title: str
+    text: str
+    covers: list[str] = Field(default_factory=list)
+    before: str = ""
+    after: str = ""
+    limits: str = ""
+    trust: str = ""
+    evidence_refs: list[str] = Field(default_factory=list)
+
+
+class ReadingState(DatBaseModel):
+    """Ce que la lecture du code a apporté au dossier, et ce qui lui manque encore."""
+
+    state: Literal["none", "partial", "complete"] = "none"
+    chapters_without_reading: list[int] = Field(default_factory=list)
+    blocks_without_role: list[str] = Field(default_factory=list)
+    readers: str = ""  # modèles qui ont lu, et ce qu'une personne a validé
+
+
 class SecurityAxisItem(DatBaseModel):
     axis: str
     summary: str
@@ -576,6 +599,8 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     suggested_answers: list[SuggestedAnswer] = Field(default_factory=list)
     deployment_readings: list[DeploymentReading] = Field(default_factory=list)
     contradictions: list[ContradictionRecord] = Field(default_factory=list)
+    chapter_readings: list[ChapterReading] = Field(default_factory=list)
+    reading: ReadingState | None = None
     facts: list[QualifiedFact] = Field(default_factory=list)
     constraints: list[QualifiedFact] = Field(default_factory=list)
     support: list[SupportedComponent] = Field(default_factory=list)

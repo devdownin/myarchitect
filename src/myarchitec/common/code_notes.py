@@ -28,7 +28,7 @@ MAX_RANGE = 400
 MIN_QUOTE = 8
 
 NoteKind = Literal["purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "operation", "risk",
-                   "usecase", "term", "procedure", "incident", "external", "strategy", "scenario", "deployment", "answer", "contradiction"]
+                   "usecase", "term", "procedure", "incident", "external", "strategy", "scenario", "deployment", "answer", "contradiction", "constraint", "concept", "quality"]
 KIND_TITLES: dict[str, str] = {
     "purpose": "Objet de l'application", "component": "Rôle des composants", "exchange": "Échanges entre composants", "flow": "Déroulement des flux", "rule": "Règles métier",
     "data": "Données", "error": "Comportement en erreur", "security": "Sécurité", "decision": "Choix de conception visibles dans le code",
@@ -36,13 +36,22 @@ KIND_TITLES: dict[str, str] = {
     "usecase": "Cas d'usage", "term": "Vocabulaire métier", "procedure": "Brouillons de procédures", "incident": "Brouillons de fiches d'incident",
     "external": "Systèmes externes", "strategy": "Stratégie de solution", "scenario": "Scénarios de bout en bout",
     "deployment": "Déploiement", "answer": "Réponses proposées", "contradiction": "Contradictions entre les dossiers et le code",
+    "constraint": "Contraintes d'architecture", "concept": "Concepts transverses", "quality": "Scénarios de qualité",
 }
 # Ce que chaque document reprend : la même lecture sert partout où elle est utile.
 DOCUMENT_KINDS: dict[str, tuple[str, ...]] = {
     "daa": ("purpose", "term", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "risk"),
-    "dat": ("component", "external", "strategy", "scenario", "exchange", "data", "security", "decision", "operation", "risk", "deployment", "answer", "contradiction"),
+    "dat": ("purpose", "usecase", "constraint", "component", "external", "strategy", "scenario", "exchange", "data", "concept", "security", "error", "decision", "quality", "operation", "risk",
+            "deployment", "answer", "contradiction", "term"),
     "audit": ("risk", "exchange", "security", "error", "decision", "data"),
 }
+# Sujets d'un concept transverse et d'un scénario de qualité : une liste fermée évite deux chapitres pour la même chose.
+CONCEPTS: dict[str, str] = {
+    "persistance": "Persistance et transactions", "communication": "Communication entre blocs", "erreurs": "Gestion des erreurs", "resilience": "Résilience",
+    "acces": "Authentification et autorisations", "configuration": "Configuration et secrets", "observabilite": "Journaux, métriques et traces",
+    "cache": "Cache", "asynchrone": "Traitements asynchrones et planifiés", "validation": "Validation des données",
+}
+QUALITIES = ("performance", "disponibilité", "sécurité", "maintenabilité", "montée en charge", "observabilité", "portabilité", "intégrité des données")
 # Ce qu'une lecture doit porter pour être utile : une procédure sans contrôle de réussite ne se suit pas.
 _REQUIRED: dict[str, tuple[str, ...]] = {
     "usecase": ("covers", "steps", "postconditions"),
@@ -54,6 +63,9 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "deployment": ("covers",),
     "answer": ("covers", "preconditions"),
     "contradiction": ("preconditions", "postconditions"),
+    "constraint": ("postconditions",),
+    "concept": ("covers", "errors"),
+    "quality": ("covers", "preconditions", "postconditions"),
 }
 # Facultatif : les autres voies possibles d'un choix de conception.
 _MAY_COVER = (*(k for k, fields in _REQUIRED.items() if "covers" in fields), "decision")
@@ -63,6 +75,10 @@ _ROUTE_RE = re.compile(r"/|^(?:GET|POST|PUT|PATCH|DELETE)\b|\w\.\w|[{}()_]")
 _RESOURCE_RE = re.compile(r"\b(?:deployments?|deploy|statefulsets?|sts|daemonsets?|ds|services?|svc|secrets?|configmaps?|cm|ingress|jobs?|cronjobs?|pods?|po)/([a-z0-9][a-z0-9.-]*)")
 CERTAINTY_FR = {"fact": "lu dans le code", "deduction": "déduit", "hypothesis": "hypothèse"}
 _REF_RE = re.compile(r"^(?P<path>[^:]+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
+
+# Consigne donnée à tout client MCP : tous n'installent pas les compétences.
+READ_FIRST = ("Avant de générer un DAA, un DAT, un DEX ou des spécifications, lire le code : `get_reading_plan` donne les passages, `read_source_slice` les lit, "
+              "`record_code_notes` enregistre ce qui est compris. Recommencer jusqu'à couverture complète, puis générer. Sans ces lectures, les dossiers se limitent à un inventaire.")
 
 Reader = Callable[[str], "bytes | None"]
 
@@ -83,7 +99,7 @@ class CodeNote(BaseModel):
     steps: list[str] = Field(default_factory=list, max_length=12, description="Étapes d'un flux, dans l'ordre d'exécution.")
     errors: str = Field(default="", max_length=600)
     postconditions: str = Field(default="", max_length=400)
-    covers: list[str] = Field(default_factory=list, max_length=40, description="Ce que la lecture couvre : routes d'un cas d'usage, noms du code d'un terme, OPS-…, scénario d'incident, blocs qui appellent un système externe ou que traverse un scénario, autres voies d'une décision, charges d'un déploiement, question à laquelle on propose une réponse.")
+    covers: list[str] = Field(default_factory=list, max_length=40, description="Ce que la lecture couvre : routes d'un cas d'usage, noms du code d'un terme, OPS-…, scénario d'incident, blocs qui appellent un système externe ou que traverse un scénario, autres voies d'une décision, charges d'un déploiement, question à laquelle on propose une réponse, thème d'un concept, attribut de qualité.")
     # Écrits par l'outil, jamais repris de l'appelant.
     digests: list[str] = Field(default_factory=list)
     reader: str = ""
@@ -167,6 +183,10 @@ def _check_shape(note: CodeNote, texts: Sequence[str]) -> None:
             raise ValueError("`covers` d'une réponse proposée : l'identifiant d'une seule question, donné dans `to_cover`")
         if note.covers[0] not in READABLE_TOPICS:
             raise ValueError(f"`{note.covers[0]}` relève d'une décision ou d'un engagement : le code ne peut pas y répondre")
+    if note.kind == "concept" and (len(note.covers) != 1 or note.covers[0] not in CONCEPTS):
+        raise ValueError(f"`covers` d'un concept : un seul thème parmi {', '.join(CONCEPTS)}")
+    if note.kind == "quality" and (len(note.covers) != 1 or note.covers[0] not in QUALITIES):
+        raise ValueError(f"`covers` d'un scénario de qualité : un seul attribut parmi {', '.join(QUALITIES)}")
     if note.kind in ("procedure", "incident"):
         named = {m for x in [*note.steps, note.postconditions, note.errors] for m in _RESOURCE_RE.findall(x)}
         if absent := sorted(n for n in named if not re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", cited)):
@@ -419,5 +439,5 @@ def render_notes(notes: Sequence[CodeNote], kinds: Sequence[str], *, level: int 
     return out
 
 
-__all__ = ["DOCUMENT_KINDS", "KIND_TITLES", "NOTES_FILENAME", "CodeNote", "check_note", "current_notes", "find_note", "folder_notes", "level_of", "load_notes", "notes_banner", "notes_table",
+__all__ = ["CONCEPTS", "DOCUMENT_KINDS", "KIND_TITLES", "NOTES_FILENAME", "QUALITIES", "READ_FIRST", "CodeNote", "check_note", "current_notes", "find_note", "folder_notes", "level_of", "load_notes", "notes_banner", "notes_table",
            "overlaps", "parse_ref", "record_notes", "render_notes", "review_notes", "save_notes", "stale_line", "trust_of"]

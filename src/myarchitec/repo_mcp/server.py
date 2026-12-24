@@ -9,6 +9,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
+from myarchitec.common.code_notes import READ_FIRST
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.mcp_transport import (
@@ -792,7 +793,7 @@ def create_server() -> MCPServer:
         version=__version__,
         instructions=(
             "Serveur MCP strictement lecture seule pour l'inventaire, l'extraction de "
-            "graphes de dépendances, la cartographie et les heuristiques statiques."
+            "graphes de dépendances, la cartographie et les heuristiques statiques. " + READ_FIRST
         ),
     )
     register_tools(server, include_server_info=True)

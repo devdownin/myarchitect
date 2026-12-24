@@ -33,11 +33,13 @@ from myarchitec.repo_mcp.topology import discover_project_topology
 
 from .c4_builder import build_c4_diagrams
 from .code_reading import (
+    chapter_readings,
     contradictions,
     deployment_readings,
     describe_blocks,
     external_systems,
     proposed_adrs,
+    reading_state,
     scenarios,
     strategy_facts,
     suggested_answers,
@@ -1289,6 +1291,8 @@ def build_architecture_knowledge(
             deployment_readings=deployment_readings(notes),
             suggested_answers=suggested_answers(notes),
             contradictions=contradictions(notes),
+            chapter_readings=chapter_readings(notes, block_names),
+            reading=reading_state(notes, raw_containers),
             c4_diagrams=c4_diagrams,
             security=security,
             kafka_clients=_kafka_clients(kafka, root.name, resolved_cid),

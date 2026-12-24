@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from myarchitec.cli import main as cli_main, run_setup
 from myarchitec.common.client_integrations import (
     CHATGPT_INSTRUCTIONS_MAX_CHARS,
+    build_agent_instructions_markdown,
     resolve_user_config_path,
 )
 from myarchitec.common.redaction import contains_unredacted_secret
@@ -149,7 +150,7 @@ def test_setup_all_clients_in_one_command_and_cli(tmp_path: Path, capsys) -> Non
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["client"] == "all"
-    assert payload["installed_clients"] == ["claude", "gemini", "codex", "chatgpt"]
+    assert payload["installed_clients"] == ["claude", "gemini", "antigravity", "codex", "chatgpt"]
     assert (proj / ".mcp.json").is_file()
     assert (proj / ".gemini" / "settings.json").is_file()
     assert (proj / ".codex" / "config.toml").is_file()
@@ -175,3 +176,21 @@ def test_studio_integrations_endpoint_and_tab(tmp_path: Path) -> None:
     assert {"gemini", "claude", "chatgpt", "codex"} <= set(data.keys())
     assert data["chatgpt"]["instructions_chars"] <= CHATGPT_INSTRUCTIONS_MAX_CHARS
     assert contains_unredacted_secret(json.dumps(data)) == []
+
+
+def test_setup_antigravity_uses_the_folders_it_reads(tmp_path: Path) -> None:
+    res = run_setup(client="antigravity", target_dir=tmp_path, write_instructions=True)
+    config = json.loads((tmp_path / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
+    assert "command" in config["mcpServers"]["myarchitec"] and "project-dossiers" in res["installed_skills"]
+    assert (tmp_path / ".agents" / "skills" / "project-dossiers" / "SKILL.md").is_file() and not (tmp_path / ".gemini").exists()
+    run_setup(client="antigravity", target_dir=tmp_path, transport="http", http_url="http://127.0.0.1:8090/mcp")
+    config = json.loads((tmp_path / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
+    assert config["mcpServers"]["myarchitec"]["serverUrl"] == "http://127.0.0.1:8090/mcp"
+    assert resolve_user_config_path("antigravity", home=tmp_path) == tmp_path / ".gemini" / "config" / "mcp_config.json"
+
+
+def test_every_client_is_told_to_read_before_generating() -> None:
+    for client in ("antigravity", "gemini", "claude", "codex", "chatgpt"):
+        text = build_agent_instructions_markdown(client)
+        assert text.index("`get_reading_plan(") < text.index("`record_code_notes(") < text.index("`generate_dat(")
+        assert len(text) <= CHATGPT_INSTRUCTIONS_MAX_CHARS and "Consolide le dossier" in text, "non tronqué"

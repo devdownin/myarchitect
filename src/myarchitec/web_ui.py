@@ -607,6 +607,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       <div id="intClientTabs" class="chip-group" style="margin-bottom:14px;" role="group" aria-label="Choisir un assistant IA">
         <button type="button" class="chip-btn active" data-int-client="all" onclick="setIntClientTab('all')">Tous &amp; Tout-en-un</button>
         <button type="button" class="chip-btn" data-int-client="gemini" onclick="setIntClientTab('gemini')">Gemini CLI</button>
+        <button type="button" class="chip-btn" data-int-client="antigravity" onclick="setIntClientTab('antigravity')">Antigravity</button>
         <button type="button" class="chip-btn" data-int-client="claude" onclick="setIntClientTab('claude')">Claude Code / Desktop</button>
         <button type="button" class="chip-btn" data-int-client="chatgpt" onclick="setIntClientTab('chatgpt')">ChatGPT (HTTP)</button>
         <button type="button" class="chip-btn" data-int-client="codex" onclick="setIntClientTab('codex')">Codex CLI</button>
@@ -638,8 +639,9 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <div style="min-width:170px;">
             <label class="fld" for="intClientApply">Client cible</label>
             <select id="intClientApply">
-              <option value="all">Tous (Gemini + Claude + Codex + ChatGPT)</option>
+              <option value="all">Tous (Gemini + Antigravity + Claude + Codex + ChatGPT)</option>
               <option value="gemini">Gemini CLI</option>
+              <option value="antigravity">Antigravity</option>
               <option value="claude">Claude Code</option>
               <option value="codex">Codex CLI</option>
               <option value="chatgpt">ChatGPT bundle</option>
@@ -1959,13 +1961,13 @@ function renderIntegrationsView() {
   const allBox = document.getElementById('intAllInOne');
   if (INT_CLIENT_TAB === 'all') {
     allBox.style.display = 'block';
-    allBox.innerHTML = '<strong>Installation multi-clients en 1 commande (Claude + Gemini + Codex + ChatGPT) :</strong>'
+    allBox.innerHTML = '<strong>Installation multi-clients en 1 commande (Claude + Gemini + Antigravity + Codex + ChatGPT) :</strong>'
       + makeCopyBlock('Commande CLI tout-en-un', data.all_in_one_command || '', false);
   } else {
     allBox.style.display = 'none';
     allBox.innerHTML = '';
   }
-  const order = INT_CLIENT_TAB === 'all' ? ['gemini', 'claude', 'chatgpt', 'codex', 'kex-anharness'] : [INT_CLIENT_TAB];
+  const order = INT_CLIENT_TAB === 'all' ? ['gemini', 'antigravity', 'claude', 'chatgpt', 'codex', 'kex-anharness'] : [INT_CLIENT_TAB];
   document.getElementById('kexProbeBox').style.display = INT_CLIENT_TAB === 'kex-anharness' ? 'block' : 'none';
   document.getElementById('intApplyBox').style.display = INT_CLIENT_TAB === 'kex-anharness' ? 'none' : 'block';
   document.getElementById('intGrid').innerHTML = order.map(key => {
@@ -3124,7 +3126,7 @@ def create_studio_app(
 
         data = await request.json()
         client = str(data.get("client") or "").strip()
-        allowed_clients = {"generic", "claude", "claude-desktop", "gemini", "codex", "chatgpt", "kex-anharness", "all"}
+        allowed_clients = {"generic", "claude", "claude-desktop", "gemini", "antigravity", "codex", "chatgpt", "kex-anharness", "all"}
         if client not in allowed_clients:
             return JSONResponse(
                 {"error": "invalid_input", "message": f"Client inconnu : {client!r}."},
