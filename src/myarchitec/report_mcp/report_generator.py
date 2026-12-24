@@ -12,6 +12,7 @@ from typing import Any, Literal
 from docx import Document
 from docx.enum.section import WD_ORIENT
 
+from myarchitec.common.application_story import folder_story, story_sections
 from myarchitec.common.code_notes import DOCUMENT_KINDS, KIND_TITLES, CodeNote, folder_notes, notes_banner, render_notes
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import compute_cat_verdict, format_score, is_score_significant
@@ -683,6 +684,7 @@ def _build_docx(
     project_name_override: str | None = None,
     baseline_results: AuditResults | None = None,
     code_notes: Sequence[CodeNote] = (),
+    story: Sequence[tuple[str, list[str]]] = (),
 ) -> dict[str, Any]:
     doc = Document(str(template_file))
     meta = results.metadata
@@ -786,6 +788,11 @@ def _build_docx(
         )
         images_embedded += added
         figure_counter += added
+
+    for title, body in story:
+        doc.add_heading(title, level=2)
+        for line in filter(None, body):
+            _add_rich_paragraph(doc, line.strip("_"))
 
     doc.add_heading("Points forts relevés", level=2)
     if summary.strengths:
@@ -1377,6 +1384,7 @@ def _build_markdown_overview(
     md_path: Path,
     project_name_override: str | None = None,
     code_notes: Sequence[CodeNote] = (),
+    story: Sequence[tuple[str, list[str]]] = (),
 ) -> None:
     meta = results.metadata
     summary = results.summary
@@ -1416,6 +1424,7 @@ def _build_markdown_overview(
         *[f"> {ln}" for ln in _build_reading_guide_text().splitlines()],
         "",
     ]
+    lines += [line for title, body in story for line in (f"## {title}", "", *body)]
 
     if meta.sampling.is_sampled or meta.limitations:
         lines.extend(["## Périmètre & limites", ""])
@@ -1609,6 +1618,8 @@ def generate_report(
 
     code_notes = [n for n in folder_notes(out, source_path) if n.kind in DOCUMENT_KINDS["audit"]]
     code_notes.sort(key=lambda n: (DOCUMENT_KINDS["audit"].index(n.kind), n.subject.casefold()))
+    told, old = folder_story(out, source_path)
+    story = story_sections(told, ("essentiel", "fragilites"), stale=old, diagrams=False)
     generated: dict[str, str] = {}
     checks: dict[str, Any] = {}
     limitations: list[str] = []
@@ -1639,6 +1650,7 @@ def generate_report(
                 project_name_override=project_name_override,
                 baseline_results=baseline_results,
                 code_notes=code_notes,
+                story=story,
             )
         actual_docx = Path(checks["docx"].get("saved_path") or docx_path)
         if checks["docx"].get("save_warning"):
@@ -1654,7 +1666,7 @@ def generate_report(
 
     if "md" in formats:
         md_path = out / "architecture-overview.md"
-        _build_markdown_overview(results, out, md_path, project_name_override=project_name_override, code_notes=code_notes)
+        _build_markdown_overview(results, out, md_path, project_name_override=project_name_override, code_notes=code_notes, story=story)
         generated["md"] = str(md_path)
 
     if "html" in formats:
@@ -1666,6 +1678,7 @@ def generate_report(
             diagram_paths=diag_pngs,
             baseline_results=baseline_results,
             code_notes=code_notes,
+            story=story,
         )
         generated["html"] = str(html_path)
 

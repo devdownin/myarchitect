@@ -14,12 +14,13 @@ description: Produit les dossiers d'un projet déjà codé - architecture applic
 2. Comprendre le code avant de générer :
    - `get_reading_plan(source_path=..., output_dir=...)` donne les lignes à lire ; `read_source_slice` les lit, `search_code` suit un appel.
    - `record_code_notes(source_path=..., output_dir=..., notes=[...], reader="<modèle>")` : `quote` se copie mot pour mot ; corriger une note refusée.
-   - Recommencer jusqu'à `coverage` complet, ou dire ce qui reste.
-   - Ajouter les `risk`, `decision`, `error` et `operation` que le code montre.
+   - Recommencer jusqu'à `coverage` complet, ou dire ce qui reste. Ajouter les `risk`, `decision`, `error` et `operation` vus.
+   - Raconter : `get_story_brief`, puis `record_application_story`. Des phrases qui relient et expliquent, jamais un inventaire.
+   - Plusieurs dépôts d'une application : `source_path` = leur dossier commun, lire les deux côtés de chaque `exchange`, puis `generate_application_dossier`.
 3. Générer seulement les documents demandés ; sans précision, les trois :
-   - `generate_daa(source_path=..., output_dir="<output_dir>/daa")` : domaines, points d'entrée, flux, règles, données, métriques.
-   - `generate_dat(source_path=..., output_dir="<output_dir>/dat")` : composants, déploiement, ADR, écarts entre code et déclaré.
-   - `generate_dex(source_path=..., output_dir="<output_dir>/dex")` : procédures, supervision, sauvegarde, reprise.
+   - `generate_daa(source_path=..., output_dir="<output_dir>/daa")`
+   - `generate_dat(source_path=..., output_dir="<output_dir>/dat")`
+   - `generate_dex(source_path=..., output_dir="<output_dir>/dex")`
 4. Réunir le tout avec `build_project_dossier(output_dir=...)` : sommaire, synthèse et questions ouvertes.
 5. Contrôler avec `validate_dossier_consistency(output_dir=..., source_path=...)` et corriger la source d'un écart, pas le document.
 6. Rapporter, pour chaque document, son état puis ce qui lui manque : `blocking` du DEX, `human_validations_required` du DAT, `questions` du DAA.

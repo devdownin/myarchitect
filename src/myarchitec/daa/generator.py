@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.application_story import Sources, Story, story_sections
 from myarchitec.common.code_notes import DOCUMENT_KINDS, CodeNote, find_note, render_notes, stale_line
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import current_project, use_project
@@ -366,6 +367,9 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
     asked = _questions(k, declared=bool(project and project.answers.get("application.objet")))
     k["questions"], k["answers"] = project.answers.split(asked) if project else (asked, [])
     k["code_notes"] = [n.model_dump(mode="json") for n in project.code_notes if n.kind in DOCUMENT_KINDS["daa"]] if project else []
+    k["story"] = project.story.model_dump(mode="json", exclude_defaults=True) if project and project.story else None
+    k["outdated_evidence"] = sorted(project.outdated) if project else []
+    k["place"] = project.place if project else {}
     k["stale_code_notes"] = [n.model_dump(mode="json") for n in project.stale_notes if n.kind in DOCUMENT_KINDS["daa"]] if project else []
     return k
 
@@ -430,6 +434,9 @@ def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         out.insert(0, f"- **Objet :** {said['answer']} ({said['author']}, {said['date']})")
     elif k.get("purpose"):
         out.insert(0, f"- **Objet déclaré :** « {k['purpose']['text']} » (`{k['purpose']['evidence']}`)")
+    if place := k.get("place"):
+        out.insert(0, f"- **Fait partie de l'application :** {place['application']}. {_neighbours(place)}"
+                   + (f" Il intervient dans : {', '.join(place['journeys'])}." if place.get("journeys") else ""))
     # Une réponse humaine l'emporte ; sinon la lecture complète la phrase du README, qui dit rarement ce que fait le code.
     if not said and (read := next((n for n in _notes(k) if n.kind == "purpose"), None)):
         out.insert(0, f"- **Objet, selon la lecture du code par un LLM :** {read.statement} ({', '.join(f'`{e}`' for e in read.evidence)})")
@@ -549,6 +556,22 @@ def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
+def _neighbours(place: dict[str, Any]) -> str:
+    """Qui dépend de ce projet et de qui il dépend, en une phrase."""
+    me = place["part"]
+    calls = [f"{x['target']} ({x['label']})" for x in place["links"] if x["source"] in me and x["target"] not in me and x["kind"] != "database"]
+    called = [f"{x['source']} ({x['label']})" for x in place["links"] if x["target"] in me and x["source"] not in me and x["kind"] != "database"]
+    shares = [(x["target"] if x["source"] in me else x["source"]) + f" ({x['label']})" for x in place["links"] if x["kind"] == "database"
+              and (x["source"] in me) != (x["target"] in me)]
+    said = [f"{verb} {', '.join(dict.fromkeys(who))}" for verb, who in (("s'adresse à", calls), ("est sollicité par", called), ("partage une base avec", shares)) if who]
+    return f"Ce projet {' ; il '.join(said)}." if said else "Aucun échange avec les autres dépôts n'a été lu dans son code."
+
+
+def _story(k: dict[str, Any], sources: Sources | None = None) -> list[tuple[str, list[str]]]:
+    raw = k.get("story")
+    return story_sections(Story.model_validate(raw), shared=sources) if raw else []
+
+
 def _notes(k: dict[str, Any], key: str = "code_notes") -> list[CodeNote]:
     return [CodeNote.model_validate(n) for n in k.get(key) or []]
 
@@ -567,6 +590,8 @@ def _render_reading(k: dict[str, Any]) -> list[str]:
 
 
 def _origin(k: dict[str, Any]) -> str:
+    if k.get("story"):
+        return "un LLM pour les premiers chapitres, par lecture statique du code pour les suivants"
     if k.get("code_notes"):
         return "lecture statique du code, complétée par les lectures d'un LLM, signalées comme telles"
     return "lecture statique du code, sans LLM"
@@ -720,6 +745,13 @@ def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
                                        [[q["id"], q["question"], q["recipient"], q["why"]] for q in k["questions"]])]
          if k["questions"] else []),
     ]
+    sources = Sources(set(k.get("outdated_evidence") or []))
+    if story := _story(k, sources):
+        # Le récit d'abord, puis ce qui appelle une réponse ; les inventaires servent de référence et ferment le dossier.
+        asked = [s for s in sections if s[0] == "Questions ouvertes"]
+        sections = [*story, *asked, *(s for s in sections if s not in asked), ("Sources du récit", sources.table())]
+        first = len(story) + len([s for s in asked if s[1]]) + 1
+        story[0][1].insert(1, f"_Les chapitres 1 à {len(story)} racontent l'application. À partir du chapitre {first}, le dossier devient un inventaire de référence, à consulter au besoin._")
     lines = [f"# Dossier d'architecture applicative : {k['project_name']}", "",
              f"_Généré le {k['generated_at']} par {_origin(k)}. Chaque ligne cite sa preuve._", ""]
     for n, (title, body) in enumerate(((t, b) for t, b in sections if b), 1):
@@ -769,4 +801,4 @@ def _write_daa(out: Path, k: dict[str, Any], formats: Sequence[str]) -> dict[str
     return {"project_name": k["project_name"], "generated_files": files, "warnings": warnings,
             "summary": {"domains": len(k["domains"]), "components": k["components"]["total"],
                         "endpoints": len(k["interfaces"]["endpoints"]), "flows": len(k["flows"]), "rules": len(k["rules"]),
-                        "questions": len(k["questions"]), "code_notes": len(k.get("code_notes") or []), "stale_code_notes": len(k.get("stale_code_notes") or []), "metrics": k["metrics"]["summary"], **k["data_model"]["summary"]}}
+                        "questions": len(k["questions"]), "story_chapters": len(_story(k)), "code_notes": len(k.get("code_notes") or []), "stale_code_notes": len(k.get("stale_code_notes") or []), "metrics": k["metrics"]["summary"], **k["data_model"]["summary"]}}

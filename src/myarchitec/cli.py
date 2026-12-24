@@ -879,6 +879,7 @@ def _analyze(
 
 
 def _code_notes_command(args: argparse.Namespace) -> int:
+    from myarchitec.common.application_story import review_story
     from myarchitec.common.code_notes import current_notes, load_notes, review_notes
     from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
     from myarchitec.repo_mcp.reading_plan import build_reading_plan, record_source_notes, source_reader
@@ -891,6 +892,17 @@ def _code_notes_command(args: argparse.Namespace) -> int:
             data = json.loads(Path(args.import_file).expanduser().read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
             raise AuditError(ErrorCode.INVALID_INPUT, f"`{args.import_file}` est illisible.") from exc
+        if isinstance(data, dict) and isinstance(data.get("chapters"), dict):
+            from myarchitec.repo_mcp.storytelling import record_application_story
+
+            told = record_application_story(args.source, folder, data["chapters"], application=str(data.get("application") or ""), author=args.reader, ref=args.ref)
+            if args.json:
+                print(json.dumps(told, indent=2, ensure_ascii=False))
+            else:
+                print(f"Récit : {len(told['accepted'])} chapitre(s) enregistré(s), {len(told['refused'])} refusé(s).")
+                for line in [*(f"{r['chapter']} : {r['reason']}" for r in told["refused"]), *told["advice"]]:
+                    print(f"  - {line}")
+            return 1 if told["refused"] else 0
         notes = data.get("notes") if isinstance(data, dict) else data
         if not isinstance(notes, list) or not notes:
             raise AuditError(ErrorCode.INVALID_INPUT, "Une liste de lectures est attendue.")
@@ -909,6 +921,8 @@ def _code_notes_command(args: argparse.Namespace) -> int:
             chosen = {n.id for n in load_notes(folder) if n.review == "pending"} if ids == ["all"] else set(ids)
             print(f"{review_notes(folder, chosen, decision, args.author)} lecture(s) {'validée(s)' if decision == 'validated' else 'rejetée(s)'}. "
                   "Régénérer les documents pour les mettre à jour.")
+    if args.validate == ["all"] and (names := review_story(folder, args.author)):
+        print(f"Récit validé : {', '.join(n or 'application' for n in names)}.")
     if args.validate or args.reject:
         return 0
     if args.plan:
@@ -1476,7 +1490,7 @@ def main(argv: list[str] | None = None) -> int:
     p_notes.add_argument("--plan", action="store_true", help="Affiche les prochains passages à lire et l'avancement.")
     p_notes.add_argument("--import", dest="import_file", default=None, help="Fichier JSON de lectures (liste, ou objet avec `notes`).")
     p_notes.add_argument("--reader", default="", help="Nom du modèle qui a rédigé les lectures importées.")
-    p_notes.add_argument("--validate", nargs="+", default=[], metavar="ID", help="Valide ces lectures (`all` pour toutes celles en attente).")
+    p_notes.add_argument("--validate", nargs="+", default=[], metavar="ID", help="Valide ces lectures (`all` pour toutes celles en attente, et le récit).")
     p_notes.add_argument("--reject", nargs="+", default=[], metavar="ID", help="Rejette ces lectures : elles quittent les documents.")
     p_notes.add_argument("--author", default="", help="Nom de la personne qui valide ou rejette.")
     p_notes.add_argument("--ref", default=None, help="Référence Git à lire.")

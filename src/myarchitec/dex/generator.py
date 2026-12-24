@@ -54,6 +54,7 @@ def generate_dex(source_path: str | Path, output_dir: str | Path, ref: str | Non
         k = {"schema_version": SCHEMA_VERSION, "standard": {"reference": STANDARD_REF, "version": STANDARD_VERSION},
              "project_name": project_name or declared.identity.name or project.config.project_name or facts["project_name"],
              "generated_at": day.isoformat(), "source": facts["source"], "input_file": input_file, "profile": profile, "quality": quality,
+             "story": project.story.model_dump(mode="json", exclude_defaults=True) if project.story else None, "outdated_evidence": sorted(project.outdated),
              "code_notes": [n.model_dump(mode="json") for n in project.code_notes if n.kind in ("operation", "error", "security", "flow")]}
         return _write(out, k, declared, facts, chosen, day)
 

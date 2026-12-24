@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 import yaml
 
+from myarchitec.common.application_story import story_sections
 from myarchitec.common.code_notes import DOCUMENT_KINDS, render_notes, stale_line
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.paths import resolve_project_root
@@ -549,6 +550,10 @@ def _with_code_notes(markdown: str) -> str:
     project = current_project()
     if project is None:
         return markdown
+    told = story_sections(project.story, ("essentiel", "choix", "evolutions"), stale=project.outdated, diagrams=False)
+    if told and (first := re.search(r"^## 1\. ", markdown, re.MULTILINE)):
+        story = "\n".join(line for title, lines in told for line in (f"## {title}", "", *lines))
+        markdown = f"{markdown[: first.start()]}{story}\n{markdown[first.start() :]}"
     kinds = DOCUMENT_KINDS["dat"]
     body = [*render_notes(project.code_notes, kinds), *stale_line(project.stale_notes, kinds)]
     if not body:

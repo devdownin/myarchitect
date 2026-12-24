@@ -26,17 +26,17 @@ MAX_NOTES = 400
 MAX_RANGE = 400
 MIN_QUOTE = 8
 
-NoteKind = Literal["purpose", "component", "flow", "rule", "data", "error", "security", "decision", "operation", "risk"]
+NoteKind = Literal["purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "operation", "risk"]
 KIND_TITLES: dict[str, str] = {
-    "purpose": "Objet de l'application", "component": "Rôle des composants", "flow": "Déroulement des flux", "rule": "Règles métier",
+    "purpose": "Objet de l'application", "component": "Rôle des composants", "exchange": "Échanges entre composants", "flow": "Déroulement des flux", "rule": "Règles métier",
     "data": "Données", "error": "Comportement en erreur", "security": "Sécurité", "decision": "Choix de conception visibles dans le code",
     "operation": "Exploitation", "risk": "Points d'attention",
 }
 # Ce que chaque document reprend : la même lecture sert partout où elle est utile.
 DOCUMENT_KINDS: dict[str, tuple[str, ...]] = {
-    "daa": ("purpose", "component", "flow", "rule", "data", "error", "security", "decision", "risk"),
-    "dat": ("component", "data", "security", "decision", "operation", "risk"),
-    "audit": ("risk", "security", "error", "decision", "data"),
+    "daa": ("purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "risk"),
+    "dat": ("component", "exchange", "data", "security", "decision", "operation", "risk"),
+    "audit": ("risk", "exchange", "security", "error", "decision", "data"),
 }
 CERTAINTY_FR = {"fact": "lu dans le code", "deduction": "déduit", "hypothesis": "hypothèse"}
 _REF_RE = re.compile(r"^(?P<path>[^:]+):(?P<start>\d+)(?:-(?P<end>\d+))?$")

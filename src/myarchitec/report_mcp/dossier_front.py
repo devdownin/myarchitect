@@ -196,6 +196,9 @@ def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], d
         out += ["## L'application", ""]
     if said:
         out += [f"{_short(said['answer'], 420)} ({said['author']}, {said['date']})", ""]
+    elif told := (daa.get("story") or {}).get("essentiel"):
+        by = "validé par une personne" if daa["story"].get("reviewer") else "à valider"
+        out += [f"{told[0]['text']} (rédigé par un LLM à partir du code, {by}, `{told[0]['evidence'][0]}`)", ""]
     elif read := next((n for n in daa.get("code_notes") or [] if n["kind"] == "purpose"), None):
         out += [f"{_short(read['statement'], 420)} (lecture du code par un LLM{'' if read['review'] == 'validated' else ', à valider'}, `{read['evidence'][0]}`)", ""]
     elif purpose:

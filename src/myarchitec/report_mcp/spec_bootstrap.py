@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.application_story import Story, render_chapter, story_banner
 from myarchitec.common.code_notes import CodeNote, find_note, level_of
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import use_project
@@ -1029,6 +1030,16 @@ def _apply_code_notes(draft: dict[str, Any], notes: list[CodeNote]) -> dict[str,
     return draft
 
 
+def _apply_story(draft: dict[str, Any], story: Story | None, stale: set[str]) -> None:
+    """Le récit ouvre les spécifications : la finalité en tête, les parcours avant le détail des cas d'usage."""
+    if story is None:
+        return
+    if body := render_chapter(story, "essentiel", stale=stale):
+        draft["purpose"] = "\n".join([story_banner(story), "", *body]).rstrip()
+    if body := render_chapter(story, "parcours", stale=stale, level=4):
+        draft["journeys"] = "\n".join([story_banner(story), "", *body]).rstrip()
+
+
 def bootstrap_spec_workspace(
     source_path: str | Path,
     output_dir: str | Path,
@@ -1071,6 +1082,7 @@ def bootstrap_spec_workspace(
 
     with use_project(source_path, ref=ref, output_dirs=(out, out.parent)) as project:
         code_notes = list(project.code_notes)
+        story, old = project.story, project.outdated
     nfr = propose_nfr_candidates(source_path, ref=ref)
     draft = build_draft_spec_data(
         topo,
@@ -1081,6 +1093,7 @@ def bootstrap_spec_workspace(
         nfr_candidates=nfr.get("candidates") or [],
         code_notes=code_notes,
     )
+    _apply_story(draft, story, old)
     draft_file.write_text(redact_text(json.dumps(draft, indent=2, ensure_ascii=False)).text, encoding="utf-8")
 
     registry_file = out / "spec-registry.json"

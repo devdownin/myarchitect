@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.application_story import CHAPTERS, load_story, story_names
 from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, record_notes
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
@@ -19,6 +20,7 @@ from myarchitec.common.pagination import paginate_items
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
+from .application_map import INFRA_RE, map_root, source_label
 from .db_access import is_test_path
 from .spec_surfaces import extract_specification_surfaces
 
@@ -29,9 +31,10 @@ _OPERATION_RE = re.compile(r"@PreDestroy|DisposableBean|addShutdownHook|IHostedS
 _MAX_SCAN = 1_000_000
 _MAX_BODY = 200
 _ACCESSOR_RE = re.compile(r"(?:get|set|is)[A-Z]\w*$")
-_ORDER = ("purpose", "rule", "flow", "error", "security", "operation")
+_ORDER = ("purpose", "exchange", "rule", "flow", "error", "security", "operation")
 _ASK = {
     "purpose": "À quoi sert l'application, pour qui, et ce qu'elle ne fait pas.",
+    "exchange": "Pourquoi ces deux composants se parlent, ce qui passe entre eux, ce qui se produit si l'un des deux est absent ou change son contrat. Lire les deux côtés.",
     "flow": "Ce que fait ce traitement, étape par étape, ses contrôles, ses erreurs et ses effets. Remplir `steps`, `errors`, `preconditions`, `postconditions`.",
     "rule": "La règle métier appliquée, ses valeurs limites et ce qui se passe quand elle échoue.",
     "error": "Quelles erreurs sont traitées, ce que voit l'appelant, ce qui est repris ou perdu.",
@@ -94,6 +97,13 @@ def _whole(root: Path, span: str) -> str:
     return f"{path}:{first}-{last}" if last > first else f"{path}:{first}"
 
 
+def _around(root: Path, span: str) -> str:
+    """Une adresse de service tient sur une ligne : ce qu'on en fait est écrit juste après."""
+    path, _, line = span.rpartition(":")
+    total = len((root / path).read_text(encoding="utf-8", errors="replace").splitlines())
+    return f"{path}:{max(1, int(line) - 5)}-{min(total, int(line) + 35)}"
+
+
 def _target(kind: str, subject: str, read: Iterable[str], names: Iterable[str] = (), weight: int = 0) -> dict[str, Any]:
     return {"kind": kind, "subject": subject, "read": list(dict.fromkeys(read))[:6], "_names": [subject, *names], "_weight": weight}
 
@@ -113,6 +123,17 @@ def _signals(root: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _purpose(root: Path, path: str, name: str, fallback: Sequence[dict[str, Any]]) -> tuple[str, list[str]]:
+    """Le README, ou à défaut les premiers points d'entrée : ce qu'une partie offre dit à quoi elle sert."""
+    folder = root if path == "." else root / path
+    readme = next((p for p in sorted(folder.iterdir()) if p.is_file() and p.name.lower().startswith("readme")), None)
+    if readme is None:
+        inside = "" if path == "." else path + "/"
+        return name, [_span(x) for x in fallback if x["path"].startswith(inside)][:3]
+    lines = len(readme.read_text(encoding="utf-8", errors="replace").splitlines())
+    return name, [f"{readme.relative_to(root).as_posix()}:1-{max(1, min(120, lines))}"]
+
+
 def reading_targets(source_path: str | Path, root: Path, ref: str | None = None) -> list[dict[str, Any]]:
     """Passages à expliquer, les plus utiles d'abord."""
     surfaces = extract_specification_surfaces(source_path, ref=ref, max_items_per_category=5000)["surfaces"]
@@ -120,9 +141,17 @@ def reading_targets(source_path: str | Path, root: Path, ref: str | None = None)
     def kept(name: str) -> list[dict[str, Any]]:
         return [x for x in surfaces.get(name) or [] if x.get("path") and not is_test_path(x["path"])]
 
-    readme = next((p for p in sorted(root.iterdir()) if p.is_file() and p.name.lower().startswith("readme")), None)
-    targets = [_target("purpose", "application", [f"{readme.name}:1-{max(1, min(120, len(readme.read_text(encoding='utf-8', errors='replace').splitlines())))}"]
-                       if readme else [])]
+    amap = map_root(root, label=source_label(source_path))
+    parts = amap["parts"]
+    targets = [_target("purpose", *_purpose(root, p["path"], p["name"] if len(parts) > 1 else "application", kept("endpoints"))) for p in parts or [{"path": ".", "name": ""}]
+               if len(parts) < 2 or not INFRA_RE.search(p["name"])]
+    # Sans README ni point d'entrée, une partie garde sa ligne dans l'ensemble ; un dépôt seul n'a rien à y lire.
+    targets = [t for t in targets if t["read"] or len(parts) > 1]
+    pairs: dict[tuple[str, str], list[str]] = {}
+    for x in amap["links"]:
+        if not INFRA_RE.search(x["source"]) and not INFRA_RE.search(x["target"]):
+            pairs.setdefault((x["source"], x["target"]), []).extend([*x["sends"][:2], *x["receives"][:2]])
+    targets += [_target("exchange", f"{a} → {b}", refs, weight=len(refs)) for (a, b), refs in pairs.items()]
     for ep in kept("endpoints"):
         det = ep.get("details") or {}
         calls = det.get("calls") or []
@@ -151,7 +180,8 @@ def reading_targets(source_path: str | Path, root: Path, ref: str | None = None)
         ordered += [q.pop(0) for q in queues if q]
     for t in ordered:
         if t["kind"] not in ("purpose", "error", "operation"):
-            t["read"] = [_whole(root, span) for span in t["read"]]
+            t["read"] = [_around(root, span) if t["kind"] == "exchange" and ":" in span and "-" not in span.rpartition(":")[2]
+                         else _whole(root, span) for span in t["read"]]
     return ordered
 
 
@@ -170,9 +200,14 @@ def _requirements(folder: Path) -> list[dict[str, Any]]:
 
 
 def _done(target: dict[str, Any], notes: Sequence[CodeNote]) -> bool:
-    if target["kind"] == "purpose":
+    if target["subject"] == "application":
         return any(n.kind == "purpose" for n in notes)
-    return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] else "") is not None
+    return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] and target["kind"] not in ("purpose", "exchange") else "") is not None
+
+
+def _unwritten(folder: Path) -> list[str]:
+    stories = [s for name in story_names(folder) if (s := load_story(folder, name))]
+    return sorted({c for s in stories for c in s.missing()}) if stories else list(CHAPTERS)
 
 
 def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = None, *, ref: str | None = None, limit: int = 10,
@@ -188,11 +223,20 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
     page = paginate_items(todo, cursor=cursor, limit=min(max(1, limit), 40))
     kinds = list(dict.fromkeys(t["kind"] for t in targets))
     left = _requirements(folder) if folder else []
+    left_to_read = sum(not t["done"] for t in targets)
+    unwritten = _unwritten(folder) if folder else []
+    if left_to_read:
+        step = "Lire ces passages, puis `record_code_notes`. Quand les traitements et les échanges principaux sont compris, écrire le récit : `get_story_brief`."
+    elif unwritten:
+        step = "Tout est lu. Écrire maintenant le récit de l'application : `get_story_brief`, puis `record_application_story`."
+    else:
+        step = "Tout est lu et raconté : régénérer les documents."
     return {
+        "next_step": step,
         "coverage": {"explained": sum(t["done"] for t in targets), "total": len(targets),
                      "by_kind": {k: f"{sum(t['done'] for t in targets if t['kind'] == k)}/{sum(t['kind'] == k for t in targets)}" for k in kinds}},
         "next": [{k: v for k, v in t.items() if not k.startswith("_")} for t in page["items"]],
-        "remaining": sum(not t["done"] for t in targets), "next_cursor": page["next_cursor"],
+        "remaining": left_to_read, "next_cursor": page["next_cursor"],
         "what_to_explain": {k: _ASK[k] for k in kinds},
         "stale_notes": [{"id": n.id, "kind": n.kind, "subject": n.subject, "evidence": n.evidence} for n in stale[:20]],
         "requirements_without_evidence": {"total": len(left), "first": left[:10]},

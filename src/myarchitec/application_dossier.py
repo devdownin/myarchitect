@@ -1,0 +1,190 @@
+"""Dossier d'une application faite de plusieurs dépôts : ce qu'elle fait, le rôle de chacun, ce qu'ils s'échangent.
+
+Un dossier par dépôt décrit chaque pièce ; aucun ne dit ce que l'ensemble accomplit. Celui-ci se lit en premier.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import date
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from myarchitec.common.application_story import Sources, load_story, outdated, story_sections
+from myarchitec.common.code_notes import CodeNote, current_notes, load_notes
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import PLACES_FILENAME
+from myarchitec.common.redaction import html_secret_error, redact_text
+from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
+from myarchitec.repo_mcp.application_map import INFRA_RE, KIND_FR, application_view, map_root, source_label
+from myarchitec.repo_mcp.reading_plan import source_reader
+
+APPLICATIONS_DIR = "applications"
+TITLE = "Dossier d'application"
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^\w.-]+", "-", name).strip("-.").lower() or "application"
+
+
+def _names(items: Sequence[str]) -> str:
+    items = list(dict.fromkeys(items))
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} et {items[-1]}"
+
+
+def _role(part: dict[str, Any], links: Sequence[dict[str, Any]], notes: Sequence[CodeNote], sources: Sources) -> list[str]:
+    """Une partie : ce qu'elle fait selon la lecture, puis sa place dans les échanges."""
+    name = part["name"]
+    read = next((n for n in notes if n.kind == "purpose" and n.subject.casefold() == name.casefold()), None)
+    out = [f"### {name}", ""]
+    if read:
+        out += [f"{read.statement} {sources.mark(read.evidence)}", ""]
+    calls = [x["target"] for x in links if x["source"] == name and x["kind"] != "database"]
+    called = [x["source"] for x in links if x["target"] == name and x["kind"] != "database"]
+    shares = [x["target"] if x["source"] == name else x["source"] for x in links if x["kind"] == "database" and name in (x["source"], x["target"])]
+    said = [f"{verb} {_names(who)}" for verb, who in (("s'adresse à", calls), ("est sollicité par", called), ("partage sa base avec", shares)) if who]
+    place = f"Ce composant {', '.join(said)}." if said else "Aucun échange avec les autres composants n'a été lu dans son code."
+    built = f" Il repose sur {_names(part['stack'][:4])}" + (f" et conserve ses données dans {_names(part['datastores'])}." if part["datastores"] else ".") if part["stack"] else ""
+    return [*out, place + built, ""]
+
+
+def _diagram(parts: Sequence[dict[str, Any]], links: Sequence[dict[str, Any]]) -> list[str]:
+    ids = {p["name"]: f"P{i}" for i, p in enumerate(parts)}
+    lines = [f'    {i}["{n}"]' for n, i in ids.items()]
+    for a, b in dict.fromkeys((x["source"], x["target"]) for x in links):
+        lines.append(f"    {ids[a]} --> {ids[b]}")
+    return ["```mermaid", "flowchart LR", *lines, "```", ""]
+
+
+def _exchanges(view: dict[str, Any], notes: Sequence[CodeNote], sources: Sources) -> list[str]:
+    links = view["links"]
+    if not links:
+        return []
+    out = ["Le schéma montre les échanges lus dans le code. Une flèche va de l'appelant vers l'appelé, ou du producteur vers le consommateur.", "",
+           *_diagram(view["parts"], links)]
+    calls = {frozenset((x["source"], x["target"])) for x in links if x["kind"] != "database"}
+    for x in links:
+        if x["kind"] == "database" and frozenset((x["source"], x["target"])) not in calls:
+            out += [f"{x['source']} et {x['target']} ne s'appellent pas : leur lien passe par une base commune ({x['label']}).", ""]
+    for a, b in dict.fromkeys((x["source"], x["target"]) for x in links):
+        if read := next((n for n in notes if n.kind == "exchange" and n.subject.casefold() == f"{a} → {b}".casefold()), None):
+            out += [f"### {a} vers {b}", "", f"{read.statement} {sources.mark(read.evidence)}", ""]
+            out += [f"**Si cela échoue.** {read.errors}", ""] if read.errors else []
+    return out
+
+
+def _doubts(view: dict[str, Any], notes: Sequence[CodeNote], story_missing: Sequence[str] | None) -> list[str]:
+    """Ce que le dossier ne sait pas : le lecteur doit savoir où s'arrête la preuve."""
+    links, out = view["links"], []
+    if lost := [f"{x['source']} vers {x['target']}" for x in links if not x["receives"] and not x.get("relay")]:
+        out.append(f"L'appel est visible chez l'appelant, mais la route appelée n'a pas été retrouvée chez l'appelé : {_names(lost)}.")
+    linked = {n for x in links for n in (x["source"], x["target"])}
+    if alone := [p["name"] for p in view["parts"] if p["name"] not in linked and not INFRA_RE.search(p["name"])]:
+        out.append(f"Aucun échange n'a été trouvé pour {_names(alone)}. Le lien peut passer par une configuration absente des dépôts.")
+    if not view["group"].get("declared", True):
+        out.append("Le regroupement des dépôts est déduit de leurs échanges. Le corriger dans `myarchitec.applications.yml` s'il est inexact.")
+    told = {n.subject.casefold() for n in notes if n.kind in ("purpose", "exchange")}
+    if unread := [p["name"] for p in view["parts"] if p["name"].casefold() not in told and not INFRA_RE.search(p["name"])]:
+        out.append(f"Le rôle de {_names(unread)} n'a pas encore été lu dans le code par un LLM (`get_reading_plan`).")
+    if story_missing is None:
+        out.append("Le récit de l'application n'est pas écrit : `get_story_brief`, puis `record_application_story`.")
+    elif story_missing:
+        out.append(f"Chapitres du récit non écrits : {', '.join(story_missing)}.")
+    return [x for line in out for x in (line, "")]
+
+
+def _reference(view: dict[str, Any]) -> list[str]:
+    def cell(refs: Sequence[str]) -> str:
+        return ", ".join(f"`{r}`" for r in refs) or "non trouvé"
+
+    rows = [f"| {x['source']} | {x['target']} | {KIND_FR[x['kind']]} | {x['label'].replace('|', '/')} | {cell(x['sends'])} | {cell(x['receives']) if x['receives'] or not x.get('relay') else 'toutes les routes'} |"
+            for x in [*view["links"], *view["outside"]]]
+    return ["| De | Vers | Nature | Contenu | Code émetteur | Code récepteur |", "|---|---|---|---|---|---|", *rows, ""] if rows else []
+
+
+def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence[CodeNote], story: Any, stale: set[str]) -> str:
+    sources = Sources(stale)
+    chapters = story_sections(story, stale=stale, shared=sources)
+    roles = [line for p in view["parts"] for line in _role(p, view["links"], notes, sources)]
+    outside = [f"{x['source']} échange avec {x['target']}, qui n'appartient pas à cette application ({x['label']})." for x in view["outside"]]
+    sections = [*chapters, ("Le rôle de chaque dépôt" if len({p["repository"] for p in view["parts"]}) > 1 else "Le rôle de chaque composant", roles),
+                ("Comment ils travaillent ensemble", _exchanges(view, notes, sources)), ("Liens avec l'extérieur", [x for o in outside for x in (o, "")]),
+                ("Ce qui reste à vérifier", _doubts(view, notes, story.missing() if story else None)), ("Référence : tous les échanges", _reference(view)),
+                ("Sources", sources.table())]
+    lines = [f"# {TITLE} : {name}", "", f"_Généré le {date.today().isoformat()}. Les échanges viennent d'une lecture statique du code._", ""]
+    for n, (title, body) in enumerate((s for s in sections if s[1]), 1):
+        lines += [f"## {n}. {title}", "", *body]
+    return redact_text("\n".join(lines).rstrip() + "\n", code_context=True).text
+
+
+def _write(folder: Path, name: str, view: dict[str, Any], markdown: str) -> dict[str, str]:
+    from myarchitec.daa.docx import write_blocks_docx
+    from myarchitec.dex.html import blocks_html, blocks_page
+
+    folder.mkdir(parents=True, exist_ok=True)
+    files = {k: folder / f"application.{k}" for k in ("md", "json", "docx", "html")}
+    files["md"].write_text(markdown, encoding="utf-8")
+    files["json"].write_text(redact_text(json.dumps({"name": name, **view}, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
+    size = f"{len(view['parts'])} composants, {len({(x['source'], x['target']) for x in view['links']})} relations"
+    word = write_blocks_docx(markdown, files["docx"], title=TITLE, header=TITLE, project=name, label="d'application",
+                             meta=[["Application", name], ["Date", date.today().isoformat()], ["Taille", size], ["Dépôts", ", ".join(view["group"]["repositories"])]])
+    body, toc = blocks_html(markdown)
+    page = blocks_page(TITLE, name, f"{size} · Généré le {date.today().isoformat()}", body, toc, files='<a class="btn-hdr" href="application.docx">Word</a>')
+    if leak := html_secret_error(page, "application.html"):
+        raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
+    files["html"].write_text(page, encoding="utf-8")
+    return {**{k: str(v) for k, v in files.items()}, "docx": word["path"]}
+
+
+def write_places(out: Path, amap: dict[str, Any]) -> None:
+    """Dit à chaque projet du portefeuille dans quelle application il vit et avec qui il parle."""
+    places = {}
+    for g in amap["applications"]:
+        view = application_view(amap, g["name"])
+        story = load_story(out, g["name"])
+        for repo in g["repositories"]:
+            mine = [p["name"] for p in view["parts"] if p["repository"] == repo]
+            journeys = [j.title for j in story.parcours if any(s.source in mine or s.target in mine for s in j.steps)] if story else []
+            places[repo] = {"application": g["name"], "part": mine, "links": [x for x in view["links"] if x["source"] in mine or x["target"] in mine],
+                            "journeys": journeys, "dossier": f"{APPLICATIONS_DIR}/{_slug(g['name'])}/application.html"}
+    path = out / PLACES_FILENAME
+    if places:
+        path.write_text(redact_text(json.dumps(places, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def generate_application_dossiers(source_path: str | Path, output_dir: str | Path, *, ref: str | None = None,
+                                  extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
+    """Un dossier par application trouvée dans la source : ``applications/<nom>/application.{md,json,docx,html}``."""
+    local = Path(str(source_path)).expanduser()
+    out = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
+    done = []
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
+        read = source_reader(Path(root))
+        amap = map_root(Path(root), label=source_label(source_path), folders=[out], extra_excludes=extra_excludes)
+        notes = current_notes(load_notes(out), read)[0]
+        write_places(out, amap)
+        views = [(g["name"], g["name"], application_view(amap, g["name"])) for g in amap["applications"] if len(g["parts"]) > 1]
+        if not views and len(amap["parts"]) > 1 and len({p["repository"] for p in amap["parts"]}) == 1:
+            # Un seul dépôt à plusieurs services : le même besoin d'une vue d'ensemble.
+            name = source_label(source_path)
+            views = [(name, "", {"group": {"name": name, "repositories": [name]}, "parts": amap["parts"], "links": amap["links"], "outside": []})]
+        for name, key, view in views:
+            story = load_story(out, key)
+            markdown = render_application_markdown(name, view, notes, story, outdated(story, read) if story else set())
+            folder = out / APPLICATIONS_DIR / _slug(name)
+            done.append({"name": name, "repositories": view["group"]["repositories"], "links": len(view["links"]), "story": bool(story),
+                         "files": _write(folder, name, view, markdown)})
+    alone = [p["repository"] for p in amap["parts"] if not any(p["repository"] in g["repositories"] for g in amap["applications"])] if amap["applications"] else []
+    result: dict[str, Any] = {"applications": done, "standalone_repositories": sorted(set(alone))}
+    if not done:
+        result["message"] = "Aucun ensemble de composants reliés n'a été trouvé. Si ces dépôts forment une application, le déclarer dans `myarchitec.applications.yml`."
+    elif not all(a["story"] for a in done):
+        result["next_step"] = "Le récit manque : `get_story_brief`, puis `record_application_story`, puis relancer cet outil."
+    return result
+
+
+__all__ = ["APPLICATIONS_DIR", "generate_application_dossiers", "render_application_markdown", "write_places"]

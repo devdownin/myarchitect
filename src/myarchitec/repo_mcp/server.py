@@ -35,6 +35,7 @@ from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
 from .reading_plan import build_reading_plan, search_code
 from .supervision_export import export_supervision_manifests
+from .storytelling import story_brief
 from .spec_surfaces import extract_specification_surfaces
 from .data_model import extract_data_model
 from .system_landscape import extract_system_landscape
@@ -70,6 +71,7 @@ IMPLEMENTED_TOOLS = [
     "read_source_slice",
     "search_code",
     "get_reading_plan",
+    "get_story_brief",
     "system_landscape",
 ]
 
@@ -716,6 +718,28 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
     ) -> dict[str, Any]:
         try:
             return build_reading_plan(source_path, output_dir, ref=ref, limit=limit, cursor=cursor, include_done=include_done)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_story_brief",
+        description=(
+            "Réunit de quoi raconter l'application : ses parties, leurs échanges avec le code des deux côtés, les lectures déjà enregistrées, les chapitres à écrire "
+            "et les règles d'écriture. À appeler quand le plan de lecture est couvert, puis rendre les chapitres par `record_application_story`. "
+            "Sur un dossier de plusieurs dépôts, `application` choisit laquelle raconter."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_story_brief_tool(
+        source_path: str,
+        output_dir: str,
+        application: str = "",
+        limit: int = 25,
+        cursor: str | None = None,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return story_brief(source_path, output_dir, application=application, ref=ref, limit=limit, cursor=cursor)
         except AuditError as exc:
             return exc.to_dict()
 

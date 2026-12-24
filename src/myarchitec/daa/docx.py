@@ -67,12 +67,7 @@ def column_widths(head: list[str], rows: list[list[str]], total: float) -> tuple
 
 def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -> dict[str, Any]:
     """Écrit ``daa.docx`` et ses figures (``figures/``) ; ``markdown`` est le contenu de ``daa.md``."""
-    template = default_template_path()
-    doc = Document(str(template if template.exists() else build_default_template(template)))
     project = knowledge["project_name"]
-    for section in doc.sections:
-        ensure_a4_section(section)
-        set_header_text(section, f"Architecture applicative — {project}")
     src, comp, model = knowledge["source"], knowledge["components"], knowledge["data_model"]["summary"]
     origin = _origin(knowledge)
     meta = [["Projet", f"`{project}`"], ["Date", knowledge["generated_at"]]]
@@ -81,14 +76,26 @@ def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -
     meta += [["Taille", f"{comp['total']} composants, {len(knowledge['interfaces']['endpoints'])} points d'entrée HTTP, {model['entities']} entités"],
              ["Origine", f"{origin[0].upper()}{origin[1:]}. Chaque ligne cite sa preuve."],
              ["Questions ouvertes", str(len(knowledge["questions"]))]]
-    add_cover_page(doc, doc_title=DOC_TITLE, project_name=project, meta_rows=meta)
+    return write_blocks_docx(markdown, output_dir / "daa.docx", title=DOC_TITLE, header="Architecture applicative", project=project, meta=meta,
+                             label="d'architecture applicative")
 
+
+def write_blocks_docx(markdown: str, target: Path, *, title: str, header: str, project: str, meta: list[list[str]], label: str) -> dict[str, Any]:
+    """Met en page Word un dossier écrit en Markdown ; ses figures vont dans ``figures/``."""
+    template = default_template_path()
+    doc = Document(str(template if template.exists() else build_default_template(template)))
+    for section in doc.sections:
+        ensure_a4_section(section)
+        set_header_text(section, f"{header} — {project}")
+    add_cover_page(doc, doc_title=title, project_name=project, meta_rows=meta)
+
+    output_dir, prefix = target.parent, target.stem
     blocks = parse_blocks(markdown)
     figures_dir = output_dir / "figures"
-    for old in figures_dir.glob("daa-*.png"):
+    for old in figures_dir.glob(f"{prefix}-*.png"):
         old.unlink()
     figures: dict[int, list[RenderedFigure]] = {
-        k: render_figure(body, figures_dir / f"daa-{k:03d}.png") for k, (kind, body) in enumerate(blocks) if kind == "mermaid"}
+        k: render_figure(body, figures_dir / f"{prefix}-{k:03d}.png") for k, (kind, body) in enumerate(blocks) if kind == "mermaid"}
 
     section, sub, number, missing = "", "", 0, 0
     for k, (kind, body) in enumerate(blocks):
@@ -104,7 +111,7 @@ def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -
                 for j in range(k, end):
                     if any(f.height > LANDSCAPE[1] for f in figures.get(j, [])):
                         # Sans solution en paysage, elle garde sa propre page portrait.
-                        figures[j] = render_figure(blocks[j][1], figures_dir / f"daa-{j:03d}.png", only_landscape=True) or figures[j]
+                        figures[j] = render_figure(blocks[j][1], figures_dir / f"{prefix}-{j:03d}.png", only_landscape=True) or figures[j]
             ensure_orientation(doc, wide)
             section, sub = re.sub(r"^\d+\.\s*", "", clean_md_inline(body)), ""
             doc.add_heading(clean_md_inline(body), level=1)
@@ -115,7 +122,7 @@ def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -
             if not figures[k]:
                 missing += 1
                 p = doc.add_paragraph()
-                add_rich_runs(p, "Ce diagramme ne tient pas lisiblement sur une page. Il est dans `daa.md` ; les tableaux "
+                add_rich_runs(p, "Ce diagramme ne tient pas lisiblement sur une page. Il est dans `" + f"{prefix}.md" + "` ; les tableaux "
                                  "ci-dessous en donnent le contenu.", font_size=9.6)
                 continue
             wide = is_landscape_active(doc)
@@ -147,6 +154,6 @@ def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -
                 for run in p.runs:
                     run.italic = True
     populate_toc(doc)
-    path, warning = safe_save_docx(doc, output_dir / "daa.docx")
-    verify_docx_no_secrets(path, label="d'architecture applicative")
+    path, warning = safe_save_docx(doc, target)
+    verify_docx_no_secrets(path, label=label)
     return {"path": str(path), "figures": number, "figures_omitted": missing, "warning": warning}

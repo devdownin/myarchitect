@@ -11,6 +11,7 @@ from datetime import date
 import re
 from typing import Any
 
+from myarchitec.common.application_story import Story, render_chapter, story_banner
 from myarchitec.common.code_notes import CodeNote, notes_banner, notes_table
 from myarchitec.common.redaction import redact_text
 
@@ -207,7 +208,7 @@ class _Doc:
 
     def architecture(self) -> list[str]:
         i, f = self.d.identity, self.f
-        out = ["### 4.1 Description fonctionnelle", "", *_table(["Sujet", "Contenu"], [
+        out = [*self.told("Ce que fait l'application", "essentiel"), "### 4.1 Description fonctionnelle", "", *_table(["Sujet", "Contenu"], [
             ("Conséquences d'une indisponibilité", i.outage_impact), ("Fonctions dégradées", i.degraded_modes)])]
         out += ["### 4.2 Schéma des composants et des flux", ""]
         if chart := self.flowchart():
@@ -503,7 +504,14 @@ class _Doc:
                 *_note("ni dump, ni configuration sensible, ni donnée personnelle dans un ticket.")]
         # Un flux n'intéresse l'astreinte que par ce qui arrive quand il échoue.
         flows = [n.model_copy(update={"statement": n.errors}) for n in self.notes("flow") if n.errors]
-        return out + self.reading("16.4 Comportement en erreur, lu dans le code", [*self.notes("error"), *flows])
+        return self.told("Ce qui peut casser", "fragilites") + out + self.reading("16.4 Comportement en erreur, lu dans le code", [*self.notes("error"), *flows])
+
+    def told(self, title: str, chapter: str) -> list[str]:
+        """Chapitre du récit utile à l'exploitation ; sans récit, rien."""
+        raw = self.k.get("story")
+        story = Story.model_validate(raw) if raw else None
+        body = render_chapter(story, chapter, stale=set(self.k.get("outdated_evidence") or []), diagrams=False) if story else []
+        return [f"### {title}", "", story_banner(story), "", *body] if story and body else []
 
     def notes(self, kind: str) -> list[CodeNote]:
         return [n for x in self.k.get("code_notes") or [] if (n := CodeNote.model_validate(x)).kind == kind]

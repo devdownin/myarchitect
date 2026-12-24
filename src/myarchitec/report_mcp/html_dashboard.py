@@ -1167,6 +1167,19 @@ def _review_select_options(current_val: str) -> str:
     )
 
 
+def _story_html(story: Sequence[tuple[str, list[str]]]) -> str:
+    if not story:
+        return ""
+    parts = []
+    for title, body in story:
+        parts.append(f"<h2>{_esc(title)}</h2>")
+        for line in filter(None, body):
+            small = line.startswith(("_", "Sources :"))
+            text = re.sub(r"`([^`]+)`", r"<code>\1</code>", _esc(line.strip("_")))
+            parts.append(f'<p class="vis-hint">{text}</p>' if small else f"<p>{text}</p>")
+    return f'<section id="sec-story">{"".join(parts)}</section>'
+
+
 def _code_notes_html(notes: Sequence[CodeNote]) -> str:
     if not notes:
         return ""
@@ -1186,6 +1199,7 @@ def build_html_dashboard(
     specs_dir: Path | None = None,
     baseline_results: AuditResults | None = None,
     code_notes: Sequence[CodeNote] = (),
+    story: Sequence[tuple[str, list[str]]] = (),
 ) -> Path:
     """Construit le portail HTML unique offline (Audit d'architecture + onglets Spécifications si présents)."""
     target = html_path or (Path(output_dir) / "audit-dashboard.html")
@@ -1565,6 +1579,7 @@ def build_html_dashboard(
   <div class="nav-title">Sommaire rapide</div>
   <a href="#sec-kpis">Synthèse & CAT</a>
   {'<a href="#sec-next">À traiter</a>' if next_steps_html else ''}
+  {'<a href="#sec-story">Comprendre</a>' if story else ''}
   <a href="#sec-strengths">Points forts</a>
   <a href="#sec-visuals">Indicateurs</a>
   {'<a href="#sec-architecture">Architecture</a>' if (diagram_cards or c4_interactive_html) else ''}
@@ -1602,6 +1617,8 @@ def build_html_dashboard(
       <h2>Points forts relevés</h2>
       <ul>{strengths_html}</ul>
     </section>
+
+    {_story_html(story)}
 
     <section id="sec-visuals">
       <h2>Indicateurs</h2>

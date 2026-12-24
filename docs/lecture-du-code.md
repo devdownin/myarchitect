@@ -26,6 +26,35 @@ Exemple de lecture :
 
 Un traitement (`flow`) peut aussi porter `steps`, `preconditions`, `errors` et `postconditions`.
 
+## Raconter l'application
+
+Des explications séparées ne font pas comprendre une application. Quand le plan de lecture est couvert, l'agent écrit un récit :
+
+1. **`get_story_brief`** lui donne les parties de l'application, leurs échanges, les lectures déjà enregistrées, les chapitres à écrire et les règles d'écriture.
+2. **`record_application_story`** enregistre les chapitres dans `application-story.json` : l'essentiel, les parcours de bout en bout (avec un diagramme de séquence), les notions métier, les choix, ce qui peut casser, et ce qu'il faut savoir avant de modifier le code.
+
+Le texte est rédigé en phrases. Une liste ou un tableau est refusé, une énumération trop longue est signalée. Chaque paragraphe cite ses preuves, numérotées, et leur liste est à la fin.
+
+Avec un récit, le DAA s'ouvre sur ces chapitres, puis sur les questions ouvertes ; les inventaires suivent comme référence. Sans récit, il garde sa forme habituelle.
+
+## Plusieurs dépôts, une seule application
+
+Donner comme source le dossier qui contient les dépôts, et comme sortie le dossier du portefeuille :
+
+- Les dépôts qui échangent par HTTP, par Kafka ou par une base commune sont réunis en une application. Une clé étrangère vers une table créée par un autre dépôt compte comme une base commune.
+- Le plan de lecture demande le rôle de chaque dépôt et l'explication de chaque échange, en lisant les deux côtés.
+- `myarchitec analyze`, ou l'outil `generate_application_dossier`, écrit `applications/<nom>/application.html` et `.docx` : le récit, le rôle de chaque dépôt, leurs échanges, et ce qui reste à vérifier.
+- Les documents de chaque projet reprennent les lectures qui le concernent et disent sa place dans l'application.
+
+Une étape de parcours entre deux dépôts sans lien trouvé dans le code reste écrite, avec la mention « lien non confirmé ».
+
+Le regroupement est déduit. Pour le corriger, placer `myarchitec.applications.yml` dans le dossier source ou dans la sortie :
+
+```yaml
+applications:
+  Boutique: [shop-front, shop-orders, shop-delivery]
+```
+
 ## Où vont les lectures
 
 | Document | Ce qui est repris |
@@ -36,6 +65,16 @@ Un traitement (`flow`) peut aussi porter `steps`, `preconditions`, `errors` et `
 | Audit | Points d'attention, sécurité, erreurs, choix de conception et données, en Word, HTML et Markdown |
 | Spécifications | Objet, déroulé, erreurs, préconditions et postconditions des cas d'usage, règles métier, modes dégradés |
 | Synthèse | Objet de l'application, si personne ne l'a déclaré |
+
+Les chapitres du récit vont ici :
+
+| Document | Chapitres |
+|---|---|
+| DAA et dossier d'application | Tous |
+| DAT | L'essentiel, les choix, ce qu'il faut savoir avant de modifier |
+| DEX, audit | L'essentiel, ce qui peut casser |
+| Spécifications | L'essentiel comme finalité, les parcours avant les cas d'usage |
+| Synthèse | Premier paragraphe de l'essentiel, si personne n'a déclaré l'objet |
 
 Une lecture ne change ni le score d'audit, ni le verdict du CAT, ni la note du DEX. Les vues transverses (Kafka, système) ne reprennent pas les lectures.
 
@@ -54,8 +93,11 @@ La validation revient à une personne. Aucun outil MCP ne la permet.
 myarchitec code-notes ./audit-output                                   # liste des lectures
 myarchitec code-notes ./audit-output --source . --plan                 # ce qu'il reste à lire
 myarchitec code-notes ./audit-output --validate N-RULE-1a2b3c4d --author "Nom"
+myarchitec code-notes ./audit-output --validate all --author "Nom"        # lectures et récit
 myarchitec code-notes ./audit-output --reject N-FLOW-5e6f7a8b --author "Nom"
 myarchitec code-notes ./audit-output --source . --import notes.json --reader "modèle"
 ```
+
+`--import` accepte aussi un récit : `{"chapters": {...}, "application": "nom"}`.
 
 Une lecture rejetée quitte les documents. L'agent ne peut pas la réenregistrer tant que le code cité ne change pas. Régénérer les documents après une validation.

@@ -1,0 +1,268 @@
+"""Carte d'une application faite de plusieurs dépôts ou modules : ses parties, leurs échanges, et le code aux deux bouts.
+
+Une vue transverse dit que A dépend de B. Pour comprendre l'application, il faut le passage qui envoie et celui qui reçoit :
+c'est ce que la carte donne au LLM. Un dossier peut ranger plusieurs applications ; les dépôts qui échangent sont
+réunis, et ``myarchitec.applications.yml`` a le dernier mot.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
+import re
+from typing import Any
+
+import yaml
+
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+
+from .db_access import is_test_path
+from .kafka_flow import extract_kafka_flow
+from .kafka_landscape import discover_repositories
+from .service_links import extract_service_links
+from .spec_surfaces import extract_specification_surfaces
+from .topology import discover_project_topology
+
+APPLICATIONS_FILENAME = "myarchitec.applications.yml"
+KIND_FR = {"http": "appel HTTP", "kafka": "message Kafka", "database": "base partagée"}
+INFRA_RE = re.compile(r"(?:^|[-_/])(?:config|discovery|admin|eureka|registry)[-_]?(?:server|service)?$", re.I)
+_PATH_LITERAL_RE = re.compile(r"[\"'`](?:https?://[^/\"'`]+)?(/?[\w{}$.:*-]+(?:/[\w{}$.:*-]+)+|/[\w-]+)/?(?:\?[^\"'`]*)?[\"'`]")
+
+_APPENDED_RE = re.compile(r"\+\s*[\"']([\w{}/-]{3,})[\"']")
+_CREATE_RE = re.compile(r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"\[]?(?:\w+[`\"\]]?\.[`\"\[]?)?(\w+)", re.I)
+_REFERENCES_RE = re.compile(r"\bREFERENCES\s+[`\"\[]?(?:\w+[`\"\]]?\.[`\"\[]?)?(\w+)", re.I)
+
+
+def _segments(route: str) -> list[str]:
+    return ["{}" if re.search(r"[{*:$]", s) else s.casefold() for s in route.split("?")[0].strip("/").split("/") if s]
+
+
+def _relayed(root: Path, sites: Sequence[dict[str, Any]]) -> list[str]:
+    """Préfixes qu'une passerelle Spring Cloud transmet tels quels au service, lus sous son adresse."""
+    out = []
+    for s in sites:
+        if re.search(r"\.ya?ml$", s["path"]):
+            lines = (root / s["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
+            for line in lines[s["line"] : s["line"] + 6]:
+                if re.match(r"\s*-\s*id:", line):
+                    break
+                out += [p.strip() for m in re.finditer(r"\bPath=([^\s\"']+)", line) for p in m[1].split(",")]
+    return list(dict.fromkeys(out))
+
+
+def _foreign_tables(root: Path, owner: Callable[[str], str | None], extra_excludes: Sequence[str]) -> list[dict[str, Any]]:
+    """Clé étrangère vers une table qu'une autre partie crée : les deux partagent une base, sans s'appeler."""
+    made: dict[str, dict[str, str]] = {}
+    refers: dict[tuple[str, str], list[str]] = {}
+    for path in iter_audit_files(root, extra_excludes=extra_excludes):
+        rel = path.relative_to(root.resolve()).as_posix()
+        if path.suffix.lower() != ".sql" or is_test_path(rel) or (o := owner(rel)) is None:
+            continue
+        for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if m := _CREATE_RE.search(line):
+                made.setdefault(m[1].casefold(), {}).setdefault(o, f"{rel}:{n}")
+            for m in _REFERENCES_RE.finditer(line):
+                refers.setdefault((o, m[1].casefold()), []).append(f"{rel}:{n}")
+    return [{"source": o, "target": home, "kind": "database", "label": f"clé étrangère vers la table `{table}`", "sends": refs[:3], "receives": [ref]}
+            for (o, table), refs in sorted(refers.items()) if o not in made.get(table, {}) and len(made.get(table, {})) == 1
+            for home, ref in made[table].items()]
+
+
+def _called(text: str, endpoints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Routes du service appelé que le fichier appelant écrit en toutes lettres, la plus précise d'abord."""
+    # Une adresse assemblée : `hostname + "vets"`.
+    literals = [_segments(m[1]) for rx in (_PATH_LITERAL_RE, _APPENDED_RE) for m in rx.finditer(text)]
+    found = []
+    for ep in endpoints:
+        route = _segments(str((ep.get("details") or {}).get("route") or ""))
+        fixed = [s for s in route if s != "{}"]
+        # L'appelant ajoute souvent un préfixe de passerelle ou le nom du service : seule la fin compte.
+        if fixed and any(lit[-len(route):] == route for lit in literals if len(lit) >= len(route)):
+            found.append((len(fixed), ep))
+    return [ep for _n, ep in sorted(found, key=lambda x: -x[0])]
+
+
+def _span(item: dict[str, Any]) -> str:
+    start = max(1, int(item.get("start_line") or item.get("line") or 1))
+    return f"{item['path']}:{start}-{max(start, int(item.get('end_line') or start))}"
+
+
+def _parts(root: Path, extra_excludes: Sequence[str], label: str) -> list[dict[str, Any]]:
+    repos = discover_repositories(root)
+    alone = len(repos) == 1
+    out: list[dict[str, Any]] = []
+    for repo in repos:
+        base = "" if repo.resolve() == root.resolve() else repo.relative_to(root).as_posix()
+        try:
+            apps = discover_project_topology(repo, extra_excludes=extra_excludes)["applications"]
+        except AuditError:
+            apps = []
+        run = [a for a in apps if a.get("role") not in ("test", "library")]
+        if len(run) <= 1 and base:
+            run = [{**(run[0] if run else {}), "name": base, "path": "."}]
+        for a in run:
+            if a.get("path") in (None, ".") and not base:
+                a = {**a, "name": label}
+            path = "/".join(x for x in (base, "" if str(a.get("path") or ".") == "." else str(a["path"])) if x)
+            name = str(a["name"]) if alone or a["name"] == base else f"{base}/{a['name']}"
+            out.append({"name": name, "path": path or ".", "repository": base or label, "stack": sorted(set(a.get("frameworks") or [])),
+                        "datastores": sorted(set(a.get("datastores") or []))})
+    return out
+
+
+def _declared_groups(folders: Sequence[Path], parts: Sequence[dict[str, Any]]) -> dict[str, list[str]]:
+    path = next((f / APPLICATIONS_FILENAME for f in folders if (f / APPLICATIONS_FILENAME).is_file()), None)
+    if path is None:
+        return {}
+    try:
+        data = (yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}).get("applications")
+    except (yaml.YAMLError, AttributeError) as exc:
+        raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` : YAML invalide.") from exc
+    if not isinstance(data, dict) or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in data.values()):
+        raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` attend `applications:`, puis pour chaque nom la liste de ses dépôts.")
+    repos = {p["repository"] for p in parts}
+    if unknown := sorted({r.strip("/") for v in data.values() for r in v} - repos):
+        raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` : dépôt(s) inconnu(s) {', '.join(unknown)}. Dépôts trouvés : {', '.join(sorted(repos))}.")
+    return {str(k): [r.strip("/") for r in v] for k, v in data.items()}
+
+
+def _groups(root: Path, parts: list[dict[str, Any]], links: list[dict[str, Any]], folders: Sequence[Path], label: str) -> list[dict[str, Any]]:
+    declared = _declared_groups(folders, parts)
+    taken = {r for v in declared.values() for r in v}
+    out = [{"name": n, "repositories": v, "declared": True} for n, v in declared.items()]
+    repo_of = {p["name"]: p["repository"] for p in parts}
+    left = [r for r in dict.fromkeys(p["repository"] for p in parts) if r not in taken]
+    parent = {r: r for r in left}
+
+    def top(r: str) -> str:
+        while parent[r] != r:
+            r = parent[r]
+        return r
+
+    for x in links:
+        a, b = repo_of[x["source"]], repo_of[x["target"]]
+        # Un serveur de configuration ou d'annuaire sert tout le monde : il ne fait pas de ses clients une même application.
+        if a in parent and b in parent and not (INFRA_RE.search(a) or INFRA_RE.search(b)):
+            parent[top(a)] = top(b)
+    clusters: dict[str, list[str]] = {}
+    for r in left:
+        clusters.setdefault(top(r), []).append(r)
+    several = [v for v in clusters.values() if len(v) > 1]
+    for v in several:
+        words = [re.split(r"[-_./]", r) for r in v]
+        shared = []
+        for column in zip(*words, strict=False):
+            if len(set(column)) > 1:
+                break
+            shared.append(column[0])
+        # Un nom lisible quand les dépôts partagent un préfixe ; sinon celui du dossier s'il ne contient qu'elle.
+        name = "-".join(shared) or (label if len(several) == 1 and not declared else f"application-{v[0]}")
+        out.append({"name": name, "repositories": v, "declared": False})
+    names: set[str] = set()
+    for g in out:
+        base, n = g["name"], 2
+        while g["name"] in names:
+            g["name"], n = f"{base}-{n}", n + 1
+        names.add(g["name"])
+        g["parts"] = [p["name"] for p in parts if p["repository"] in g["repositories"]]
+    return out
+
+
+def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
+    label = label or root.name
+    parts = _parts(root, extra_excludes, label)
+    if len(parts) < 2:
+        return {"parts": parts, "links": [], "applications": []}
+    by_path = sorted((p for p in parts if p["path"] != "."), key=lambda p: -len(p["path"]))
+
+    def owner(path: str) -> str | None:
+        return next((p["name"] for p in by_path if path.startswith(p["path"] + "/")), None)
+
+    surfaces = extract_specification_surfaces(root, max_items_per_category=5000, extra_excludes=extra_excludes)["surfaces"]
+    endpoints: dict[str, list[dict[str, Any]]] = {}
+    for ep in surfaces["endpoints"]:
+        if not is_test_path(ep["path"]) and (o := owner(ep["path"])):
+            endpoints.setdefault(o, []).append(ep)
+    links: list[dict[str, Any]] = []
+    for x in extract_service_links(root, parts, extra_excludes):
+        code = [s for s in x["sites"] if not re.search(r"\.(?:ya?ml|properties|json|config)$", s["path"])]
+        texts = {s["path"]: (root / s["path"]).read_text(encoding="utf-8", errors="replace") for s in code}
+        hits = {_span(ep): ep for t in texts.values() for ep in _called(t, endpoints.get(x["target"], []))}
+        # Le chemin seul : l'adresse écrite chez l'appelant ne dit pas quel verbe il utilise.
+        labels = [f"`{ep['details'].get('route')}`" for ep in hits.values()]
+        if relayed := _relayed(root, x["sites"]):
+            labels.append(f"relais de {', '.join(f'`{p}`' for p in relayed)}")
+        links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or x["protocol"], "relay": bool(relayed),
+                      "sends": [f"{s['path']}:{s['line']}" for s in (code or x["sites"])][:3], "receives": list(hits)[:3]})
+    sites: dict[tuple[str, str, bool], list[str]] = {}
+    for ev in surfaces["messaging_and_events"]:
+        det = ev.get("details") or {}
+        for topic in re.split(r"[\s,|]+", str(det.get("topic") or "")) + re.findall(r"[\"']([\w.-]+)[\"']", str(det.get("annotation") or "")):
+            if topic and (o := owner(ev["path"])) and not is_test_path(ev["path"]):
+                sites.setdefault((o, topic, bool(re.search(r"consum|listen|subscri", str(ev["kind"]), re.I))), []).append(_span(ev))
+    flow = extract_kafka_flow(root, extra_excludes=extra_excludes)
+    makes: dict[str, set[str]] = {}
+    takes: dict[str, set[str]] = {}
+    group_sites: dict[tuple[str, str], list[str]] = {}
+    names = {p["name"] for p in parts}
+
+    def part_of(service: str, refs: Sequence[str]) -> str | None:
+        if service in names:
+            return service
+        return next((o for r in refs if (o := owner(r.rpartition(":")[0]))), None) or next(
+            (p["name"] for p in parts if p["path"].rpartition("/")[2] == service), None)
+
+    for s in flow.get("services") or []:
+        refs = [r for g in s.get("consumer_groups") or [] for r in g.get("sites") or []]
+        if (o := part_of(str(s["name"]), refs)) is None:
+            continue
+        for t in s.get("produces") or []:
+            makes.setdefault(t, set()).add(o)
+        for t in s.get("consumes") or []:
+            takes.setdefault(t, set()).add(o)
+        for g in s.get("consumer_groups") or []:
+            for t in g.get("topics") or []:
+                group_sites.setdefault((o, t), []).extend(g.get("sites") or [])
+    for topic in sorted(set(makes) & set(takes)):
+        for a in sorted(makes[topic]):
+            for b in sorted(takes[topic] - {a}):
+                links.append({"source": a, "target": b, "kind": "kafka", "label": f"topic `{topic}`", "sends": sites.get((a, topic, False), [])[:3],
+                              "receives": (sites.get((b, topic, True)) or group_sites.get((b, topic), []))[:3]})
+    # Une base commune relie deux parties sans qu'aucune n'appelle l'autre : le couplage le plus facile à oublier.
+    stores: dict[str, dict[str, str]] = {}
+    for s in flow.get("services") or []:
+        for t in (s.get("database") or {}).get("targets") or []:
+            if not t.get("default_only") and (o := owner(str(t["path"]))) and not re.search(r"localhost|127\.0\.0\.1|\$\{|:h2:|mem:", str(t["target"])):
+                stores.setdefault(str(t["target"]), {}).setdefault(o, f"{t['path']}:{t['line']}")
+    for target, users in sorted(stores.items()):
+        ordered = sorted(users)
+        links += [{"source": a, "target": b, "kind": "database", "label": f"base `{target}`", "sends": [users[a]], "receives": [users[b]]}
+                  for a, b in zip(ordered, ordered[1:], strict=False)]
+    links += [x for x in _foreign_tables(root, owner, extra_excludes)
+              if not any(y["kind"] == "database" and {x["source"], x["target"]} == {y["source"], y["target"]} for y in links)]
+    return {"parts": parts, "links": links, "applications": _groups(root, parts, links, [root, *folders], label)}
+
+
+def source_label(source_path: str | Path) -> str:
+    """Nom lisible de la source ; une copie de travail temporaire n'en porte pas."""
+    return Path(str(source_path).rstrip("/")).expanduser().name.removesuffix(".git") or "application"
+
+
+def build_application_map(source_path: str | Path, *, ref: str | None = None, folders: Sequence[Path] = (), extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
+    """``{"parts", "links", "applications"}`` d'un dossier de dépôts ou d'un dépôt à plusieurs modules."""
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
+        return map_root(Path(root), label=source_label(source_path), folders=folders, extra_excludes=extra_excludes)
+
+
+def application_view(amap: dict[str, Any], name: str) -> dict[str, Any]:
+    """Les parties et les échanges d'une seule application."""
+    group = next(g for g in amap["applications"] if g["name"] == name)
+    inside = set(group["parts"])
+    return {"group": group, "parts": [p for p in amap["parts"] if p["name"] in inside],
+            "links": [x for x in amap["links"] if x["source"] in inside and x["target"] in inside],
+            "outside": [x for x in amap["links"] if (x["source"] in inside) != (x["target"] in inside)]}
+
+
+__all__ = ["APPLICATIONS_FILENAME", "INFRA_RE", "KIND_FR", "application_view", "build_application_map", "map_root", "source_label"]

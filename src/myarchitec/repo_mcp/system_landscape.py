@@ -19,6 +19,7 @@ from myarchitec.common.workspace import prepare_output_dir
 from .data_model import TOOL_TABLES, expected_tables, extract_data_model
 from .db_access import is_test_path
 from .kafka_landscape import discover_repositories, extract_kafka_landscape, unique_label
+from .service_links import _declared_names
 from .topology import discover_project_topology
 
 _HTTP_CALL_RE = re.compile(
@@ -110,6 +111,15 @@ def _scan_http_and_db_signals(repo_root: Path, extra_excludes: Sequence[str]) ->
             if db_name:
                 db_schemas.add(db_name)
     return http_targets, db_schemas
+
+
+def _spring_names(repo_root: Path, extra_excludes: Sequence[str]) -> set[str]:
+    names: set[str] = set()
+    for path in iter_audit_files(repo_root, extra_excludes=extra_excludes):
+        if path.name.lower().startswith(("application", "bootstrap")) and path.suffix.lower() in (".yml", ".yaml", ".properties"):
+            if not is_test_path(path.relative_to(repo_root.resolve()).as_posix()):
+                names.update(_declared_names(path.read_text(encoding="utf-8", errors="replace"), path.suffix.lower()))
+    return names
 
 
 _DEFAULT_SCHEMA_RE = re.compile(
@@ -209,6 +219,7 @@ def extract_system_landscape(
     seen_labels: set[str] = set()
     db_to_apps: dict[str, list[str]] = defaultdict(list)
 
+    aliases: dict[str, set[str]] = defaultdict(set)
     unread: dict[str, str] = {}
     for rp in unique_repos:
         cat = _read_catalog_info(rp)
@@ -246,8 +257,15 @@ def extract_system_landscape(
             }
         )
         app_by_repo[unique_label(rp.name, seen_labels)] = app_name
+        for alias in _spring_names(rp, extra_excludes):
+            aliases[_norm_name(alias)].add(app_name)
         app_by_norm[_norm_name(app_name)] = app_name
         app_by_norm[_norm_name(rp.name)] = app_name
+
+    # Le nom du dépôt n'est pas celui du service : `shop-orders` répond souvent à `http://orders-service`.
+    for alias, owners in aliases.items():
+        if len(owners) == 1:
+            app_by_norm.setdefault(alias, next(iter(owners)))
 
     # 2. Flux Kafka multi-dépôts
     # Un dépôt illisible ne lève rien : son erreur est dans ``repositories``, et reprise dans les constats.

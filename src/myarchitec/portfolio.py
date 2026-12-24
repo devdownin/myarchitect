@@ -14,9 +14,9 @@ from typing import Any
 from urllib.parse import quote
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.project import PROJECTS_DIR
 from myarchitec.common.redaction import html_secret_error, redact_text
 
-PROJECTS_DIR = "projets"
 INDEX_FILENAME = "index.html"
 # Colonnes de la page d'accueil : titre, puis motifs des fichiers dans le dossier du projet et leur libellé.
 DOCUMENTS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
@@ -101,6 +101,7 @@ def analyze_portfolio(source_path: str | Path, output_dir: str | Path, *, analyz
     ``analyze(projet, dossier de sortie)`` produit le dossier d'un projet. La première erreur n'est levée que si rien
     n'a pu être produit.
     """
+    from myarchitec.application_dossier import generate_application_dossiers
     from myarchitec.repo_mcp.kafka_landscape import SKIP_DIRS, discover_repositories, extract_kafka_landscape
     from myarchitec.repo_mcp.system_landscape import extract_system_landscape
 
@@ -128,6 +129,8 @@ def analyze_portfolio(source_path: str | Path, output_dir: str | Path, *, analyz
     kafka = view("Vue transverse Kafka", lambda: extract_kafka_landscape(
         [str(source)], output_dir=out / "kafka", formats=["json", "md", "html", "docx", "dot"], discover=True))
     system = view("Vue transverse système", lambda: extract_system_landscape(sources=[str(source)], output_dir=out / "system", discover=True))
+    # Avant les projets : chacun y lit sa place dans l'ensemble.
+    apps = view("Dossier d'application", lambda: generate_application_dossiers(source, out)).get("applications") or []
     projects = analyze_projects(source, repos, out, analyze, progress)
     failed = [p for p in projects if p["error"]]
     if errors and not kafka and not system and len(failed) == len(projects):
@@ -141,10 +144,11 @@ def analyze_portfolio(source_path: str | Path, output_dir: str | Path, *, analyz
     labels = (("html", "HTML"), ("docx", "Word"))
     views = [(title, {label: files[key] for key, label in labels if files.get(key)})
              for title, files in (("Vue transverse Kafka", kafka_files), ("Vue transverse système", system_files))]
+    views = [(f"Application {a['name']} ({len(a['repositories'])} dépôts)", {"HTML": a["files"]["html"], "Word": a["files"]["docx"]}) for a in apps] + views
     page = render_portfolio_index(source, projects, views, out)
     if leak := html_secret_error(page, INDEX_FILENAME):
         raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
     index = out / INDEX_FILENAME
     index.write_text(page, encoding="utf-8")
-    return {"index": str(index), "projects": projects, "notes": notes, "kafka": kafka, "system": system,
+    return {"index": str(index), "projects": projects, "notes": notes, "kafka": kafka, "system": system, "applications": apps,
             "artifacts": {"kafka": kafka_files, "system": system_files}}
