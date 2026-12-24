@@ -304,7 +304,7 @@ _PAGE = """<!DOCTYPE html>
 _CSS = """
   :root { --primary:#1B365D; --link:#1D4ED8; --bg:#F8FAFC; --card:#FFFFFF; --border:#E2E8F0; --text:#1E293B; --muted:#475569; --even:#F1F5F9; }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+  body { margin:0; font-family:Inter, "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
   body.dark-mode { --link:#93C5FD; }
   a { color:var(--link); }
   .skip { position:absolute; left:-9999px; } .skip:focus { left:8px; top:8px; background:#fff; padding:6px 10px; z-index:9; }
@@ -333,7 +333,7 @@ _CSS = """
   td { overflow-wrap:break-word; padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; min-width:64px; } td code { overflow-wrap:break-word; }
   tbody tr:nth-child(even) { background:var(--even); }
   .folded tr.more, .hidden-row { display:none; } .searching .folded tr.more:not(.hidden-row) { display:table-row; } .searching .btn-more { display:none; }
-  .fig { margin:12px 0 18px; } .fig-scroll { background:#fff; border:1px solid var(--border); border-radius:8px; padding:10px; }
+  .fig { margin:12px 0 18px; } .fig-scroll { background:var(--fig-paper,#fff); border:1px solid var(--border); border-radius:8px; padding:10px; }
   .fig-scroll svg { display:block; margin:0 auto; } .fig.fit svg { width:100%; height:auto; }
   .fig-bar { text-align:right; margin-bottom:5px; } figcaption { color:var(--muted); font-size:.84rem; margin-top:5px; }
   .fig a:focus-visible rect, .node:focus-visible rect { stroke:#D97706; stroke-width:2; } .node { cursor:pointer; outline:none; }

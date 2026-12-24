@@ -20,6 +20,7 @@ from starlette.routing import Route
 import uvicorn
 
 from myarchitec import __version__
+from myarchitec.common.visual_theme import font_face_css
 from myarchitec.common.client_integrations import build_all_client_snippets
 from myarchitec.common.errors import AuditError
 from myarchitec.common.exclusions import ensure_within_root
@@ -103,6 +104,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MyArchitec Studio — Portail d'Audit & Spécifications</title>
 <style>
+""" + font_face_css() + """
   :root {
     --primary: #1B365D; --secondary: #2B4C7E; --bg: #F8FAFC; --card: #FFFFFF;
     --border: #E2E8F0; --text: #1E293B; --muted: #64748B; --even: #F1F5F9;
@@ -112,7 +114,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     --muted: #94A3B8; --even: #0B1220;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  body { margin: 0; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
   header { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 18px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
   header h1 { margin: 0; font-size: 1.45rem; }
   header .sub { font-size: 0.88rem; opacity: 0.9; margin-top: 3px; }
