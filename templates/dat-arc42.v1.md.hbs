@@ -63,11 +63,30 @@ _Rien d'établi par le dépôt : voir les questions ouvertes (§ 11.3)._
 {{else}}
 _Diagramme de contexte non disponible (`UNKNOWN`)._
 {{/if}}
+{{#if external_systems}}
+
+### Systèmes externes
+
+_Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste à valider par une personne._
+
+| Système | Rôle ici | Appelé par | Ce qui est échangé | S'il tombe | Lecture |
+|---|---|---|---|---|---|
+{{#each external_systems}}| **{{name}}** | {{role}} | {{callers}} | {{exchanged}} | {{outage}} | {{{proof}}} |
+{{/each}}
+{{/if}}
 
 ---
 
 ## 4. Stratégie de solution
 
+{{#if strategy_read}}
+_Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste à valider par une personne._
+
+{{#each strategy_read}}
+**{{label}}.** {{value}} ({{{proof}}})
+
+{{/each}}
+{{/if}}
 {{#each architecture_strategy}}- **{{label}}** (`{{qualification}}`, confiance `{{confidence}}`) : {{value}} _(source : {{provenance.source}})_
 {{else}}- Stratégie architecturale non documentée (`UNKNOWN`).
 {{/each}}
@@ -76,11 +95,20 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 ## 5. Vue des blocs de construction
 
+{{#if roles_read}}
+Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; leur sens reste à valider par une personne.
+
+| Bloc / Conteneur | Type | Technologie | Responsabilité | Qualification | Lecture |
+|---|---|---|---|---|---|
+{{#each containers}}| `{{name}}` | {{kind}} | {{technology}} | {{responsibility}} | `{{qualification}}` | {{#if reading}}{{reading}}{{else}}—{{/if}} |
+{{/each}}
+{{else}}
 | Bloc / Conteneur | Type | Technologie | Responsabilité | Qualification |
 |---|---|---|---|---|
 {{#each containers}}| `{{name}}` | {{kind}} | {{technology}} | {{responsibility}} | `{{qualification}}` |
 {{else}}| — | Aucun conteneur identifié | — | — | `UNKNOWN` |
 {{/each}}
+{{/if}}
 
 {{#if c4_container}}
 ### {{c4_container.title}}
@@ -108,6 +136,21 @@ _Diagramme de contexte non disponible (`UNKNOWN`)._
 
 Les flux applicatifs, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
 
+{{#if scenarios}}
+_Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste à valider par une personne._
+
+{{#each scenarios}}
+### {{name}}
+
+{{description}} ({{{proof}}})
+
+- **Blocs traversés :** {{path}}
+{{#each steps}}- **Étape {{n}}.** {{text}}
+{{/each}}{{#if errors}}- **Si un maillon manque :** {{errors}}
+{{/if}}
+
+{{/each}}
+{{/if}}
 {{#if dynamics}}
 | Scénario | Type | Participants | Description | Qualification |
 |---|---|---|---|---|
@@ -284,9 +327,25 @@ Les axes absents ne sont pas établis par le dépôt : ils figurent dans les que
 
 | ID | Titre | Proposition | Statut | Source |
 |---|---|---|---|---|
-{{#each adrs_proposed}}| `{{adr_id}}` | {{title}} | {{decision}} | `{{status}}` | {{source_ref}} |
+{{#each adrs_proposed}}| `{{adr_id}}` | {{title}} | {{decision}} | `{{status}}` | {{#if trust}}code lu par un LLM, détail au § 9.3{{else}}{{source_ref}}{{/if}} |
 {{else}}| — | Aucune proposition d'ADR en attente | — | — | — |
 {{/each}}
+{{#if adr_details}}
+
+### 9.3 Motifs et conséquences
+
+Propositions écrites par un LLM à partir du code. Le code montre le choix, pas la raison qu'avait l'équipe : contexte et autres voies sont à confirmer ou à corriger.
+
+{{#each adr_details}}
+#### `{{adr_id}}` {{title}}
+
+- **Contexte :** {{context}}
+- **Conséquences :** {{consequences}}
+{{#if considered_options}}- **Autres voies possibles :** {{options}}
+{{/if}}- **Preuve :** {{trust}}, {{source_ref}}
+
+{{/each}}
+{{/if}}
 
 ---
 

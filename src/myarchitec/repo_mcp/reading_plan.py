@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
-from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, parse_ref, record_notes
+from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
 from myarchitec.common.llm_usage import DEPTH_FR, DEPTH_LINES, record_usage, resolve_depth
@@ -23,6 +23,7 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .application_map import INFRA_RE, map_root, source_label
+from .architecture_reading import architecture_targets, unknown_blocks
 from .db_access import is_test_path
 from .spec_surfaces import extract_specification_surfaces
 
@@ -54,6 +55,13 @@ _ASK = {
                  "`postconditions` (contrôle de réussite), `errors` (conduite en cas d'échec). Ce que le dépôt ne dit pas s'écrit `<à préciser>`.",
     "incident": "Un brouillon de fiche par scénario (`covers`) : `statement` dit ce qu'on voit et pourquoi dans cette application, `steps` le diagnostic puis la remédiation, "
                 "en lecture seule d'abord, `postconditions` le retour à la normale.",
+    "component": "Ce dont ce bloc est responsable, et ce qui s'arrête sans lui. `subject` est son nom exact.",
+    "external": "Une lecture par système que l'équipe ne maîtrise pas (API, fournisseur, messagerie, annuaire). `covers` : les blocs qui l'appellent, `preconditions` : ce qui lui est envoyé et ce "
+                "qu'il rend, `errors` : ce qui ne marche plus s'il tombe. Une base ou un outil déployé avec l'application n'en est pas un.",
+    "strategy": "Une lecture par grand principe (découpage, persistance, configuration, résilience, exposition) : ce qui est fait, et le problème que cela règle ici. Quatre au plus, en phrases.",
+    "decision": "De trois à six choix qui engagent l'architecture. `subject` : le choix, `preconditions` : le contexte, `statement` : la décision telle que le code l'applique, `postconditions` : ses "
+                "conséquences, bonnes et mauvaises, `covers` : les autres voies possibles. Avec contexte et conséquences, elle devient une ADR proposée. Ne pas prêter d'intention à l'équipe : `certainty` vaut `deduction`.",
+    "scenario": "Deux ou trois parcours techniques entre blocs : démarrage, appel de bout en bout, panne d'un service. `covers` : les blocs traversés dans l'ordre, `steps`, `errors` : ce qui se passe quand un maillon manque.",
 }
 
 
@@ -280,7 +288,7 @@ def reading_targets(source_path: str | Path, root: Path, ref: str | None = None)
     business = _business_targets(kept("endpoints"), kept("data_models"))
     for t in business:
         t["read"] = [_whole(root, span) for span in t["read"]]
-    return ordered + business + _runbook_targets(root)
+    return ordered + architecture_targets(root, parts, ordered) + business + _runbook_targets(root)
 
 
 def _requirements(folder: Path) -> list[dict[str, Any]]:
@@ -304,9 +312,11 @@ def _done(target: dict[str, Any], notes: Sequence[CodeNote]) -> bool:
         left = [c for c in to_cover if c.casefold() not in covered]
         # Une notion technique n'a pas de définition métier, un scénario peut ne pas exister ici : la moitié suffit.
         return len(left) <= len(to_cover) // 2 if target["kind"] in ("term", "incident") else not left
+    if enough := target.get("_enough"):
+        return sum(n.kind == target["kind"] for n in notes) >= enough
     if target["subject"] == "application":
         return any(n.kind == "purpose" for n in notes)
-    return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] and target["kind"] not in ("purpose", "exchange") else "") is not None
+    return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] and target["kind"] not in ("purpose", "exchange", "component") else "") is not None
 
 
 def _unwritten(folder: Path) -> list[str]:
@@ -472,6 +482,14 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
     }
 
 
+def _cited(raw: dict[str, Any], read: Any) -> str:
+    """Texte des lignes citées ; vide si une référence est fausse, ce que le contrôle suivant dira mieux."""
+    try:
+        return "\n".join(text for _ref, _digest, text in passages([str(e) for e in raw.get("evidence") or []], read))
+    except ValueError:
+        return ""
+
+
 def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: Sequence[dict[str, Any]], *, reader: str = "",
                         ref: str | None = None, depth: str | None = None) -> dict[str, Any]:
     """Enregistre des lectures contrôlées contre le dépôt, puis rappelle ce qu'il reste à lire."""
@@ -482,6 +500,10 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         known = reading_targets(source_path, root, ref) if any(isinstance(n, dict) and n.get("kind") == "usecase" for n in notes) else []
         blocked = {i: why for i, n in enumerate(notes) if isinstance(n, dict) and (why := _checked_covers(n, known))}
+        if any(isinstance(n, dict) and n.get("kind") in ("external", "scenario") for n in notes):
+            blocks = [p["name"] for p in map_root(root, label=source_label(source_path))["parts"]]
+            blocked |= {i: why for i, n in enumerate(notes) if isinstance(n, dict) and n.get("kind") in ("external", "scenario")
+                        and (why := unknown_blocks(n, blocks, _cited(n, source_reader(root))))}
         result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked)
     refused = {r["index"] for r in result["refused"]}
     record_usage(folder, "reading", model=reader, accepted=len(result["accepted"]), refused=len(result["refused"]), depth=depth,

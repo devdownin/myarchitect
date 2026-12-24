@@ -41,6 +41,22 @@ L'outil refuse un cas d'usage nommé par une route, une route inconnue, un nom d
 
 Un brouillon de DEX ne compte pas dans la note et ne lève aucun point bloquant. Le fichier `brouillons-dex.yml` les donne au format de `myarchitec.dex.yml`. Pour en adopter un, une personne le recopie, le corrige, nomme le rôle ou l'escalade, puis le teste.
 
+### Lectures qui remplissent le DAT
+
+Elles vont dans leur chapitre du dossier d'architecture technique, sans être répétées dans la section « Lecture du code par un LLM ».
+
+| Nature | Chapitre | Ce que la lecture porte |
+|---|---|---|
+| `component`, ou `purpose` d'une partie | 5, responsabilité du bloc | `subject` : le nom du bloc |
+| `external` | 3, systèmes externes, et les deux premiers schémas C4 | `covers` : les blocs qui l'appellent ; `preconditions` : ce qui est échangé ; `errors` : ce qui s'arrête s'il tombe |
+| `strategy` | 4, stratégie de solution | Un grand principe et le problème qu'il règle |
+| `scenario` | 6, vue dynamique | `covers` : les blocs traversés ; `steps`, trois au moins ; `errors` : ce qui se passe quand un maillon manque |
+| `decision` | 9, ADR proposée | `preconditions` : le contexte ; `postconditions` : les conséquences ; `covers` : les autres voies possibles |
+
+- Un système externe absent des lignes citées, ou un bloc que le dépôt ne connaît pas, est refusé.
+- Un `decision` sans contexte ou sans conséquences reste une simple lecture.
+- Une ADR proposée par un LLM reste « à confirmer ». Elle ne complète pas le dossier et ne répond pas à la question ouverte sur les décisions. Validée ou rejetée par une personne, elle le reste aux générations suivantes.
+
 ## Raconter l'application
 
 Des explications séparées ne font pas comprendre une application. Quand le plan de lecture est couvert, l'agent écrit un récit :
@@ -110,7 +126,7 @@ MyArchitec ne voit pas les jetons : il n'appelle pas le modèle. Avec Kex, la co
 | Document | Ce qui est repris |
 |---|---|
 | DAA | Objet, règles « à lire », et une section « Lecture du code par un LLM » |
-| DAT | Composants, données, sécurité, choix de conception, exploitation, points d'attention |
+| DAT | Rôle des blocs, systèmes externes, stratégie, scénarios et ADR proposées, dans leur chapitre ; données, sécurité, exploitation et points d'attention dans une section à part |
 | DEX | Démarrage et arrêt (rubrique 9), comportement en erreur (16.4), brouillons de fiches (16.5) et de procédures (21), contrôles d'accès (18) |
 | Audit | Points d'attention, sécurité, erreurs, choix de conception et données, en Word, HTML et Markdown |
 | Spécifications | Objet, cas d'usage par intention, glossaire, règles métier, modes dégradés |

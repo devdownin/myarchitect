@@ -32,6 +32,7 @@ from myarchitec.repo_mcp.support_table import build_support_table
 from myarchitec.repo_mcp.topology import discover_project_topology
 
 from .c4_builder import build_c4_diagrams
+from .code_reading import describe_blocks, external_systems, proposed_adrs, scenarios, strategy_facts
 from .models import (
     DAT_GENERATOR_NAME,
     DAT_TEMPLATE_VERSION,
@@ -695,7 +696,8 @@ def reconcile_knowledge(
     covered_sections = 12
     if model.deployment is None and model.runtime is None:
         covered_sections -= 1
-    if not model.adrs_validated and not model.adrs_proposed:
+    # Une proposition écrite par un LLM ne complète pas le dossier : il faut une décision de l'équipe.
+    if not model.adrs_validated and all(a.trust for a in model.adrs_proposed):
         covered_sections -= 1
     if not model.quality_dex.declared_objectives:
         covered_sections -= 1
@@ -1066,13 +1068,19 @@ def build_architecture_knowledge(
         if "rabbit" in dep_names_low or "amqp" in dep_names_low:
             _add_broker("RabbitMQ")
 
-        external_systems: list[tuple[str, str, str]] = []
+        # Ce qu'un LLM a lu dans le code précise les blocs et nomme les systèmes tiers.
+        project = current_project()
+        notes = project.code_notes if project else []
+        block_names = [c.name for c in raw_containers]
+        describe_blocks(raw_containers, notes)
+        read_externals = external_systems(notes, block_names)
+        external_links: list[tuple[str, str, str]] = []
         if deployment_snap is not None:
-            external_systems.append(("Octopus Deploy", "CD / REST", "OBSERVED"))
+            external_links.append(("Octopus Deploy", "CD / REST", "OBSERVED"))
         if "Apache Kafka" not in brokers:
             for topic in [str(t.get("name") or t) for t in (kafka.get("topics") or [])[:4]]:
                 if topic:
-                    external_systems.append((f"Topic {topic}", "Kafka", "INFERRED"))
+                    external_links.append((f"Topic {topic}", "Kafka", "INFERRED"))
 
         ctx_dump = json.dumps(ctx_sig, ensure_ascii=False).lower()
         has_oidc_or_ingress = any(k in dep_names_low or k in ctx_dump for k in ("oidc", "oauth", "keycloak", "ingress"))
@@ -1091,7 +1099,8 @@ def build_architecture_knowledge(
             service_links=extract_service_links(root, selected_comps),
             datastores=datastores,
             brokers=brokers,
-            external_systems=external_systems,
+            external_systems=external_links + [(x.name, "Système tiers", "INFERRED") for x in read_externals if x.name not in {*datastores, *brokers}],
+            external_callers={x.name: x.callers for x in read_externals},
             has_oidc_or_ingress=has_oidc_or_ingress,
             modules_for_components=[m for m in modules if m.lower() not in _DIRECTORY_NAMES],
         ) + runtime_diagrams
@@ -1113,6 +1122,8 @@ def build_architecture_knowledge(
                     qualification=FactQualification.INFERRED,
                 )
             )
+        dynamics += scenarios(notes)
+        adrs_prop += proposed_adrs(notes, [*adrs_val, *adrs_prop])
 
         # Faits qualifiés transverses
         facts: list[QualifiedFact] = [
@@ -1202,7 +1213,8 @@ def build_architecture_knowledge(
                     observed_at=now,
                     evidence_refs=["discover_project_topology"],
                 ),
-            )
+            ),
+            *strategy_facts(notes, now),
         ]
 
         security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime)
@@ -1264,6 +1276,7 @@ def build_architecture_knowledge(
             architecture_strategy=strategy,
             containers=raw_containers,
             dynamics=dynamics,
+            external_systems=read_externals,
             c4_diagrams=c4_diagrams,
             security=security,
             kafka_clients=_kafka_clients(kafka, root.name, resolved_cid),
@@ -1274,7 +1287,6 @@ def build_architecture_knowledge(
             generation_warnings=warnings,
         )
 
-    project = current_project()
     if project is not None:
         apply_answers(model, project.answers)
     return reconcile_knowledge(model, stale_after_days=stale_after_days, strict_mode=strict_mode)

@@ -359,6 +359,7 @@ class ContainerBlock(DatBaseModel):
     kind: str
     technology: str | None = None
     responsibility: str | None = None
+    reading: str = ""  # niveau de certitude et preuves, quand un LLM a lu ce rôle dans le code
     interfaces: list[str] = Field(default_factory=list)
     dependencies: list[str] = Field(default_factory=list)
     qualification: FactQualification = FactQualification.INFERRED
@@ -370,7 +371,22 @@ class FlowScenario(DatBaseModel):
     kind: Literal["nominal", "error", "async"] = "nominal"
     description: str
     participants: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
+    errors: str = ""
+    trust: str = ""
     qualification: FactQualification = FactQualification.INFERRED
+    evidence_refs: list[str] = Field(default_factory=list)
+
+
+class ExternalSystem(DatBaseModel):
+    """Système que l'équipe ne maîtrise pas, lu dans le code par un LLM."""
+
+    name: str
+    role: str
+    callers: list[str] = Field(default_factory=list)
+    exchanged: str = ""
+    outage: str = ""
+    trust: str = ""
     evidence_refs: list[str] = Field(default_factory=list)
 
 
@@ -413,6 +429,10 @@ class AdrEntry(DatBaseModel):
     rationale: str | None = None
     qualification: FactQualification = FactQualification.DECLARED
     source_ref: str | None = None
+    context: str = ""
+    consequences: str = ""
+    considered_options: list[str] = Field(default_factory=list)
+    trust: str = ""  # renseigné quand la proposition vient d'une lecture du code par un LLM
     linked_components: list[str] = Field(default_factory=list)
     linked_findings: list[str] = Field(default_factory=list)
     linked_requirements: list[str] = Field(default_factory=list)
@@ -524,6 +544,7 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     architecture_strategy: list[QualifiedFact] = Field(default_factory=list)
     containers: list[ContainerBlock] = Field(default_factory=list)
     dynamics: list[FlowScenario] = Field(default_factory=list)
+    external_systems: list[ExternalSystem] = Field(default_factory=list)
     c4_diagrams: list[C4DiagramSpec] = Field(default_factory=list)
     security: SecurityPosture = Field(default_factory=SecurityPosture)
     kafka_clients: KafkaClientsPosture | None = None

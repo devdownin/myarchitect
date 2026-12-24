@@ -15,7 +15,7 @@ from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, r
 from .application_map import KIND_FR, application_view, map_root, source_label
 from .reading_plan import source_reader
 
-_TELLING = ("purpose", "exchange", "flow", "rule", "decision", "risk", "error", "security", "data", "component", "operation", "term", "usecase")
+_TELLING = ("purpose", "exchange", "flow", "rule", "decision", "risk", "error", "security", "data", "component", "operation", "term", "usecase", "strategy", "external", "scenario")
 
 
 def _pick(amap: dict[str, Any], application: str) -> str:

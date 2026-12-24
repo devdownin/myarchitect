@@ -7,7 +7,7 @@ description: Produit les dossiers d'un projet déjà codé - architecture applic
 
 ## Entrées attendues
 - `source_path` : dépôt ou dossier du projet, lu seulement.
-- `output_dir` : dossier des livrables. Sous-dossiers `daa`, `dat`, `dex`.
+- `output_dir` : dossier des livrables.
 
 ## Procédure
 1. Si aucun audit n'existe dans `output_dir`, appeler `run_pre_audit(source_path=..., output_dir=...)`.
@@ -15,10 +15,11 @@ description: Produit les dossiers d'un projet déjà codé - architecture applic
    - `get_reading_plan(source_path=..., output_dir=...)` donne les lignes à lire ; `read_source_slice` les lit, `search_code` suit un appel.
    - `record_code_notes(source_path=..., output_dir=..., notes=[...], reader="<modèle>")` : `quote` se copie mot pour mot ; corriger un refus ; reporter `to_cover` dans `covers`.
    - DEX : une note `procedure` (`covers: ["OPS-001"]`) ou `incident` (`covers: ["base"]`) donne un brouillon tiré des manifestes, `<à préciser>` là où ils se taisent. Une personne l'adopte, jamais l'agent.
-   - Recommencer jusqu'à `coverage` complet, ou dire ce qui reste. Noter aussi `risk`, `decision`, `error`, `operation`.
-   - Raconter : `get_story_brief`, puis `record_application_story`. Des phrases, jamais un inventaire.
+   - DAT : ses chapitres viennent des notes du plan ; champs selon `what_to_explain`.
+   - Recommencer jusqu'à `coverage` complet, ou dire ce qui reste. Noter aussi `risk`, `error`, `operation`.
+   - Raconter : `get_story_brief`, puis `record_application_story`. En phrases, sans inventaire.
    - Plusieurs dépôts d'une application : `source_path` = leur dossier commun, lire les deux côtés de chaque `exchange`, puis `generate_application_dossier`.
-3. Générer seulement les documents demandés ; sans précision, les trois :
+3. Générer les documents demandés, ou les trois :
    - `generate_daa(source_path=..., output_dir="<output_dir>/daa")`
    - `generate_dat(source_path=..., output_dir="<output_dir>/dat")`
    - `generate_dex(source_path=..., output_dir="<output_dir>/dex")`
