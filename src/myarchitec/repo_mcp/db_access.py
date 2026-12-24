@@ -7,10 +7,12 @@ si. L'absence d'indice n'est jamais une preuve d'absence — la sortie le dit.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.redaction import redact_text
 
 # (technologie, motif) par langage. Les imports suffisent : un import inutilisé est rare et visible.
@@ -211,6 +213,47 @@ def declared_drivers(path: Path) -> list[str]:
     except OSError:
         return []
     return [name for name, pat in DATASTORE_PATTERNS if name != "H2" and pat.search(text)]
+
+
+RELATIONAL = frozenset({"PostgreSQL", "MySQL", "Oracle", "SQL Server", "H2"})
+_JS = frozenset({".js", ".jsx", ".mjs", ".cjs"})
+_JVM_UNREAD = frozenset({".scala", ".groovy"})
+
+
+def split_declared(root: Path, engines: Sequence[str], extra_excludes: Sequence[str] = (), libraries: Sequence[Path] = ()) -> tuple[list[str], list[str]]:
+    """``(employées, déclarées seulement)`` : un pilote dans le manifeste, sans accès lu, n'est pas une base employée.
+
+    Ne conclut que pour les bases relationnelles, et seulement si tout langage qui pourrait y accéder est lu.
+    ``libraries`` : modules du même dépôt ; si l'un d'eux porte l'accès, un service peut passer par lui.
+    """
+    if not RELATIONAL.intersection(engines):
+        return list(engines), []
+    if any(not split_declared(lib, engines, extra_excludes)[1] for lib in libraries):
+        return list(engines), []
+    from .inventory import DATASTORE_PATTERNS
+    from .stack_evidence import stack_text
+
+    patterns = {name: pat for name, pat in DATASTORE_PATTERNS if name in RELATIONAL and name in engines}
+    named: set[str] = set()
+    suffixes: set[str] = set()
+    node = False
+    for path in iter_audit_files(root, extra_excludes=extra_excludes):
+        rel = path.relative_to(root.resolve()).as_posix()
+        if is_test_path(rel):
+            continue
+        suffix = path.suffix.lower()
+        if suffix == ".sql" or scan_file_for_database(path, rel):
+            return list(engines), []
+        suffixes.add(suffix)
+        if path.name in MANIFEST_NAMES or suffix == ".csproj":
+            node = node or path.name == "package.json" and bool(declared_drivers(path))
+        elif suffix in (".yml", ".yaml", ".toml", ".properties"):
+            text = stack_text(rel, path.read_text(encoding="utf-8", errors="replace"))
+            named |= {name for name, pat in patterns.items() if pat.search(text)}
+    if suffixes & _JVM_UNREAD or node and suffixes & _JS or not suffixes & {".java", ".kt", ".cs", ".py", ".ts", ".tsx"}:
+        return list(engines), []
+    idle = [e for e in engines if e in patterns and e not in named]
+    return [e for e in engines if e not in idle], idle
 
 
 def summarize_database(

@@ -813,7 +813,7 @@ def register_tools(
         name="record_code_notes",
         description=(
             "Enregistre ce que l'agent a compris en lisant le code (`code-notes.json`), repris ensuite dans le DAA, le DAT, le DEX, l'audit et les "
-            "spécifications. Chaque note : `kind` (purpose, component, exchange, flow, rule, data, error, security, decision, operation, risk, usecase, term, procedure, incident, external, strategy, scenario, deployment, answer, contradiction, constraint, concept, quality), `subject` "
+            "spécifications. Chaque note : `kind` (purpose, component, exchange, flow, rule, data, error, security, decision, operation, risk, usecase, term, procedure, incident, external, strategy, scenario, deployment, answer, contradiction, constraint, concept, quality, takeaway), `subject` "
             "(celui du plan de lecture), `statement` (20 à 900 caractères), `evidence` (`chemin:début-fin` lus), `quote` (extrait copié mot pour mot dans ces lignes), "
             "`certainty` (fact, deduction, hypothesis) ; pour un flux : `steps`, `preconditions`, `errors`, `postconditions`. usecase, term, procedure et incident portent aussi `covers` (repris de `to_cover`) ; "
             "les deux derniers donnent des brouillons du DEX, à tester par une personne. component, decision et les natures suivant incident remplissent les chapitres du DAT ; `what_to_explain` du plan dit quoi mettre "

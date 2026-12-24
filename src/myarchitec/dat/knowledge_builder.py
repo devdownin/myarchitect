@@ -20,6 +20,7 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
+from myarchitec.repo_mcp.db_access import split_declared
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
@@ -1096,6 +1097,15 @@ def build_architecture_knowledge(
         ctx_dump = json.dumps(ctx_sig, ensure_ascii=False).lower()
         has_oidc_or_ingress = any(k in dep_names_low or k in ctx_dump for k in ("oidc", "oauth", "keycloak", "ingress"))
 
+        libraries = [root / str(c.get("path") or ".") for c in topo_apps if str(c.get("role") or "") == "library"]
+
+        # Un pilote déclaré sans accès lu ne relie pas un bloc à une base, dès lors qu'un autre bloc y accède vraiment.
+        # Si aucun accès n'est lu nulle part, les pilotes restent le seul indice.
+        declared = [[str(d) for d in c.get("datastores") or []] for c in selected_comps[:14]]
+        read = [split_declared(root / str(c.get("path") or "."), d, libraries=libraries)[0] for c, d in zip(selected_comps, declared, strict=False)]
+        proven = {d for stores in read for d in stores}
+        reached = [[d for d in all_ if d in got or d not in proven] for all_, got in zip(declared, read, strict=True)] or [[]]
+
         c4_diagrams = build_c4_diagrams(
             component_id=resolved_cid,
             component_name=resolved_cid,
@@ -1103,9 +1113,9 @@ def build_architecture_knowledge(
             identity_declared=identity_declared,
             containers=[
                 {"name": c.name, "technology": c.technology or "Service", "status": c.qualification.value,
-                 "datastores": [ds_norm_map.get(str(d).strip().lower(), str(d).strip()) for d in used.get("datastores") or []],
+                 "datastores": [ds_norm_map.get(str(d).strip().lower(), str(d).strip()) for d in stores],
                  "brokers": [_broker_name(str(b)) for b in used.get("brokers") or []]}
-                for c, used in zip(raw_containers, selected_comps[:14] or [{}], strict=False)
+                for c, used, stores in zip(raw_containers, selected_comps[:14] or [{}], reached, strict=False)
             ],
             service_links=extract_service_links(root, selected_comps),
             datastores=datastores,

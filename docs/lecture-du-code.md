@@ -74,6 +74,16 @@ Elles vont dans leur chapitre du dossier d'architecture technique, sans être r�
 
 **Contre-lecture.** Quand tout est lu et que les dossiers existent, le plan donne dans `cross_check` jusqu'à douze phrases du DAT et du DAA avec le code qu'elles citent. Le LLM n'enregistre que les écarts. Une contradiction doit recopier une phrase présente dans un dossier, et disparaît quand cette phrase est corrigée.
 
+### Une phrase à retenir par tableau du DAA
+
+Un tableau de quarante routes ne dit pas ce qu'il montre. Une fois `daa/` généré avec son JSON, le plan donne chaque tableau de trois lignes ou plus (`table`), et le LLM écrit une lecture `takeaway` :
+
+- `covers` : l'identifiant du tableau, donné dans `to_cover` ;
+- `statement` : une seule phrase, 260 caractères au plus ;
+- `evidence` et `quote` : une des lignes de code que le tableau cite.
+
+Relancer `generate_daa` place la phrase devant son tableau. Elle porte sur le tableau entier : si une ligne s'ajoute ou change, elle est retirée et le plan la redemande. L'outil ne recompte pas les nombres de la phrase.
+
 ## Raconter l'application
 
 Des explications séparées ne font pas comprendre une application. Quand le plan de lecture est couvert, l'agent écrit un récit :
@@ -91,7 +101,9 @@ Donner comme source le dossier qui contient les dépôts, et comme sortie le dos
 
 - Les dépôts qui échangent par HTTP, par Kafka ou par une base commune sont réunis en une application. Une clé étrangère vers une table créée par un autre dépôt compte comme une base commune.
 - Le plan de lecture demande le rôle de chaque dépôt et l'explication de chaque échange, en lisant les deux côtés.
-- `myarchitec analyze`, ou l'outil `generate_application_dossier`, écrit `applications/<nom>/application.html` et `.docx` : le récit, le rôle de chaque dépôt, leurs échanges, et ce qui reste à vérifier.
+- `myarchitec analyze`, ou l'outil `generate_application_dossier`, écrit `applications/<nom>/application.html` et `.docx` : le récit, le rôle de chaque dépôt, leurs échanges, ce qui se passe si l'un s'arrête, et ce qui reste à vérifier.
+- **« Si un dépôt s'arrête »** se déduit du sens des échanges : un appel HTTP échoue chez l'appelant, un consommateur Kafka ne reçoit plus rien, une base commune continue. Le champ `errors` des lectures `exchange` et `component` dit l'effet réel. Un repli est cité quand il est écrit près de l'appel ; vérifier qu'il le couvre.
+- Une base relationnelle déclarée dans les dépendances, sans accès lu dans le code ni la configuration, est signalée comme telle.
 - Les documents de chaque projet reprennent les lectures qui le concernent et disent sa place dans l'application.
 
 Une étape de parcours entre deux dépôts sans lien trouvé dans le code reste écrite, avec la mention « lien non confirmé ».
@@ -142,7 +154,7 @@ MyArchitec ne voit pas les jetons : il n'appelle pas le modèle. Avec Kex, la co
 
 | Document | Ce qui est repris |
 |---|---|
-| DAA | Objet, règles « à lire », et une section « Lecture du code par un LLM » |
+| DAA | Objet, règles « à lire », phrase à retenir de chaque tableau, et une section « Lecture du code par un LLM » |
 | DAT | Tout, sauf les flux et les règles métier, chaque lecture dans son chapitre |
 | DEX | Démarrage et arrêt (rubrique 9), comportement en erreur (16.4), brouillons de fiches (16.5) et de procédures (21), contrôles d'accès (18) |
 | Audit | Points d'attention, sécurité, erreurs, choix de conception et données, en Word, HTML et Markdown |

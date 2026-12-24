@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.9.0] — Non publié
 
 ### Ajouté
+- **DAA : une phrase à retenir par tableau.** Une fois le DAA généré, le plan de lecture donne ses tableaux de trois lignes ou plus ; le LLM dit en une phrase ce que chacun montre (lecture `takeaway`). La phrase cite le code et disparaît dès que son tableau change. Sans elle, le DAA ne change pas. `daa-knowledge.json` passe au schéma `1.6` (clé `tables`).
+- **Dossier d'application : « Si un dépôt s'arrête ».** Pour chaque dépôt : qui l'appelle, qui ne reçoit plus ses messages, qui est touché par ricochet, et le repli ou le disjoncteur lu autour des appels. Les lectures du LLM sur chaque échange y sont reprises. `get_story_brief` donne la même matière dans `if_stopped`.
 - **DAT : la lecture du code étoffe aussi les chapitres 1, 2, 5, 8, 10, 11 et 12.** Objet et usages, contraintes imposées par le code, échanges et données de chaque bloc, règles communes (persistance, erreurs, résilience, configuration…), scénarios de qualité, points d'attention et vocabulaire métier. Trois natures de lecture s'ajoutent : `constraint`, `concept` et `quality` ; le plan demande enfin `data` et `risk`.
 - **Un DAT dit s'il a été produit sans lire le code.** Un encadré en tête nomme les chapitres et les blocs non lus. `generate_dat` le rend dans `reading` et donne l'étape suivante à l'agent.
 - `myarchitec setup` installe les 14 compétences ; les 6 transverses, dont `project-dossiers`, manquaient.
@@ -48,6 +50,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- Dossier d'application : une base relationnelle dont seul le pilote figure dans les dépendances n'est plus annoncée comme employée. Le dossier dit qu'elle est déclarée, sans accès lu. Le schéma C4 des conteneurs du DAT ne relie plus un tel service à la base.
+- Contrats des outils MCP : les titres automatiques des paramètres, de retour avec `mcp` 2.3.0, sont de nouveau retirés.
 - **Export PDF dans les conteneurs.** Le pré-audit isolé (`--convert-pdf`) ne rendait aucun PDF et ne le disait pas : LibreOffice voulait écrire dans un dossier en lecture seule. Deux exports simultanés n'en rendaient parfois qu'un. Un PDF manquant est maintenant signalé, avec sa cause, dans la CLI et dans `limitations` de `run_pre_audit`.
 - **Le sommaire du PDF porte ses numéros de page** ; il montrait « — » partout.
 - `build_project_dossier` rend enfin les liens `/reports/` du rapport d'audit, PDF compris.

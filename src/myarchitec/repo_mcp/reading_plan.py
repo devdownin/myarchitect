@@ -21,6 +21,7 @@ from myarchitec.common.llm_usage import DEPTH_FR, DEPTH_LINES, record_usage, res
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.project import load_project
 from myarchitec.common.redaction import redact_text
+from myarchitec.common.table_takeaways import KIND as TAKEAWAY, folder_tables, sort_notes
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .application_map import INFRA_RE, map_root, source_label
@@ -75,6 +76,8 @@ _ASK = {
                   "Trois lectures au plus, `covers` : les charges ou clés nommées dans les lignes citées, `errors` : ce qui diffère de Docker Compose.",
     "answer": "Une réponse proposée à cette question ouverte, telle que le code la laisse deviner. `covers` : son identifiant (`to_cover`), `statement` : la réponse, "
               "`preconditions` : ce que son destinataire doit encore confirmer. Si les lignes ne disent rien, passer la question.",
+    "takeaway": "Une seule phrase qui dit ce que ce tableau du DAA montre et pourquoi cela compte, pour qui ne lira pas ses lignes : une concentration, une exception, un manque. `covers` : `to_cover`. "
+                "Ne pas décrire le tableau ni répéter son titre ; recompter tout nombre dans `daa.md`. `quote` vient d'une des lignes de code que le tableau cite.",
 }
 _CROSS_CHECK = ("Relire ces phrases des dossiers contre le code cité, comme un contradicteur. N'enregistrer que les écarts, par une note `contradiction` : `preconditions` recopie la phrase du dossier, "
                 "`statement` dit ce que fait le code, `postconditions` la correction. Rien à enregistrer si tout est juste.")
@@ -376,6 +379,21 @@ def _within(targets: Sequence[dict[str, Any]], limit: int | None) -> list[dict[s
     return [t for t in targets if id(t) in kept]
 
 
+def _takeaway_targets(folder: Path, root: Path) -> list[dict[str, Any]]:
+    """Une phrase par tableau du DAA déjà généré. Hors budget : la matière est le tableau, pas le code."""
+    read, out = source_reader(root), []
+    for t in folder_tables(folder):
+        spans = []
+        for span in t["read"]:
+            path, start, end = parse_ref(span)
+            if (data := read(path)) is not None and start <= (total := len(data.decode("utf-8", "replace").splitlines())):
+                spans.append(f"{path}:{start}-{min(end, total)}")
+        if spans:
+            out.append({"kind": TAKEAWAY, "subject": t["title"], "read": spans, "to_cover": [t["key"]], "table": {"rows": t["rows"], "excerpt": t["excerpt"]},
+                        "_names": [], "_weight": 0})
+    return out
+
+
 def _volume(root: Path, targets: Sequence[dict[str, Any]]) -> dict[str, int]:
     """Lignes distinctes à lire, et jetons que ce code représente (quatre caractères par jeton, à titre indicatif)."""
     lines = {x for t in targets for x in _spans(t)}
@@ -461,7 +479,12 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         everything = reading_targets(source_path, root, ref) + (answer_targets(root, folder) if folder else [])
         targets = _within(everything, DEPTH_LINES[chosen])
+        targets += _takeaway_targets(folder, root) if folder else []
         notes, stale = current_notes(load_notes(folder), source_reader(root)) if folder else ([], [])
+        if folder:
+            # Une phrase dont le tableau a changé est à refaire, même si le code qu'elle cite n'a pas bougé.
+            fresh = {n.id for n in sort_notes(notes, folder_tables(folder))[0].values()}
+            notes = [n for n in notes if n.kind != TAKEAWAY or n.id in fresh]
         for t in targets:
             t["done"] = _done(t, notes)
         again, gone = _changed_targets(root, stale) if changed_only else ([], [])
@@ -531,7 +554,8 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
         for i, n in enumerate(notes):
             if isinstance(n, dict) and n.get("kind") == "contradiction" and not still_written(str(n.get("preconditions") or ""), list(dossier_texts(folder).values())):
                 blocked[i] = "`preconditions` ne se trouve ni dans `dat.md` ni dans `daa.md` : recopier la phrase exacte du dossier"
-        result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked)
+        result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked,
+                              tables={t["key"]: t["print"] for t in folder_tables(folder)})
     refused = {r["index"] for r in result["refused"]}
     record_usage(folder, "reading", model=reader, accepted=len(result["accepted"]), refused=len(result["refused"]), depth=depth,
                  refs=[str(e) for i, n in enumerate(notes) if i not in refused for e in n["evidence"]])
