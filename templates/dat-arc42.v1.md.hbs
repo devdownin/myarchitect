@@ -215,6 +215,19 @@ _{{runtime_view.more}} charge(s) de plus dans `dat-knowledge.json`._
 Docker Compose décrit par ailleurs {{runtime_view.dev_summary}}
 {{/if}}
 
+{{#if deployment_readings}}
+#### Ce que disent les gabarits
+
+_Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste à valider par une personne._
+
+{{#each deployment_readings}}
+**{{title}}.** {{text}} ({{{proof}}})
+
+{{#if gap}}- **Écart avec Docker Compose :** {{gap}}
+{{/if}}
+
+{{/each}}
+{{/if}}
 {{#if runtime_view.limits}}
 **Limites de lecture :**
 
@@ -387,6 +400,16 @@ Propositions écrites par un LLM à partir du code. Le code montre le choix, pas
 {{else}}| — | — | — | Aucune divergence détectée | — | — |
 {{/each}}
 
+{{#if contradictions}}
+#### Contradictions entre les dossiers et le code
+
+Relevées par un LLM qui a relu les dossiers contre le code. Une ligne disparaît quand la phrase est corrigée.
+
+| Sujet | Le dossier dit | Le code dit | À corriger | Lecture |
+|---|---|---|---|---|
+{{#each contradictions}}| **{{title}}** | {{claim}} | {{code_says}} | {{correction}} | {{{proof}}} |
+{{/each}}
+{{/if}}
 ### 11.2 Risques architecturaux consolidés
 
 | ID | Risque | Criticité | Probabilité | Impact | Recommandation |
@@ -404,6 +427,17 @@ Le dépôt ne répond pas à ces questions. Chacune a un destinataire.
 {{#each open_questions}}| `{{question_id}}` | {{question}} | {{recipient}} | {{why}} |
 {{else}}| — | Aucune question ouverte | — | — |
 {{/each}}
+{{#if suggestions}}
+
+#### Réponses proposées, à valider
+
+Un LLM a cherché ces réponses dans le code. Ce ne sont pas des réponses : chaque question reste ouverte jusqu'à celle, signée, de son destinataire.
+
+| N° | Ce que le code laisse penser | Reste à confirmer | Lecture |
+|---|---|---|---|
+{{#each suggestions}}| `{{question_id}}` | {{suggestion}} | {{to_confirm}} | {{suggestion_proof}} |
+{{/each}}
+{{/if}}
 {{#if answered_questions}}
 
 ### 11.4 Réponses apportées

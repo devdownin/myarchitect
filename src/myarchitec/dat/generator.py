@@ -13,6 +13,7 @@ import yaml
 
 from myarchitec.common.application_story import story_sections
 from myarchitec.common.code_notes import DOCUMENT_KINDS, render_notes, stale_line
+from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.project import current_project, use_project
@@ -21,7 +22,7 @@ from myarchitec.repo_mcp.support_table import support_notes, support_rows
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
-from .code_reading import carry_read_adrs, placed_notes, short_ref
+from .code_reading import carry_read_adrs, placed_notes, proof
 from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
 from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
@@ -116,10 +117,6 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["kafka_clients"] = _sanitize_md_table_cells(data.get("kafka_clients"))
     data.update(_established_only(data))
     # Un scénario lu dans le code se raconte ; un traitement planifié tient sur une ligne.
-
-    def proof(trust: str, refs: Sequence[str]) -> str:
-        return f"{trust} : {', '.join(f'`{short_ref(r)}`' for r in refs)}"
-
     data["scenarios"] = [{**x, "proof": proof(x["trust"], x["evidence_refs"]), "path": ", ".join(x["participants"]), "steps": [{"n": str(i), "text": t} for i, t in enumerate(x["steps"], 1)]} for x in data["dynamics"] if x["steps"]]
     data["dynamics"] = [x for x in data["dynamics"] if not x["steps"]]
     strategy = data["architecture_strategy"]
@@ -127,9 +124,12 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["architecture_strategy"] = [x for x in strategy if x["provenance"]["source_type"] != "ai"]
     data["roles_read"] = any(c.reading for c in model.containers)
     data["external_systems"] = _sanitize_md_table_cells([{**x, "proof": proof(x["trust"], x["evidence_refs"])} for x in data["external_systems"]])
+    data["deployment_readings"] = [{**x, "proof": proof(x["trust"], x["evidence_refs"])} for x in data["deployment_readings"]]
+    data["contradictions"] = _sanitize_md_table_cells([{**x, "proof": proof(x["trust"], x["evidence_refs"])} for x in data["contradictions"]])
     data["adr_details"] = [{**a, "options": " ; ".join(a["considered_options"])} for a in (*data["adrs_validated"], *data["adrs_proposed"]) if a["trust"]]
     data["runtime_view"] = _runtime_view(model)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
+    data["suggestions"] = [q for q in data["open_questions"] if q["suggestion"]]
     keys = ("component", "version", "lts", "end", "extended", "source")
     data["support_rows"] = _sanitize_md_table_cells([dict(zip(keys, row, strict=True)) for row in support_rows(data["support"])])
     data["support_notes"] = support_notes(data["support"]) if data["support"] else []
@@ -592,14 +592,15 @@ def render_dat_outputs(
     tpl_path = Path(template_path).expanduser().resolve() if template_path else default_dat_template_path()
     tpl_text = tpl_path.read_text(encoding="utf-8")
 
-    context = _build_template_context(model)
-    rendered_md = render_dat_template(
-        tpl_text,
-        context,
-        escape_html=False,
-        forbid_residual_placeholders=True,
-        forbid_secrets=True,
-    )
+    def render() -> str:
+        return render_dat_template(tpl_text, _build_template_context(model), escape_html=False, forbid_residual_placeholders=True, forbid_secrets=True)
+
+    if noted := model.contradictions:
+        # Une contradiction se tait dès que la phrase qu'elle dément a disparu des dossiers.
+        model.contradictions = []
+        texts = [render(), *(t for name, t in dossier_texts(out.parent if out.name == "dat" else out).items() if name.endswith("daa.md"))]
+        model.contradictions = [c for c in noted if still_written(c.claim, texts)]
+    rendered_md = render()
     rendered_md = re.sub(r"\n{3,}", "\n\n", rendered_md)
     rendered_md = _with_code_notes(rendered_md, model)
     _validate_rendered_dat_markdown(rendered_md, model)

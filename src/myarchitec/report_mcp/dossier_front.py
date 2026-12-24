@@ -65,6 +65,8 @@ def collect_questions(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str,
                 merged[topic]["docs"].append(doc)
             else:
                 merged[topic] = {"topic": topic, "question": q["question"], "recipient": q["recipient"], "why": q["why"], "docs": [doc]}
+            if q.get("suggestion"):
+                merged[topic].update(suggestion=q["suggestion"], to_confirm=q.get("to_confirm") or "", suggestion_proof=q.get("suggestion_proof") or "")
         for a in data.get(done) or []:
             if a.get("stale"):
                 stale.setdefault(a["topic"], a)
@@ -104,9 +106,10 @@ def render_questions(project: str, found: dict[str, list[dict[str, Any]]], probl
         out += [f"## Questions ({len(qs)})", ""]
         for who, rows in _by_recipient(qs):
             linked = any(r["requirements"] for r in rows)
+            hinted = any(r.get("suggestion") for r in rows)
             out += [f"### {who} ({len(rows)})", "",
-                    *_table(["Identifiant", "Question", "Pourquoi", *(["Exigences liées"] if linked else [])],
-                            [[f"`{r['topic']}`", r["question"], r["why"], *([", ".join(r["requirements"]) or "–"] if linked else [])] for r in rows])]
+                    *_table(["Identifiant", "Question", "Pourquoi", *(["Réponse proposée par un LLM, à valider"] if hinted else []), *(["Exigences liées"] if linked else [])],
+                            [[f"`{r['topic']}`", r["question"], r["why"], *([f"{r['suggestion']} À confirmer : {r['to_confirm']}" if r.get("suggestion") else "–"] if hinted else []), *([", ".join(r["requirements"]) or "–"] if linked else [])] for r in rows])]
     if stale:
         out += ["## Réponses à reconfirmer", "", *_table(["Identifiant", "Question", "Réponse", "Répondu par", "Date"],
                 [[f"`{a['topic']}`", a["question"], a["answer"], a["author"], a["date"]] for a in stale])]

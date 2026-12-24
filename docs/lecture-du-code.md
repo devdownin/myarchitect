@@ -51,11 +51,18 @@ Elles vont dans leur chapitre du dossier d'architecture technique, sans être r�
 | `external` | 3, systèmes externes, et les deux premiers schémas C4 | `covers` : les blocs qui l'appellent ; `preconditions` : ce qui est échangé ; `errors` : ce qui s'arrête s'il tombe |
 | `strategy` | 4, stratégie de solution | Un grand principe et le problème qu'il règle |
 | `scenario` | 6, vue dynamique | `covers` : les blocs traversés ; `steps`, trois au moins ; `errors` : ce qui se passe quand un maillon manque |
+| `deployment` | 7, ce que disent les gabarits | `covers` : les charges nommées dans le gabarit ; `errors` : l'écart avec Docker Compose |
+| `answer` | 11.3, réponse proposée à une question ouverte | `covers` : l'identifiant de la question ; `preconditions` : ce qui reste à confirmer |
+| `contradiction` | 11.1, contradictions entre les dossiers et le code | `preconditions` : la phrase du dossier ; `postconditions` : la correction |
 | `decision` | 9, ADR proposée | `preconditions` : le contexte ; `postconditions` : les conséquences ; `covers` : les autres voies possibles |
 
 - Un système externe absent des lignes citées, ou un bloc que le dépôt ne connaît pas, est refusé.
 - Un `decision` sans contexte ou sans conséquences reste une simple lecture.
 - Une ADR proposée par un LLM reste « à confirmer ». Elle ne complète pas le dossier et ne répond pas à la question ouverte sur les décisions. Validée ou rejetée par une personne, elle le reste aux générations suivantes.
+
+**Questions préparées.** Une fois le DAT généré, le plan propose pour chaque question ouverte les lignes qui en parlent. La réponse du LLM s'affiche sous la question, dans `questions.md`, en commentaire dans un nouveau `myarchitec.answers.yml` et dans le Studio, où un bouton la reprend pour la corriger. Elle ne ferme jamais la question : il faut un auteur et une date. Les questions de décision ou d'engagement (criticité, réglementation, objectifs, reprise) sont refusées.
+
+**Contre-lecture.** Quand tout est lu et que les dossiers existent, le plan donne dans `cross_check` jusqu'à douze phrases du DAT et du DAA avec le code qu'elles citent. Le LLM n'enregistre que les écarts. Une contradiction doit recopier une phrase présente dans un dossier, et disparaît quand cette phrase est corrigée.
 
 ## Raconter l'application
 
@@ -126,7 +133,7 @@ MyArchitec ne voit pas les jetons : il n'appelle pas le modèle. Avec Kex, la co
 | Document | Ce qui est repris |
 |---|---|
 | DAA | Objet, règles « à lire », et une section « Lecture du code par un LLM » |
-| DAT | Rôle des blocs, systèmes externes, stratégie, scénarios et ADR proposées, dans leur chapitre ; données, sécurité, exploitation et points d'attention dans une section à part |
+| DAT | Rôle des blocs, systèmes externes, stratégie, scénarios et ADR proposées, déploiement Helm, réponses proposées et contradictions, dans leur chapitre ; données, sécurité, exploitation et points d'attention dans une section à part |
 | DEX | Démarrage et arrêt (rubrique 9), comportement en erreur (16.4), brouillons de fiches (16.5) et de procédures (21), contrôles d'accès (18) |
 | Audit | Points d'attention, sécurité, erreurs, choix de conception et données, en Word, HTML et Markdown |
 | Spécifications | Objet, cas d'usage par intention, glossaire, règles métier, modes dégradés |

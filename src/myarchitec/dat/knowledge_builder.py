@@ -32,7 +32,16 @@ from myarchitec.repo_mcp.support_table import build_support_table
 from myarchitec.repo_mcp.topology import discover_project_topology
 
 from .c4_builder import build_c4_diagrams
-from .code_reading import describe_blocks, external_systems, proposed_adrs, scenarios, strategy_facts
+from .code_reading import (
+    contradictions,
+    deployment_readings,
+    describe_blocks,
+    external_systems,
+    proposed_adrs,
+    scenarios,
+    strategy_facts,
+    suggested_answers,
+)
 from .models import (
     DAT_GENERATOR_NAME,
     DAT_TEMPLATE_VERSION,
@@ -1277,6 +1286,9 @@ def build_architecture_knowledge(
             containers=raw_containers,
             dynamics=dynamics,
             external_systems=read_externals,
+            deployment_readings=deployment_readings(notes),
+            suggested_answers=suggested_answers(notes),
+            contradictions=contradictions(notes),
             c4_diagrams=c4_diagrams,
             security=security,
             kafka_clients=_kafka_clients(kafka, root.name, resolved_cid),

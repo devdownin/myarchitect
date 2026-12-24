@@ -14,6 +14,7 @@ from typing import Any
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
 from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
+from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
 from myarchitec.common.llm_usage import DEPTH_FR, DEPTH_LINES, record_usage, resolve_depth
@@ -23,7 +24,7 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .application_map import INFRA_RE, map_root, source_label
-from .architecture_reading import architecture_targets, unknown_blocks
+from .architecture_reading import answer_targets, architecture_targets, claims_to_check, unknown_blocks
 from .db_access import is_test_path
 from .spec_surfaces import extract_specification_surfaces
 
@@ -62,7 +63,13 @@ _ASK = {
     "decision": "De trois à six choix qui engagent l'architecture. `subject` : le choix, `preconditions` : le contexte, `statement` : la décision telle que le code l'applique, `postconditions` : ses "
                 "conséquences, bonnes et mauvaises, `covers` : les autres voies possibles. Avec contexte et conséquences, elle devient une ADR proposée. Ne pas prêter d'intention à l'équipe : `certainty` vaut `deduction`.",
     "scenario": "Deux ou trois parcours techniques entre blocs : démarrage, appel de bout en bout, panne d'un service. `covers` : les blocs traversés dans l'ordre, `steps`, `errors` : ce qui se passe quand un maillon manque.",
+    "deployment": "Ce que la charte Helm déploie réellement avec ses valeurs par défaut : charges, instances, exposition, secrets, stockage, conditions qui activent ou coupent un composant. "
+                  "Trois lectures au plus, `covers` : les charges ou clés nommées dans les lignes citées, `errors` : ce qui diffère de Docker Compose.",
+    "answer": "Une réponse proposée à cette question ouverte, telle que le code la laisse deviner. `covers` : son identifiant (`to_cover`), `statement` : la réponse, "
+              "`preconditions` : ce que son destinataire doit encore confirmer. Si les lignes ne disent rien, passer la question.",
 }
+_CROSS_CHECK = ("Relire ces phrases des dossiers contre le code cité, comme un contradicteur. N'enregistrer que les écarts, par une note `contradiction` : `preconditions` recopie la phrase du dossier, "
+                "`statement` dit ce que fait le code, `postconditions` la correction. Rien à enregistrer si tout est juste.")
 
 
 def source_reader(root: Path) -> Any:
@@ -438,12 +445,13 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
     # Les réglages sont lus dans le dépôt lui-même : la copie de travail ne les contient pas.
     chosen = resolve_depth(depth, folder, lambda: load_project(source_path, ref=ref).config.reading_depth)
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
-        everything = reading_targets(source_path, root, ref)
+        everything = reading_targets(source_path, root, ref) + (answer_targets(root, folder) if folder else [])
         targets = _within(everything, DEPTH_LINES[chosen])
         notes, stale = current_notes(load_notes(folder), source_reader(root)) if folder else ([], [])
         for t in targets:
             t["done"] = _done(t, notes)
         again, gone = _changed_targets(root, stale) if changed_only else ([], [])
+        claims = claims_to_check(folder, root, source_reader(root)) if folder and not changed_only and all(t["done"] for t in targets) else []
         to_read = _volume(root, again if changed_only else [t for t in targets if not t["done"]])
     kept = {id(t) for t in targets}
     left_out = [t for t in everything if id(t) not in kept]
@@ -459,6 +467,8 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
         step = "Tout est lu. Écrire maintenant le récit de l'application : `get_story_brief`, puis `record_application_story`."
     else:
         step = "Tout est lu et raconté : régénérer les documents."
+    if claims:
+        step += " Puis les contre-lire : `cross_check`."
     if changed_only:
         step = ("Relire ces passages. `previous` dit ce qui avait été compris : l'enregistrer à nouveau s'il reste juste, le corriger sinon, avec `record_code_notes`. "
                 "Puis `get_story_brief` pour les chapitres touchés." if again else "Aucune lecture à refaire : le code cité n'a pas changé.")
@@ -474,7 +484,7 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
                      "by_kind": {k: f"{sum(t['done'] for t in targets if t['kind'] == k)}/{sum(t['kind'] == k for t in targets)}" for k in kinds}},
         "next": [{k: v for k, v in t.items() if not k.startswith("_")} for t in page["items"]],
         "read_once": _read_once(page["items"]),
-        **({"gone": gone} if changed_only else {}),
+        **({"gone": gone} if changed_only else {}), **({"cross_check": {"how": _CROSS_CHECK, "claims": claims}} if claims else {}),
         "remaining": len(again) if changed_only else left_to_read, "next_cursor": page["next_cursor"],
         "what_to_explain": {k: _ASK[k] for k in kinds if not changed_only or any(t["kind"] == k for t in page["items"])},
         "stale_notes": [{"id": n.id, "kind": n.kind, "subject": n.subject, "evidence": n.evidence} for n in stale[:20]],
@@ -504,6 +514,9 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
             blocks = [p["name"] for p in map_root(root, label=source_label(source_path))["parts"]]
             blocked |= {i: why for i, n in enumerate(notes) if isinstance(n, dict) and n.get("kind") in ("external", "scenario")
                         and (why := unknown_blocks(n, blocks, _cited(n, source_reader(root))))}
+        for i, n in enumerate(notes):
+            if isinstance(n, dict) and n.get("kind") == "contradiction" and not still_written(str(n.get("preconditions") or ""), list(dossier_texts(folder).values())):
+                blocked[i] = "`preconditions` ne se trouve ni dans `dat.md` ni dans `daa.md` : recopier la phrase exacte du dossier"
         result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked)
     refused = {r["index"] for r in result["refused"]}
     record_usage(folder, "reading", model=reader, accepted=len(result["accepted"]), refused=len(result["refused"]), depth=depth,

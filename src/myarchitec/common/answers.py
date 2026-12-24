@@ -69,6 +69,27 @@ TOPIC_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "securite.sbom": ("SC-001",),
     "securite.journalisation": ("STD-022",),
 }
+# Ce qu'une lecture du code peut éclairer, et les mots qui y mènent. Les autres sujets relèvent d'une décision, pas du dépôt.
+READABLE_TOPICS: dict[str, str] = {
+    "acces.authentification": r"SecurityFilterChain|oauth2|openid|\bjwt\b|AddAuthentication|@login_required|formLogin|httpBasic",
+    "acces.controle": r"@PreAuthorize|@RolesAllowed|\[Authorize|authorizeHttpRequests|permitAll|SecurityFilterChain",
+    "acces.interservices": r"\bmtls\b|client-credentials|ClientCredentials|Bearer|RestClient\.Builder|WebClient\.Builder|FeignClient|AddHttpClient",
+    "acces.identites-techniques": r"serviceAccount|runAsUser|runAsNonRoot|^\s*USER\s+\w|automountServiceAccountToken",
+    "acces.roles": r"hasRole|hasAuthority|@RolesAllowed|\bRole\w*\s*\{|ROLE_",
+    "architecture.systemes-externes": r"API_?KEY|\bapi-key\b|smtp|openai",
+    "donnees.sensibles": r"\b(?:email|telephone|phone|birth_?date|address|last_?name|iban|ssn)\b",
+    "donnees.chiffrement": r"useSSL|sslmode|\btls\b|encrypt|keystore",
+    "donnees.moteur": r"jdbc:|datasource|UseNpgsql|UseSqlServer|DATABASE_URL|mysql:|postgres:",
+    "exploitation.deploiement": r"^kind:\s*(?:Deployment|StatefulSet)|helm (?:upgrade|install)|kubectl apply|docker compose up|^mode:",
+    "exploitation.environnements": r"on-profile|spring\.profiles|ASPNETCORE_ENVIRONMENT|environment:\s*\w",
+    "exploitation.interruption": r"RollingUpdate|maxUnavailable|PodDisruptionBudget|replicas:|\bstrategy:",
+    "exploitation.metriques": r"prometheus|micrometer|opentelemetry|/metrics",
+    "securite.secrets": r"secretKeyRef|kind:\s*Secret|KeyVault|vault|existingSecret|API_KEY",
+    "securite.reseau": r"kind:\s*(?:Ingress|NetworkPolicy)|LoadBalancer|NodePort|ingressClassName|^\s*ports:",
+    "securite.dependances": r"dependabot|renovate|trivy|osv-scanner|dependency-check|snyk|codeql",
+    "securite.sbom": r"cyclonedx|\bsbom\b|syft|cosign|provenance:",
+    "securite.journalisation": r"AuditEvent|AuthenticationSuccess|audit[_-]?log|access-?log|logging:",
+}
 REQUIREMENT_STATUSES = ("compliant", "partially_compliant", "non_compliant", "not_applicable", "waived")
 RULE_STATUSES = ("validated", "contested", "waived")
 _FIELDS = {"id", "question", "recipient", "answer", "author", "date", "evidence", "status", "expires", "override"}
@@ -227,7 +248,8 @@ answers:
 
 def _entry(q: dict[str, Any]) -> str:
     lines = [f"  - id: {q['topic']}", f"    question: {_quoted(str(q['question']))}", f"    recipient: {_quoted(str(q['recipient']))}",
-             '    answer: ""']
+             # En commentaire : une proposition n'est une réponse que recopiée, relue et signée par une personne.
+             *([f"    # Proposition d'un LLM, à vérifier : {_text(q['suggestion'])}"] if q.get("suggestion") else []), '    answer: ""']
     if _REQ_ID_RE.match(str(q["topic"])):
         lines.append('    status: ""')
     return "\n".join([*lines, '    author: ""', '    date: ""', '    evidence: ""']) + "\n"

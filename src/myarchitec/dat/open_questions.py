@@ -6,6 +6,7 @@ from myarchitec.common.answers import AnswerBook
 from myarchitec.repo_mcp.frontend import COMMERCIAL
 from myarchitec.repo_mcp.support_table import support_name
 
+from .code_reading import proof
 from .models import (
     AnsweredQuestion,
     ArchitectureKnowledgeModel,
@@ -80,7 +81,8 @@ def build_open_questions(model: ArchitectureKnowledgeModel) -> list[OpenQuestion
         q.append(("architecture.decisions", "Quelles décisions d'architecture ont été prises, et pourquoi ?", "Architecte", "Aucune ADR validée dans le dépôt."))
     answered = {a.topic for a in model.answered_questions}
     left = [row for row in q if row[0] not in answered]
-    return [OpenQuestion(question_id=f"Q-{i:02d}", topic=t, question=a, recipient=b, why=c) for i, (t, a, b, c) in enumerate(left, 1)]
+    hints = {s.topic: {"suggestion": s.answer, "to_confirm": s.to_confirm, "suggestion_proof": proof(s.trust, s.evidence_refs)} for s in model.suggested_answers}
+    return [OpenQuestion(question_id=f"Q-{i:02d}", topic=t, question=a, recipient=b, why="Le dépôt ne donne que des indices." if t in hints and c == "Le dépôt n'en dit rien." else c, **hints.get(t, {})) for i, (t, a, b, c) in enumerate(left, 1)]
 
 
 def apply_answers(model: ArchitectureKnowledgeModel, book: AnswerBook) -> None:
