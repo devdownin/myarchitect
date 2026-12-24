@@ -33,8 +33,8 @@ set "KEX_UI_A2UI_ENABLED=true"
 rem Cle des liens vers les livrables. Vide : les liens cessent de marcher au redemarrage de Kex
 set "KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY="
 
-rem Outils MyArchitec exposes a Kex : all, ou une liste parmi audit,specs,dat,kafka,argos,exec
-set "MYARCHITEC_TOOLSETS=all"
+rem Outils MyArchitec exposes a Kex : essential (parcours courant), all, ou une liste parmi essential,audit,specs,dat,kafka,argos,exec
+set "MYARCHITEC_TOOLSETS=essential"
 
 rem Depot / dossier cible monte en lecture seule dans /target et dossier de livrables /audit-output
 set "AUDIT_TARGET=."
@@ -75,5 +75,10 @@ rem Cle AES-GCM pour persister des serveurs MCP ajoutes depuis la console Web
 set "KEX_MCP_STORAGE_KEY="
 set "KEX_MCP_REQUEST_TIMEOUT=120s"
 set "KEX_MAX_TOOL_CALLS=30"
+rem Plafonds de jetons par jour et par demande (0 : sans plafond)
+set "KEX_DAILY_TOKEN_LIMIT=3000000"
+set "KEX_TASK_TOKEN_LIMIT=1500000"
+rem Budget de lecture du code : quick, standard ou full
+set "MYARCHITEC_READING_DEPTH=standard"
 
 echo [MyArchitec] Variables chargees (KEX_AGENT_PORT=%KEX_AGENT_PORT%, MYARCHITEC_MCP_PORT=%MYARCHITEC_MCP_PORT%, MYARCHITEC_IMAGE=%MYARCHITEC_IMAGE%).

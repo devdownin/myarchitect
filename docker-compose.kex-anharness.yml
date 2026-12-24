@@ -14,11 +14,13 @@ services:
       - --path
       - /mcp
       - --toolsets
-      - ${MYARCHITEC_TOOLSETS:-all}
+      - ${MYARCHITEC_TOOLSETS:-essential}
       - --serve-reports
       - /audit-output
     environment:
       MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
+      # Budget de lecture du code par le modèle : quick, standard ou full
+      MYARCHITEC_READING_DEPTH: ${MYARCHITEC_READING_DEPTH:-standard}
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${MYARCHITEC_MCP_PORT:-8090}:8090"
     volumes:
@@ -70,6 +72,10 @@ services:
       KEX_AGENT_TOOLS_READ_CACHE_ENABLED: ${KEX_AGENT_TOOLS_READ_CACHE_ENABLED:-true}
       SPRING_AI_MCP_CLIENT_REQUEST_TIMEOUT: ${KEX_MCP_REQUEST_TIMEOUT:-120s}
       SPRING_AI_TOOLS_LIMITS_MAX_TOTAL_TOOL_CALLS: ${KEX_MAX_TOOL_CALLS:-30}
+      # Plafonds de jetons, réservés avant chaque appel au modèle : par jour et par demande. 0 les lève.
+      KEX_AGENT_TOKENBUDGET_DAILYLIMIT: ${KEX_DAILY_TOKEN_LIMIT:-3000000}
+      KEX_AGENT_TOKENBUDGET_TENANTDAILYLIMIT: ${KEX_DAILY_TOKEN_LIMIT:-3000000}
+      KEX_AGENT_TOKENBUDGET_TASKLIMIT: ${KEX_TASK_TOKEN_LIMIT:-1500000}
       SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_URL: http://myarchitec-mcp:8090
       SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_ENDPOINT: /mcp
       SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_MYARCHITEC_PROTOCOL: LEGACY

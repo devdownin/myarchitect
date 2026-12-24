@@ -34,9 +34,10 @@ from myarchitec.common.kex_integration import (
     import_kex_skills,
     probe_kex_integration,
 )
+from myarchitec.common.llm_usage import write_usage
 from myarchitec.common.mcp_transport import add_transport_args, run_mcp_server
 from myarchitec.common.paths import resolve_project_root
-from myarchitec.common.project import CONFIG_FILENAME, CONFIG_TEMPLATE, ProjectConfig, use_project
+from myarchitec.common.project import CONFIG_FILENAME, CONFIG_TEMPLATE, ProjectConfig, current_project, use_project
 from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
@@ -867,6 +868,9 @@ def _analyze(
         }
         result["primary_html"] = result["artifacts"].get("audit_html") or result["artifacts"].get("dat_html")
 
+    active = current_project()
+    if usage := write_usage(out, active.stale_notes if active else None):
+        result["artifacts"]["llm_usage"] = str(usage)
     # Les Word de chaque projet ont déjà leur sommaire paginé.
     folders = [out / "kafka", out / "system"] if effective_profile == "portfolio" else [out]
     fill_toc_page_numbers(p for folder in folders for p in folder.rglob("*.docx"))
@@ -881,6 +885,7 @@ def _analyze(
 def _code_notes_command(args: argparse.Namespace) -> int:
     from myarchitec.common.application_story import review_story
     from myarchitec.common.code_notes import current_notes, load_notes, review_notes
+    from myarchitec.common.llm_usage import DEPTH_FR, usage_report
     from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
     from myarchitec.repo_mcp.reading_plan import build_reading_plan, record_source_notes, source_reader
 
@@ -906,7 +911,7 @@ def _code_notes_command(args: argparse.Namespace) -> int:
         notes = data.get("notes") if isinstance(data, dict) else data
         if not isinstance(notes, list) or not notes:
             raise AuditError(ErrorCode.INVALID_INPUT, "Une liste de lectures est attendue.")
-        results = [record_source_notes(args.source, folder, notes[i : i + 40], reader=args.reader, ref=args.ref) for i in range(0, len(notes), 40)]
+        results = [record_source_notes(args.source, folder, notes[i : i + 40], reader=args.reader, ref=args.ref, depth=args.depth) for i in range(0, len(notes), 40)]
         refused = [{**r, "index": r["index"] + 40 * i} for i, res in enumerate(results) for r in res["refused"]]
         accepted = [a for res in results for a in res["accepted"]]
         if args.json:
@@ -926,19 +931,35 @@ def _code_notes_command(args: argparse.Namespace) -> int:
     if args.validate or args.reject:
         return 0
     if args.plan:
-        plan = build_reading_plan(args.source, folder, ref=args.ref, limit=20)
+        plan = build_reading_plan(args.source, folder, ref=args.ref, limit=20, depth=args.depth, changed_only=args.changed)
         if args.json:
             print(json.dumps(plan, indent=2, ensure_ascii=False))
             return 0
         c = plan["coverage"]
         print(f"Passages expliqués : {c['explained']}/{c['total']}")
+        b = plan["budget"]
+        if args.changed:
+            print(f"À relire : {plan['remaining']} lecture(s), {b['left_to_read']['lines']} ligne(s).")
+        else:
+            print(f"Lecture {DEPTH_FR[b['depth']]} : {b['left_to_read']['lines']} ligne(s) à lire, environ {b['left_to_read']['estimated_tokens']} jetons de code ; "
+                  f"{b['left_out']} passage(s) laissé(s) de côté.")
         for t in plan["next"]:
             print(f"  - {t['kind']:<9} {t['subject']} : {', '.join(t['read'])}")
+        for g in plan.get("gone", []):
+            print(f"  - {g['kind']:<9} {g['subject']} : code disparu ; retirer avec --reject {g['id']}")
         return 0
     notes, stale = load_notes(folder), []
     if args.source:
         with IsolatedWorkspace(resolve_source(args.source, ref=args.ref)) as root:
             stale = current_notes(notes, source_reader(root))[1]
+    if args.usage:
+        report = usage_report(folder, stale if args.source else None)
+        written = write_usage(folder, stale if args.source else None)
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(written.read_text(encoding="utf-8") + f"\n-> {written}" if written else f"Aucun usage d'un LLM dans {folder}.")
+        return 0
     gone = {n.id for n in stale}
     if args.json:
         print(json.dumps([{**n.model_dump(mode="json"), "stale": n.id in gone} for n in notes], indent=2, ensure_ascii=False))
@@ -1154,7 +1175,7 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp.add_argument(
         "--toolsets",
         default=None,
-        help="Sous-ensembles d'outils à exposer (virgule) : all, audit, specs, dat, kafka, argos, exec.",
+        help="Sous-ensembles d'outils à exposer (virgule) : all, essential, audit, specs, dat, kafka, argos, exec.",
     )
     add_transport_args(p_mcp)
 
@@ -1488,6 +1509,9 @@ def main(argv: list[str] | None = None) -> int:
     p_notes.add_argument("output_dir", help="Dossier des livrables (contient `code-notes.json`).")
     p_notes.add_argument("--source", default=None, help="Dépôt analysé ; nécessaire pour --plan et --import, et pour repérer les lectures périmées.")
     p_notes.add_argument("--plan", action="store_true", help="Affiche les prochains passages à lire et l'avancement.")
+    p_notes.add_argument("--depth", choices=("quick", "standard", "full"), default=None, help="Budget de lecture : 600 lignes, 3 000 lignes ou tout le plan.")
+    p_notes.add_argument("--changed", action="store_true", help="Avec --plan : seulement les lectures dont le code a changé.")
+    p_notes.add_argument("--usage", action="store_true", help="Écrit `usage-llm.md` : lectures, refus et modèles, par document.")
     p_notes.add_argument("--import", dest="import_file", default=None, help="Fichier JSON de lectures (liste, ou objet avec `notes`).")
     p_notes.add_argument("--reader", default="", help="Nom du modèle qui a rédigé les lectures importées.")
     p_notes.add_argument("--validate", nargs="+", default=[], metavar="ID", help="Valide ces lectures (`all` pour toutes celles en attente, et le récit).")
@@ -2334,6 +2358,8 @@ def main(argv: list[str] | None = None) -> int:
                 "  Compétences approuvées : "
                 + ("inconnu" if approved is None else f"{len(approved)}/{res_probe['skills_published']}")
             )
+            if budget := res_probe["token_budget"]:
+                print(f"  Jetons aujourd'hui : {budget['used_today']} / {budget['daily_limit'] or 'sans plafond'}")
             for err in res_probe["errors"]:
                 print(f"  - {err}", file=sys.stderr)
             for warning in res_probe["warnings"]:

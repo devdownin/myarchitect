@@ -2003,6 +2003,10 @@ function renderKexProbe(d) {
     rows.push(line(d.tools_count ? 'ok' : 'ko', 'Outils', d.tools_count + ' offerts au modèle sur ' + d.tools_reported));
     rows.push(line(d.ungoverned_tools.length ? 'warn' : 'ok', 'Approbations', d.ungoverned_tools.length
       ? 'appelables sans approbation : ' + d.ungoverned_tools.join(', ') : 'décisions et exécution de code réservées à un humain'));
+    if (d.token_budget) {
+      const b = d.token_budget, n = (v) => v.toLocaleString('fr-FR');
+      rows.push(line(b.daily_limit ? 'ok' : 'warn', 'Jetons', n(b.used_today) + " aujourd'hui, " + (b.daily_limit ? 'sur ' + n(b.daily_limit) : 'sans plafond')));
+    }
     rows.push(d.skills_approved === null ? line('', 'Compétences', 'non lues')
       : line(d.skills_approved.length === d.skills_published ? 'ok' : 'warn', 'Compétences', d.skills_approved.length + ' approuvée(s) sur ' + d.skills_published
         + (d.skills_pending && d.skills_pending.length ? ', ' + d.skills_pending.length + ' en attente' : '')));

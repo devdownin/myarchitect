@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from myarchitec.common.code_notes import MIN_QUOTE, passages, quoted
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.labels import SEVERITY_FR
+from myarchitec.common.llm_usage import record_usage
 from myarchitec.common.models import AuditResults, ComplianceEntry, ComplianceStatus, Examination, ExaminationSearch, Finding, HumanReviewStatus, Severity
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.redaction import contains_unredacted_secret
@@ -266,6 +267,8 @@ def record_examinations(audit_results_path: str | Path, source_path: str | Path,
                 refused.append({"id": key, "reason": str(exc)})
     if accepted:
         _save_with_recalculated_summary(target, results)
+    refs = [str(e) for raw in examinations if isinstance(raw, dict) and raw.get("id") in accepted and isinstance(raw.get("evidence"), list) for e in raw["evidence"]]
+    record_usage(target.parent, "examination", model=examiner, accepted=len(accepted), refused=len(refused), refs=refs)
     stats = examination_stats(results)
     left = sum(map(_open_finding, results.findings)) + sum(map(_open_requirement, results.compliance_matrix))
     return {"accepted": accepted, "refused": refused, "progress": stats, "left": left,

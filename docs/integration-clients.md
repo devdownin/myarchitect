@@ -140,6 +140,9 @@ docker compose -f docker-compose.openrouter.yml up -d
 Ouvrir ensuite `http://localhost:8081/app` avec la clé `KEX_AGENT_API_KEY` (`changeme` par défaut, à remplacer hors d'un poste local).
 
 - **Modèle :** `openai/gpt-oss-120b:free` par défaut, soumis aux quotas de l'offre gratuite. `OPENROUTER_MODEL` en choisit un autre, qui doit savoir appeler des outils.
+- **Dépense :** Kex s'arrête à 3 millions de jetons par jour et 1,5 million par demande. `KEX_DAILY_TOKEN_LIMIT` et `KEX_TASK_TOKEN_LIMIT` changent ces plafonds ; `0` les lève. Ce sont des points de départ, à ajuster à l'usage. L'onglet Intégrations du Studio et `myarchitec kex-probe` montrent la consommation du jour. Kex réserve une estimation avant chaque appel : ce n'est pas un plafond exact de facture. En fixer un aussi chez le fournisseur.
+- **Outils :** Kex reçoit les outils du parcours courant (`MYARCHITEC_TOOLSETS=essential`), car leur description repart au modèle à chaque tour. Pour les autres, `all` ou par exemple `essential,argos`.
+- **Lecture du code :** `MYARCHITEC_READING_DEPTH` (`quick`, `standard`, `full`) borne ce que l'agent est invité à lire.
 - **Confidentialité :** les demandes et les résultats d'outils, extraits de code compris, partent chez OpenRouter puis chez le fournisseur du modèle. Pour un code qui ne doit pas sortir, prendre Ollama (option A).
 - Les autres réglages du `.env` et les surcouches `compose/*.yml` s'emploient comme dans l'option A.
 

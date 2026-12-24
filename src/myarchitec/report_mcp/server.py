@@ -805,7 +805,7 @@ def register_tools(
             "(celui du plan de lecture), `statement` (20 à 900 caractères), `evidence` (`chemin:début-fin` lus), `quote` (extrait copié mot pour mot dans ces lignes), "
             "`certainty` (fact, deduction, hypothesis) ; pour un flux : `steps`, `preconditions`, `errors`, `postconditions`. usecase, term, procedure et incident portent aussi `covers` (repris de `to_cover`) ; "
             "les deux derniers donnent des brouillons du DEX, à tester par une personne. Une note dont l'extrait "
-            "ne se trouve pas dans les lignes citées est refusée avec son motif. `reader` : nom du modèle. La validation reste humaine "
+            "ne se trouve pas dans les lignes citées est refusée avec son motif. `reader` : nom du modèle. `depth` garde le budget de lecture choisi pour les appels suivants. La validation reste humaine "
             "(`myarchitec code-notes --validate`)."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
@@ -816,9 +816,10 @@ def register_tools(
         notes: list[dict[str, Any]],
         reader: str = "",
         ref: str | None = None,
+        depth: Literal["quick", "standard", "full"] | None = None,
     ) -> dict[str, Any]:
         try:
-            return record_source_notes(source_path, output_dir, notes, reader=reader, ref=ref)
+            return record_source_notes(source_path, output_dir, notes, reader=reader, ref=ref, depth=depth)
         except AuditError as exc:
             return exc.to_dict()
 
