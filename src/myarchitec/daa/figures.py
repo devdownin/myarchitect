@@ -42,6 +42,7 @@ FONT = 9.0
 NOTE = 8.4
 MIN_SCALE = 0.96  # soit 8 pt imprimés au plus petit
 LINE = 1.45
+LABEL_W = 96.0  # largeur du texte d'un lien avant retour à la ligne
 MAX_ARROWS = 28  # au-delà, des flèches ne se suivent plus à l'œil : matrice
 # La mesure et le dessin utilisent la même police, livrée avec le paquet.
 _FAMILY = FONT_SANS
@@ -284,7 +285,7 @@ def _ranks(ids: list[str], edges: list[_Edge]) -> dict[str, int]:
     return rank
 
 
-def _layered(nodes: list[_Node], edges: list[_Edge], gap_x: float, gap_y: float, max_h: float) -> tuple[float, float, dict[_Edge, list[float]]]:
+def _layered(nodes: list[_Node], edges: list[_Edge], gap_x: float, gap_y: float, max_h: float, labels: bool = False) -> tuple[float, float, dict[_Edge, list[float]]]:
     """Place les nœuds en colonnes ; rend la taille et, par arête, l'ordonnée de passage dans chaque colonne traversée."""
     by_id = {n.id: n for n in nodes}
     linked = {x for e in edges if e.source != e.target for x in (e.source, e.target)}
@@ -354,7 +355,13 @@ def _layered(nodes: list[_Node], edges: list[_Edge], gap_x: float, gap_y: float,
         end = max(end, pos[i] + height(i) / 2) if k else pos[i] + height(i) / 2
         pos[i] -= shift
     top = min((pos[i] - height(i) / 2 for i in pos), default=0.0)
-    x = bottom = 0.0
+    # L'intervalle qui suit une colonne s'élargit au texte des liens qui y partent.
+    room: dict[int, float] = defaultdict(lambda: gap_x)
+    for e in edges if labels else []:
+        if e.label and e.source != e.target:
+            r = rank[e.source] - (rank[e.target] < rank[e.source])
+            room[r] = max(room[r], label_size(e.label)[1] + 26)
+    x = bottom = last = 0.0
     col_x: dict[int, tuple[float, float]] = {}
     for r in keys:
         w = max((by_id[i].w for i in columns[r] if i in by_id), default=10.0)
@@ -364,8 +371,9 @@ def _layered(nodes: list[_Node], edges: list[_Edge], gap_x: float, gap_y: float,
             bottom = max(bottom, pos[i] + height(i) / 2)
             if i in by_id:
                 by_id[i].x, by_id[i].y = x + (w - by_id[i].w) / 2, pos[i] - height(i) / 2
-        x += w + gap_x
-    width = max(0.0, x - gap_x)
+        last = room[r]
+        x += w + last
+    width = max(0.0, x - last)
     # Nœuds sans lien : sous le schéma, en lignes.
     if alone:
         limit = max(width, max(n.w for n in alone), PORTRAIT[0] if not body or bottom < max_h * 0.7 else 0)
@@ -405,16 +413,16 @@ def _ports(nodes: dict[str, _Node], edges: list[_Edge], tracks: dict[_Edge, list
 
 
 def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, gap_x: float, only_landscape: bool = False,
-                  screen: bool = False, force: bool = False, only_portrait: bool = False, legend: str = "") -> RenderedFigure | None:
+                  screen: bool = False, force: bool = False, only_portrait: bool = False, legend: str = "", labels: bool = False) -> RenderedFigure | None:
     """Dessine le schéma si une orientation l'accueille sans descendre sous la taille lisible ; sans ``path``, vérifie seulement.
 
-    À l'écran, la figure garde sa taille ; ``force`` accepte celle qui dépasse la zone prévue.
+    À l'écran, la figure garde sa taille ; ``force`` accepte celle qui dépasse la zone prévue. ``labels`` écrit le texte des liens.
     """
     # La boîte grandit avec ses liens, pour que chacun garde son point d'attache et sa cardinalité lisible.
     for n in nodes:
         links = max(sum(e.source == n.id for e in edges), sum(e.target == n.id for e in edges))
-        n.h = max(n.h, links * (8.0 if edges[0].kind in ("arrow", "soft", "cycle") else 10.5) + 4) if links else n.h
-    width, height, tracks = _layered(nodes, edges, gap_x, 13.0, PORTRAIT[1])
+        n.h = max(n.h, links * (8.0 if edges[0].kind in ("arrow", "soft", "cycle") and not labels else 10.5) + 4) if links else n.h
+    width, height, tracks = _layered(nodes, edges, gap_x, 13.0, PORTRAIT[1], labels)
     columns: dict[int, tuple[float, float]] = _layered.columns  # type: ignore[attr-defined]
     pad = 8.0
     loops = any(e.source == e.target for e in edges)
@@ -440,6 +448,7 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
     tracks = {e: [y + pad + (10 if loops else 0) for y in t] for e, t in tracks.items()}
     ports = _ports(by_id, edges, tracks)
     names = {n.id: n.title.replace("\n", "") for n in nodes}
+    routes: list[tuple[str, list[tuple[float, float]]]] = []
     for e in edges:
         with c.group("edge", names[e.source], names[e.target], title=f"{names[e.source]} → {names[e.target]}"
                      + (f" : {e.label}" if e.label else "")):
@@ -448,7 +457,7 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
                 n = by_id[e.source]
                 x, y = n.x + n.w, n.y + 9
                 c.line([(x, y), (x + 14, y), (x + 14, n.y - 8), (x - 18, n.y - 8), (x - 18, n.y)], color)
-                c.text(x + 3, y + 6, e.end, NOTE, color=SLATE, ha="left")
+                c.text(x + 3, y + 6, e.label if labels else e.end, NOTE, color=SLATE, ha="left")
                 c.text(x - 21, n.y - 5, e.start, NOTE, color=SLATE, ha="right")
                 continue
             (sx, sy, sd), (tx, ty, td) = ports[(e, "s")], ports[(e, "t")]
@@ -461,6 +470,8 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
                 pts += span if sd > 0 else span[::-1]
             pts.append((tx, ty))
             c.curve(pts, color, dashed=e.kind in ("inherit", "soft"))
+            if labels and e.label:
+                routes.append((e.label, pts))
             if e.kind in ("arrow", "soft", "cycle"):
                 c.arrow(tx, ty, -td, color)
             elif e.kind == "inherit":
@@ -468,6 +479,7 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
             else:
                 for (x, y, d), s in (((sx, sy, sd), e.start), ((tx, ty, td), e.end)):
                     c.text(x + d * 3, y - 5.4, s, NOTE, bold=True, color=PRIMARY, ha="left" if d > 0 else "right", halo=True)
+    _edge_labels(c, routes)
     for n in nodes:
         with c.group("node", names[n.id], title=n.full if n.full != names[n.id] else "", attrs=n.attrs):
             head = FONT * LINE + 5
@@ -499,6 +511,27 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
     out = c.save(path)
     set_print_width(out, full[0] * scale)
     return RenderedFigure(out, landscape, height=full[1] * scale)
+
+
+def label_size(label: str) -> tuple[list[str], float]:
+    """Lignes du texte d'un lien, et leur largeur."""
+    lines = [s.strip() for s in split_name(label, LABEL_W, NOTE, bold=False)]
+    return lines, max(text_width(s, NOTE) for s in lines)
+
+
+def _edge_labels(c: Canvas | _SvgCanvas, routes: list[tuple[str, list[tuple[float, float]]]]) -> None:
+    """Écrit le texte de chaque lien dans l'intervalle d'où il part, décalé le long du trait s'il en couvre un autre."""
+    placed: list[tuple[float, float, float, float]] = []
+    for label, pts in routes:
+        lines, width = label_size(label)
+        w, h = width / 2 + 1, len(lines) * NOTE * 1.3 / 2
+        (x0, y0), (x1, y1) = pts[:2]
+        spots = [(x0 + (x1 - x0) * (1.5 * t * (1 - t) + t**3), y0 + (y1 - y0) * (3 * t * t - 2 * t**3)) for t in (0.5, 0.42, 0.58, 0.34, 0.66)]
+        hits = [sum(abs(x - a) < w + b and abs(y - d) < h + e for a, d, b, e in placed) for x, y in spots]
+        x, y = spots[hits.index(min(hits))]
+        placed.append((x, y, w, h))
+        for k, s in enumerate(lines):
+            c.text(x, y + (k - (len(lines) - 1) / 2) * NOTE * 1.3, s, NOTE, color=SLATE, halo=True)
 
 
 def _legend_rows(nodes: list[_Node], edges: list[_Edge], legend: str, room: float) -> list[list[tuple[str, str, float]]]:
@@ -603,6 +636,7 @@ class DiagramEdge:
     dashed: bool = False
     group: str = ""  # les liens d'un même groupe restent ensemble tant qu'ils tiennent
     cycle: bool = False
+    label: str = ""
 
 
 def _boxes(nodes: Iterable[DiagramNode]) -> list[_Node]:
@@ -616,13 +650,13 @@ def _boxes(nodes: Iterable[DiagramNode]) -> list[_Node]:
 
 
 def _links(edges: Iterable[DiagramEdge]) -> list[_Edge]:
-    return list(dict.fromkeys(_Edge(e.source, e.target, kind="cycle" if e.cycle else "soft" if e.dashed else "arrow") for e in edges))
+    return list(dict.fromkeys(_Edge(e.source, e.target, e.label, kind="cycle" if e.cycle else "soft" if e.dashed else "arrow") for e in edges))
 
 
 def render_diagram(nodes: list[DiagramNode], edges: list[DiagramEdge], path: Path, *, legend: str = "", max_edges: int = 40) -> RenderedFigure:
     """Dessine un graphe en une seule figure ; trop dense pour des flèches, il devient une matrice."""
     if len(edges) <= max_edges or _is_screen(path):
-        fig = _draw_layered(_boxes(nodes), _links(edges), path, gap_x=52, screen=_is_screen(path), legend=legend,
+        fig = _draw_layered(_boxes(nodes), _links(edges), path, gap_x=52, screen=_is_screen(path), legend=legend, labels=any(e.label for e in edges),
                             force=_is_screen(path) or not edges)
         if fig:
             return fig
@@ -630,20 +664,31 @@ def render_diagram(nodes: list[DiagramNode], edges: list[DiagramEdge], path: Pat
     return _matrix([n.title for n in nodes], [_Edge(index[e.source], index[e.target]) for e in edges], path)
 
 
-def render_split(nodes: list[DiagramNode], edges: list[DiagramEdge], folder: Path, prefix: str, *, landscape: bool = True,
+def render_whole(nodes: list[DiagramNode], edges: list[DiagramEdge], path: Path, legend: str = "") -> Path | None:
+    """Dessine le graphe entier, ou rien s'il ne tient pas lisiblement dans une page."""
+    if len(edges) > 40 and not _is_screen(path):
+        return None
+    fig = _draw_layered(_boxes(nodes), _links(edges), path, gap_x=60, screen=_is_screen(path), legend=legend, force=_is_screen(path))
+    return fig.path if fig else None
+
+
+def render_split(nodes: list[DiagramNode], edges: list[DiagramEdge], folder: Path, prefix: str, *, landscape: bool | None = True,
                  max_edges: int = MAX_ARROWS, suffix: str = ".png", legend: str = "") -> list[RenderedFigure]:
-    """Dessine un graphe en une ou plusieurs figures : trop grand, il est partagé, jamais rétréci ni amputé."""
+    """Dessine un graphe en une ou plusieurs figures : trop grand, il est partagé, jamais rétréci ni amputé.
+
+    ``landscape`` à ``None`` : entier dans l'orientation qui l'accueille, sinon en parties en portrait.
+    """
     for old in folder.glob(f"{prefix}-*{suffix}"):
         old.unlink()
     by_id = {n.id: n for n in nodes}
     linked = {x for e in edges for x in (e.source, e.target)}
     out: list[RenderedFigure] = []
 
-    def draw(ids: list[str], part: list[DiagramEdge]) -> bool:
+    def draw(ids: list[str], part: list[DiagramEdge], free: bool = False) -> bool:
         if len(part) > max_edges:
             return False
         path = folder / f"{prefix}-{len(out) + 1:02d}{suffix}"
-        fig = _draw_layered(_boxes(by_id[i] for i in ids), _links(part), path, legend=legend, gap_x=60, only_landscape=landscape, only_portrait=not landscape,
+        fig = _draw_layered(_boxes(by_id[i] for i in ids), _links(part), path, legend=legend, labels=any(e.label for e in part), gap_x=60, only_landscape=bool(landscape), only_portrait=not landscape and not free,
                             screen=_is_screen(path), force=len(ids) <= 2)
         if fig:
             out.append(fig)
@@ -665,6 +710,8 @@ def render_split(nodes: list[DiagramNode], edges: list[DiagramEdge], folder: Pat
         split_alone(ids[len(ids) // 2 :])
 
     alone = [n.id for n in nodes if n.id not in linked]
+    if landscape is None and draw([n.id for n in nodes], edges, free=True):
+        return out
     if edges and alone and draw([n.id for n in nodes], edges):
         return out
     if edges:
@@ -768,7 +815,13 @@ def _entity_parts(order: list[str], rows: dict[str, list[tuple[str, str]]], edge
 
 def _sequence(src: str, path: Path) -> RenderedFigure:
     names = dict(re.findall(r'^\s*participant (\w+) as "(.*)"\s*$', src, re.M))
-    steps = [(a, b, m.strip()) for a, b, m in re.findall(r"^\s*(\w+)->>(\w+): (.*)$", src, re.M)]
+    return draw_sequence(names, [(a, b, m.strip(), False) for a, b, m in re.findall(r"^\s*(\w+)->>(\w+): (.*)$", src, re.M)], path)
+
+
+def draw_sequence(names: dict[str, str], messages: list[tuple[str, str, str, bool]], path: Path, first: int = 1) -> RenderedFigure:
+    """``messages`` : émetteur, destinataire, texte, réponse (en pointillé) ; ``first`` : numéro du premier message."""
+    steps = [m[:3] for m in messages]
+    dashed = [m[3] for m in messages]
     ids = list(names)
     size = 8.4
     landscape = len(ids) > 6 and not _is_screen(path)
@@ -802,7 +855,7 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
     for i, seen in marks.items():
         c.rect(xs[i] - 2.5, min(seen) - 2, 5, max(seen) - min(seen) + 5, MODULE_BG, SECONDARY, 0.6, 2, r=1.5)
     y = head_h + 6
-    for n, ((a, b, _m), lines, h) in enumerate(zip(steps, wrapped, heights, strict=True), 1):
+    for n, ((a, b, _m), lines, h) in enumerate(zip(steps, wrapped, heights, strict=True), first):
         text_h = len(lines) * size * 1.3
         left = min(xs[a], xs[b]) + 6
         need = max(text_width(s, size) for s in lines) + 14
@@ -815,7 +868,7 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
             c.arrow(xs[a] + 2.5, ay + 8, -1, SLATE)
         else:
             d = 1 if xs[b] > xs[a] else -1
-            c.line([(xs[a] + d * 2.5, ay), (xs[b] - d * 7, ay)], lw=1.0, z=3)
+            c.line([(xs[a] + d * 2.5, ay), (xs[b] - d * 7, ay)], lw=1.0, dashed=dashed[n - first], z=3)
             c.arrow(xs[b] - d * 2.5, ay, d)
         y += h
     out = c.save(path)

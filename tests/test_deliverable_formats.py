@@ -87,7 +87,7 @@ def test_graphe_kafka_dans_le_word_et_groupes_nommes(portfolio: Path, tmp_path: 
     assert len(doc.inline_shapes) == 1
     assert doc.inline_shapes[0].width <= doc.sections[0].page_width
     # Le trait application → groupe passait derrière un topic : il n'est plus tracé.
-    assert "if(e.type==='DEPLOYS')return;" in Path(files["html"]).read_text(encoding="utf-8")
+    assert "return e.type!=='DEPLOYS'&&" in Path(files["html"]).read_text(encoding="utf-8")
 
 
 def test_groupe_relie_a_un_topic_n_est_pas_orphelin(portfolio: Path) -> None:

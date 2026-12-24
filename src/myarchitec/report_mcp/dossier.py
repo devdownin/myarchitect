@@ -327,11 +327,9 @@ def _build_project_dossier(
                 from myarchitec.repo_mcp.kafka_flow import render_kafka_flow_html
                 from myarchitec.report_mcp.portal_theme import render_portal_cross_nav
 
-                has_png = (out / "evidence" / "diagrams" / "kafka-flow.png").is_file()
                 kf_html_p.write_text(
                     render_kafka_flow_html(
                         kf_data,
-                        png_rel="evidence/diagrams/kafka-flow.png" if has_png else None,
                         cross_nav_html=render_portal_cross_nav("kafka", kf_html_p),
                     ),
                     encoding="utf-8",

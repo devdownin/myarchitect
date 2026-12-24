@@ -23,11 +23,12 @@ from pathlib import Path
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.visual_theme import font_face_css
+from myarchitec.common.visual_theme import BORDER_GRAY, PRIMARY, RED
 from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 
 from .kafka_client_review import REVIEW_HEADERS, REVIEW_TITLE, SETTINGS_HEADERS, SETTINGS_TITLE, build_client_settings, review_rows, settings_rows, settings_sentence
-from .kafka_flow import classify_topic_role, extract_kafka_flow
+from .kafka_flow import classify_topic_role, dot_colors, extract_kafka_flow, topic_role_label
+from .landscape_page import DARK_BUTTON, DARK_JS, HTML_STYLE, map_style
 
 SKIP_DIRS = {"node_modules", "target", "build", "bin", "obj", "dist", "out", "vendor", "__pycache__"}
 MAX_DEPTH = 4
@@ -873,19 +874,16 @@ def render_landscape_dot(landscape: dict[str, Any], hide_internal: bool = False)
             apps_by_repo.setdefault(m["repository"], {})[m["application"]] = m["service"]
     for idx, (repo, members) in enumerate(sorted(apps_by_repo.items())):
         lines.append(f'  subgraph cluster_{idx} {{')
-        lines.append(f'    label="{repo}"; style=rounded; color="#CBD5E1";')
+        lines.append(f'    label="{repo}"; style=rounded; color="{BORDER_GRAY}";')
         for app, svc in sorted(members.items()):
-            lines.append(f'    {_mid("a", app)} [label="{svc}", shape=box, style="filled,rounded", fillcolor="#EEF2FF", color="#4338CA"];')
+            lines.append(f'    {_mid("a", app)} [label="{svc}", shape=box, style="filled,rounded", {dot_colors("app")}];')
         lines.append("  }")
     for t in topics:
         tid = _mid("t", t["name"])
         role = t.get("role", classify_topic_role(t["name"]))
-        style = "filled,dashed" if role != "business" or config_fallback else "filled"
-        fill = "#FEE2E2" if role == "dlt_dlq" else ("#FEF3C7" if role == "retry" else "#ECFDF5")
-        color = "#B91C1C" if role == "dlt_dlq" else ("#B45309" if role == "retry" else "#047857")
-        types = t.get("message_types") or []
-        lbl = f"{t['name']}\\n({', '.join(types[:2])})" if types else t["name"]
-        lines.append(f'  {tid} [label="{lbl}", shape=hexagon, style="{style}", fillcolor="{fill}", color="{color}"];')
+        note = topic_role_label({**t, "role": role})
+        lbl = f"{t['name']}\\n({note})" if note else t["name"]
+        lines.append(f'  {tid} [label="{lbl}", shape=hexagon, style=filled, {dot_colors("topic")}];')
         if config_fallback:
             for cfg in t.get("configured_by", []):
                 lines.append(f'  {_mid("a", cfg["application"])} -> {tid} [label="configure", style=dashed];')
@@ -1171,152 +1169,170 @@ def render_landscape_markdown(landscape: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-HTML_STYLE = font_face_css() + """
-body{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:2rem auto;max-width:1400px;color:#0f172a;padding:0 1rem}
-h1{font-size:1.6rem;margin-bottom:.3rem}h2{font-size:1.2rem;margin-top:2rem;border-bottom:2px solid #e2e8f0;padding-bottom:.3rem}
-.note{background:#eff6ff;border-left:4px solid #2563eb;padding:.6rem 1rem;margin:1rem 0}
-.kpis{display:flex;flex-wrap:wrap;gap:.8rem}.kpi{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:9rem}
-.kpi b{display:block;font-size:1.5rem}
-.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.7rem 1rem;margin:1rem 0}
-.toolbar select,.toolbar button{padding:.35rem .6rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer}
-.toolbar select{max-width:26rem}
-.graph-wrap{display:grid;grid-template-columns:1fr 290px;gap:1rem;margin:1rem 0}
-@media(max-width:960px){.graph-wrap{grid-template-columns:1fr}}
-.svg-stage{border:1px solid #cbd5e1;border-radius:8px;background:#fcfdff;overflow:auto;min-height:280px;max-height:540px;position:relative}
-.inspector{border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:.8rem 1rem;font-size:.86rem}
-.inspector h3{margin:.1rem 0 .5rem;font-size:1rem}
-.trace-box{background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;display:none}
-.trace-path{font-family:ui-monospace,Consolas,monospace;font-size:.84rem;background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:.4rem .6rem;margin:.35rem 0}
-.badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;margin-left:.35rem}
-.badge-dlt_dlq{background:#fee2e2;color:#b91c1c}.badge-retry{background:#fef3c7;color:#b45309}.badge-streams_internal{background:#ede9fe;color:#6d28d9}
-.badge-obs{background:#dcfce7;color:#166534}.badge-inf{background:#e0f2fe;color:#0369a1}
-table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{border:1px solid #e2e8f0;padding:.35rem .5rem;text-align:left;vertical-align:top}
-#t-client_settings td{white-space:pre-line;overflow-wrap:anywhere}#t-client_settings td:nth-child(3),#t-client_settings td:nth-child(4){font-family:ui-monospace,Consolas,monospace;font-size:.8rem}
-th{background:#f1f5f9;position:sticky;top:0}tr:nth-child(even) td{background:#fafafa}
-.sev-élevée{color:#b91c1c;font-weight:600}.sev-moyenne{color:#b45309;font-weight:600}.sev-info{color:#475569}
-input.filter{margin:.5rem 0;padding:.4rem .6rem;width:22rem;max-width:100%;border:1px solid #cbd5e1;border-radius:6px}
-"""
-
 HTML_SCRIPT = """
 (function(){
 var topo=window.__KAFKA_TOPOLOGY__||{nodes:[],edges:[]};
 var traces=window.__KAFKA_TRACES__||{};
+var MAX_NODES=90,BOX_W=236,GAP=100,PAD=14,LINE=15;
+var ROLE_FR={dlt_dlq:"file d'erreurs",retry:'nouvel essai',streams_internal:'interne à Kafka Streams'};
 var zoom=1,selectedId=null,traceNodes=new Set(),traceEdges=new Set();
-function renderSvg(){
-var svg=document.getElementById('topo-svg');if(!svg)return;
-var hideInt=document.getElementById('hide-internal')&&document.getElementById('hide-internal').checked;
-var nodes=topo.nodes.filter(function(n){return !(hideInt&&n.type==='TOPIC'&&n.is_internal);}).slice(0,90);
-var ids=new Set(nodes.map(function(n){return n.id;}));
-var edges=topo.edges.filter(function(e){return ids.has(e.source)&&ids.has(e.target);});
-var cols={APPLICATION:[],STREAMS_APP:[],TOPIC:[],CONSUMER_GROUP:[]};
-nodes.forEach(function(n){(cols[n.type]||cols.APPLICATION).push(n);});
-var appCol=cols.APPLICATION.concat(cols.STREAMS_APP);
-var colList=[appCol,cols.TOPIC,cols.CONSUMER_GROUP];
-var colX=[24,360,720],rowH=56,boxW=240,boxH=40;
-var maxRows=Math.max(1,appCol.length,cols.TOPIC.length,cols.CONSUMER_GROUP.length);
-var W=1000,H=Math.max(240,maxRows*rowH+44);
-var pos={};
-// Un trait application → groupe passerait derrière un topic et se lirait comme un envoi : le groupe nomme ses applications.
-var owners=groupOwners();
-colList.forEach(function(arr,ci){arr.forEach(function(n,ri){pos[n.id]={x:colX[ci],y:22+ri*rowH,n:n};});});
-var ns=svg.namespaceURI;
-svg.setAttribute('viewBox','0 0 '+W+' '+H);
-svg.style.width=(W*zoom)+'px';svg.style.height=(H*zoom)+'px';
-svg.innerHTML='';
-var defs=document.createElementNS(ns,'defs');
-defs.innerHTML='<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>';
-svg.appendChild(defs);
-edges.forEach(function(e){
-if(e.type==='DEPLOYS')return;
-var a=pos[e.source],b=pos[e.target];if(!a||!b)return;
-var x1=a.x+(b.x>=a.x?boxW:0),y1=a.y+boxH/2,x2=b.x+(b.x>=a.x?0:boxW),y2=b.y+boxH/2;
-var mx=(x1+x2)/2;
-var p=document.createElementNS(ns,'path');
-p.setAttribute('d','M '+x1+' '+y1+' C '+mx+' '+y1+', '+mx+' '+y2+', '+x2+' '+y2);
-p.setAttribute('fill','none');
-var isHi=traceEdges.has(e.source+'->'+e.target)||(selectedId&&(e.source===selectedId||e.target===selectedId));
-p.setAttribute('stroke',isHi?'#d97706':(e.qualification==='OBSERVED'?'#16a34a':'#94a3b8'));
-p.setAttribute('stroke-width',isHi?'2.6':'1.4');
-if(e.type==='CONFIGURES')p.setAttribute('stroke-dasharray','5 3');
-p.setAttribute('marker-end','url(#arr)');
-svg.appendChild(p);
-});
-nodes.forEach(function(n){
-var pt=pos[n.id];if(!pt)return;
-var g=document.createElementNS(ns,'g');g.style.cursor='pointer';
-var fill=n.type==='TOPIC'?(n.role==='dlt_dlq'?'#fee2e2':(n.role==='retry'?'#fef3c7':'#ecfdf5')):(n.type==='CONSUMER_GROUP'?'#f5f3ff':'#eef2ff');
-var stroke=traceNodes.has(n.id)||selectedId===n.id?'#d97706':(n.type==='TOPIC'?'#047857':(n.type==='CONSUMER_GROUP'?'#7c3aed':'#4338ca'));
-var r=document.createElementNS(ns,'rect');
-r.setAttribute('x',pt.x);r.setAttribute('y',pt.y);r.setAttribute('width',boxW);r.setAttribute('height',boxH);
-r.setAttribute('rx',n.type==='CONSUMER_GROUP'?'18':'7');r.setAttribute('fill',fill);r.setAttribute('stroke',stroke);
-r.setAttribute('stroke-width',(traceNodes.has(n.id)||selectedId===n.id)?'2.6':'1.3');
-g.appendChild(r);
-var t=document.createElementNS(ns,'text');t.setAttribute('x',pt.x+10);t.setAttribute('y',pt.y+17);
-t.setAttribute('font-size','11');t.setAttribute('font-weight','600');t.setAttribute('fill','#0f172a');
-var lbl=n.name.length>30?n.name.slice(0,29)+'…':n.name;t.textContent=lbl;g.appendChild(t);
-var sub=document.createElementNS(ns,'text');sub.setAttribute('x',pt.x+10);sub.setAttribute('y',pt.y+31);
-sub.setAttribute('font-size','9.5');sub.setAttribute('fill','#475569');
-var sTxt=n.type==='TOPIC'?(n.role+(n.message_types&&n.message_types.length?' · '+n.message_types.slice(0,2).join(', '):'')):(owners[n.id]?'groupe · '+owners[n.id].join(', '):n.type);
-var tip=document.createElementNS(ns,'title');tip.textContent=n.name+' — '+sTxt;g.appendChild(tip);
-sub.textContent=sTxt.length>36?sTxt.slice(0,35)+'…':sTxt;g.appendChild(sub);
-g.addEventListener('click',function(){selectedId=n.id;showInspector(n);renderSvg();});
-svg.appendChild(g);
-});
+var svg=document.getElementById('topo-svg');
+var pen=document.createElement('canvas').getContext('2d');
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';';});}
+function hideInternal(){var c=document.getElementById('hide-internal');return Boolean(c&&c.checked);}
+function el(tag,attrs,parent,text){
+var e=document.createElementNS(svg.namespaceURI,tag);
+Object.keys(attrs).forEach(function(k){e.setAttribute(k,attrs[k]);});
+if(text!=null)e.textContent=text;
+parent.appendChild(e);return e;
+}
+// Un nom passe à la ligne entre ses mots ; il n'est jamais coupé par des points de suspension.
+function wrap(text,font){
+pen.font=font+' Inter, sans-serif';
+var out=[],cur='',max=BOX_W-20;
+(text.match(/[^\\s._\\/-]+[\\s._\\/-]*|[\\s._\\/-]+/g)||[]).forEach(function(part){
+if(cur&&pen.measureText((cur+part).trim()).width>max){out.push(cur);cur='';}
+while(pen.measureText(part.trim()).width>max&&part.length>4){
+var n=part.length;while(n>4&&pen.measureText(part.slice(0,n)).width>max)n--;
+out.push(part.slice(0,n));part=part.slice(n);}
+cur+=part;});
+if(cur.trim())out.push(cur);
+return out;
 }
 function groupOwners(){
 var names={},out={};topo.nodes.forEach(function(n){names[n.id]=n.name;});
 topo.edges.forEach(function(e){if(e.type==='DEPLOYS')(out[e.target]=out[e.target]||[]).push(names[e.source]||e.source);});
 return out;
 }
+var owners=groupOwners();
+function kind(n){return n.type==='TOPIC'?'topic':(n.id.indexOf('group:')===0?'group':'app');}
+function subtitle(n){
+if(n.type==='TOPIC')return [ROLE_FR[n.role]].concat((n.message_types||[]).slice(0,2)).filter(Boolean).join(' · ');
+if(kind(n)==='group')return 'groupe de '+(owners[n.id]||['?']).join(', ');
+return n.type==='STREAMS_APP'?'application Kafka Streams':'';
+}
+function columns(nodes,edges){
+var cols=[[],[],[]],near={},row={};
+nodes.forEach(function(n){cols[{app:0,topic:1,group:2}[kind(n)]].push(n);near[n.id]=[];});
+edges.forEach(function(e){near[e.source].push(e.target);near[e.target].push(e.source);});
+function number(col){col.forEach(function(n,i){row[n.id]=(i+.5)/col.length;});}
+cols.forEach(number);
+// Chaque colonne se range selon ses voisins : moins de traits croisés. Un nœud sans lien va en bas.
+[1,2,1,0,1,2].forEach(function(c){
+var key={};cols[c].forEach(function(n){var v=near[n.id];
+key[n.id]=v.length?v.reduce(function(s,i){return s+row[i];},0)/v.length:9;});
+cols[c].sort(function(a,b){return key[a.id]-key[b.id]||(a.name<b.name?-1:1);});number(cols[c]);});
+return cols;
+}
+function renderSvg(){
+if(!svg)return;
+var visible=topo.nodes.filter(function(n){return !(hideInternal()&&n.type==='TOPIC'&&n.is_internal);});
+var nodes=visible.slice(0,MAX_NODES),ids=new Set(nodes.map(function(n){return n.id;}));
+var edges=topo.edges.filter(function(e){return e.type!=='DEPLOYS'&&ids.has(e.source)&&ids.has(e.target);});
+document.getElementById('topo-note').textContent=visible.length>nodes.length?nodes.length+' éléments dessinés sur '+visible.length+' : les autres sont dans les tableaux.':'';
+var pos={},H=0;
+var cols=columns(nodes,edges).map(function(col,c){
+var y=34;
+col.forEach(function(n){
+var name=wrap(n.name,'600 12px'),sub=subtitle(n)?wrap(subtitle(n),'400 11px'):[];
+var h=(name.length+sub.length)*LINE+13;
+pos[n.id]={x:PAD+c*(BOX_W+GAP),y:y,h:h,name:name,sub:sub};y+=h+12;});
+H=Math.max(H,y);return {nodes:col,height:y};});
+cols.forEach(function(c){c.nodes.forEach(function(n){pos[n.id].y+=Math.min(90,(H-c.height)/2);});});
+var W=2*PAD+3*BOX_W+2*GAP,base=Math.min(1150,Math.max(760,svg.parentNode.clientWidth-2));
+svg.setAttribute('viewBox','0 0 '+W+' '+H);
+svg.style.width=(base*zoom)+'px';svg.style.height=(base*zoom*H/W)+'px';
+svg.innerHTML='<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 1L10 5L0 9z"/></marker></defs>';
+var lit=new Set(traceNodes);
+if(selectedId&&pos[selectedId]){lit=new Set([selectedId]);topo.edges.forEach(function(e){if(e.source===selectedId)lit.add(e.target);if(e.target===selectedId)lit.add(e.source);});}
+svg.classList.toggle('pick',lit.size>0);
+['Applications','Topics','Groupes de consommateurs'].forEach(function(t,c){if(cols[c].nodes.length)el('text',{x:PAD+c*(BOX_W+GAP)+BOX_W/2,y:20,'text-anchor':'middle','class':'col'},svg,t);});
+edges.forEach(function(e){
+var a=pos[e.source],b=pos[e.target],right=b.x>=a.x;
+var x1=a.x+(right?BOX_W:0),y1=a.y+a.h/2,x2=b.x+(right?0:BOX_W),y2=b.y+b.h/2,mx=(x1+x2)/2;
+var on=selectedId?(e.source===selectedId||e.target===selectedId):traceEdges.has(e.source+'->'+e.target);
+el('path',{d:'M'+x1+' '+y1+'C'+mx+' '+y1+' '+mx+' '+y2+' '+x2+' '+y2,'marker-end':'url(#arr)',
+'class':'edge'+(on?' on':'')+(e.qualification==='OBSERVED'?' observed':'')+(e.type==='CONFIGURES'?' configures':'')},svg);});
+nodes.forEach(function(n){
+var p=pos[n.id];
+var g=el('g',{'class':'node k-'+kind(n)+(lit.has(n.id)?' on':''),tabindex:0,role:'button','aria-pressed':String(selectedId===n.id),'data-id':n.id},svg);
+el('title',{},g,[n.name,subtitle(n)].filter(Boolean).join(' — '));
+el('rect',{x:p.x,y:p.y,width:BOX_W,height:p.h,rx:5},g);
+p.name.concat(p.sub).forEach(function(s,i){
+el('text',{x:p.x+BOX_W/2,y:p.y+17+i*LINE,'text-anchor':'middle','class':i<p.name.length?'name':'sub'},g,s.trim());});
+function pick(){selectedId=selectedId===n.id?null:n.id;showInspector(selectedId?n:null);renderSvg();
+var again=Array.from(svg.querySelectorAll('.node')).find(function(x){return x.getAttribute('data-id')===n.id;});if(again)again.focus();}
+g.addEventListener('click',pick);
+g.addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();pick();}});
+});
+}
+var box=document.getElementById('node-inspector'),intro=box?box.innerHTML:'';
 function showInspector(n){
-var box=document.getElementById('node-inspector');if(!box)return;
-var lines=['<h3>'+n.name+'</h3>','<div><strong>Type :</strong> '+n.type+'</div>'];
-if(n.role)lines.push('<div><strong>Rôle :</strong> '+n.role+'</div>');
-var own=groupOwners()[n.id];if(own)lines.push('<div><strong>Applications :</strong> '+own.join(', ')+'</div>');
-if(n.repository)lines.push('<div><strong>Dépôt :</strong> '+n.repository+'</div>');
-if(n.message_types&&n.message_types.length)lines.push('<div><strong>Messages :</strong> '+n.message_types.join(', ')+'</div>');
-if(n.serializers&&n.serializers.length)lines.push('<div><strong>Sérialiseurs :</strong> '+n.serializers.join(', ')+'</div>');
-if(n.runtime)lines.push('<div><strong>Runtime :</strong> partitions='+(n.runtime.partitions||'?')+', messages='+(n.runtime.message_count||'?')+'</div>');
+if(!box)return;
+if(!n){box.innerHTML=intro;return;}
+var lines=['<h3>'+esc(n.name)+'</h3>'];
+function add(label,value){if(value&&value.length)lines.push('<div><strong>'+label+' :</strong> '+esc(Array.isArray(value)?value.join(', '):value)+'</div>');}
+add('Type',{app:n.type==='STREAMS_APP'?'application Kafka Streams':'application',topic:'topic',group:'groupe de consommateurs'}[kind(n)]);
+add('Rôle',ROLE_FR[n.role]);add('Applications',owners[n.id]);add('Dépôt',n.repository);add('Messages',n.message_types);add('Sérialiseurs',n.serializers);
+if(n.runtime)add('Sur le cluster',(n.runtime.partitions||'?')+' partitions, '+(n.runtime.message_count||'?')+' messages');
 box.innerHTML=lines.join('');
 }
-var zIn=document.getElementById('zoom-in'),zOut=document.getElementById('zoom-out'),zRes=document.getElementById('zoom-reset');
-if(zIn)zIn.addEventListener('click',function(){zoom=Math.min(2,zoom+0.2);renderSvg();});
-if(zOut)zOut.addEventListener('click',function(){zoom=Math.max(0.5,zoom-0.2);renderSvg();});
-if(zRes)zRes.addEventListener('click',function(){zoom=1;selectedId=null;renderSvg();});
+function on(id,type,fn){var e=document.getElementById(id);if(e)e.addEventListener(type,fn);}
+on('zoom-in','click',function(){zoom=Math.min(2,zoom+0.2);renderSvg();});
+on('zoom-out','click',function(){zoom=Math.max(0.5,zoom-0.2);renderSvg();});
+on('zoom-reset','click',function(){zoom=1;selectedId=null;showInspector(null);renderSvg();});
 document.querySelectorAll('input.filter').forEach(function(inp){inp.addEventListener('input',function(){
-var q=inp.value.toLowerCase();var hideInt=document.getElementById('hide-internal')&&document.getElementById('hide-internal').checked;
+var q=inp.value.toLowerCase();
 document.querySelectorAll('#'+inp.dataset.table+' tbody tr').forEach(function(tr){
 var match=tr.textContent.toLowerCase().indexOf(q)>=0;
-var hiddenInt=hideInt&&tr.dataset.internal==='true';
+var hiddenInt=hideInternal()&&tr.dataset.internal==='true';
 tr.style.display=(match&&!hiddenInt)?'':'none';});});});
-var hideChk=document.getElementById('hide-internal');
-if(hideChk){hideChk.addEventListener('change',function(){
-var hide=hideChk.checked;
+on('hide-internal','change',function(){
+var hide=hideInternal();
 document.querySelectorAll('#t-topics tbody tr').forEach(function(tr){
 if(tr.dataset.internal==='true'){tr.style.display=hide?'none':'';}});
-renderSvg();});}
+renderSvg();});
 var traceSel=document.getElementById('trace-topic-select');
 var traceBox=document.getElementById('trace-result');
 if(traceSel&&traceBox){
 traceSel.addEventListener('change',function(){
-traceNodes.clear();traceEdges.clear();
+traceNodes.clear();traceEdges.clear();selectedId=null;showInspector(null);
 var t=traceSel.value;if(!t||!traces[t]){traceBox.style.display='none';traceBox.innerHTML='';renderSvg();return;}
 var tr=traces[t];
-var h='<strong>Trace bout-en-bout : '+t+'</strong> — '+tr.paths_count+' chemin(s), destinations finales : '+(tr.final_destinations.join(', ')||'—');
+var h='<strong>Trace bout-en-bout : '+esc(t)+'</strong> — '+tr.paths_count+' chemin(s), destinations finales : '+esc(tr.final_destinations.join(', ')||'—');
 if(tr.has_cycles){h+=' <span class="badge badge-retry">cycle détecté</span>';}
 tr.paths.slice(0,25).forEach(function(p){
 var prevId=null;
 var chain=p.hops.map(function(hop){
 var nid=(hop.kind==='topic'?'topic:':'app:')+hop.name;traceNodes.add(nid);
-if(prevId)traceEdges.add(prevId+'->'+nid);prevId=nid;
-var qBadge=hop.link_qualification?' <span class="badge '+(hop.link_qualification==='OBSERVED'?'badge-obs':'badge-inf')+'">'+hop.link_qualification+'</span>':'';
-return (hop.kind==='topic'?'['+hop.name+']':hop.name+(hop.groups&&hop.groups.length?' ('+hop.groups.join(', ')+')':''))+qBadge;
+if(prevId)traceEdges.add(prevId+'->'+nid);
+// La lecture passe par le groupe : c'est lui que la carte relie au topic.
+(hop.groups||[]).forEach(function(g){traceNodes.add('group:'+g);if(prevId)traceEdges.add(prevId+'->group:'+g);});
+prevId=nid;
+var qBadge=hop.link_qualification==='OBSERVED'?' <span class="badge">confirmé par le cluster</span>':'';
+return (hop.kind==='topic'?'['+esc(hop.name)+']':esc(hop.name)+(hop.groups&&hop.groups.length?' ('+esc(hop.groups.join(', '))+')':''))+qBadge;
 }).join(' → ');
 h+='<div class="trace-path">'+chain+(p.cycle_detected?' ↺':'')+'</div>';});
 traceBox.innerHTML=h;traceBox.style.display='block';renderSvg();});}
 renderSvg();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(renderSvg);
+window.addEventListener('resize',renderSvg);
 })();
 """
+
+
+def _map_key(topology: dict[str, Any]) -> str:
+    """Légende limitée à ce que la carte dessine."""
+    edges = [e for e in topology["edges"] if e["type"] != "DEPLOYS"]
+    types = {n["type"] for n in topology["nodes"]}
+    items = [f'<span><i class="k-{kind}"></i>{label}</span>' for kind, label, present in (
+        ("app", "Application", types & {"APPLICATION", "STREAMS_APP"}), ("topic", "Topic", "TOPIC" in types),
+        ("group", "Groupe de consommateurs", "CONSUMER_GROUP" in types)) if present]
+    items += [f'<span><u class="{css}"></u>{label}</span>' for css, label, present in (
+        ("", "Envoi ou lecture, lu dans le code", any(e["type"] != "CONFIGURES" and e["qualification"] != "OBSERVED" for e in edges)),
+        ("observed", "Confirmé par le cluster", any(e["qualification"] == "OBSERVED" for e in edges)),
+        ("configures", "Configure le topic, sans envoi ni lecture lus", any(e["type"] == "CONFIGURES" for e in edges))) if present]
+    return f'<div class="key">{"".join(items)}</div>'
 
 
 def render_landscape_html(landscape: dict[str, Any]) -> str:
@@ -1331,14 +1347,12 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
         if t.get("producers") or t.get("consumers")
     }
     traces_json = json.dumps(traces_index, ensure_ascii=False).replace("</", "<\\/")
-    topo_json = json.dumps(
-        landscape.get("topology_graph") or build_landscape_topology_graph(landscape),
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
+    topology = landscape.get("topology_graph") or build_landscape_topology_graph(landscape)
+    topo_json = json.dumps(topology, ensure_ascii=False).replace("</", "<\\/")
     parts = [
-        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">",
+        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
         "<title>Vue transverse Kafka</title>",
-        f"<style>{HTML_STYLE}</style></head><body>",
+        f"<style>{HTML_STYLE}{map_style()}</style></head><body>{DARK_BUTTON}",
         "<h1>Vue transverse Kafka — producteurs, consommateurs et topics</h1>",
         f"<div class=\"note\">{esc(landscape['coverage']['note'])}</div>",
         "<div class=\"kpis\">",
@@ -1355,10 +1369,12 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
         "<div class=\"toolbar\">"
         "<label><input type=\"checkbox\" id=\"hide-internal\"> Masquer topics techniques (retry / DLT / Streams)</label>"
         f"<label>Tracer un topic bout-en-bout : <select id=\"trace-topic-select\"><option value=\"\">— Choisir un topic —</option>{opts}</select></label>"
-        "<span><button type=\"button\" id=\"zoom-in\">Zoom +</button> <button type=\"button\" id=\"zoom-out\">Zoom −</button> <button type=\"button\" id=\"zoom-reset\">Reset</button></span>"
+        "<span><button type=\"button\" id=\"zoom-in\">Zoom +</button> <button type=\"button\" id=\"zoom-out\">Zoom −</button> <button type=\"button\" id=\"zoom-reset\">Réinitialiser</button></span>"
         "</div><div id=\"trace-result\" class=\"trace-box\"></div>"
         "<div class=\"graph-wrap\"><div class=\"svg-stage\"><svg id=\"topo-svg\"></svg></div>"
-        "<div id=\"node-inspector\" class=\"inspector\"><h3>Inspecteur de topologie</h3><p>Cliquez sur un nœud du graphe pour afficher ses métadonnées et surligner ses dépendances.</p></div></div>"
+        "<div id=\"node-inspector\" class=\"inspector\"><h3>Détail</h3><p>Choisissez un élément de la carte : ses liens ressortent et son détail s'affiche ici.</p></div></div>"
+        + _map_key(topology)
+        + "<p class=\"sev-info\" id=\"topo-note\" role=\"status\"></p>"
     )
     for key, title, empty in SECTIONS[1:]:
         headers, rows = tables[key]
@@ -1380,7 +1396,7 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
                 if t_meta.get("is_internal"):
                     tr_attr = " data-internal=\"true\""
                     role = str(t_meta.get("role") or "")
-                    badge_html = f"<span class=\"badge badge-{esc(role)}\">{esc(role)}</span>"
+                    badge_html = f"<span class=\"badge badge-{esc(role)}\">{esc(topic_role_label({'role': role}))}</span>"
             cells = []
             for i, c in enumerate(r):
                 cls = f" class=\"sev-{esc(c)}\"" if key in ("findings", "client_review") and i == 0 else ""
@@ -1395,7 +1411,7 @@ def render_landscape_html(landscape: dict[str, Any]) -> str:
             parts.append(f"<li><code>{esc(item['name'])}</code> ({esc(item['reason'])}) — {esc(item['description'])}</li>")
         parts.append("</ul>")
     parts.append("<h2>Périmètre de lecture</h2><ul>" + "".join(f"<li>{esc(i)}</li>" for i in LIMITS) + "</ul>")
-    parts.append(f"<script>window.__KAFKA_TOPOLOGY__={topo_json};window.__KAFKA_TRACES__={traces_json};{HTML_SCRIPT}</script></body></html>")
+    parts.append(f"<script>window.__KAFKA_TOPOLOGY__={topo_json};window.__KAFKA_TRACES__={traces_json};{DARK_JS}{HTML_SCRIPT}</script></body></html>")
     return "\n".join(parts)
 
 
@@ -1410,7 +1426,7 @@ def _add_landscape_figures(doc: Any, landscape: dict[str, Any], figures_dir: Pat
     edges: list[DiagramEdge] = []
     for t in shown:
         tid = f"t:{t['name']}"
-        nodes[tid] = DiagramNode(tid, t["name"], ", ".join(t["message_types"][:2]), "topic")
+        nodes[tid] = DiagramNode(tid, t["name"], topic_role_label(t), "topic")
         for m in t["configured_by"] if config_only else t["producers"]:
             pid = f"p:{m['application']}"
             nodes[pid] = DiagramNode(pid, m["application"], "", "app")
@@ -1441,12 +1457,13 @@ def render_landscape_docx(landscape: dict[str, Any], path: str | Path) -> Path:
     doc.add_heading("Vue transverse Kafka — producteurs, consommateurs et topics", level=0)
     add_callout_box(doc, "Lecture statique", landscape["coverage"]["note"])
     s = landscape["summary"]
+    navy = PRIMARY.lstrip("#")
     add_kpi_cards(doc, [
-        (str(s["repositories"]), "Dépôts", "2563EB"),
-        (str(s["applications"]), "Applications", "0EA5E9"),
-        (str(s["topics"]), "Topics", "10B981"),
-        (str(s["consumer_groups"]), "Groupes", "8B5CF6"),
-        (str(_high_count(landscape)), "Constats élevés", "DC2626"),
+        (str(s["repositories"]), "Dépôts", navy),
+        (str(s["applications"]), "Applications", navy),
+        (str(s["topics"]), "Topics", navy),
+        (str(s["consumer_groups"]), "Groupes", navy),
+        (str(_high_count(landscape)), "Constats élevés", RED.lstrip("#") if _high_count(landscape) else navy),
     ])
     tables = landscape_tables(landscape)
     for key, title, empty in SECTIONS:

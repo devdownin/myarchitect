@@ -6,7 +6,7 @@ from datetime import date
 import json
 from pathlib import Path
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from docx import Document
 from docx.enum.section import WD_ORIENT
@@ -42,8 +42,11 @@ from .docx_theme import (
     verify_docx_no_secrets,
 )
 from .html_dashboard import build_specs_html_dashboard
-from .spec_charts import _is_separator_row, _split_md_row, generate_spec_visuals
+from .spec_charts import _is_separator_row, _split_md_row
 from .template_builder import PRIMARY_HEX, build_default_template, default_template_path
+
+if TYPE_CHECKING:
+    from myarchitec.daa.figures import RenderedFigure
 
 SPEC_FILENAMES = (
     "01-project-overview.md",
@@ -152,7 +155,7 @@ def _render_markdown_document(
     doc: Document,
     md_text: str,
     *,
-    mermaid_lookup: dict[int, Path],
+    mermaid_lookup: dict[int, list[RenderedFigure]],
     figure_counter: int,
     extra_after_h2: dict[str, tuple[Path, str, str, bool]] | None = None,
     callout_h3_prefixes: tuple[str, ...] = (),
@@ -210,19 +213,23 @@ def _render_markdown_document(
             i += 1
             if lang == "mermaid":
                 mermaid_idx += 1
-                png = mermaid_lookup.get(mermaid_idx)
-                if png and png.is_file():
-                    use_ls = is_landscape_active(doc)
+                parts = mermaid_lookup.get(mermaid_idx, [])
+                for k, fig in enumerate(parts, 1):
+                    use_ls = default_landscape or fig.landscape
+                    ensure_orientation(doc, use_ls)
+                    part = f" ({k}/{len(parts)})" if len(parts) > 1 else ""
                     added = embed_picture(
                         doc,
-                        png,
-                        f"Diagramme — {current_h2 or 'Flux'}",
-                        f"Diagramme {current_h2}",
+                        fig.path,
+                        f"Diagramme — {current_h2 or 'Flux'}{part}",
+                        f"Diagramme {current_h2}{part}",
                         figure_counter,
-                        width_inches=(8.8 if use_ls else 6.1),
+                        width_inches=(9.1 if use_ls else 6.6),
                     )
                     images_added += added
                     figure_counter += added
+                if parts:
+                    ensure_orientation(doc, default_landscape)
             else:
                 code_txt = "\n".join(buf)
                 if code_txt.strip():
@@ -476,6 +483,8 @@ def generate_spec_docx(
     if resolved_audit_path is not None:
         audit_data = json.loads(resolved_audit_path.read_text(encoding="utf-8"))
 
+    from .spec_figures import generate_spec_visuals
+
     visuals = generate_spec_visuals(
         docs_text=docs_text,
         traceability=traceability,
@@ -626,9 +635,9 @@ def generate_spec_docx(
         images_embedded += added
         figure_counter += added
 
-    mermaid_by_doc: dict[str, dict[int, Path]] = {}
+    mermaid_by_doc: dict[str, dict[int, list[RenderedFigure]]] = {}
     for item in visuals["mermaid_figures"]:
-        mermaid_by_doc.setdefault(item["document"], {})[item["index"]] = item["path"]
+        mermaid_by_doc.setdefault(item["document"], {})[item["index"]] = item["figures"]
 
     # 3. Partie I — Vue d'ensemble du projet (Portrait + bascule ponctuelle si large)
     doc.add_page_break()
@@ -644,7 +653,7 @@ def generate_spec_docx(
                     charts["actor_surface_matrix"],
                     "Synthèse visuelle des acteurs, surfaces et posture d'accès",
                     "Matrice visuelle acteurs et surfaces",
-                    True,
+                    False,
                 )
             }
             if "actor_surface_matrix" in charts
@@ -666,7 +675,7 @@ def generate_spec_docx(
             charts["functional_map"],
             "Cartographie visuelle des domaines et fonctionnalités (FEAT-*)",
             "Cartographie visuelle des fonctionnalités",
-            True,
+            False,
         )
     figure_counter, added_02 = _render_markdown_document(
         doc,

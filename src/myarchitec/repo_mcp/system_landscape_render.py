@@ -10,8 +10,10 @@ from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import html_secret_error
+from myarchitec.common.visual_theme import PRIMARY, page_svg
 
-from .kafka_landscape import HTML_STYLE, SEVERITY_ORDER
+from .kafka_landscape import SEVERITY_ORDER
+from .landscape_page import DARK_BUTTON, DARK_JS, HTML_STYLE
 
 TITLE = "Vue transverse système — applications, flux et bases partagées"
 NOTE = ("Lecture statique du code et de la configuration : un lien absent ici n'est pas une preuve d'absence. Une application "
@@ -91,12 +93,11 @@ def render_system_html(landscape: dict[str, Any]) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         figures = [f.path.read_text(encoding="utf-8") for f in _figures(landscape, Path(tmp), ".svg")]
     parts = ['<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-             f"<title>Vue transverse système</title><style>{HTML_STYLE}.figure{{overflow-x:auto;margin:1rem 0;border:1px solid #cbd5e1;border-radius:8px;"
-             "padding:.8rem}.figure svg{max-width:100%;height:auto}</style></head><body>",
-             f'<h1>{esc(TITLE)}</h1><div class="note">{esc(NOTE)}</div><div class="kpis">',
+             f"<title>Vue transverse système</title><style>{HTML_STYLE}</style></head><body>",
+             f'{DARK_BUTTON}<h1>{esc(TITLE)}</h1><div class="note">{esc(NOTE)}</div><div class="kpis">',
              *(f'<div class="kpi"><b>{esc(v)}</b>{esc(label)}</div>' for v, label in _kpis(landscape)), "</div>"]
     if figures:
-        parts += ["<h2>Graphe des liens</h2>", f"<p>{esc(LEGEND)}</p>", *(f'<div class="figure">{svg}</div>' for svg in figures)]
+        parts += ["<h2>Graphe des liens</h2>", f"<p>{esc(LEGEND)}</p>", *(f'<div class="figure">{page_svg(svg, "Liens entre applications")}</div>' for svg in figures)]
     for n, (title, head, rows, empty) in enumerate(system_sections(landscape)):
         parts.append(f"<h2>{esc(title)}</h2>")
         if not rows:
@@ -109,7 +110,7 @@ def render_system_html(landscape: dict[str, Any]) -> str:
             parts.append("<tr>" + "".join(f'<td class="sev-{esc(c)}">{esc(c)}</td>' if head[i] == "Gravité" else f"<td>{esc(c)}</td>"
                                           for i, c in enumerate(r)) + "</tr>")
         parts.append("</tbody></table>")
-    parts.append(f"<script>{FILTER_JS}</script></body></html>")
+    parts.append(f"<script>{DARK_JS}{FILTER_JS}</script></body></html>")
     return "\n".join(parts)
 
 
@@ -126,8 +127,7 @@ def render_system_docx(landscape: dict[str, Any], path: Path) -> Path:
     doc.sections[0].left_margin = doc.sections[0].right_margin = Cm(1.8)
     doc.add_heading(TITLE, level=0)
     add_callout_box(doc, "Lecture statique", NOTE)
-    add_kpi_cards(doc, [(v, label.capitalize(), color) for (v, label), color in
-                        zip(_kpis(landscape), ("2563EB", "0EA5E9", "10B981", "8B5CF6", "DC2626"), strict=True)])
+    add_kpi_cards(doc, [(v, label.capitalize(), PRIMARY.lstrip("#")) for v, label in _kpis(landscape)])
     if figures := _figures(landscape, path.parent / "figures", ".png"):
         doc.add_heading("Graphe des liens", level=1)
         add_figures(doc, figures, "Liens entre applications", LEGEND)

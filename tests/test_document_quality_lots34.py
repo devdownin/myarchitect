@@ -33,7 +33,7 @@ from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.dossier import build_project_dossier
 from myarchitec.report_mcp.html_dashboard import build_specs_html_dashboard
 from myarchitec.report_mcp.report_generator import generate_report
-from myarchitec.report_mcp.spec_charts import _parse_node_token, _security_posture, render_mermaid_diagram_png
+from myarchitec.report_mcp.spec_figures import _parse_node_token, _security_posture, render_mermaid_figures
 from myarchitec.report_mcp.spec_exporters import export_backstage_techdocs, export_madr_files, export_spec_artifacts
 from myarchitec.report_mcp.spec_renderer import validate_and_render_spec_bundle
 
@@ -299,12 +299,11 @@ def test_c4_svg_unique_markers_semantic_columns_and_spec_charts_and_compare(tmp_
     assert _security_posture("Anonyme / permitAll")[0] == "Sans auth native"
     assert _security_posture("@PreAuthorize('hasRole(ADMIN)')")[0] == "Auth / Garde-fou fort"
     st_png = tmp_path / "states6.png"
-    render_mermaid_diagram_png(
+    figures = render_mermaid_figures(
         "stateDiagram-v2\n  [*] --> NEW\n  NEW --> PAID\n  PAID --> PACKED\n  PACKED --> SHIPPED\n  SHIPPED --> DELIVERED\n  DELIVERED --> CLOSED\n",
         st_png,
-        title="6 états",
     )
-    assert st_png.is_file()
+    assert figures and all(f.path.is_file() for f in figures)
 
     # compare.py : normalisation titre [Indice automatique] + severity_changed + coverage comparability
     def _mk(audit_id: str, title: str, sev: Severity, nv_count: int) -> Path:
