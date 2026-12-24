@@ -72,6 +72,7 @@ def test_ce_qui_existe_n_est_pas_recommande(tmp_path: Path) -> None:
     assert advice["actions"] == [] and advice["business"] == []
     assert next(i for i in advice["indicators"] if i["subject"] == "Erreurs HTTP")["status"] == "collecté"
     assert "`ops/alerts.yml:4`" in md
+    assert "déjà dans le code" in next(x for x in advice["kpis"] if x["kpi"] == "Activité `shop.orders`")["source"]
 
 
 def test_endpoints_ouverts_et_deploiement_sans_sonde(tmp_path: Path) -> None:
@@ -89,3 +90,13 @@ def test_endpoints_ouverts_et_deploiement_sans_sonde(tmp_path: Path) -> None:
 def test_aucun_seuil_chiffre_dans_les_alertes(tmp_path: Path) -> None:
     _, k = _daa(tmp_path, {"pom.xml": _pom("spring-boot-starter-data-jpa", "spring-boot-starter-web"), "src/main/java/a/App.java": MAIN, "src/main/java/a/OrderController.java": CONTROLLER})
     assert all(not any(c.isdigit() for c in i["alert"].replace("95e", "")) for i in k["supervision_advice"]["indicators"])
+
+
+def test_kpi_metier_et_service_sans_objectif_invente(tmp_path: Path) -> None:
+    md, k = _daa(tmp_path, {"pom.xml": _pom("spring-boot-starter-web", "spring-boot-starter-actuator"), "src/main/java/a/App.java": MAIN, "src/main/java/a/OrderController.java": CONTROLLER})
+    kpis = {x["kpi"]: x for x in k["supervision_advice"]["kpis"]}
+    assert next(iter(kpis)) == "`orders` créés" and kpis["`orders` créés"]["source"] == "`shop.orders.created`, à créer"
+    assert "`http.server.requests`" in kpis["Disponibilité vue de l'utilisateur"]["source"]
+    assert {x["family"] for x in kpis.values()} == {"Métier", "Service", "Exploitation"}
+    assert "Ponctualité des traitements planifiés" not in kpis  # aucun traitement planifié dans ce code
+    assert "### Recommandation : KPI à suivre" in md and "Les objectifs restent à fixer" in md

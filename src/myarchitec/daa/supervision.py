@@ -1,7 +1,7 @@
 """Recommandations de supervision applicative, déduites de ce que fait le code et de ce qui n'y a pas été lu.
 
 Le chapitre « Supervision applicative » du DAA dit d'abord ce qui existe, avec ses preuves. Ce module propose le reste :
-que mettre en place, quoi surveiller, quelles métriques métier ajouter. Trois règles :
+que mettre en place, quels KPI suivre, quoi surveiller, quelles métriques métier ajouter. Trois règles :
 
 - une recommandation n'apparaît que si le code la justifie (une base, un topic, une route d'écriture) ;
 - aucun seuil chiffré n'est inventé : la condition d'alerte se lit par rapport à l'objectif de service ou à l'habitude ;
@@ -23,6 +23,7 @@ _SAID = {"created": "Combien de `{x}` sont créés, et combien de tentatives éc
          "deleted": "Combien de `{x}` sont supprimés, et ce volume est-il habituel ?",
          "requests": "Combien de demandes `{x}` aboutissent, sont refusées, échouent ?"}
 _PARAM = re.compile(r"^[{:<*]")
+_MAX_BUSINESS_KPIS = 4
 
 _EXPOSE = {
     "spring": "Ajouter `spring-boot-starter-actuator` et `micrometer-registry-prometheus`, puis ouvrir `health` et `prometheus` dans `management.endpoints.web.exposure.include`.",
@@ -180,6 +181,44 @@ def _indicators(k: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[
     return out
 
 
+def _kpis(k: dict[str, Any], apps: Sequence[dict[str, Any]], business: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ce que le métier et le responsable de service regardent sur la durée. Un indicateur alerte ; un KPI se compare à un objectif."""
+    i = k["interfaces"]
+    metrics = {(p["set"], a): p["metrics"].split(",")[0].strip() for p in k["metrics"]["packages"] if not p["disabled"] for a in p["apps"]}
+    http = next((metrics[s, a["name"]] for s in ("HTTP entrant", "HTTP", "Django") for a in apps if (s, a["name"]) in metrics), None)
+    said = f"`{http}`" if http else "métrique HTTP à créer"
+    out: list[dict[str, Any]] = []
+
+    def add(kpi: str, family: str, formula: str, source: str, period: str, owner: str) -> None:
+        out.append({"kpi": kpi, "family": family, "formula": formula, "source": source, "period": period, "owner": owner})
+
+    # Le métier d'abord : créations, puis actions nommées, puis le reste.
+    ranked = sorted((b for b in business if b["type"] == "compteur"), key=lambda b: (not b["name"].endswith(".created"), b["name"].endswith((".updated", ".deleted", ".requests"))))
+    # Une métrique que l'équipe a écrite dit déjà ce qui compte pour elle.
+    known = [m for m in k["metrics"]["custom"] if m["name_resolved"] and m["type"] in ("compteur", "minuteur", "observation")][:_MAX_BUSINESS_KPIS]
+    for m in known:
+        add(f"Activité `{m['name']}`", "Métier", "nombre d'opérations, comparé à la même période passée", f"`{m['name']}`, déjà dans le code (`{m['evidence'][0]['path']}:{m['evidence'][0]['line']}`)",
+            "jour, semaine", "Responsable métier")
+    for b in ranked[:_MAX_BUSINESS_KPIS - len(known)]:
+        resource, action = b["name"].split(".")[-2:]
+        what = {"created": f"`{resource}` créés", "updated": f"`{resource}` modifiés", "deleted": f"`{resource}` supprimés", "requests": f"Demandes `{resource}` abouties"}.get(
+            action, f"`{resource}` : action `{action}` aboutie")
+        add(what, "Métier", "nombre de `resultat=succes`, comparé à la même période passée", f"`{b['name']}`, à créer", "jour, semaine", "Responsable métier")
+    if ranked:
+        add("Taux de réussite des opérations métier", "Métier", "`resultat=succes` / total, par opération", "métriques métier ci-dessous, à créer", "jour", "Responsable métier")
+    if i["endpoints"]:
+        add("Disponibilité vue de l'utilisateur", "Service", "requêtes sans erreur 5xx / requêtes totales", said, "mois", "Responsable applicatif")
+        add("Part des réponses rapides", "Service", "requêtes sous la durée visée / requêtes totales", said + (", histogrammes à activer" if http and not all(a["observability"]["histograms"] for a in apps) else ""),
+            "semaine", "Responsable applicatif")
+    if any(_CONSUMER.search(f"{m['kind']} {m['component'] or ''}") for m in i["messages"]):
+        add("Fraîcheur du traitement des messages", "Service", "part des messages traités dans le délai visé, de la publication à la fin du traitement", "minuteur à créer dans le consommateur", "jour", "Responsable applicatif")
+    if i["jobs"]:
+        add("Ponctualité des traitements planifiés", "Service", "passages réussis dans leur créneau / passages prévus", "date du dernier succès, à créer", "semaine", "Exploitation")
+    if out:
+        add("Temps de rétablissement", "Exploitation", "durée entre la détection et le retour à la normale, médiane des incidents", "outil d'incidents, hors du code", "trimestre", "Exploitation")
+    return out
+
+
 def _actions(k: dict[str, Any], apps: Sequence[dict[str, Any]], business: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Les manques lus, dans l'ordre où les combler : collecter, sonder, comprendre, alerter."""
     m, i = k["metrics"], k["interfaces"]
@@ -258,10 +297,10 @@ def supervision_advice(k: dict[str, Any]) -> dict[str, Any]:
     """Les recommandations de supervision du DAA ; ``origin`` rappelle que ce ne sont pas des constats."""
     apps = k["metrics"]["applications"]
     if not apps:
-        return {"origin": "recommendation", "summary": "", "actions": [], "indicators": [], "business": []}
+        return {"origin": "recommendation", "summary": "", "actions": [], "kpis": [], "indicators": [], "business": []}
     business = _business(k, apps)
     actions = _actions(k, apps, business)
-    return {"origin": "recommendation", "summary": _summary(k, apps, actions, business), "actions": actions,
+    return {"origin": "recommendation", "summary": _summary(k, apps, actions, business), "actions": actions, "kpis": _kpis(k, apps, business),
             "indicators": _indicators(k, apps), "business": business}
 
 

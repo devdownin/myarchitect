@@ -724,6 +724,12 @@ def _render_supervision_advice(k: dict[str, Any], caps: Caps = PAPER) -> list[st
         out += ["### Recommandation : mise en place, dans l'ordre", ""]
         out += _table(["N°", "Action recommandée", "Pourquoi ici", *(["Applications"] if many else []), "Comment"],
                       [[a["id"], a["action"], a["why"] + (f" (`{a['evidence']}`)" if a["evidence"] else ""), *where(a["apps"]), a["how"]] for a in advice["actions"]])
+    if advice["kpis"]:
+        out += ["### Recommandation : KPI à suivre", "",
+                "Un KPI se compare à un objectif et se lit sur la durée ; un indicateur, plus bas, sert à alerter. "
+                "**Les objectifs restent à fixer** par la personne citée : le code ne les donne pas.", ""]
+        out += _table(["KPI", "Famille", "Calcul", "Mesuré avec", "Période", "Objectif fixé par"],
+                      [[x["kpi"], x["family"], x["formula"], x["source"], x["period"], x["owner"]] for x in advice["kpis"]])
     if advice["indicators"]:
         out += ["### Recommandation : indicateurs à suivre et alertes", ""]
         out += _table(["À surveiller", "Indicateur", *(["Applications"] if many else []), "Aujourd'hui", "Alerter quand", "Regarder d'abord"],

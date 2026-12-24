@@ -80,6 +80,7 @@ Tout est dans `daa-knowledge.json`, clé `metrics`.
 La fin du chapitre propose ce qu'il faudrait mettre en place. Chaque titre porte le mot « recommandation », et le texte rappelle que l'équipe et l'exploitation valident.
 
 - **Mise en place, dans l'ordre** : collecter, restreindre les endpoints ouverts, contrôler la santé, mesurer au 95e centile, tracer, structurer les journaux, mesurer le métier, versionner les alertes. Une action n'apparaît que si le manque a été constaté, avec un exemple pour la pile de l'application.
+- **KPI à suivre** : métier (volume et réussite des opérations d'écriture, quatre volumes au plus), service (disponibilité, part des réponses rapides, messages, traitements planifiés) et exploitation (temps de rétablissement). Chacun a son calcul, sa source et la personne qui fixe l'objectif.
 - **Indicateurs à suivre et alertes** : seulement ce que l'application fait (HTTP, base, messages, traitements planifiés, appels sortants). La colonne « Aujourd'hui » dit si l'indicateur est collecté, mesuré sans collecte lue, ou à créer.
 - **Métriques métier à ajouter** : une par écriture ou traitement que rien ne mesure, avec un nom proposé d'après la route, la question à laquelle elle répond et la méthode où la poser.
 
