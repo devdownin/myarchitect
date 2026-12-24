@@ -8,6 +8,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.9.0] — Non publié
 
 ### Ajouté
+- **Croisement Kafka versé à l'audit sans fichier.** `import_kafka_crosscheck` reçoit le résultat de `kafka_topology_crosscheck` tel quel (`crosscheck`) ou par fichier (`crosscheck_path`), l'un des deux, et `export_sheet=true` exporte la fiche de revue avec les constats qu'il vient de poser, quelle que soit leur sévérité. Nouveau prompt `kafka-crosscheck-audit` qui enchaîne amorce, croisement et fiche.
 - **DAT : la lecture du code remplit les chapitres d'architecture.** Le LLM y écrit la responsabilité de chaque bloc (§ 5), les systèmes externes avec ce qui est échangé et l'effet d'une panne (§ 3 et schémas C4), la stratégie (§ 4), deux ou trois scénarios de bout en bout (§ 6) et des ADR proposées, à confirmer (§ 9). Un système ou un bloc absent du code cité est refusé. Sans lecture, le DAT ne change pas.
 - **DAT : gabarits Helm, questions préparées et contre-lecture.** Le LLM lit les gabarits que l'outil ne rend pas et dit ce qui les sépare de Docker Compose (§ 7). Il propose une réponse aux questions ouvertes que le code éclaire, à valider dans le DAT, `questions.md` ou le Studio ; la question reste ouverte. Il relit enfin des phrases du DAT et du DAA contre le code cité et signale les contradictions (§ 11.1), qui disparaissent une fois la phrase corrigée.
 - **DAA : supervision applicative complétée par des recommandations.** Le chapitre lit aussi le contrôle de santé, les journaux structurés, les traces, les sondes, les alertes et les tableaux de bord. Il propose ensuite, sous des titres « recommandation », la mise en place dans l'ordre, les KPI métier et de service, les indicateurs à suivre et les métriques métier à ajouter. Aucun seuil n'est inventé. `daa-knowledge.json` passe au schéma `1.5` (clé `supervision_advice`).
@@ -40,6 +41,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- **Un fichier SARIF ou de croisement illisible est une erreur d'entrée.** Le code d'erreur nommé n'existait pas : l'import levait une `AttributeError` au lieu de rendre `INVALID_INPUT`.
+- **Le test du README ne confond plus deux comptes égaux** (12 Resources, 12 Prompts) : il indexait par nombre.
 - **Bases, brokers et frameworks fantômes** : un nom lu dans un test, la CI, la documentation, un commentaire ou une dépendance de portée test n'est plus pris pour une brique de l'application. « contredisent » ne donne plus Redis.
 - **Vue des conteneurs : bases et brokers reliés au bon module.** Ils étaient tous rattachés au premier module, quel qu'il soit. Chacun est maintenant relié aux modules dont les fichiers le citent ; sans module identifié, il reste sans lien et le schéma le dit.
 - Un dossier qui contient un `pom.xml` et un `build.gradle` compte pour un seul module.

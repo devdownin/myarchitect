@@ -43,8 +43,9 @@ def test_le_readme_compte_les_outils_resources_et_prompts_du_serveur_unifie() ->
     srv = create_unified_server(profile="full")
     tools = asyncio.run(srv.list_tools())
     assert sorted(t.name for t in tools) == sorted(_unique_tools_list())
-    counts = dict(re.findall(r"`(\d+)` (outils uniques|Resources|Prompts)", cell))
-    assert {v: int(k) for k, v in counts.items()} == {
+    # Indexé par libellé : par nombre, deux comptes égaux (12 Resources, 12 Prompts) se masquaient.
+    counts = {label: int(n) for n, label in re.findall(r"`(\d+)` (outils uniques|Resources|Prompts)", cell)}
+    assert counts == {
         "outils uniques": len(_unique_tools_list()),
         "Resources": len(asyncio.run(srv.list_resources())),
         "Prompts": len(asyncio.run(srv.list_prompts())),

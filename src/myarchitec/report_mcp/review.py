@@ -22,8 +22,14 @@ def export_human_review_sheet(
     output_path: str | Path | None = None,
     include_all_findings: bool = False,
     spec_registry_path: str | Path | None = None,
+    finding_ids: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Exporte les constats prioritaires et exigences non vérifiables vers un YAML de revue."""
+    """Exporte les constats prioritaires et exigences non vérifiables vers un YAML de revue.
+
+    ``finding_ids`` y ajoute des constats nommés quelle que soit leur sévérité : ceux qu'un import vient
+    de poser attendent une relecture, et une fiche qui les écarterait pour leur sévérité les tairait.
+    """
+    named = set(finding_ids or ())
     results_file, results = _load_audit_results(audit_results_path)
     target_path = (
         Path(output_path).expanduser().resolve()
@@ -36,6 +42,7 @@ def export_human_review_sheet(
     for f in results.findings:
         include = (
             include_all_findings
+            or f.finding_id in named
             or f.severity in (Severity.CRITICAL, Severity.HIGH)
             or f.human_review.status != HumanReviewStatus.PENDING
         )

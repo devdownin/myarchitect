@@ -402,3 +402,24 @@ def test_db_002_ignores_add_column_with_default_before_not_null(tmp_path: Path) 
     db002_issues = [i for i in res["database_migrations"]["issues"] if i["rule_id"] == "DB-002"]
     assert len(db002_issues) == 1
     assert "tenant_id" in db002_issues[0]["message"]
+
+
+def test_un_sarif_illisible_est_une_erreur_d_entree_pas_une_exception(tmp_path: Path) -> None:
+    """Le code d'erreur nommé n'existait pas : un JSON invalide levait AttributeError au lieu d'AuditError."""
+    import pytest
+
+    from myarchitec.common.errors import AuditError, ErrorCode
+
+    bad = tmp_path / "bad.sarif"
+    bad.write_text("{ pas du json", encoding="utf-8")
+    with pytest.raises(AuditError) as caught:
+        import_sarif_report(bad, tmp_path / "out")
+    assert caught.value.code == ErrorCode.INVALID_INPUT
+    with pytest.raises(AuditError) as caught:
+        import_sarif_report(_write(tmp_path / "x.sarif", {"runs": "pas une liste"}), tmp_path / "out")
+    assert caught.value.code == ErrorCode.INVALID_INPUT
+
+
+def _write(path: Path, payload: dict) -> Path:
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path

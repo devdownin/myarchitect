@@ -132,14 +132,14 @@ flowchart LR
 ```
 
 <details>
-<summary><strong>Référence technique : inventaire des serveurs MCP (70 outils uniques, 12 Resources, 11 Prompts)</strong></summary>
+<summary><strong>Référence technique : inventaire des serveurs MCP (70 outils uniques, 12 Resources, 12 Prompts)</strong></summary>
 
 | Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
 |---|---|---|---|
 | **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `analyze_vap_dat`, `discover_topology`, `extract_spec_surfaces`, `kafka_flow_graph`, `kafka_landscape`, `data_model_graph`, `commit_impact`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`, `read_source_slice`, `search_code`, `get_reading_plan`, `get_story_brief`, `system_landscape` | Inventaire technique & EOL, cycles Tarjan, cartographie + séquences, AST polyglotte (Java/C#/Python/TS), hotspots, topologie (5 modes), surfaces fonctionnelles/techniques, flux Kafka & vues transverses SI, impact commit, ENF et manifeste ARGOS |
 | **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint`, règles `ARCH-001..004` et `ArchUnit` / `NetArchTest` |
 | **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `run_pre_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `get_audit_plan`, `record_examination`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `get_review_queue`, `export_review_sheet`, `apply_human_review`, `apply_batch_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `import_kafka_crosscheck`, `export_remediation_issues`, `validate_and_render_specs`, `generate_spec_report`, `generate_daa`, `generate_dex`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts`, `generate_dat`, `compare_dat`, `manage_dat_mapping`, `review_dat_decision`, `list_audits`, `get_audit_summary`, `get_audit_history`, `get_component_context`, `get_business_rules`, `get_documentation_impact`, `validate_dossier_consistency`, `build_architecture_graph`, `record_code_notes`, `record_application_story`, `generate_application_dossier` | Pré-collecte & pré-audit sans LLM, ingestion SARIF & croisement Kafka, revue humaine YAML/lot, export Jira/GitHub, contrôle QA bloquant, génération Word/HTML/Markdown, exports OpenAPI/Structurizr/CALM/TechDocs, Auto-DAT arc42, graphe AKM v2, impact PR `STALE` et validation croisée |
-| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`70` outils uniques, filtrables via `--toolsets`) + `12` Resources & `11` Prompts MCP natifs | Point d'entrée unique en 1 seule déclaration `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
+| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`70` outils uniques, filtrables via `--toolsets`) + `12` Resources & `12` Prompts MCP natifs | Point d'entrée unique en 1 seule déclaration `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
 
 </details>
 
@@ -156,7 +156,7 @@ flowchart LR
 - **Dossier d'exploitation (DEX) :** [`docs/dossier-exploitation.md`](docs/dossier-exploitation.md)
 - **Processus d'audit d'architecture & packs :** [`docs/audit.md`](docs/audit.md)
 - **Manifeste de supervision ARGOS :** [`docs/supervision-manifest.md`](docs/supervision-manifest.md)
-- **Contrats MCP (70 outils, 12 Resources, 11 Prompts) :** [`docs/mcp-contracts.md`](docs/mcp-contracts.md)
+- **Contrats MCP (70 outils, 12 Resources, 12 Prompts) :** [`docs/mcp-contracts.md`](docs/mcp-contracts.md)
 - **Intégration clients IA, CI/CD & Docker :** [`docs/integration-clients.md`](docs/integration-clients.md)
 - **Templates CI/CD (gouvernance PR `impact-pr` GitLab & GitHub) :** [`docs/ci-templates/README.md`](docs/ci-templates/README.md)
 - **Réglages, réponses humaines et synthèse :** [`docs/reglages-et-reponses.md`](docs/reglages-et-reponses.md)

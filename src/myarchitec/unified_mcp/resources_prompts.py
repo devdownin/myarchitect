@@ -433,6 +433,30 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         )
 
     @server.prompt(
+        name="kafka-crosscheck-audit",
+        title="Croisement code × cluster Kafka versé à l'audit",
+        description="Enchaîne kafka_topology_crosscheck (Kex), import_kafka_crosscheck et la fiche de revue humaine.",
+    )
+    def prompt_kafka_crosscheck_audit(
+        source_path: str,
+        output_dir: str = "./audit-output",
+    ) -> str:
+        return (
+            f"Croise les flux Kafka du code de `{source_path}` avec le cluster observé et verse les écarts à "
+            f"l'audit de `{output_dir}`.\n\n"
+            "Procédure :\n"
+            f"1. Si `{output_dir}/audit-results.json` n'existe pas, appelle `bootstrap_audit(source_path="
+            f"{source_path!r}, output_dir={output_dir!r}, run_tools=False)`.\n"
+            f"2. Appelle l'outil `kafka_topology_crosscheck(source_path={source_path!r}, "
+            f"audit_output_dir={output_dir!r})` de Kex : il croise le code et le cluster, puis importe "
+            "lui-même son résultat et exporte la fiche de revue. Ne recopie jamais le croisement à la main : "
+            "sans Kex, son résultat se donne à `import_kafka_crosscheck(crosscheck=..., export_sheet=True)` "
+            "tel qu'il a été rendu.\n"
+            "3. Présente les constats candidats (`human_review: pending`) et le chemin de `human-review.yml`. "
+            "Ce que `skipped` liste vient d'un relevé partiel : n'en conclus aucune absence."
+        )
+
+    @server.prompt(
         name="explain-audit",
         title="Explication pédagogique d'un audit d'architecture",
         description="Explique les résultats, le score, les preuves et les priorités d'un audit selon l'audience (technique ou CODIR).",
