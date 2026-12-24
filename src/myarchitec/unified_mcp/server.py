@@ -16,6 +16,7 @@ from myarchitec.common.mcp_transport import (
     register_health_route,
     run_mcp_server,
 )
+from myarchitec.common.tool_errors import explain_tool_failures
 from myarchitec.repo_mcp.server import (
     IMPLEMENTED_TOOLS as REPO_TOOLS,
     register_tools as register_repo_tools,
@@ -336,6 +337,7 @@ def create_unified_server(
                     del tools_dict[name]
 
     _slim_schemas(server)
+    explain_tool_failures(server)
     register_resources_and_prompts(server)
     register_health_route(server, lambda: get_unified_server_info(profile=profile, toolsets=toolsets, server=server))
     return server

@@ -19,6 +19,7 @@ from myarchitec.common.mcp_transport import (
     run_mcp_server,
 )
 from myarchitec.common.redaction import redact_text
+from myarchitec.common.tool_errors import explain_tool_failures
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .architecture import build_architecture_map
@@ -795,6 +796,7 @@ def create_server() -> MCPServer:
         ),
     )
     register_tools(server, include_server_info=True)
+    explain_tool_failures(server)
     register_health_route(server, get_server_info)
     return server
 
