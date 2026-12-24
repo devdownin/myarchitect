@@ -27,6 +27,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Pile Kex : vues des résultats et relais des livrables activés par défaut, `MYARCHITEC_TOOLSETS` pour restreindre les outils.
 
 ### Modifié
+- **Analyse plus rapide, surtout sous Windows** : le dépôt n'est identifié qu'une fois par analyse, au lieu de plusieurs dizaines, et tous les documents décrivent ainsi le même commit.
 - **Schémas redessinés.** Vues C4, contexte, conteneurs, dépendances et séquences partagent un même moteur et une même charte : une couleur par rôle, un trait pointillé pour ce qui est déduit, une légende limitée à ce qui est dessiné. Le préfixe commun des noms est retiré et annoncé, deux paquets de même nom gardent leur contexte, et un service utilisé par presque tous les autres est cité une fois au lieu d'être relié partout. Les cycles de dépendances ressortent en rouge.
 - **Schémas vectoriels dans le tableau de bord**, lisibles en mode sombre et au zoom. `architecture_map` écrit un `.svg` à côté de chaque `.png`.
 - **Police Inter livrée avec l'outil** (licence SIL OFL 1.1), dans les figures Word comme dans les pages HTML, sans appel réseau. Les textes des schémas d'architecture sont imprimés à 8 points au moins, et Word n'agrandit plus une petite figure.
