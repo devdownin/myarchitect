@@ -34,7 +34,9 @@ from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
-SCHEMA_VERSION = "1.4"
+from .supervision import supervision_advice
+
+SCHEMA_VERSION = "1.5"
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
@@ -362,6 +364,7 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         o["targets"] = sorted({t for path, t in by_file if path == o["path"]})
     k["metrics"] = extract_metrics(source_path, ref=ref, extra_excludes=extra_excludes)
     k["metrics"]["unmetered"] = _unmetered(k)
+    k["supervision_advice"] = supervision_advice(k)
     project = current_project()
     # Une personne le dit mieux que le README : sa réponse est reprise même si la question ne se posait pas.
     asked = _questions(k, declared=bool(project and project.answers.get("application.objet")))
@@ -681,6 +684,18 @@ def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         if nameless:
             rows.append([f"{len(nameless)} métrique(s) spécifique(s) sur {len(custom)} sans description.", "–", "–"])
         out += _table(["Constat", "Applications", "Preuve"], rows)
+    out += ["### Santé, journaux, traces et alertes", ""]
+    signals = (("Contrôle de santé", "health"), ("Journaux structurés", "logs"), ("Traces distribuées", "traces"))
+    rows = []
+    for title, key in signals:
+        seen_in = [a for a in apps if a["observability"][key]]
+        rows.append([title, (_app_names([a["name"] for a in seen_in], len(apps), caps.names) if many else "oui") if seen_in else "**rien lu**",
+                     _few([f"`{a['observability'][key]}`" for a in seen_in], short) or "–"])
+    for title, key in (("Sondes Kubernetes", "probes"), ("Règles d'alerte", "alerts"), ("Tableaux de bord", "dashboards")):
+        found = m["platform"][key]
+        if key != "probes" or found or m["platform"]["workloads"]:
+            rows.append([title, f"{len(found)} fichier(s)" if found else "**rien lu**", _few([f"`{e}`" for e in found], short) or "–"])
+    out += _table(["Signal", "Lu dans le dépôt", "Preuve"], rows)
     if m["unmetered"]:
         total = len(m["unmetered"])
         out += ["### Traitements sans métrique spécifique", "",
@@ -688,6 +703,38 @@ def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         out += _table(["Traitement", "Nature", "Preuve", "Mesuré par une librairie"],
                       [[f"`{x['name']}`", x["nature"], f"`{x['evidence']}`",
                         ", ".join(f"`{y.strip()}`" for y in x["covered_by"].split(",")) if x["covered_by"] else "**non**"] for x in m["unmetered"][: caps.rows]], total)
+    return out
+
+
+def _render_supervision_advice(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    """Ce qu'il faudrait superviser. Chaque titre dit « recommandation » : rien ici n'est un constat."""
+    advice = k["supervision_advice"]
+    if not advice["actions"] and not advice["indicators"]:
+        return []
+    apps = k["metrics"]["applications"]
+    many = len(apps) > 1
+
+    def where(names: Sequence[str]) -> list[str]:
+        return [_app_names(names, len(apps), 3 if caps.names else None)] if many else []
+
+    out = ["### Recommandations de supervision", "",
+           "**Ce qui suit est une recommandation de MyArchitec, pas un état des lieux.** Elle est déduite de ce que fait le code et de ce qui n'y a pas été lu. "
+           "L'équipe et l'exploitation la valident ; les seuils viennent de leurs objectifs de service et de leurs mesures.", "", advice["summary"], ""]
+    if advice["actions"]:
+        out += ["### Recommandation : mise en place, dans l'ordre", ""]
+        out += _table(["N°", "Action recommandée", "Pourquoi ici", *(["Applications"] if many else []), "Comment"],
+                      [[a["id"], a["action"], a["why"] + (f" (`{a['evidence']}`)" if a["evidence"] else ""), *where(a["apps"]), a["how"]] for a in advice["actions"]])
+    if advice["indicators"]:
+        out += ["### Recommandation : indicateurs à suivre et alertes", ""]
+        out += _table(["À surveiller", "Indicateur", *(["Applications"] if many else []), "Aujourd'hui", "Alerter quand", "Regarder d'abord"],
+                      [[i["subject"], i["indicator"], *where(i["apps"]), i["status"], i["alert"], i["first_look"]] for i in advice["indicators"]])
+    if advice["business"]:
+        rows = advice["business"][: caps.rows]
+        out += ["### Recommandation : métriques métier à ajouter", "",
+                "Les noms sont des propositions, formées sur les routes et les traitements du code. Une étiquette `resultat` (`succes`, `refus`, `erreur`) évite un nom par cas ; "
+                "un identifiant de client ou de commande n'a pas sa place dans une étiquette.", ""]
+        out += _table(["Métrique proposée", "Type", "Ce qu'elle dirait", "Où la poser"],
+                      [[f"`{b['name']}`", b["type"], b["question"], f"`{b['component']}` (`{b['evidence']}`)"] for b in rows], len(advice["business"]))
     return out
 
 
@@ -737,7 +784,7 @@ def render_daa_markdown(k: dict[str, Any], caps: Caps = PAPER) -> str:
         ("Flux principaux", _render_flows(k, caps)),
         ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
         ("Lecture du code par un LLM", _render_reading(k)),
-        ("Supervision", _render_metrics(k, caps)),
+        ("Supervision applicative", [*_render_metrics(k, caps), *_render_supervision_advice(k, caps)]),
         ("Écarts et dettes", _render_gaps(k, caps)),
         ("Réponses apportées", _render_answers(k.get("answers", []))),
         ("Questions ouvertes", ["Le code ne répond pas à ces questions. Chacune a un destinataire.", "",

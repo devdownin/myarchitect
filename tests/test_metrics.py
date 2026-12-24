@@ -181,7 +181,7 @@ def test_daa_chapitre_supervision(tmp_path: Path) -> None:
     files = generate_daa(repo, tmp_path / "out")["generated_files"]
     k = json.loads(Path(files["json"]).read_text(encoding="utf-8"))
     md, page = (Path(files[f]).read_text(encoding="utf-8") for f in ("md", "html"))
-    assert ". Supervision\n" in md and "`shop.orders`" in md and "Commandes" in md and "`channel` (web, store)" in md
+    assert ". Supervision applicative\n" in md and "`shop.orders`" in md and "Commandes" in md and "`channel` (web, store)" in md
     assert "Aucun ensemble de métriques n'est apporté" in md and ">Métriques spécifiques</h3>" in page
     assert [(x["name"], x["covered_by"]) for x in k["metrics"]["unmetered"]] == [("Nightly.run", None)]
     assert "exploitation.metriques" in {q["topic"] for q in k["questions"]}
