@@ -26,6 +26,21 @@ Exemple de lecture :
 
 Un traitement (`flow`) peut aussi porter `steps`, `preconditions`, `errors` et `postconditions`.
 
+### Lectures qui remplissent un document
+
+Quatre natures s'écrivent après les autres, car elles s'appuient dessus. Le plan de lecture donne dans `to_cover` ce qu'il reste à couvrir, et la lecture le déclare dans `covers`.
+
+| Nature | `subject` | `covers` | Ce qu'elle donne |
+|---|---|---|---|
+| `usecase` | Une intention : « Inscrire un propriétaire » | Les routes qui y servent, formulaire compris | Un seul cas d'usage au lieu d'un par URL |
+| `term` | Un mot du métier : « Propriétaire » | Ses noms dans le code (`Owner`, `owners`) | Le glossaire, et le nom des domaines |
+| `procedure` | « Démarrage complet » | `OPS-001` à `OPS-012`, `OPS-015` à `OPS-019` | Un brouillon dans le DEX |
+| `incident` | « Base inaccessible » | Un scénario du standard (`base`, `regression`…) | Un brouillon de fiche dans le DEX |
+
+L'outil refuse un cas d'usage nommé par une route, une route inconnue, un nom de code absent des lignes citées, et une commande qui vise une ressource Kubernetes absente du manifeste cité. Il refuse aussi une procédure de restauration ou de bascule : le dépôt ne dit pas comment faire.
+
+Un brouillon de DEX ne compte pas dans la note et ne lève aucun point bloquant. Le fichier `brouillons-dex.yml` les donne au format de `myarchitec.dex.yml`. Pour en adopter un, une personne le recopie, le corrige, nomme le rôle ou l'escalade, puis le teste.
+
 ## Raconter l'application
 
 Des explications séparées ne font pas comprendre une application. Quand le plan de lecture est couvert, l'agent écrit un récit :
@@ -61,9 +76,9 @@ applications:
 |---|---|
 | DAA | Objet, règles « à lire », et une section « Lecture du code par un LLM » |
 | DAT | Composants, données, sécurité, choix de conception, exploitation, points d'attention |
-| DEX | Démarrage et arrêt (rubrique 9), comportement en erreur (16.4), contrôles d'accès (18) |
+| DEX | Démarrage et arrêt (rubrique 9), comportement en erreur (16.4), brouillons de fiches (16.5) et de procédures (21), contrôles d'accès (18) |
 | Audit | Points d'attention, sécurité, erreurs, choix de conception et données, en Word, HTML et Markdown |
-| Spécifications | Objet, déroulé, erreurs, préconditions et postconditions des cas d'usage, règles métier, modes dégradés |
+| Spécifications | Objet, cas d'usage par intention, glossaire, règles métier, modes dégradés |
 | Synthèse | Objet de l'application, si personne ne l'a déclaré |
 
 Les chapitres du récit vont ici :

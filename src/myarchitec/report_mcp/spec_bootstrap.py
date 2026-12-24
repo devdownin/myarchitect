@@ -155,7 +155,8 @@ def _owner(symbol: str) -> str:
 
 def _route_segments(ep: dict[str, Any]) -> list[str]:
     route = str((ep.get("details") or {}).get("route") or "")
-    segs = [s for s in route.strip("/").split("/") if s and not s.startswith("{")]
+    # `/vets` et `/vets.html` présentent la même chose sous deux formes.
+    segs = [re.sub(r"(?<=\w)\.(?:html?|json|xml|jsp|do)$", "", s) for s in route.strip("/").split("/") if s and not s.startswith("{")]
     while segs and (segs[0].lower() == "api" or _VERSION_SEG_RE.match(segs[0])):
         segs = segs[1:]
     return segs
@@ -561,13 +562,14 @@ def _coverage(
     rule_hints: list[dict[str, Any]],
     business_rules: list[dict[str, Any]],
     ignored: list[dict[str, Any]],
+    in_intent: set[int],
 ) -> dict[str, Any]:
     """Ce qui a été trouvé et ce qui a été retenu : le brouillon dit ce qu'il a laissé de côté."""
     selected = {(uc["evidence"][0], uc["title"]) for uc in use_cases}
     families = []
     for family, label in TRIGGER_FAMILIES:
         found = [t for t in triggers if t["family"] == family]
-        kept = [t for t in found if (_fmt_ev(t["item"]), t["title"]) in selected]
+        kept = [t for t in found if id(t) in in_intent or (_fmt_ev(t["item"]), t["title"]) in selected]
         families.append({"family": family, "label": label, "found": len(found), "kept": len(kept)})
     counts = surfaces_res.get("counts") or {}
     surfaces = surfaces_res.get("surfaces") or {}
@@ -579,15 +581,60 @@ def _coverage(
     return {
         "triggers": families,
         "domains": {"found": len(ranked_domains), "kept": min(len(ranked_domains), MAX_DOMAINS)},
-        "use_cases": {"found": len(triggers), "kept": len(use_cases)},
+        "use_cases": {"found": len(triggers), "kept": sum(f["kept"] for f in families)},
         "business_rules": {"found": len(rule_hints), "kept": len(business_rules)},
         "extraction_capped": capped,
         "ignored": [{"symbol": i["symbol"], "reason": i["reason"]} for i in ignored],
         "partial": bool(capped)
-        or len(use_cases) < len(triggers)
+        or sum(f["kept"] for f in families) < len(triggers)
         or len(ranked_domains) > MAX_DOMAINS
         or len(business_rules) < len(rule_hints),
     }
+
+
+def _intents(domains: list[tuple[str, list[dict[str, Any]]]], notes: list[CodeNote]) -> list[tuple[CodeNote, list[dict[str, Any]]]]:
+    """Cas d'usage regroupés par intention : un formulaire et son enregistrement servent un seul but."""
+    cases = [n for n in notes if n.kind == "usecase"]
+    taken: set[int] = set()
+    out = []
+    for note in cases[:MAX_USE_CASES]:
+        wanted = {c.casefold() for c in note.covers}
+        mine = [t for _dom, trigs in domains for t in trigs
+                if id(t) not in taken and wanted & {str(t["label"]).casefold(), str(t["item"].get("symbol") or "").casefold()}]
+        if mine:
+            taken |= {id(t) for t in mine}
+            out.append((note, mine))
+    return out
+
+
+def _intent_case(index: int, note: CodeNote, trigs: list[dict[str, Any]], feat_of: dict[str, str]) -> dict[str, Any]:
+    feats = list(dict.fromkeys(f for t in trigs if (f := feat_of.get(t["domain"]))))
+    # Un accès lu dans le code ne s'efface pas devant une interprétation.
+    access = list(dict.fromkeys(a for t in trigs if (a := _access_text(t["item"]))))
+    actors = list(dict.fromkeys(_access_actor(t["item"]) or t["actor"] for t in trigs))
+    return {
+        "id": f"UC-{index:03d}", "feature": feats[0] if feats else None, "linked_features": feats, "title": note.subject, "info_level": level_of(note),
+        "symbol": str(trigs[0]["item"].get("symbol") or note.subject), "source_anchors": [a for t in trigs for a in _anchor_dict(t["item"])],
+        "evidence": list(dict.fromkeys([*(f"`{e}`" for e in note.evidence), *(_fmt_ev(t["item"]) for t in trigs)])),
+        "actor": ", ".join(actors), "trigger": ", ".join(f"`{t['label']}`" for t in trigs),
+        "preconditions": " ".join([*access, note.preconditions or ("" if access else "Aucune relevée dans le code.")]).strip(),
+        "main_flow": "\n".join([note.statement, *(f"{i}. {s}" for i, s in enumerate(note.steps, 1))]),
+        "error_flows": note.errors or "Aucune erreur prévue dans le code cité.", "postconditions": note.postconditions,
+    }
+
+
+def _name_domains(rows: list[dict[str, str]], domains: list[tuple[str, list[dict[str, Any]]]], intents: list[tuple[CodeNote, list[dict[str, Any]]]],
+                  notes: list[CodeNote]) -> None:
+    """Un domaine porte le mot du métier et ce qu'on y fait, au lieu d'un segment d'URL et d'un compte de routes."""
+    words = {c.casefold(): n.subject for n in notes if n.kind == "term" for c in n.covers}
+    for row, (dom, trigs) in zip(rows, domains, strict=True):
+        if word := words.get(dom.casefold()):
+            row["name"] = f"{word} (`{dom}`)"
+        mine = {id(t) for t in trigs}
+        if goals := [n.subject for n, ts in intents if mine & {id(t) for t in ts}]:
+            row["summary"] = " ; ".join(goals)
+            if not word and len(goals) == 1:
+                row["name"] = goals[0]
 
 
 def build_draft_spec_data(
@@ -672,18 +719,22 @@ def build_draft_spec_data(
         )
 
     actors, permissions = _actors_and_permissions(triggers, sec_bounds)
+    intents = _intents(kept_domains, code_notes or [])
+    in_intent = {id(t) for _n, trigs in intents for t in trigs}
+    _name_domains(func_domains, kept_domains, intents, code_notes or [])
 
     # Sélection répartie : un déclencheur par domaine à tour de rôle, au lieu des N premiers dans
     # l'ordre des fichiers, qui laissait des domaines entiers sans cas d'usage.
     selected: list[dict[str, Any]] = []
-    queues = [list(trigs) for _dom, trigs in kept_domains]
-    while len(selected) < MAX_USE_CASES and any(queues):
+    queues = [[t for t in trigs if id(t) not in in_intent] for _dom, trigs in kept_domains]
+    room = max(0, MAX_USE_CASES - len(intents))
+    while len(selected) < room and any(queues):
         for queue in queues:
-            if queue and len(selected) < MAX_USE_CASES:
+            if queue and len(selected) < room:
                 selected.append(queue.pop(0))
 
-    use_cases: list[dict[str, Any]] = []
-    for u_idx, trig in enumerate(selected, start=1):
+    use_cases: list[dict[str, Any]] = [_intent_case(u_idx, note, trigs, feat_of) for u_idx, (note, trigs) in enumerate(intents, start=1)]
+    for u_idx, trig in enumerate(selected, start=len(intents) + 1):
         linked_feat = feat_of.get(trig["domain"])
         use_cases.append(
             {
@@ -722,8 +773,14 @@ def build_draft_spec_data(
             state_machines.append({"rule": rg_id, **cand["states"]})
 
     # 6b. Scénarios Given/When/Then & tables de décision candidats (sourcés)
-    gwt_scenarios: list[dict[str, Any]] = []
-    for s_idx, ep in enumerate(endpoints[:10], start=1):
+    gwt_scenarios: list[dict[str, Any]] = [
+        {"id": f"SCN-{s_idx:03d}", "title": note.subject, "given": note.preconditions or "Aucune condition particulière.", "when": f"L'utilisateur va au bout de « {note.subject} ».",
+         "then": note.postconditions, "qualification": "INFERRED", "evidence": f"`{note.evidence[0]}`"}
+        for s_idx, (note, _trigs) in enumerate(intents[:10], start=1)
+    ]
+    told = {id(t["item"]) for _n, trigs in intents for t in trigs}
+    others = [ep for ep in endpoints if id(ep) not in told][: max(0, 10 - len(gwt_scenarios))]
+    for s_idx, ep in enumerate(others, start=len(gwt_scenarios) + 1):
         det = ep.get("details") or {}
         method = str(det.get("method") or ep.get("kind") or "ACTION")
         route = str(det.get("route") or ep.get("symbol") or "/")
@@ -905,7 +962,7 @@ def build_draft_spec_data(
                 }
             )
 
-    coverage = _coverage(surfaces_res, triggers, ranked, use_cases, rule_candidates, business_rules, ignored)
+    coverage = _coverage(surfaces_res, triggers, ranked, use_cases, rule_candidates, business_rules, ignored, in_intent)
     coverage["technical_settings"] = len(technical_settings)
     hypotheses = [
         "[DÉDUCTION] Ce brouillon initial (`spec-bootstrap`) doit être enrichi fonctionnellement par analyse des services cœur."
@@ -944,7 +1001,9 @@ def build_draft_spec_data(
         "external_systems": ext_systems,
         "context_mermaid": _build_context_mermaid(proj, topology),
         "applications": app_entries,
-        "glossary": [],
+        "glossary": [{"term": n.subject + (f" ({', '.join(f'`{c}`' for c in n.covers)})" if n.covers else ""), "definition": n.statement,
+                      "evidence": ", ".join(f"`{e}`" for e in n.evidence)}
+                     for n in sorted((n for n in code_notes or [] if n.kind == "term"), key=lambda n: n.subject.casefold())],
         "doc_code_gaps": ["Brouillon déterministe initial : vérifier la cohérence entre `README.md` et les contrôleurs/services."],
         "functional_domains": func_domains,
         "permissions_matrix": permissions,
@@ -980,12 +1039,16 @@ def _apply_code_notes(draft: dict[str, Any], notes: list[CodeNote]) -> dict[str,
     """Remplace les textes à compléter par ce que le LLM a lu ; les faits extraits (acteurs, accès, preuves) restent."""
     if not notes:
         return draft
-    used: set[str] = set()
+    used: set[str] = {n.id for n in notes if n.kind == "term"}
+    by_intent = {n.subject: n.id for n in notes if n.kind == "usecase"}
 
     def proof(own: list[str], note: CodeNote) -> list[str]:
         return list(dict.fromkeys([*own, *(f"`{e}`" for e in note.evidence)]))
 
     for uc in draft["use_cases"]:
+        if uc["title"] in by_intent:
+            used.add(by_intent[uc["title"]])
+            continue
         anchor = next((f"{a['file']}:{a['start_line']}-{a['end_line']}" for a in uc.get("source_anchors") or []), "")
         # Le titre porte la route, que le plan de lecture prend pour sujet.
         names = [uc["symbol"], uc["title"], uc["trigger"], *re.findall(r"`([^`]+)`", f"{uc['title']} {uc['trigger']}")]

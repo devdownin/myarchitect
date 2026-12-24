@@ -16,6 +16,7 @@ L'analyse statique propose des constats à partir de règles générales. Elle n
 | `nuanced` | Vrai, mais de portée différente | Pourquoi, correction, criticité proposée |
 | `refuted` | Faux dans ce code | Pourquoi, et la recherche qui le montre |
 | `nothing_found` | Exigence : aucune preuve après recherche | Textes cherchés et conclusion |
+| `not_applicable` | Exigence : l'application n'emploie pas la technique visée | Pourquoi, et des textes dont aucun n'existe dans le dépôt |
 
 Une preuve trouvée pour une exigence s'enregistre par `set_compliance_status`.
 
@@ -24,6 +25,12 @@ Une preuve trouvée pour une exigence s'enregistre par `set_compliance_status`.
 Pour un constat élevé ou critique, et pour tout avis qui atténue ou écarte, l'agent donne au moins deux textes qui contrediraient le constat. MyArchitec les cherche lui-même dans le code et publie le nombre de résultats. L'agent ne peut donc pas annoncer une recherche qu'il n'a pas faite.
 
 L'outil refuse aussi un extrait absent des lignes citées, un secret, et une explication recopiée du catalogue des règles.
+
+## Les exigences « sans objet »
+
+Une exigence sur la messagerie n'a pas de sens pour une application sans broker. L'agent peut alors proposer `not_applicable`. L'outil refuse si l'un des textes cherchés existe dans le dépôt, ou si le référentiel applique l'exigence à toute application.
+
+La proposition ne change pas le statut. Elle est rangée à part dans `questions.md`, et la synthèse demande de la confirmer. Une personne le fait avec le statut `not_applicable` dans `myarchitec.answers.yml` ou dans le Studio.
 
 ## Dans les livrables
 

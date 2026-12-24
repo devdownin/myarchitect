@@ -14,7 +14,7 @@ from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, r
 from .application_map import KIND_FR, application_view, map_root, source_label
 from .reading_plan import source_reader
 
-_TELLING = ("purpose", "exchange", "flow", "rule", "decision", "risk", "error", "security", "data", "component", "operation")
+_TELLING = ("purpose", "exchange", "flow", "rule", "decision", "risk", "error", "security", "data", "component", "operation", "term", "usecase")
 
 
 def _pick(amap: dict[str, Any], application: str) -> str:
@@ -43,6 +43,7 @@ def story_brief(source_path: str | Path, output_dir: str | Path, *, application:
     if name:
         paths = tuple(p["path"] + "/" for p in view["parts"])
         notes = [n for n in notes if any(p.startswith(paths) for p, _s, _e in n.ranges())]
+    notes = [n for n in notes if n.kind in _TELLING]  # une procédure d'exploitation ne se raconte pas
     notes.sort(key=lambda n: (_TELLING.index(n.kind), n.subject.casefold()))
     page = paginate_items(notes, cursor=cursor, limit=min(max(1, limit), 60))
     missing = story.missing() if story else list(CHAPTERS)

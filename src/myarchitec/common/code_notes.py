@@ -7,7 +7,7 @@ personne : une citation exacte ne prouve pas que l'interprétation est juste.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date
 import hashlib
 import json
@@ -26,18 +26,31 @@ MAX_NOTES = 400
 MAX_RANGE = 400
 MIN_QUOTE = 8
 
-NoteKind = Literal["purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "operation", "risk"]
+NoteKind = Literal["purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "operation", "risk",
+                   "usecase", "term", "procedure", "incident"]
 KIND_TITLES: dict[str, str] = {
     "purpose": "Objet de l'application", "component": "Rôle des composants", "exchange": "Échanges entre composants", "flow": "Déroulement des flux", "rule": "Règles métier",
     "data": "Données", "error": "Comportement en erreur", "security": "Sécurité", "decision": "Choix de conception visibles dans le code",
     "operation": "Exploitation", "risk": "Points d'attention",
+    "usecase": "Cas d'usage", "term": "Vocabulaire métier", "procedure": "Brouillons de procédures", "incident": "Brouillons de fiches d'incident",
 }
 # Ce que chaque document reprend : la même lecture sert partout où elle est utile.
 DOCUMENT_KINDS: dict[str, tuple[str, ...]] = {
-    "daa": ("purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "risk"),
+    "daa": ("purpose", "term", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "risk"),
     "dat": ("component", "exchange", "data", "security", "decision", "operation", "risk"),
     "audit": ("risk", "exchange", "security", "error", "decision", "data"),
 }
+# Ce qu'une lecture doit porter pour être utile : une procédure sans contrôle de réussite ne se suit pas.
+_REQUIRED: dict[str, tuple[str, ...]] = {
+    "usecase": ("covers", "steps", "postconditions"),
+    "term": ("covers",),
+    "procedure": ("covers", "steps", "postconditions", "errors"),
+    "incident": ("covers", "steps", "postconditions"),
+}
+_MIN_STEPS = {"usecase": 1, "procedure": 2, "incident": 2}
+# Le sujet d'un cas d'usage est une intention (« Inscrire un propriétaire »), pas une route ni une méthode.
+_ROUTE_RE = re.compile(r"/|^(?:GET|POST|PUT|PATCH|DELETE)\b|\w\.\w|[{}()_]")
+_RESOURCE_RE = re.compile(r"\b(?:deployments?|deploy|statefulsets?|sts|daemonsets?|ds|services?|svc|secrets?|configmaps?|cm|ingress|jobs?|cronjobs?|pods?|po)/([a-z0-9][a-z0-9.-]*)")
 CERTAINTY_FR = {"fact": "lu dans le code", "deduction": "déduit", "hypothesis": "hypothèse"}
 _REF_RE = re.compile(r"^(?P<path>[^:]+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
 
@@ -60,6 +73,7 @@ class CodeNote(BaseModel):
     steps: list[str] = Field(default_factory=list, max_length=12, description="Étapes d'un flux, dans l'ordre d'exécution.")
     errors: str = Field(default="", max_length=600)
     postconditions: str = Field(default="", max_length=400)
+    covers: list[str] = Field(default_factory=list, max_length=40, description="Ce que la lecture couvre : routes d'un cas d'usage, noms du code d'un terme, OPS-… ou scénario d'incident.")
     # Écrits par l'outil, jamais repris de l'appelant.
     digests: list[str] = Field(default_factory=list)
     reader: str = ""
@@ -80,6 +94,14 @@ class CodeNote(BaseModel):
         if any(len(s) > 300 for s in steps):
             raise ValueError("une étape dépasse 300 caractères")
         return steps
+
+    @field_validator("covers")
+    @classmethod
+    def _short_names(cls, value: list[str]) -> list[str]:
+        names = list(dict.fromkeys(" ".join(v.split()) for v in value if v.strip()))
+        if any(len(n) > 200 for n in names):
+            raise ValueError("un nom dépasse 200 caractères")
+        return names
 
     @field_validator("evidence")
     @classmethod
@@ -108,6 +130,25 @@ def parse_ref(ref: str) -> tuple[str, int, int]:
     if end - start >= MAX_RANGE:
         raise ValueError(f"`{ref}` cite {end - start + 1} lignes ; {MAX_RANGE} au plus, viser les lignes utiles")
     return path, start, end
+
+
+def _check_shape(note: CodeNote, texts: Sequence[str]) -> None:
+    """Règles propres aux lectures qui remplissent une partie précise d'un document."""
+    if missing := [f for f in _REQUIRED.get(note.kind, ()) if not getattr(note, f)]:
+        raise ValueError(f"`{note.kind}` demande aussi : {', '.join(f'`{f}`' for f in missing)}")
+    if note.covers and note.kind not in _REQUIRED:
+        raise ValueError(f"`covers` ne sert que pour {', '.join(_REQUIRED)}")
+    if len(note.steps) < _MIN_STEPS.get(note.kind, 0):
+        raise ValueError(f"`{note.kind}` demande au moins {_MIN_STEPS[note.kind]} étapes")
+    if note.kind == "usecase" and _ROUTE_RE.search(note.subject):
+        raise ValueError("`subject` d'un cas d'usage : l'intention de l'utilisateur, avec un verbe (« Inscrire un propriétaire »), pas une route")
+    cited = "\n".join(texts)
+    if note.kind == "term" and (absent := [c for c in note.covers if not re.search(rf"\b{re.escape(c)}\b", cited, re.I)]):
+        raise ValueError(f"nom(s) absent(s) des lignes citées : {', '.join(absent)}")
+    if note.kind in ("procedure", "incident"):
+        named = {m for x in [*note.steps, note.postconditions, note.errors] for m in _RESOURCE_RE.findall(x)}
+        if absent := sorted(n for n in named if not re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", cited)):
+            raise ValueError(f"ressource(s) absente(s) des lignes citées : {', '.join(absent)} ; citer le manifeste, ou écrire `<nom>`")
 
 
 def _lines(raw: bytes) -> list[str]:
@@ -150,7 +191,7 @@ def quoted(quote: str, texts: Iterable[str]) -> bool:
 
 def check_note(raw: dict[str, Any], read: Reader, *, reader: str = "", today: date | None = None) -> CodeNote:
     """Valide une lecture contre le code réel ; ``ValueError`` dit à l'agent ce qu'il doit corriger."""
-    allowed = {"kind", "subject", "statement", "evidence", "quote", "certainty", "preconditions", "steps", "errors", "postconditions"}
+    allowed = {"kind", "subject", "statement", "evidence", "quote", "certainty", "preconditions", "steps", "errors", "postconditions", "covers"}
     if unknown := sorted(set(raw) - allowed):
         raise ValueError(f"champ(s) inconnu(s) : {', '.join(unknown)}")
     try:
@@ -163,7 +204,8 @@ def check_note(raw: dict[str, Any], read: Reader, *, reader: str = "", today: da
         raise ValueError(f"`quote` : {MIN_QUOTE} caractères au moins")
     if not quoted(quote, [text for _ref, _digest_, text in found]):
         raise ValueError("`quote` ne se trouve pas dans les lignes citées : relire le passage et copier le texte exact")
-    if leak := contains_unredacted_secret(" ".join([note.subject, note.statement, note.quote, note.preconditions, note.errors, note.postconditions, *note.steps])):
+    _check_shape(note, [text for _ref, _digest_, text in found])
+    if leak := contains_unredacted_secret(" ".join([note.subject, note.statement, note.quote, note.preconditions, note.errors, note.postconditions, *note.steps, *note.covers])):
         raise ValueError(f"secret en clair ({', '.join(leak)}) : le décrire sans le citer")
     return note.model_copy(update={"id": _note_id(note.kind, note.subject), "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "quote": quote,
                                    "reader": " ".join(reader.split())[:80], "recorded_on": (today or date.today()).isoformat()})
@@ -189,7 +231,7 @@ def save_notes(folder: str | Path, notes: Iterable[CodeNote]) -> Path:
     return path
 
 
-def record_notes(folder: str | Path, raws: Sequence[dict[str, Any]], read: Reader, *, reader: str = "") -> dict[str, Any]:
+def record_notes(folder: str | Path, raws: Sequence[dict[str, Any]], read: Reader, *, reader: str = "", blocked: Mapping[int, str] | None = None) -> dict[str, Any]:
     """Ajoute ou remplace des lectures. Une lecture fautive est refusée sans arrêter les autres."""
     book = {n.id: n for n in load_notes(folder)}
     accepted: list[str] = []
@@ -198,6 +240,8 @@ def record_notes(folder: str | Path, raws: Sequence[dict[str, Any]], read: Reade
         try:
             if not isinstance(raw, dict):
                 raise ValueError("un objet est attendu")
+            if blocked and i in blocked:
+                raise ValueError(blocked[i])
             note = check_note(raw, read, reader=reader)
             old = book.get(note.id)
             if old and old.review == "rejected" and old.digests == note.digests:
