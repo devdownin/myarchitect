@@ -29,6 +29,7 @@ from myarchitec.common.labels import (
 from myarchitec.common.models import AuditResults, ComplianceStatus, Finding
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret_in_html
+from myarchitec.common.visual_theme import page_svg
 from myarchitec.repo_mcp.kafka_flow import kafka_client_tables, kafka_flow_table, load_kafka_flow
 
 from .docx_theme import clean_md_inline
@@ -424,7 +425,7 @@ _BASE_CSS = """
   body.dark-mode .cat-banner-nv {{ background: #1E293B; border-color: #475569; }}
   * {{ box-sizing: border-box; }}
   html {{ scroll-behavior: smooth; }}
-  body {{ margin: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }}
+  body {{ margin: 0; font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }}
   header {{ background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 20px 32px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }}
   header h1 {{ margin: 0; font-size: 1.45rem; }}
   header .sub {{ font-size: 0.9rem; opacity: 0.9; margin-top: 4px; }}
@@ -461,6 +462,7 @@ _BASE_CSS = """
   h2 {{ margin-top: 0; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; font-size: 1.15rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
   .count-pill {{ font-size: 0.78rem; font-weight: 600; background: var(--code-bg); color: var(--muted); border: 1px solid var(--border); padding: 2px 9px; border-radius: 10px; }}
   .vis-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }}
+  .vis-grid.vis-wide {{ grid-template-columns: minmax(0, 1fr); }}
   .vis-card {{ border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--card); text-align: center; }}
   .vis-card h4 {{ margin: 0 0 8px 0; color: var(--secondary); font-size: 0.95rem; }}
   .vis-card img {{ max-width: 100%; height: auto; cursor: zoom-in; border-radius: 4px; background: #fff; }}
@@ -503,7 +505,7 @@ _BASE_CSS = """
   .cov-bar span {{ display: block; height: 100%; }}
   .cov-legend {{ display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8rem; color: var(--muted); }}
   .cov-legend i {{ display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }}
-  .seg-c {{ background: #16A34A; }} .seg-p {{ background: #F59E0B; }} .seg-n {{ background: #DC2626; }} .seg-a {{ background: #94A3B8; }}
+  .seg-c {{ background: #0E9F7E; }} .seg-p {{ background: #F2A600; }} .seg-n {{ background: #C2263B; }} .seg-a {{ background: #94A3B8; }}
   .seg-v {{ background: repeating-linear-gradient(45deg, #E2E8F0 0 4px, #CBD5E1 4px 8px); }}
   .chips {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }}
   .chip {{ background: var(--card); color: var(--primary); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-weight: 600; font-size: 0.82rem; cursor: pointer; }}
@@ -536,7 +538,7 @@ _BASE_CSS = """
   .hbar .trk {{ display: flex; height: 12px; border-radius: 4px; overflow: hidden; background: var(--code-bg); }}
   .hbar .trk span {{ display: block; height: 100%; }}
   .hbar .num {{ text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }}
-  .sev-critical {{ background: #7F1D1D; }} .sev-high {{ background: #DC2626; }} .sev-medium {{ background: #F59E0B; }} .sev-low {{ background: #60A5FA; }} .sev-info {{ background: #94A3B8; }}
+  .sev-critical {{ background: #7F1D2D; }} .sev-high {{ background: #C2263B; }} .sev-medium {{ background: #F2A600; }} .sev-low {{ background: #60A5FA; }} .sev-info {{ background: #94A3B8; }}
   .vis-hint {{ font-size: 0.76rem; color: var(--muted); margin-top: 8px; }}
   .empty-state {{ padding: 14px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); }}
   .tab-btn:focus-visible, .btn-sm:focus-visible, .btn-cta:focus-visible, .btn-toolbar:focus-visible {{ outline: 3px solid #FACC15; outline-offset: 2px; }}
@@ -1253,6 +1255,11 @@ def build_html_dashboard(
             )
 
     for diag in diagram_paths:
+        screen = diag.with_suffix(".svg")
+        if screen.is_file():
+            label = _diagram_label(diag.stem)
+            diagram_cards.append(f'<div class="vis-card"><h4>{_esc(label)}</h4>{page_svg(screen.read_text(encoding="utf-8"), label)}</div>')
+            continue
         uri = _img_data_uri(diag)
         if uri:
             label = _diagram_label(diag.stem)
@@ -1542,7 +1549,7 @@ def build_html_dashboard(
                 c4_svg_count = len(svgs)
                 if svgs:
                     c4_interactive_html = (
-                        '<div class="vis-grid" id="c4InteractiveGrid">'
+                        '<div class="vis-grid vis-wide" id="c4InteractiveGrid">'
                         + "".join(svgs)
                         + "</div>"
                     )
@@ -1642,7 +1649,7 @@ def build_html_dashboard(
     {f'''<section id="sec-architecture">
       <h2>Architecture existante <span class="count-pill">{arch_diagram_total} diagramme(s)</span></h2>
       {c4_interactive_html}
-      <div class="vis-grid">{''.join(diagram_cards)}</div>
+      <div class="vis-grid vis-wide">{''.join(diagram_cards)}</div>
     </section>''' if (diagram_cards or c4_interactive_html) else ''}
     {kafka_html}
     {_code_notes_html(code_notes)}

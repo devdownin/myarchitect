@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import nullcontext
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import json
 import re
 import shutil
@@ -19,9 +19,9 @@ from myarchitec.common.scan_cache import digest, remember, tree_digest
 
 from .dependencies import extract_dependency_graph
 from .diagram_renderer import (
-    render_containers_diagram_png,
-    render_context_diagram_png,
-    render_dependency_graph_png,
+    render_containers_diagram,
+    render_context_diagram,
+    render_dependency_graph,
 )
 from .inventory import collect_repository_inventory
 from .kafka_flow import extract_kafka_flow
@@ -176,6 +176,51 @@ def _scan_layers(root_path: Path, extra_excludes: Sequence[str]) -> tuple[list[d
     return entry_points, outbound_integrations, layer_counts, layer_leaks
 
 
+def _module_dirs(inventory: dict[str, Any]) -> dict[str, str]:
+    """Dossier de chaque module, lu dans l'inventaire. Le nom vient du manifeste."""
+    out: dict[str, str] = {}
+    for kind in ("maven", "gradle", "dotnet_projects", "node"):
+        for m in inventory.get("modules", {}).get(kind, []):
+            if m.get("name") and m.get("path"):
+                out.setdefault(str(m["name"]), str(PurePosixPath(m["path"]).parent))
+    return out
+
+
+def _drawn_modules(inventory: dict[str, Any], nodes: list[str], edges: list[dict[str, str]]) -> tuple[list[str], list[dict[str, str]]]:
+    """Un dossier qui porte deux manifestes (Maven et Gradle) est un seul module, dessiné une fois sous le nom Maven."""
+    dirs = _module_dirs(inventory)
+    first: dict[str, str] = {}
+    for name, folder in dirs.items():
+        if name in nodes:
+            first.setdefault(folder, name)
+    alias = {n: first.get(dirs.get(n, ""), n) for n in nodes}
+    pairs = dict.fromkeys((alias[e["from"]], alias[e["to"]]) for e in edges if e["from"] in alias and e["to"] in alias)
+    return list(dict.fromkeys(alias.values())), [{"from": a, "to": b} for a, b in pairs if a != b]
+
+
+def _module_owners(inventory: dict[str, Any], modules: list[str]) -> dict[str, list[str]]:
+    """Modules dont un fichier cite chaque base ou broker. Un fichier appartient au module le plus profond qui le contient.
+
+    Un module qui en contient d'autres n'est retenu que si aucun d'eux n'est cité : sa preuve est souvent un fichier commun.
+    """
+    dirs = _module_dirs(inventory)
+    parts = {m: () if dirs[m] == "." else PurePosixPath(dirs[m]).parts for m in modules if m in dirs}
+    parents = {m for m, p in parts.items() if any(o != m and q != p and q[: len(p)] == p for o, q in parts.items())}
+    out: dict[str, list[str]] = {}
+    for item in [*inventory.get("datastores", []), *inventory.get("brokers", [])]:
+        users: set[str] = set()
+        for f in item.get("evidence_files", []):
+            path = PurePosixPath(f).parts
+            inside = [m for m, p in parts.items() if path[: len(p)] == p]
+            depth = max((len(parts[m]) for m in inside), default=0)
+            users |= {m for m in inside if len(parts[m]) == depth}
+        users = users - parents or users
+        if parents and users <= parents:
+            users = set()  # fichier commun (Compose, Helm) : il ne dit pas quel module s'en sert
+        out[item["name"]] = [m for m in modules if m in users] if len(modules) > 1 else modules[:1] or ["app"]
+    return out
+
+
 def _forget_previous_sequences(out: Path, diagrams_dir: Path, slugs: list[str]) -> None:
     """Retire les séquences que l'outil avait dessinées et ne retient plus. Celles d'un auditeur ne sont pas touchées."""
     listing = out / "work" / "generated-sequences.json"
@@ -185,7 +230,7 @@ def _forget_previous_sequences(out: Path, diagrams_dir: Path, slugs: list[str]) 
         old = []
     for slug in old if isinstance(old, list) else []:
         if slug not in slugs and re.fullmatch(r"[a-z0-9-]+", str(slug)):
-            for suffix in (".mmd", ".png"):
+            for suffix in (".mmd", ".png", ".svg"):
                 (diagrams_dir / f"sequence-{slug}{suffix}").unlink(missing_ok=True)
     listing.write_text(json.dumps(slugs), encoding="utf-8")
 
@@ -227,6 +272,8 @@ def build_architecture_map(
     module_nodes: list[str] = module_graph.get("nodes", [])
     module_edges: list[dict[str, str]] = module_graph.get("edges", [])
 
+    drawn_nodes, drawn_edges = _drawn_modules(inventory, module_nodes, module_edges)
+
     # Inférence prudente du style architectural
     if len(module_nodes) > 1:
         style_hypothesis = f"Système multi-modules ({len(module_nodes)} modules détectés)"
@@ -257,26 +304,26 @@ def build_architecture_map(
 
     # Génération containers.mmd
     cnt_lines = ["flowchart TD"]
-    if module_nodes:
-        for mod in module_nodes:
+    if drawn_nodes:
+        for mod in drawn_nodes:
             cnt_lines.append(f'    {_safe_id(mod)}["{mod}"]')
-        for edge in module_edges:
+        for edge in drawn_edges:
             cnt_lines.append(f"    {_safe_id(edge['from'])} --> {_safe_id(edge['to'])}")
     else:
         cnt_lines.append(f'    app["{project_label}"]')
 
-    anchor = _safe_id(module_nodes[0]) if module_nodes else "app"
+    owners = _module_owners(inventory, drawn_nodes)
     for ds in inventory.get("datastores", []):
         ds_id = _safe_id(f"ds_{ds['name']}")
         cnt_lines.append(f'    {ds_id}[("{ds["name"]}")]')
-        cnt_lines.append(f"    {anchor} -.-> {ds_id}")
+        cnt_lines += [f"    {_safe_id(m) if drawn_nodes else 'app'} --> {ds_id}" for m in owners.get(ds["name"], [])]
     for br in inventory.get("brokers", []):
         br_id = _safe_id(f"br_{br['name']}")
         cnt_lines.append(f'    {br_id}[["{br["name"]}"]]')
-        cnt_lines.append(f"    {anchor} -.-> {br_id}")
+        cnt_lines += [f"    {_safe_id(m) if drawn_nodes else 'app'} --> {br_id}" for m in owners.get(br["name"], [])]
     containers_mmd = "\n".join(cnt_lines) + "\n"
 
-    artifacts: dict[str, Any] = {"mmd_files": [], "png_files": [], "limitations": []}
+    artifacts: dict[str, Any] = {"mmd_files": [], "png_files": [], "svg_files": [], "limitations": []}
     if output_dir is not None:
         out = prepare_output_dir(
             Path(output_dir),
@@ -321,51 +368,48 @@ def build_architecture_map(
                 if mmdc_ok:
                     artifacts["renderer"] = "mmdc"
 
-            if not mmdc_ok:
-                ctx_png = render_context_diagram_png(
-                    project_name=project_label,
-                    datastores=inventory.get("datastores", []),
-                    brokers=inventory.get("brokers", []),
-                    has_external_http=any(o["kind"] == "http_client" for o in outbound_integrations),
-                    output_path=diagrams_dir / "context.png",
+            # Le SVG est la version écran, pour les pages HTML : texte net, et couleurs qui suivent le mode sombre.
+            for suffix, key in ((".png", "png_files"), (".svg", "svg_files")):
+                if not mmdc_ok:
+                    artifacts[key] += [
+                        str(render_context_diagram(
+                            project_name=project_label,
+                            datastores=inventory.get("datastores", []),
+                            brokers=inventory.get("brokers", []),
+                            has_external_http=any(o["kind"] == "http_client" for o in outbound_integrations),
+                            output_path=diagrams_dir / f"context{suffix}",
+                        )),
+                        str(render_containers_diagram(
+                            module_nodes=drawn_nodes or [project_label],
+                            module_edges=drawn_edges,
+                            module_cycles=module_graph.get("cycles", []),
+                            datastores=inventory.get("datastores", []),
+                            brokers=inventory.get("brokers", []),
+                            owners=owners if drawn_nodes else {k: [project_label] for k in owners},
+                            output_path=diagrams_dir / f"containers{suffix}",
+                        )),
+                    ]
+                    artifacts["renderer"] = "native_matplotlib"
+
+                # Toujours générer le graphe de dépendances analytique (packages ou modules)
+                pkg_graph = dep_graph.get("package_graph", {})
+                target_graph = pkg_graph if pkg_graph.get("nodes") else module_graph
+                dep = render_dependency_graph(
+                    nodes=target_graph.get("nodes", []),
+                    edges=target_graph.get("edges", []),
+                    cycles=target_graph.get("cycles", []),
+                    metrics=target_graph.get("metrics", []),
+                    output_path=diagrams_dir / f"dependency-graph{suffix}",
                 )
-                cnt_png = render_containers_diagram_png(
-                    project_name=project_label,
-                    module_nodes=module_nodes,
-                    module_edges=module_edges,
-                    module_cycles=module_graph.get("cycles", []),
-                    datastores=inventory.get("datastores", []),
-                    brokers=inventory.get("brokers", []),
-                    output_path=diagrams_dir / "containers.png",
-                )
-                artifacts["png_files"].extend([str(ctx_png), str(cnt_png)])
-                artifacts["renderer"] = "native_matplotlib"
+                if dep is not None:
+                    artifacts[key].append(str(dep))
 
-            # Toujours générer le graphe de dépendances analytique (packages ou modules)
-            pkg_graph = dep_graph.get("package_graph", {})
-            target_graph = pkg_graph if pkg_graph.get("nodes") else module_graph
-            dep_title = (
-                "Graphe des dépendances internes (packages/namespaces)"
-                if pkg_graph.get("nodes")
-                else "Graphe des dépendances entre modules"
-            )
-            dep_png = render_dependency_graph_png(
-                nodes=target_graph.get("nodes", []),
-                edges=target_graph.get("edges", []),
-                cycles=target_graph.get("cycles", []),
-                metrics=target_graph.get("metrics", []),
-                title=dep_title,
-                output_path=diagrams_dir / "dependency-graph.png",
-            )
-            if dep_png is not None:
-                artifacts["png_files"].append(str(dep_png))
+                for flow in critical_flows:
+                    # Même dessin que le DAA : la boîte s'adapte au nom, qui n'est jamais tronqué.
+                    from myarchitec.daa.figures import render_figure
 
-            for flow in critical_flows:
-                # Même dessin que le DAA : la boîte s'adapte au nom, qui n'est jamais tronqué.
-                from myarchitec.daa.figures import render_figure
-
-                for fig in render_figure(flow["mermaid"], diagrams_dir / f"sequence-{flow['slug']}.png"):
-                    artifacts["png_files"].append(str(fig.path))
+                    for fig in render_figure(flow["mermaid"], diagrams_dir / f"sequence-{flow['slug']}{suffix}"):
+                        artifacts[key].append(str(fig.path))
 
     # Flux Kafka : lus dans le code, pas déduits du manifeste — un module peut employer spring-kafka
     # par un parent ou une BOM que l'inventaire ne voit pas. Sans aucun échange, ni fichier ni section.

@@ -16,7 +16,10 @@ from pathlib import Path
 import re
 from typing import Literal
 
-SHARED_DARK_AND_PRINT_CSS = """
+from myarchitec.common.visual_theme import dark_figures_css, font_face_css
+
+SHARED_DARK_AND_PRINT_CSS = font_face_css() + dark_figures_css() + """
+  .vis-card, .c4-card, .figure { overflow-x: auto; }
   body.dark-mode { --primary: #60A5FA; --secondary: #93C5FD; --bg: #0F172A; --card: #1E293B; --border: #334155; --text: #F1F5F9; --muted: #94A3B8; --even: #0B1220; --code-bg: #0B1220; }
   .portal-cross-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
   .portal-cross-link { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; color: #E2E8F0; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28); text-decoration: none; }

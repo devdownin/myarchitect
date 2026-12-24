@@ -12,7 +12,7 @@ from docx.shared import Pt
 
 from myarchitec.daa.blocks import split_cells
 from myarchitec.daa.docx import PAGE_CM, breakable, column_widths
-from myarchitec.daa.figures import DiagramEdge, DiagramNode, render_split
+from myarchitec.daa.figures import render_split
 from myarchitec.report_mcp.docx_theme import (
     add_callout_box,
     add_cover_page,
@@ -30,12 +30,11 @@ from myarchitec.report_mcp.docx_theme import (
 )
 from myarchitec.report_mcp.template_builder import build_default_template, default_template_path
 
+from .c4_builder import STATUS_FR, c4_drawing
 from .models import ArchitectureKnowledgeModel, C4DiagramSpec
 
 DOC_TITLE = "Dossier d'architecture technique"
-STATUS_FR = {"DECLARED": "déclaré", "OBSERVED": "observé", "INFERRED": "déduit", "TO_CONFIRM": "à confirmer"}
-LEGEND = ("Vert : déclaré dans le dépôt ; bleu : observé dans un environnement ; jaune : déduit de l'analyse ; gris : à confirmer. "
-          "Un trait pointillé est un lien déduit ou à confirmer.")
+LEGEND = "La couleur donne le rôle de chaque élément. Un trait pointillé est un lien déduit ou à confirmer."
 SEMANTIC_HEADERS = {"Sévérité", "Criticité", "Gravité"}
 
 
@@ -112,12 +111,8 @@ def _relations(spec: C4DiagramSpec) -> list[str]:
 
 
 def _figures(spec: C4DiagramSpec, folder: Path, prefix: str, landscape: bool) -> list[Any]:
-    known = {e.id for e in spec.elements}
-    return render_split(
-        [DiagramNode(e.id, e.name, " · ".join(x for x in (e.technology, STATUS_FR[e.status]) if x), e.status) for e in spec.elements],
-        [DiagramEdge(r.source_id, r.target_id, r.status not in ("DECLARED", "OBSERVED"), r.source_id)
-         for r in spec.relations if {r.source_id, r.target_id} <= known],
-        folder, prefix, landscape=landscape, max_edges=40)
+    nodes, edges, legend = c4_drawing(spec)
+    return render_split(nodes, edges, folder, prefix, landscape=landscape, max_edges=40, legend=legend)
 
 
 def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir: Path) -> dict[str, Any]:

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score
+from myarchitec.common.visual_theme import font_face_css
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
 
 
@@ -424,7 +425,8 @@ def render_reports_gallery_html(
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MyArchitec — Galerie des livrables</title>
 <style>
-  body {{ margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #F8FAFC; color: #1E293B; }}
+  {font_face_css()}
+  body {{ margin: 0; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #F8FAFC; color: #1E293B; }}
   header {{ background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }}
   header h1 {{ margin: 0; font-size: 1.4rem; }}
   main {{ max-width: 1220px; margin: 24px auto; padding: 0 20px; }}

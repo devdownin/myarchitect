@@ -14,7 +14,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import html
+from pathlib import Path
 import re
+import tempfile
 from typing import Any
 
 from .models import C4DiagramSpec, C4Element, C4Relation
@@ -380,224 +382,57 @@ def build_c4_diagrams(
     return diagrams
 
 
-_SVG_STATUS_STYLE: dict[str, tuple[str, str, str, str]] = {
-    # status -> (fill, stroke, text_color, dasharray)
-    "DECLARED": ("#DCFCE7", "#166534", "#14532D", ""),
-    "OBSERVED": ("#DBEAFE", "#1D4ED8", "#1E3A8A", ""),
-    "INFERRED": ("#FEF3C7", "#B45309", "#78350F", ""),
-    "TO_CONFIRM": ("#F1F5F9", "#64748B", "#334155", "5 4"),
-}
+STATUS_FR = {"DECLARED": "déclaré", "OBSERVED": "observé", "INFERRED": "déduit", "TO_CONFIRM": "à confirmer"}
+_KIND_ROLE = {"database": "database", "broker": "topic", "person": "link", "external_system": "link", "edge_gateway": "link", "component": "component"}
+C4_LINES = "arrow=Lien déclaré ou observé|soft=Lien déduit ou à confirmer"
 
 
-def _semantic_svg_columns(spec: C4DiagramSpec) -> list[tuple[str | None, list[C4Element]]]:
-    """Organise les éléments C4 en colonnes sémantiques lisibles (évite les piles géantes)."""
-    if spec.level == "context":
-        col0 = [e for e in spec.elements if e.kind in ("person", "edge_gateway")]
-        col1 = [e for e in spec.elements if e.kind == "system"]
-        col2 = [e for e in spec.elements if e not in col0 and e not in col1]
-        cols: list[tuple[str | None, list[C4Element]]] = []
-        if col0:
-            cols.append(("Acteurs & Accès", col0))
-        if col1:
-            cols.append((col1[0].boundary or "Système cible", col1))
-        if col2:
-            if len(col2) > 6:
-                mid = (len(col2) + 1) // 2
-                cols.append(("Systèmes externes (1/2)", col2[:mid]))
-                cols.append(("Systèmes externes (2/2)", col2[mid:]))
-            else:
-                cols.append(("Systèmes externes", col2))
-        return cols
+def c4_drawing(spec: C4DiagramSpec) -> tuple[list[Any], list[Any], str]:
+    """Nœuds, liens et légende d'un diagramme C4, communs au SVG et à Word.
 
-    if spec.level == "container":
-        conts = [e for e in spec.elements if e.kind == "container"]
-        dbs = [e for e in spec.elements if e.kind == "database"]
-        rest = [e for e in spec.elements if e not in conts and e not in dbs]
-        cols = []
-        if conts:
-            if len(conts) > 6:
-                mid = (len(conts) + 1) // 2
-                b_lbl = conts[0].boundary or "Conteneurs"
-                cols.append((f"{b_lbl} (1/2)", conts[:mid]))
-                cols.append((f"{b_lbl} (2/2)", conts[mid:]))
-            else:
-                cols.append((conts[0].boundary or "Conteneurs", conts))
-        if dbs:
-            cols.append(("Persistance / BDD", dbs))
-        if rest:
-            cols.append(("Brokers & Externes", rest))
-        return cols
+    La couleur dit le rôle ; la provenance se lit dans le trait et dans la note. Une provenance commune à tous les
+    éléments et un préfixe commun à tous les services sont dits une seule fois, dans la légende.
+    """
+    from myarchitec.common.diagram_labels import shared_prefix, shared_services, users_note
+    from myarchitec.daa.figures import DiagramEdge, DiagramNode
 
-    if spec.level == "deployment":
-        cols = []
-        for label, kinds in (("Exposition", ("external_system",)), ("Charges", ("container",)),
-                             ("Données et messages", ("database", "broker"))):
-            els = [e for e in spec.elements if e.kind in kinds]
-            for i in range(0, len(els), 8):
-                cols.append((label if i == 0 else f"{label} (suite)", els[i : i + 8]))
-        return cols
-
-    # Component : grille multi-colonnes (max 5 éléments par colonne)
-    cols = []
-    chunk = 5
-    b_name = spec.elements[0].boundary if spec.elements else None
-    for idx in range(0, len(spec.elements), chunk):
-        grp = spec.elements[idx : idx + chunk]
-        lbl = b_name if idx == 0 else None
-        cols.append((lbl, grp))
-    return cols
+    known = {e.id for e in spec.elements}
+    services = [e for e in spec.elements if e.kind in ("container", "component")]
+    prefix = shared_prefix(e.name for e in services)
+    label = {e.id: e.name.removeprefix(prefix) if e in services else e.name for e in spec.elements}
+    relations = [r for r in spec.relations if {r.source_id, r.target_id} <= known]
+    hubs = shared_services([e.id for e in services], [(r.source_id, r.target_id) for r in relations]) if spec.level == "container" else {}
+    statuses = {e.status for e in spec.elements}
+    common = next(iter(statuses)) if len(statuses) == 1 and len(spec.elements) > 1 else None
+    nodes = []
+    for e in spec.elements:
+        note = [e.technology or "", "" if common or STATUS_FR[e.status] in e.name else STATUS_FR[e.status], users_note(hubs[e.id], len(services) - 1, label) if e.id in hubs else ""]
+        attrs = " ".join(f'{k}="{html.escape(v, quote=True)}"' for k, v in (
+            ("data-component-id", e.id), ("data-component-name", e.name), ("data-component-kind", e.kind),
+            ("data-component-status", e.status), ("tabindex", "0"), ("role", "button"),
+            ("aria-label", f"{e.name} ({e.technology or e.kind}, {STATUS_FR[e.status]})")))
+        nodes.append(DiagramNode(e.id, label[e.id], " · ".join(x for x in note if x), "platform" if e.id in hubs else _KIND_ROLE.get(e.kind, "app"),
+                                 dashed=e.status == "TO_CONFIRM", attrs=attrs,
+                                 full=f"{e.name} — {e.technology or e.kind}, {STATUS_FR[e.status]}"))
+    edges = [DiagramEdge(r.source_id, r.target_id, r.status not in ("DECLARED", "OBSERVED"), r.source_id)
+             for r in relations if r.target_id not in hubs]
+    used = {"soft" if e.dashed else "arrow" for e in edges}
+    legend = [x for x in C4_LINES.split("|") if x.split("=")[0] in used]
+    if common:
+        legend.append(f"=Tous les éléments : {STATUS_FR[common]}")
+    if prefix:
+        legend.append(f"=Préfixe commun retiré : {prefix}")
+    return nodes, edges, "|".join(legend)
 
 
 def render_c4_svg(spec: C4DiagramSpec) -> str:
-    """Rend un diagramme C4 en SVG vectoriel autonome offline (zéro CDN/JS)."""
+    """Rend un diagramme C4 en SVG autonome (ni CDN ni script), lisible en mode clair et en mode sombre."""
     if not spec.elements:
         return ""
+    from myarchitec.common.visual_theme import page_svg
+    from myarchitec.daa.figures import render_diagram
 
-    columns = _semantic_svg_columns(spec)
-    uid = sanitize_mermaid_id(spec.title) if spec.level == "deployment" else spec.level
-    marker_solid_id = f"arrow-solid-{uid}"
-    marker_dashed_id = f"arrow-dashed-{uid}"
-
-    box_w = 210
-    box_h = 62
-    col_gap = 78
-    row_gap = 28
-    pad_x = 28
-    pad_y = 48
-    max_rows = max(len(els) for _, els in columns)
-    width = max(720, pad_x * 2 + len(columns) * box_w + max(0, len(columns) - 1) * col_gap + 44)
-    legend_h = 46
-    height = pad_y + max_rows * (box_h + row_gap) + 32 + legend_h
-
-    coords: dict[str, tuple[int, int]] = {}
-    parts: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" class="c4-svg" viewBox="0 0 {width} {height}" '
-        f'role="img" aria-label="{html.escape(spec.title)}" '
-        'style="width:100%;height:auto;max-width:100%;display:block;background:var(--card,#FFFFFF);border-radius:8px;">',
-        "<defs>",
-        f'<marker id="{marker_solid_id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
-        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#1B365D" /></marker>',
-        f'<marker id="{marker_dashed_id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
-        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#92400E" /></marker>',
-        "</defs>",
-        f'<text x="16" y="24" font-family="Segoe UI,system-ui,sans-serif" font-size="13" font-weight="700" fill="#1B365D">{html.escape(spec.title)}</text>',
-    ]
-
-    # Cadres de frontières + calcul des coordonnées
-    for c_idx, (b_name, els) in enumerate(columns):
-        cx = pad_x + c_idx * (box_w + col_gap)
-        if b_name:
-            bh = len(els) * (box_h + row_gap) + 18
-            short_b = b_name if len(b_name) <= 34 else b_name[:33] + "…"
-            parts.append(
-                f'<rect x="{cx - 12}" y="{pad_y - 14}" width="{box_w + 24}" height="{bh}" '
-                'rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-dasharray="6 4" stroke-width="1.2" />'
-            )
-            parts.append(
-                f'<text x="{cx - 4}" y="{pad_y - 2}" font-family="Segoe UI,system-ui,sans-serif" '
-                f'font-size="10.5" font-weight="700" fill="#475569"><title>{html.escape(b_name)}</title>{html.escape(short_b)}</text>'
-            )
-        for r_idx, el in enumerate(els):
-            cy = pad_y + 12 + r_idx * (box_h + row_gap)
-            coords[el.id] = (cx, cy)
-
-    # Relations (flèches dessinées avant les boîtes pour rester propres)
-    for rel in spec.relations:
-        if rel.source_id not in coords or rel.target_id not in coords:
-            continue
-        sx, sy = coords[rel.source_id]
-        tx, ty = coords[rel.target_id]
-        confirmed = rel.status in ("DECLARED", "OBSERVED")
-        stroke = "#1B365D" if confirmed else "#B45309"
-        dash = "" if confirmed else ' stroke-dasharray="5 4"'
-        marker = f"url(#{marker_solid_id})" if confirmed else f"url(#{marker_dashed_id})"
-        # Vue de déploiement : colonnes et trait pointillé disent déjà le sens et le statut.
-        lbl = "" if spec.level == "deployment" else f"{rel.label} [{rel.status}]"
-        short_lbl = lbl if len(lbl) <= 32 else lbl[:31] + "…"
-        if sx == tx:
-            # Relation intra-colonne : courbe Bézier latérale droite pour éviter de traverser les boîtes
-            x_edge = sx + box_w
-            y1 = sy + box_h // 2
-            y2 = ty + box_h // 2
-            ctrl_x = x_edge + 38
-            parts.append(
-                f'<path d="M {x_edge} {y1} C {ctrl_x} {y1}, {ctrl_x} {y2}, {x_edge} {y2}" '
-                f'fill="none" stroke="{stroke}" stroke-width="1.5"{dash} marker-end="{marker}" />'
-            )
-            mx = ctrl_x + 4
-            my = (y1 + y2) // 2
-            parts.append(
-                f'<text x="{mx}" y="{my}" text-anchor="start" font-family="Segoe UI,system-ui,sans-serif" '
-                f'font-size="9" fill="{stroke}"><title>{html.escape(lbl)}</title>{html.escape(short_lbl)}</text>'
-            )
-        else:
-            x1 = sx + box_w if tx > sx else sx
-            x2 = tx if tx > sx else tx + box_w
-            y1 = sy + box_h // 2
-            y2 = ty + box_h // 2
-            mx = (x1 + x2) // 2
-            my = (y1 + y2) // 2 - 5
-            parts.append(
-                f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{stroke}" stroke-width="1.5"{dash} marker-end="{marker}" />'
-            )
-            parts.append(
-                f'<text x="{mx}" y="{my}" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" '
-                f'font-size="9.5" fill="{stroke}"><title>{html.escape(lbl)}</title>{html.escape(short_lbl)}</text>'
-            )
-
-    # Boîtes des éléments (groupes interactifs cliquables avec data-component-id)
-    for el in spec.elements:
-        if el.id not in coords:
-            continue
-        x, y = coords[el.id]
-        fill, stroke, fg, dash = _SVG_STATUS_STYLE.get(el.status, _SVG_STATUS_STYLE["INFERRED"])
-        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
-        rx = "28" if el.kind == "person" else ("18" if el.kind == "database" else "8")
-        raw_name = el.name
-        short_name = raw_name if len(raw_name) <= 28 else raw_name[:27] + "…"
-        raw_sub = f"{el.technology or el.kind} · {el.status}"
-        short_sub = raw_sub if len(raw_sub) <= 34 else raw_sub[:33] + "…"
-        aria = html.escape(f"{el.name} ({el.kind}, {el.status})", quote=True)
-        parts.append(
-            f'<g class="c4-node" data-component-id="{html.escape(el.id, quote=True)}" '
-            f'data-component-name="{html.escape(el.name, quote=True)}" '
-            f'data-component-kind="{html.escape(el.kind, quote=True)}" '
-            f'data-component-status="{html.escape(el.status, quote=True)}" '
-            f'tabindex="0" role="button" aria-label="{aria}" style="cursor:pointer;">'
-        )
-        parts.append(f"<title>{html.escape(raw_name)} — {html.escape(raw_sub)}</title>")
-        parts.append(
-            f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="{rx}" '
-            f'fill="{fill}" stroke="{stroke}" stroke-width="1.6"{dash_attr} />'
-        )
-        parts.append(
-            f'<text x="{x + box_w // 2}" y="{y + 26}" text-anchor="middle" '
-            f'font-family="Segoe UI,system-ui,sans-serif" font-size="11.5" font-weight="700" fill="{fg}">{html.escape(short_name)}</text>'
-        )
-        parts.append(
-            f'<text x="{x + box_w // 2}" y="{y + 45}" text-anchor="middle" '
-            f'font-family="Segoe UI,system-ui,sans-serif" font-size="9.5" fill="{fg}" opacity="0.88">{html.escape(short_sub)}</text>'
-        )
-        parts.append("</g>")
-
-    # Légende intégrée en bas du SVG
-    ly = height - legend_h + 12
-    parts.append(f'<line x1="16" y1="{ly - 8}" x2="{width - 16}" y2="{ly - 8}" stroke="#E2E8F0" stroke-width="1" />')
-    lx = 16
-    for status_key, label in (
-        ("DECLARED", "DECLARED (Git/IaC)"),
-        ("OBSERVED", "OBSERVED (Env)"),
-        ("INFERRED", "INFERRED (Statique)"),
-        ("TO_CONFIRM", "TO_CONFIRM (Humain)"),
-    ):
-        fill, stroke, fg, dash = _SVG_STATUS_STYLE[status_key]
-        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
-        parts.append(
-            f'<rect x="{lx}" y="{ly}" width="14" height="14" rx="3" fill="{fill}" stroke="{stroke}" stroke-width="1.2"{dash_attr} />'
-        )
-        parts.append(
-            f'<text x="{lx + 20}" y="{ly + 11}" font-family="Segoe UI,system-ui,sans-serif" font-size="10" fill="#334155">{label}</text>'
-        )
-        lx += 162
-    parts.append("</svg>")
-    return "\n".join(parts)
+    nodes, edges, legend = c4_drawing(spec)
+    with tempfile.TemporaryDirectory() as tmp:
+        svg = render_diagram(nodes, edges, Path(tmp) / "c4.svg", legend=legend).path.read_text(encoding="utf-8")
+    return page_svg(svg.replace('class="node"', 'class="node c4-node" style="cursor:pointer"'), spec.title, "c4-svg")

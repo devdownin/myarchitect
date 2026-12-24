@@ -820,7 +820,11 @@ def embed_picture(
     pic_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     pic_p.paragraph_format.keep_with_next = True
     run = pic_p.add_run()
-    inline = run.add_picture(str(image_path), width=Inches(width_inches))
+    # Jamais agrandie : au-delà de sa taille de dessin, une petite figure aurait un texte plus gros que celui de la page.
+    inline = run.add_picture(str(image_path))
+    if inline.width > Inches(width_inches):
+        inline.height = int(inline.height * Inches(width_inches) / inline.width)
+        inline.width = Inches(width_inches)
     set_picture_alt_text(inline, alt_text)
     cap = doc.add_paragraph()
     cap.alignment = WD_ALIGN_PARAGRAPH.CENTER

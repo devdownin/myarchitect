@@ -170,3 +170,5 @@ flowchart LR
 Distribué sous licence **GNU Affero General Public License v3.0** (`AGPL-3.0-only`) — voir [`LICENSE`](LICENSE).
 
 Si vous distribuez MyArchitec, ou si vous proposez une version modifiée à des utilisateurs à travers un réseau (Studio, serveurs MCP en HTTP), vous devez leur donner accès au code source correspondant sous la même licence. Les versions publiées jusqu'à la 0.8.0 restent disponibles sous Apache License 2.0.
+
+La police [Inter](https://rsms.me/inter/) est livrée avec l'outil sous [SIL Open Font License 1.1](src/myarchitec/common/fonts/OFL.txt).
