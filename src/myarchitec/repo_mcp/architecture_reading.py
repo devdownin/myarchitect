@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from myarchitec.common.answers import READABLE_TOPICS
+from myarchitec.common.code_notes import CONCEPTS
 from myarchitec.common.dossier_text import dossier_texts
 from myarchitec.common.exclusions import iter_audit_files
 
@@ -30,6 +31,20 @@ _WORKLOAD_RE = re.compile(r"^kind:\s*(?:Deployment|StatefulSet|DaemonSet|CronJob
 _EXPOSED_RE = re.compile(r"^kind:\s*(?:Ingress|NetworkPolicy|HorizontalPodAutoscaler|PodDisruptionBudget)\b", re.M)
 _CLAIM_REF_RE = re.compile(r"`([^`\s]+?:\d+(?:-\d+)?)`")
 MAX_CLAIMS = 12
+# Où le code traite chaque sujet transverse. Sans indice, le thème n'est pas demandé : une absence ne se cite pas.
+_CONCEPT_RES = {k: re.compile(v, re.I) for k, v in {
+    "persistance": r"@Transactional|@Entity\b|JpaRepository|DbContext|sessionmaker|create_engine|datasource\b|jdbc:|mongodb:|TransactionScope",
+    "communication": r"RestTemplate|WebClient|RestClient|FeignClient|HttpClient|KafkaTemplate|@KafkaListener|RabbitTemplate|\brequests\.(?:get|post)|\bhttpx\.|\baxios\b|\blb://|\bgrpc\b",
+    "erreurs": r"ControllerAdvice|@ExceptionHandler|IExceptionHandler|UseExceptionHandler|@app\.exception_handler|\.errorhandler\(|@ResponseStatus|ProblemDetail",
+    "resilience": r"CircuitBreaker|@Retry|\bRetry\b|TimeLimiter|Bulkhead|\bPolly\b|\bfallback\b|(?:connect|read|response)-?timeout",
+    "acces": r"SecurityFilterChain|@PreAuthorize|@Secured|AddAuthentication|\[Authorize|HTTPBearer|OAuth2|\bpassport\b|oidc|jwt",
+    "configuration": r"spring\.config|config:\s*$|configserver:|@ConfigurationProperties|@Value\(|os\.environ|BaseSettings|IOptions<|process\.env|secretKeyRef|configMapRef",
+    "observabilite": r"MeterRegistry|@Timed|\bactuator\b|management:|opentelemetry|prometheus|zipkin|\bSerilog\b|logback|structlog",
+    "cache": r"@Cacheable|@EnableCaching|IMemoryCache|IDistributedCache|\bcaffeine\b|lru_cache|\bredis\b",
+    "asynchrone": r"@Async\b|@Scheduled|CompletableFuture|BackgroundService|\bcelery\b|\bHangfire\b|\bQuartz\b",
+    "validation": r"@Valid\b|@NotNull|@NotBlank|@NotEmpty|AbstractValidator|field_validator|implements Validator|ModelState",
+}.items()}
+_DATA_RE = re.compile(r"@Entity\b|@Document\b|@Table\(|DbSet<|__tablename__|declarative_base|CREATE TABLE|models\.Model\b", re.I)
 
 
 def _is_comment(line: str) -> bool:
@@ -40,22 +55,33 @@ def architecture_targets(root: Path, parts: Sequence[dict[str, Any]], ordered: S
     """Passages utiles aux chapitres du DAT. ``ordered`` : les lectures déjà au plan, sur lesquelles celles-ci s'appuient."""
     outside: list[tuple[int, str]] = []
     settings, composes, builds, mains = [], [], [], []
+    concepts: dict[str, list[tuple[int, str]]] = {k: [] for k in CONCEPTS}
+    stored: dict[str, list[tuple[int, str]]] = {}
     for path in iter_audit_files(root):
         rel = path.relative_to(root.resolve()).as_posix()
         # Pages, pilotes de publication et réglages de poste ne disent rien de l'architecture en service.
         if is_test_path(rel) or rel.startswith((".github/", ".devcontainer/", ".vscode/")) or path.stat().st_size > _MAX_SIZE:
             continue
         build = bool(_BUILD_RE.match(rel))
-        if path.suffix.lower() not in _CODE and not build or path.name == "package-lock.json" or rel.endswith((".min.js", ".schema.json")):
+        if path.suffix.lower() not in _CODE and not build and path.suffix.lower() != ".sql" or path.name == "package-lock.json" or rel.endswith((".min.js", ".schema.json")):
             continue
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         if not lines:
             continue
         whole = f"{rel}:1-{min(len(lines), 200)}"
+        if at := [i for i, line in enumerate(lines, 1) if _DATA_RE.search(line) and not _is_comment(line)]:
+            owner = next((p["name"] for p in parts if p["path"] != "." and rel.startswith(p["path"] + "/")), "application")
+            stored.setdefault(owner, []).append((-len(at), f"{rel}:{max(1, at[0] - 3)}-{min(len(lines), at[0] + 45)}"))
+        if path.suffix.lower() == ".sql":
+            continue
         if build:
             builds.append(whole)
             continue
         is_settings = bool(_SETTINGS_RE.search(rel))
+        # Un tableau de bord Grafana ou un jeu de données parle de tout sans rien appliquer.
+        for theme, pattern in _CONCEPT_RES.items() if is_settings or path.suffix.lower() != ".json" else ():
+            if at := [i for i, line in enumerate(lines, 1) if pattern.search(line) and not _is_comment(line) and not line.lstrip().startswith(("import ", "using ", "from "))]:
+                concepts[theme].append((-min(len(at), 6) - 2 * is_settings, f"{rel}:{max(1, at[0] - 5)}-{min(len(lines), at[0] + 35)}"))
         if is_settings:
             settings.append(whole)
         elif _COMPOSE_RE.match(rel):
@@ -79,6 +105,9 @@ def architecture_targets(root: Path, parts: Sequence[dict[str, Any]], ordered: S
                         **({"_enough": enough} if enough else {})})
 
     several = len(parts) > 1
+    if several and (intro := next((p for p in sorted(root.iterdir()) if p.is_file() and p.name.lower().startswith("readme")), None)):
+        n = len(intro.read_text(encoding="utf-8", errors="replace").splitlines())
+        add("purpose", "Ensemble de l'application", [f"{intro.name}:1-{min(120, n)}"] if n else [], enough=0)
     told = {t["subject"] for t in ordered if t["kind"] == "purpose"}
     for p in parts if several else ():
         inside = p["path"] + "/"
@@ -98,6 +127,20 @@ def architecture_targets(root: Path, parts: Sequence[dict[str, Any]], ordered: S
     paths = [s for r in (reads["exchange"] or reads["flow"])[:2] for s in r[:2]]
     if paths or composes:
         add("scenario", "Scénarios de bout en bout", [*composes[:1], *paths, *errors[:1]], enough=2 if several else 1)
+    add("constraint", "Contraintes imposées par le code", [*builds[:1], *composes[:1], *tuned[:1]], enough=2)
+    for owner, spans in sorted(stored.items()):
+        add("data", owner, [s for _w, s in sorted(spans)[:4]], enough=0)
+    for theme, spans in concepts.items():
+        if spans:
+            # Un fichier par bloc d'abord : une règle commune se juge sur plusieurs blocs, pas sur un seul.
+            ranked, seen = [], set()
+            for _w, s in sorted(spans):
+                ranked.append((s.partition("/")[0] in seen, s))
+                seen.add(s.partition("/")[0])
+            add("concept", CONCEPTS[theme], [s for _again, s in sorted(ranked, key=lambda r: r[0])[:4]], enough=0)
+            out[-1]["to_cover"] = [theme]
+    add("quality", "Scénarios de qualité", [*(s for t in ("resilience", "cache", "observabilite") for _w, s in sorted(concepts[t])[:1]), *errors[:1], *tuned[:1]], enough=3)
+    add("risk", "Points d'attention", [*errors, *(s for t in ("persistance", "communication", "acces") for _w, s in sorted(concepts[t])[:1]), *tuned[:1]], enough=2)
     for chart in charts(root):
         found = _chart_reads(root, chart)
         add("deployment", f"Charte Helm {chart.name}", [*found, *composes[:1]], enough=min(3, len(found)))

@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
-from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
+from myarchitec.common.code_notes import QUALITIES, CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
 from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
@@ -56,13 +56,21 @@ _ASK = {
                  "`postconditions` (contrôle de réussite), `errors` (conduite en cas d'échec). Ce que le dépôt ne dit pas s'écrit `<à préciser>`.",
     "incident": "Un brouillon de fiche par scénario (`covers`) : `statement` dit ce qu'on voit et pourquoi dans cette application, `steps` le diagnostic puis la remédiation, "
                 "en lecture seule d'abord, `postconditions` le retour à la normale.",
-    "component": "Ce dont ce bloc est responsable, et ce qui s'arrête sans lui. `subject` est son nom exact.",
+    "component": "Ce dont ce bloc est responsable. `subject` est son nom exact, `errors` ce qui s'arrête sans lui.",
     "external": "Une lecture par système que l'équipe ne maîtrise pas (API, fournisseur, messagerie, annuaire). `covers` : les blocs qui l'appellent, `preconditions` : ce qui lui est envoyé et ce "
                 "qu'il rend, `errors` : ce qui ne marche plus s'il tombe. Une base ou un outil déployé avec l'application n'en est pas un.",
     "strategy": "Une lecture par grand principe (découpage, persistance, configuration, résilience, exposition) : ce qui est fait, et le problème que cela règle ici. Quatre au plus, en phrases.",
     "decision": "De trois à six choix qui engagent l'architecture. `subject` : le choix, `preconditions` : le contexte, `statement` : la décision telle que le code l'applique, `postconditions` : ses "
                 "conséquences, bonnes et mauvaises, `covers` : les autres voies possibles. Avec contexte et conséquences, elle devient une ADR proposée. Ne pas prêter d'intention à l'équipe : `certainty` vaut `deduction`.",
     "scenario": "Deux ou trois parcours techniques entre blocs : démarrage, appel de bout en bout, panne d'un service. `covers` : les blocs traversés dans l'ordre, `steps`, `errors` : ce qui se passe quand un maillon manque.",
+    "constraint": "Ce que le code impose à toute évolution : version de plateforme, cadre logiciel, ordre de démarrage, format d'échange, hébergement. De deux à six lectures. `statement` : la contrainte, "
+                  "`postconditions` : ce qu'elle interdit ou oblige à faire.",
+    "data": "Quelles données ce bloc détient, dans quel stockage, qui d'autre les lit ou les écrit. `subject` : le nom du bloc, `errors` : ce qui peut les perdre ou les rendre fausses.",
+    "concept": "Comment l'application traite ce sujet, de façon commune ou différente selon les blocs. Une lecture par thème (`covers` : `to_cover`). `statement` : la règle suivie et où elle s'applique, "
+               "`errors` : ce qu'elle ne couvre pas, `postconditions` : ce qu'un nouveau bloc doit respecter.",
+    "quality": "De trois à huit scénarios. `covers` : un attribut parmi " + ", ".join(QUALITIES) + ". `preconditions` : la situation (panne, charge, attaque, évolution), `statement` : ce que fait l'application, "
+               "`postconditions` : la mesure écrite dans le code (délai, seuil, taille), ou « aucune mesure dans le code ». Ne jamais inventer un objectif.",
+    "risk": "Les faiblesses visibles en lisant, propres à cette application. `statement` : le constat, `postconditions` : la conséquence concrète.",
     "deployment": "Ce que la charte Helm déploie réellement avec ses valeurs par défaut : charges, instances, exposition, secrets, stockage, conditions qui activent ou coupent un composant. "
                   "Trois lectures au plus, `covers` : les charges ou clés nommées dans les lignes citées, `errors` : ce qui diffère de Docker Compose.",
     "answer": "Une réponse proposée à cette question ouverte, telle que le code la laisse deviner. `covers` : son identifiant (`to_cover`), `statement` : la réponse, "
@@ -323,6 +331,12 @@ def _done(target: dict[str, Any], notes: Sequence[CodeNote]) -> bool:
         return sum(n.kind == target["kind"] for n in notes) >= enough
     if target["subject"] == "application":
         return any(n.kind == "purpose" for n in notes)
+    if target["kind"] in ("purpose", "component", "data"):
+        from myarchitec.dat.code_reading import block_named
+
+        # `customers-service` désigne bien `petclinic-customers-service`.
+        if any(n.kind == target["kind"] and block_named(n.subject, [target["subject"]]) for n in notes):
+            return True
     return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] and target["kind"] not in ("purpose", "exchange", "component") else "") is not None
 
 

@@ -12,7 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 from myarchitec import __version__
-from myarchitec.common.code_notes import NOTES_FILENAME
+from myarchitec.common.code_notes import NOTES_FILENAME, READ_FIRST
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.mcp_transport import (
     add_transport_args,
@@ -80,6 +80,16 @@ def _with_reading_hint(result: dict[str, Any], output_dir: str | Path) -> dict[s
     """Dit à l'agent qu'il peut enrichir le document, tant qu'il n'a rien expliqué du code."""
     out = Path(output_dir).expanduser()
     return result if any((d / NOTES_FILENAME).is_file() for d in (out, out.parent)) else {**result, "next_step": READING_HINT}
+
+
+def _with_dat_reading(result: dict[str, Any], output_dir: str | Path) -> dict[str, Any]:
+    """Un DAT à moitié lu se dit aussi : l'agent sait quels chapitres reprendre avant de rendre le dossier."""
+    left = result.get("reading") or {}
+    if left.get("state") == "partial":
+        chapters, blocks = left["chapters_without_reading"], left["blocks_without_role"]
+        missing = [*([f"chapitres {', '.join(map(str, chapters))}"] if chapters else []), *([f"rôle de {', '.join(blocks[:6])}"] if blocks else [])]
+        return {**result, "next_step": f"DAT incomplet, sans lecture : {' ; '.join(missing)}. Reprendre `get_reading_plan`, enregistrer par `record_code_notes`, puis régénérer."}
+    return _with_reading_hint(result, output_dir)
 
 
 IMPLEMENTED_TOOLS = [
@@ -802,7 +812,7 @@ def register_tools(
         name="record_code_notes",
         description=(
             "Enregistre ce que l'agent a compris en lisant le code (`code-notes.json`), repris ensuite dans le DAA, le DAT, le DEX, l'audit et les "
-            "spécifications. Chaque note : `kind` (purpose, component, exchange, flow, rule, data, error, security, decision, operation, risk, usecase, term, procedure, incident, external, strategy, scenario, deployment, answer, contradiction), `subject` "
+            "spécifications. Chaque note : `kind` (purpose, component, exchange, flow, rule, data, error, security, decision, operation, risk, usecase, term, procedure, incident, external, strategy, scenario, deployment, answer, contradiction, constraint, concept, quality), `subject` "
             "(celui du plan de lecture), `statement` (20 à 900 caractères), `evidence` (`chemin:début-fin` lus), `quote` (extrait copié mot pour mot dans ces lignes), "
             "`certainty` (fact, deduction, hypothesis) ; pour un flux : `steps`, `preconditions`, `errors`, `postconditions`. usecase, term, procedure et incident portent aussi `covers` (repris de `to_cover`) ; "
             "les deux derniers donnent des brouillons du DEX, à tester par une personne. component, decision et les natures suivant incident remplissent les chapitres du DAT ; `what_to_explain` du plan dit quoi mettre "
@@ -1034,7 +1044,8 @@ def register_tools(
         description=(
             "Génère un Dossier d'Architecture Technique (DAT arc42) qualifié (DECLARED/OBSERVED/INFERRED/"
             "UNKNOWN/STALE/CONFLICT) depuis l'Architecture Knowledge Model avec diagrammes C4 validés, "
-            "sécurité 11 axes, DEX et réconciliation Octopus Deploy lecture seule."
+            "sécurité 11 axes, DEX et réconciliation Octopus Deploy lecture seule. À appeler après la lecture du code : `get_reading_plan`, "
+            "puis `record_code_notes` ; sinon la plupart des chapitres restent courts. `reading` dit ce qui manque."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -1075,7 +1086,7 @@ def register_tools(
             if urls:
                 res["report_urls"] = urls
             await emit_mcp_progress(ctx, 2, 2, "DAT arc42 généré.")
-            return res
+            return _with_dat_reading(res, output_dir)
         except AuditError as exc:
             return exc.to_dict()
 
@@ -1586,7 +1597,7 @@ def create_server(allow_exec: bool = False) -> MCPServer:
         version=__version__,
         instructions=(
             "Serveur MCP de gestion des référentiels, bootstrap, preuves vérifiables, "
-            "validation QA et génération des livrables (.docx, .json, .md) dans audit-output/."
+            "validation QA et génération des livrables (.docx, .json, .md) dans audit-output/. " + READ_FIRST
         ),
     )
     register_tools(server, allow_exec=allow_exec, include_server_info=True)

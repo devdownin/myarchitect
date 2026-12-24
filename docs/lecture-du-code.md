@@ -47,7 +47,15 @@ Elles vont dans leur chapitre du dossier d'architecture technique, sans être r�
 
 | Nature | Chapitre | Ce que la lecture porte |
 |---|---|---|
-| `component`, ou `purpose` d'une partie | 5, responsabilité du bloc | `subject` : le nom du bloc |
+| `purpose`, `usecase` | 1, à quoi sert l'application et ce qu'elle permet de faire | `postconditions` : le résultat |
+| `constraint` | 2, ce que le code impose | `postconditions` : ce que cela interdit ou oblige à faire |
+| `component`, ou `purpose` d'une partie | 5, responsabilité du bloc | `subject` : le nom du bloc ; `errors` : ce qui s'arrête sans lui |
+| `exchange`, `data` | 5, échanges entre blocs et données détenues | `errors` : l'effet d'une absence, ou ce qui peut fausser les données |
+| `concept` | 8, règles communes à tous les blocs | `covers` : un thème (persistance, communication, erreurs, résilience, accès, configuration, observabilité, cache, asynchrone, validation) ; `errors` : ce que la règle ne couvre pas |
+| `security`, `error` | 8, contrôles d'accès et comportement en erreur | |
+| `quality`, `operation` | 10, scénarios de qualité et exploitation | `covers` : l'attribut ; `preconditions` : la situation ; `postconditions` : la mesure écrite dans le code |
+| `risk` | 11.2, points d'attention | `postconditions` : la conséquence |
+| `term` | 12, vocabulaire métier | `covers` : les noms du code |
 | `external` | 3, systèmes externes, et les deux premiers schémas C4 | `covers` : les blocs qui l'appellent ; `preconditions` : ce qui est échangé ; `errors` : ce qui s'arrête s'il tombe |
 | `strategy` | 4, stratégie de solution | Un grand principe et le problème qu'il règle |
 | `scenario` | 6, vue dynamique | `covers` : les blocs traversés ; `steps`, trois au moins ; `errors` : ce qui se passe quand un maillon manque |
@@ -56,6 +64,8 @@ Elles vont dans leur chapitre du dossier d'architecture technique, sans être r�
 | `contradiction` | 11.1, contradictions entre les dossiers et le code | `preconditions` : la phrase du dossier ; `postconditions` : la correction |
 | `decision` | 9, ADR proposée | `preconditions` : le contexte ; `postconditions` : les conséquences ; `covers` : les autres voies possibles |
 
+- Chaque chapitre garde les lectures principales ; le surplus reste dans la section à part. Une lecture validée par une personne passe d'abord.
+- **Un DAT dit ce qui n'a pas été lu.** Sans lecture, ou si elle est incomplète, un encadré en tête nomme les chapitres et les blocs concernés. `generate_dat` rend la même chose dans `reading`, avec l'étape suivante.
 - Un système externe absent des lignes citées, ou un bloc que le dépôt ne connaît pas, est refusé.
 - Un `decision` sans contexte ou sans conséquences reste une simple lecture.
 - Une ADR proposée par un LLM reste « à confirmer ». Elle ne complète pas le dossier et ne répond pas à la question ouverte sur les décisions. Validée ou rejetée par une personne, elle le reste aux générations suivantes.
@@ -133,7 +143,7 @@ MyArchitec ne voit pas les jetons : il n'appelle pas le modèle. Avec Kex, la co
 | Document | Ce qui est repris |
 |---|---|
 | DAA | Objet, règles « à lire », et une section « Lecture du code par un LLM » |
-| DAT | Rôle des blocs, systèmes externes, stratégie, scénarios et ADR proposées, déploiement Helm, réponses proposées et contradictions, dans leur chapitre ; données, sécurité, exploitation et points d'attention dans une section à part |
+| DAT | Tout, sauf les flux et les règles métier, chaque lecture dans son chapitre |
 | DEX | Démarrage et arrêt (rubrique 9), comportement en erreur (16.4), brouillons de fiches (16.5) et de procédures (21), contrôles d'accès (18) |
 | Audit | Points d'attention, sécurité, erreurs, choix de conception et données, en Word, HTML et Markdown |
 | Spécifications | Objet, cas d'usage par intention, glossaire, règles métier, modes dégradés |

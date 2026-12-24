@@ -9,7 +9,7 @@ import pytest
 
 from myarchitec.common.evidence_links import EvidenceLinker
 from myarchitec.dat import generate_dat
-from myarchitec.dat.code_reading import block_named, short_ref
+from myarchitec.dat.code_reading import block_named, reading_notice, short_ref
 from myarchitec.dat.models import ArchitectureKnowledgeModel
 from myarchitec.repo_mcp.reading_plan import build_reading_plan, record_source_notes
 
@@ -121,6 +121,7 @@ def test_external_system_is_linked_to_its_caller(shop: Path, tmp_path: Path) -> 
 def test_without_reading_the_chapters_do_not_change(shop: Path, tmp_path: Path) -> None:
     generate_dat(shop, tmp_path / "dat")
     text = (tmp_path / "dat" / "dat.md").read_text(encoding="utf-8")
+    text = text.replace(reading_notice(model_of(tmp_path).reading), "")
     assert "LLM" not in text and "9.3" not in text and "Systèmes externes" not in text
 
 
@@ -191,3 +192,64 @@ def test_block_names_and_short_references() -> None:
     assert block_named("orders-service", blocks) == "shop-orders-service"
     assert block_named("service", blocks) is None
     assert short_ref("a/src/main/App.java:1-2") == "a/…/App.java:1-2" and short_ref("a/App.java:1") == "a/App.java:1"
+
+
+def concept(**over: object) -> dict[str, object]:
+    return note("concept", "Écriture des commandes", **{"covers": ["persistance"], "errors": "Aucune reprise.", **over})
+
+
+def quality(**over: object) -> dict[str, object]:
+    return note("quality", "Paiement en panne", **{"covers": ["disponibilité"], "preconditions": "Le prestataire ne répond plus", "postconditions": "Aucune mesure dans le code", **over})
+
+
+def test_every_other_reading_also_reaches_its_chapter(shop: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    recorded = record_source_notes(shop, out, [
+        note("purpose", "Ensemble de l'application", statement="Une boutique qui encaisse et suit ses commandes."),
+        note("usecase", "Passer une commande", covers=["POST /orders"], steps=["Le client valide."], postconditions="Commande payée."),
+        note("constraint", "Paiement synchrone", postconditions="Le client attend le prestataire."),
+        note("exchange", "orders-service → stock-service", errors="La commande échoue."), note("data", "orders-service"), concept(), quality(),
+        note("security", "Route ouverte"), note("error", "Paiement refusé"), note("operation", "Démarrage"), note("risk", "Paiement orphelin", postconditions="Client débité sans commande."),
+        note("term", "Commande", covers=["Order"]),
+    ])
+    assert not recorded["refused"]
+    result = generate_dat(shop, out / "dat")
+    text = (out / "dat" / "dat.md").read_text(encoding="utf-8")
+    chapter = {i: text.split(f"\n## {i}. ")[1].split("\n## ")[0] for i in range(1, 13)}
+    for i, said in {1: "Une boutique qui encaisse", 2: "**Conséquence :** Le client attend le prestataire.", 5: "La commande échoue.", 8: "#### Persistance et transactions",
+                    10: "Le prestataire ne répond plus", 11: "Client débité sans commande.", 12: "| **Commande** |"}.items():
+        assert said in chapter[i], i
+    assert "| **Passer une commande** |" in chapter[1] and "Données : où elles vivent" in chapter[5]
+    assert "Route ouverte" in chapter[8] and "Paiement refusé" in chapter[8] and "**Démarrage.**" in chapter[10]
+    assert "## Lecture du code par un LLM" not in text, "tout est déjà dit dans les chapitres"
+    assert (result["reading"]["state"], result["reading"]["chapters_without_reading"]) == ("partial", [4, 6, 9])
+    assert result["reading"]["blocks_without_role"] == ["orders-service", "stock-service", "config-server"]
+    assert "rien n'a été lu pour les chapitres 4, 6, 9" in text and "`stock-service`" in text.split("\n## 1. ")[0]
+
+
+def test_unread_dat_says_so_and_a_read_one_does_not(shop: Path, tmp_path: Path) -> None:
+    result = generate_dat(shop, tmp_path / "raw" / "dat")
+    head = (tmp_path / "raw" / "dat" / "dat.md").read_text(encoding="utf-8").split("\n## 1. ")[0]
+    assert result["reading"]["state"] == "none" and "**Code non lu.**" in head and "`get_reading_plan`" in head
+    out = tmp_path / "out"
+    record_source_notes(shop, out, [*every(), note("component", "stock-service"), note("component", "config-server"), note("purpose", "Ensemble de l'application"),
+                                    note("constraint", "Paiement synchrone", postconditions="Attente."), concept(), quality(), note("term", "Commande", covers=["Order"])])
+    assert generate_dat(shop, out / "dat")["reading"]["state"] == "complete"
+    assert "Code non lu" not in (out / "dat" / "dat.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("raw", "said"), [
+    (concept(covers=["météo"]), "un seul thème parmi"), (concept(errors=""), "`errors`"),
+    (quality(covers=["élégance"]), "un seul attribut parmi"), (note("constraint", "Paiement synchrone"), "`postconditions`"),
+])
+def test_loose_themes_are_refused(shop: Path, tmp_path: Path, raw: dict[str, object], said: str) -> None:
+    assert said in refusal(shop, tmp_path / "out", raw)
+
+
+def test_plan_asks_only_for_themes_present_in_the_code(shop: Path, tmp_path: Path) -> None:
+    entity = shop / ORDERS / "java/shop/Order.java"
+    entity.write_text("package shop;\n\n@Entity\npublic class Order {\n    @Id\n    Long id;\n}\n", encoding="utf-8")
+    (shop / "dashboard.json").write_text('{"title": "prometheus redis"}\n', encoding="utf-8")
+    plan = build_reading_plan(shop, tmp_path / "out", limit=40)["next"]
+    assert [t["to_cover"] for t in plan if t["kind"] == "concept"] == [["persistance"]]
+    assert ("data", "orders-service") in {(t["kind"], t["subject"]) for t in plan} and {"constraint", "quality", "risk"} <= {t["kind"] for t in plan}
