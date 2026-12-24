@@ -256,6 +256,27 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
     return {**result, "coverage": plan["coverage"], "next": [{"kind": t["kind"], "subject": t["subject"], "read": t["read"]} for t in plan["next"]]}
 
 
+def count_terms(root: Path, terms: Sequence[str]) -> dict[str, int]:
+    """Nombre de lignes, hors tests, qui contiennent chaque texte (casse ignorée)."""
+    counts = dict.fromkeys(terms, 0)
+    for path in iter_audit_files(root):
+        if is_test_path(path.relative_to(root.resolve()).as_posix()) or path.stat().st_size > _MAX_SCAN:
+            continue
+        raw = path.read_bytes()
+        if b"\0" in raw[:4096]:
+            continue
+        for line in raw.decode("utf-8", "replace").casefold().splitlines():
+            for t in counts:
+                counts[t] += t.casefold() in line
+    return counts
+
+
+def whole_span(root: Path, span: str) -> str:
+    """Une ligne citée, étendue à sa méthode, ou à son voisinage dans un fichier de configuration."""
+    path = span.rpartition(":")[0]
+    return _around(root, span) if re.search(r"\.(?:ya?ml|properties|json|xml|toml|html?|tf|conf)$|Dockerfile", path) and "-" not in span.rpartition(":")[2] else _whole(root, span)
+
+
 def search_code(source_path: str | Path, terms: Sequence[str], *, ref: str | None = None, path_contains: str = "", include_tests: bool = False,
                 context: int = 0, limit: int = 40, cursor: str | None = None) -> dict[str, Any]:
     """Cherche des textes exacts (sans expression rationnelle, casse ignorée) dans les fichiers analysés."""
@@ -284,4 +305,4 @@ def search_code(source_path: str | Path, terms: Sequence[str], *, ref: str | Non
                         for rel, i, block, first in page["items"]]}
 
 
-__all__ = ["build_reading_plan", "reading_targets", "record_source_notes", "search_code", "source_reader"]
+__all__ = ["build_reading_plan", "count_terms", "reading_targets", "record_source_notes", "search_code", "source_reader", "whole_span"]

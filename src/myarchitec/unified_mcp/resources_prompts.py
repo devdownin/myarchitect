@@ -315,7 +315,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             "1. Lis `myarchitec://skill/software-architecture-audit`.\n"
             f"2. Appelle `bootstrap_audit(source_path={source_path!r}, output_dir={output_dir!r}, "
             f"ref={ref or None!r}, run_tools=True, allow_build={allow_build})`.\n"
-            "Suis ensuite `get_reading_plan` et enregistre ce que tu comprends par `record_code_notes`, puis raconte l'application (`get_story_brief`, `record_application_story`).\n"
+            "Suis ensuite `get_reading_plan` et enregistre ce que tu comprends par `record_code_notes`, puis raconte l'application (`get_story_brief`, `record_application_story`).\nInstruis les constats et les exigences avec `get_audit_plan` et `record_examination`, en cherchant toujours ce qui les contredit.\n"
             "3. Vérifie le contexte de chaque alerte brute avant d'émettre un constat (`upsert_finding`).\n"
             "4. Évalue toutes les exigences (`set_compliance_status`), formalise risques/remédiation, "
             "valide avec `validate_audit_results`, exporte `human-review.yml` (`export_review_sheet`) "

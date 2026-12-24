@@ -1787,6 +1787,7 @@ function renderReviewCard() {
       + '<h3>' + escHtml(it.title) + '</h3>' + doneNote
       + '<div class="rv-label">Observation</div><div>' + escHtml(it.observation) + '</div>'
       + (proofs ? '<div class="rv-label">Preuves</div>' + proofs : '')
+      + (it.examination ? '<div class="rv-label">Relecture par un LLM, à valider</div><div style="white-space:pre-line">' + escHtml(it.examination) + '</div>' : '')
       + '<div class="rv-label">Recommandation</div><div>' + escHtml(it.recommendation) + '</div>'
       + '<label class="rv-label" for="rvNote" style="display:block;">Commentaire (obligatoire pour écarter)</label><textarea id="rvNote" rows="2"></textarea>'
       + '<div class="dec-row">'

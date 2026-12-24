@@ -27,7 +27,7 @@ from myarchitec.common.labels import (
     display_finding_title,
     review_with_origin,
 )
-from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReviewStatus, Severity
+from myarchitec.common.models import AuditResults, ComplianceStatus, Finding, HumanReviewStatus, Severity
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
@@ -56,6 +56,7 @@ from myarchitec.repo_mcp.frontend import commercial_line
 from myarchitec.repo_mcp.kafka_flow import KAFKA_FLOW_TITLE, kafka_client_tables, kafka_events_table, kafka_flow_table, load_kafka_flow
 
 from .html_dashboard import build_html_dashboard
+from .examination import examination_rows, examination_sentence, search_sentence
 from .remediation_guide import proposals_note
 from .template_builder import build_default_template, default_template_path
 from .validator import validate_results
@@ -674,6 +675,14 @@ def _build_executive_docx(
     }
 
 
+def _finding_analysis(f: Finding) -> str:
+    """L'analyse propre au code quand elle existe ; sinon le texte général de la règle."""
+    if f.examination is None:
+        return f"**Impact :** {f.impact}\n**Recommandation :** {f.recommendation}\n"
+    return "".join(f"**{label} :** {text}\n" for label, text in examination_rows(f.examination, len(f.proofs))) + (
+        f"**Impact, selon la règle :** {f.impact}\n" if f.examination.verdict != "confirmed" else "")
+
+
 def _build_docx(
     results: AuditResults,
     output_dir: Path,
@@ -789,6 +798,8 @@ def _build_docx(
         images_embedded += added
         figure_counter += added
 
+    if read_by_llm := examination_sentence(results):
+        _add_rich_paragraph(doc, read_by_llm)
     for title, body in story:
         doc.add_heading(title, level=2)
         for line in filter(None, body):
@@ -1021,6 +1032,9 @@ def _build_docx(
             ],
             semantic_cols={3},
         )
+        for e in to_investigate:
+            if searched := search_sentence(e):
+                _add_rich_paragraph(doc, f"**{e.req_id}.** {searched}")
     if not_applicable:
         doc.add_paragraph(
             "Exigences non applicables au périmètre : "
@@ -1108,9 +1122,7 @@ def _build_docx(
         _add_callout_box(
             doc,
             f"Analyse et action — {f.finding_id}",
-            f"**Observation :** {f.observation}\n"
-            f"**Impact :** {f.impact}\n"
-            f"**Recommandation :** {f.recommendation}\n"
+            f"**Observation :** {f.observation}\n{_finding_analysis(f)}"
             f"**Critère d'acceptation :** {f.acceptance_criteria}",
             border_hex="DC2626" if f.severity in (Severity.CRITICAL, Severity.HIGH) else "2B4C7E",
             fill_hex="FEF2F2" if f.severity == Severity.CRITICAL else "F8FAFC",
@@ -1489,6 +1501,17 @@ def _build_markdown_overview(
                 f"| `{r.risk_id}` | {r.description.replace('|', '/')} | {SEVERITY_FR[r.likelihood]} | {SEVERITY_FR[r.impact]} | {SEVERITY_FR[r.level]} |"
             )
         lines.append("")
+
+    examined = [f for f in _sorted_findings(results) if f.examination]
+    if sentence := examination_sentence(results):
+        lines += ["## Relecture de l'audit par un LLM", "", sentence, ""]
+        for f in examined:
+            if f.examination:
+                lines += [f"### {f.finding_id} — {display_finding_title(f.title)}", ""]
+                lines += [x for label, text in examination_rows(f.examination, len(f.proofs)) for x in (f"**{label}.** {text}", "")]
+        for c in results.compliance_matrix:
+            if c.examination:
+                lines += [f"**{c.req_id}, {c.requirement}.** {search_sentence(c)}", ""]
 
     if code_notes:
         lines += ["## Lecture du code par un LLM", "", *render_notes(code_notes, DOCUMENT_KINDS["audit"])]

@@ -21,6 +21,7 @@ from myarchitec.common.models import (
     ComplianceEntry,
     ComplianceStatus,
     Confidence,
+    Examination,
     Finding,
     FindingProof,
     HumanReview,
@@ -30,6 +31,8 @@ from myarchitec.common.models import (
     RiskItem,
     Severity,
 )
+
+from .examination import still_valid
 
 INITIAL_NAME = "audit-results.initial.json"
 _EDITED = ("status", "confidence", "justification", "evidence_refs", "severity", "human_review")
@@ -67,7 +70,7 @@ def _changed(item: dict[str, Any], before: dict[str, Any] | None, fields: Sequen
 
 
 def carry_previous(out: Path, project_slug: str, matrix: list[ComplianceEntry], findings: list[Finding],
-                   ) -> tuple[list[ComplianceEntry], list[Finding], list[RiskItem], list[RemediationAction], list[str]]:
+                   root: Path | None = None) -> tuple[list[ComplianceEntry], list[Finding], list[RiskItem], list[RemediationAction], list[str]]:
     """Reprend les saisies de l'audit précédent du même projet. Retourne aussi les notes à publier dans les limites."""
     old = _load(out / "audit-results.json")
     if old is None or (old.get("metadata") or {}).get("project_slug") != project_slug:
@@ -90,6 +93,7 @@ def carry_previous(out: Path, project_slug: str, matrix: list[ComplianceEntry], 
     lost: list[str] = []
     reviewed = added = 0
     used = {f.finding_id for f in findings}
+    expired = 0
     for f in old.get("findings") or []:
         if declared.get(f["finding_id"]) == f:
             continue
@@ -97,6 +101,11 @@ def carry_previous(out: Path, project_slug: str, matrix: list[ComplianceEntry], 
         auto = f.get("origin") in ("deterministic", "tool")
         if at is not None:
             ids[f["finding_id"]] = out_f[at].finding_id
+            if f.get("examination"):
+                if root is not None and still_valid(f["examination"], root):
+                    out_f[at] = out_f[at].model_copy(update={"examination": Examination.model_validate(f["examination"])})
+                else:
+                    expired += 1
             if _touched(f.get("human_review")):
                 out_f[at] = out_f[at].model_copy(update={"human_review": HumanReview.model_validate(f["human_review"])})
                 reviewed += 1
@@ -116,6 +125,16 @@ def carry_previous(out: Path, project_slug: str, matrix: list[ComplianceEntry], 
             lost.append(f["title"].removeprefix("[Indice automatique] "))
     if lost:
         notes.append(f"{len(lost)} constat(s) déjà revu(s) ne se déclenchent plus : {', '.join(lost[:5])}{'…' if len(lost) > 5 else ''}.")
+
+    for e in old.get("compliance_matrix") or []:
+        if e.get("examination"):
+            at = next((i for i, m in enumerate(matrix) if m.req_id == e["req_id"]), None)
+            if at is not None and root is not None and still_valid(e["examination"], root):
+                matrix[at] = matrix[at].model_copy(update={"examination": Examination.model_validate(e["examination"])})
+            else:
+                expired += 1
+    if expired:
+        notes.append(f"{expired} relecture(s) par un LLM non reprise(s) : le code relu a changé.")
 
     out_m: list[ComplianceEntry] = []
     previous = {e["req_id"]: e for e in old.get("compliance_matrix") or []}

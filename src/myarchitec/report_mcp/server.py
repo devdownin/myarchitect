@@ -27,6 +27,7 @@ from .compare import compare_audit_results
 from .cross_validator import validate_dossier_consistency as validate_dossier_consistency_impl
 from .doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from .dossier import build_project_dossier
+from .examination import build_audit_plan, record_examinations
 from .evidence import get_evidence, record_evidence
 from .graph_builder import build_unified_graph, migrate_dossier_to_graph
 from .graph_view import build_component_context_index
@@ -89,6 +90,8 @@ IMPLEMENTED_TOOLS = [
     "get_audit_evidence",
     "upsert_finding",
     "set_compliance_status",
+    "get_audit_plan",
+    "record_examination",
     "upsert_risk",
     "upsert_remediation_action",
     "set_human_review",
@@ -439,6 +442,50 @@ def register_tools(
                 severity=severity,
                 human_review=human_review,
             )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_audit_plan",
+        description=(
+            "Dit à l'agent comment instruire l'audit, le plus grave d'abord : chaque constat candidat avec le code à relire, la question à trancher et ce qui "
+            "le contredirait ; chaque exigence sans preuve avec ses critères et les preuves attendues. Écarte ce qui est déjà instruit et rend l'avancement. "
+            "Rendre les constats par `record_examination`, les exigences prouvées par `set_compliance_status`."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_audit_plan(
+        audit_results_path: str,
+        source_path: str,
+        limit: int = 5,
+        cursor: str | None = None,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return build_audit_plan(audit_results_path, source_path, ref=ref, limit=limit, cursor=cursor)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="record_examination",
+        description=(
+            "Enregistre la relecture de constats et d'exigences (1 à 20). Champs : `id`, `verdict`, `why` (pourquoi c'est un problème dans ce code), `scenario` "
+            "(ce qui arrive, à qui), `fix` (la correction ici), `evidence` (`chemin:début-fin` relus), `quote` (extrait exact), `counter_terms` (textes que l'outil "
+            "cherche dans le code pour contredire le constat), `counter` (ce que cette recherche a donné). Verdicts d'un constat : confirmed, nuanced (avec "
+            "`proposed_severity`), refuted. D'une exigence : nothing_found. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
+            "verdict qui l'atténue. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def record_examination(
+        audit_results_path: str,
+        source_path: str,
+        examinations: list[dict[str, Any]],
+        examiner: str = "",
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return record_examinations(audit_results_path, source_path, examinations, examiner=examiner, ref=ref)
         except AuditError as exc:
             return exc.to_dict()
 

@@ -220,6 +220,17 @@
         },
         "human_review": {
           "$ref": "#/$defs/HumanReview"
+        },
+        "examination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Examination"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -331,6 +342,128 @@
       "title": "EffortEstimate",
       "type": "object"
     },
+    "Examination": {
+      "additionalProperties": false,
+      "description": "Relecture d'un constat ou d'une exigence par un LLM. Ne change ni la criticité, ni le score, ni la revue humaine.",
+      "properties": {
+        "verdict": {
+          "enum": [
+            "confirmed",
+            "nuanced",
+            "refuted",
+            "nothing_found"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "why": {
+          "default": "",
+          "title": "Why",
+          "type": "string"
+        },
+        "scenario": {
+          "default": "",
+          "title": "Scenario",
+          "type": "string"
+        },
+        "fix": {
+          "default": "",
+          "title": "Fix",
+          "type": "string"
+        },
+        "counter": {
+          "default": "",
+          "description": "Ce que la recherche d'éléments contraires a donné.",
+          "title": "Counter",
+          "type": "string"
+        },
+        "searches": {
+          "items": {
+            "$ref": "#/$defs/ExaminationSearch"
+          },
+          "title": "Searches",
+          "type": "array"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "digests": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Digests",
+          "type": "array"
+        },
+        "proofs_read": {
+          "default": 0,
+          "description": "Preuves du constat couvertes par les lignes relues.",
+          "minimum": 0,
+          "title": "Proofs Read",
+          "type": "integer"
+        },
+        "proposed_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "examiner": {
+          "default": "",
+          "title": "Examiner",
+          "type": "string"
+        },
+        "examined_on": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Examined On"
+        }
+      },
+      "required": [
+        "verdict"
+      ],
+      "title": "Examination",
+      "type": "object"
+    },
+    "ExaminationSearch": {
+      "additionalProperties": false,
+      "description": "Texte cherché dans le code pendant la contre-lecture ; le compte est fait par l'outil, pas par l'agent.",
+      "properties": {
+        "term": {
+          "maxLength": 120,
+          "minLength": 2,
+          "title": "Term",
+          "type": "string"
+        },
+        "matches": {
+          "minimum": 0,
+          "title": "Matches",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "term",
+        "matches"
+      ],
+      "title": "ExaminationSearch",
+      "type": "object"
+    },
     "Finding": {
       "additionalProperties": false,
       "properties": {
@@ -440,6 +573,17 @@
         },
         "human_review": {
           "$ref": "#/$defs/HumanReview"
+        },
+        "examination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Examination"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

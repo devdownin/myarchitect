@@ -32,7 +32,7 @@
     { name: "run_static_analysis", server: "tools", toolsets: ["exec"], desc: "Exécution isolée (opt-in --allow-exec) de gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint." },
     { name: "run_architecture_rules", server: "tools", toolsets: ["exec"], desc: "Règles statiques ARCH-001..004 et exécution isolée ArchUnit / NetArchTest." },
 
-    // report_mcp (42 unique tools beyond server_info)
+    // report_mcp (44 unique tools beyond server_info)
     { name: "bootstrap_audit", server: "report", toolsets: ["audit"], desc: "Pré-collecte complète Phases 1–3, heuristiques, VAP/DAT et initialisation de audit-results.json." },
     { name: "run_pre_audit", server: "report", toolsets: ["audit"], desc: "Point d'entrée 1-appel : bootstrap_audit + fiche de revue + rapports Word/HTML/MD (+ DAT optionnel)." },
     { name: "load_requirements", server: "report", toolsets: ["audit"], desc: "Chargement du référentiel modulaire (35 exigences défaut, jusqu'à 60 via 10 packs YAML dont DORA & HDS)." },
@@ -73,6 +73,8 @@
     { name: "get_audit_history", server: "report", toolsets: ["audit"], desc: "Historique et tendances multi-audits paginés (maturité, deltas P0/P1, taux non vérifiable, STALE)." },
     { name: "apply_batch_review", server: "report", toolsets: ["audit", "specs"], desc: "Application par lot (jusqu'à 200 items) de décisions de revue humaine sur constats, exigences et règles métier." },
     { name: "record_code_notes", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Enregistrement des lectures du code par l'agent, citations vérifiées, reprises dans tous les documents." },
+    { name: "get_audit_plan", server: "report", toolsets: ["audit"], desc: "Plan d'instruction : constats à relire avec leur code et ce qui les contredirait, exigences sans preuve avec leurs critères." },
+    { name: "record_examination", server: "report", toolsets: ["audit"], desc: "Relecture d'un constat par l'agent, citations et recherches contrôlées, sans effet sur le score ni les verdicts." },
     { name: "record_application_story", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Enregistrement du récit de l'application, paragraphe par paragraphe avec ses preuves, placé en tête des documents." },
     { name: "generate_application_dossier", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Dossier d'une application faite de plusieurs dépôts : récit, rôle de chacun, échanges avec le code des deux côtés." }
   ];
@@ -281,7 +283,7 @@
     { label: "Étape 6 : Piloter le SI & ARGOS (Multi-dépôts)", meta: "#etape-6", action: () => { location.hash = "#etape-6"; } },
     { label: "Section : 5 piliers fonctionnels", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
     { label: "Section : Démarrage rapide (IA, Studio, Docker)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 68 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : Explorateur des 70 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
     { label: "Section : 12 Resources (+ 5 templates) & 11 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },

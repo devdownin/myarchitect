@@ -36,7 +36,7 @@ Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/a
 ## Audit complet en 6 étapes
 1. **Pré-collecte :** `bootstrap_audit(source_path="/target", output_dir="/audit-output")` (inventaire, EOL, graphe, cycles, heuristiques, AST, hotspots, contexte).
 2. **Approfondissement :** `import_sarif` si la CI a des rapports SARIF ; `run_static_analysis` et `run_architecture_rules` seulement en profil `full` et après approbation. Puis comprendre : `get_reading_plan(limit=5)`, lire avec `read_source_slice`, expliquer avec `record_code_notes`, jusqu'à couvrir le plan ; raconter avec `get_story_brief` puis `record_application_story`.
-3. **Évaluation :** `record_audit_evidence`, `upsert_finding`, puis `set_compliance_status` par exigence.
+3. **Évaluation :** suivre `get_audit_plan(limit=5)` : relire, chercher ce qui contredit, rendre par `record_examination`. Puis `record_audit_evidence`, `upsert_finding`, puis `set_compliance_status` par exigence.
 4. **Risques et plan :** `upsert_risk`, `upsert_remediation_action` (P0–P3).
 5. **QA bloquante :** `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == true`.
 6. **Livraison :** `generate_audit_report(formats=["docx", "md", "html"])` et `export_review_sheet` pour la validation humaine.""".strip()

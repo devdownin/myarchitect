@@ -352,6 +352,30 @@ class HumanReview(StrictModel):
         return self
 
 
+class ExaminationSearch(StrictModel):
+    """Texte cherché dans le code pendant la contre-lecture ; le compte est fait par l'outil, pas par l'agent."""
+
+    term: str = Field(min_length=2, max_length=120)
+    matches: int = Field(ge=0)
+
+
+class Examination(StrictModel):
+    """Relecture d'un constat ou d'une exigence par un LLM. Ne change ni la criticité, ni le score, ni la revue humaine."""
+
+    verdict: Literal["confirmed", "nuanced", "refuted", "nothing_found"]
+    why: str = ""
+    scenario: str = ""
+    fix: str = ""
+    counter: str = Field(default="", description="Ce que la recherche d'éléments contraires a donné.")
+    searches: list[ExaminationSearch] = Field(default_factory=list)
+    evidence: list[str] = Field(default_factory=list)
+    digests: list[str] = Field(default_factory=list)
+    proofs_read: int = Field(default=0, ge=0, description="Preuves du constat couvertes par les lignes relues.")
+    proposed_severity: Severity | None = None
+    examiner: str = ""
+    examined_on: date | None = None
+
+
 class FindingProof(StrictModel):
     path: str = Field(min_length=1)
     start_line: int | None = Field(default=None, ge=1)
@@ -388,6 +412,7 @@ class Finding(StrictModel):
     acceptance_criteria: str = Field(min_length=1)
     origin: Origin = "auditor"
     human_review: HumanReview = Field(default_factory=HumanReview)
+    examination: Examination | None = None
 
     @model_validator(mode="after")
     def validate_critical_confidence(self) -> Finding:
@@ -414,6 +439,7 @@ class ComplianceEntry(StrictModel):
     weight: float = Field(default=1.0, gt=0.0)
     origin: Origin = "auditor"
     human_review: HumanReview = Field(default_factory=HumanReview)
+    examination: Examination | None = None
 
     @model_validator(mode="after")
     def validate_status_invariants(self) -> ComplianceEntry:
