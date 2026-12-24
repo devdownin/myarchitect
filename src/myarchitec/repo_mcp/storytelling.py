@@ -12,7 +12,7 @@ from myarchitec.common.llm_usage import record_usage
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
-from .application_map import KIND_FR, application_view, map_root, source_label
+from .application_map import KIND_FR, application_view, map_root, outages, source_label
 from .reading_plan import source_reader
 
 _TELLING = ("purpose", "exchange", "flow", "rule", "decision", "risk", "error", "security", "data", "component", "operation", "term", "usecase", "strategy", "external", "scenario")
@@ -50,9 +50,12 @@ def story_brief(source_path: str | Path, output_dir: str | Path, *, application:
     missing = story.missing() if story else list(CHAPTERS)
     return {
         "application": name or source_label(source_path),
-        "parts": [{"name": p["name"], "path": p["path"], "stack": p["stack"], "datastores": p["datastores"]} for p in view["parts"]],
+        "parts": [{"name": p["name"], "path": p["path"], "stack": p["stack"], "datastores": p["datastores"],
+                   **({"declared_but_unused": p["declared_datastores"]} if p.get("declared_datastores") else {})} for p in view["parts"]],
         "exchanges": [{"from": x["source"], "to": x["target"], "what": f"{KIND_FR[x['kind']]} : {x['label']}", "sends": x["sends"], "receives": x["receives"]}
                       for x in view["links"]],
+        "if_stopped": [{"part": o["part"], "direct": sorted({x["name"] for x in (*o["failing"], *o["starved"])}), "indirect": o["indirect"]}
+                       for o in outages(view["parts"], view["links"]) if o["failing"] or o["starved"]],
         "notes": [{"id": n.id, "kind": n.kind, "subject": n.subject, "statement": n.statement, **({"errors": n.errors} if n.errors else {})} for n in page["items"]],
         "notes_total": page["total"], "next_cursor": page["next_cursor"],
         "chapters_to_write": {c: CHAPTERS[c][1] for c in missing},

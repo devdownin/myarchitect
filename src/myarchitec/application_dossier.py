@@ -18,7 +18,7 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import PLACES_FILENAME
 from myarchitec.common.redaction import html_secret_error, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
-from myarchitec.repo_mcp.application_map import INFRA_RE, KIND_FR, application_view, map_root, source_label
+from myarchitec.repo_mcp.application_map import INFRA_RE, KIND_FR, application_view, map_root, outages, source_label
 from myarchitec.repo_mcp.reading_plan import source_reader
 
 APPLICATIONS_DIR = "applications"
@@ -47,6 +47,8 @@ def _role(part: dict[str, Any], links: Sequence[dict[str, Any]], notes: Sequence
     said = [f"{verb} {_names(who)}" for verb, who in (("s'adresse à", calls), ("est sollicité par", called), ("partage sa base avec", shares)) if who]
     place = f"Ce composant {', '.join(said)}." if said else "Aucun échange avec les autres composants n'a été lu dans son code."
     built = f" Il repose sur {_names(part['stack'][:4])}" + (f" et conserve ses données dans {_names(part['datastores'])}." if part["datastores"] else ".") if part["stack"] else ""
+    if idle := part.get("declared_datastores"):
+        built += f" Il déclare {_names(idle)} parmi ses dépendances, mais aucun accès à une base n'a été lu dans son code ni dans sa configuration."
     return [*out, place + built, ""]
 
 
@@ -71,7 +73,55 @@ def _exchanges(view: dict[str, Any], notes: Sequence[CodeNote], sources: Sources
     for a, b in dict.fromkeys((x["source"], x["target"]) for x in links):
         if read := next((n for n in notes if n.kind == "exchange" and n.subject.casefold() == f"{a} → {b}".casefold()), None):
             out += [f"### {a} vers {b}", "", f"{read.statement} {sources.mark(read.evidence)}", ""]
-            out += [f"**Si cela échoue.** {read.errors}", ""] if read.errors else []
+            # L'effet d'une panne d'appel ou de messagerie se lit dans le chapitre sur les arrêts.
+            out += [f"**Si cela échoue.** {read.errors}", ""] if read.errors and frozenset((a, b)) not in calls else []
+    return out
+
+
+def _stops(view: dict[str, Any], notes: Sequence[CodeNote], sources: Sources) -> list[str]:
+    """Ce que chaque arrêt fait aux autres : la lecture du LLM si elle existe, sinon ce que le code montre."""
+    links = [*view["links"], *view["outside"]]
+    effects = outages(view["parts"], links)
+    hurt = [o for o in effects if o["failing"] or o["starved"]]
+    if not hurt:
+        return []
+
+    def told(a: str, b: str) -> CodeNote | None:
+        return next((n for n in notes if n.kind == "exchange" and n.errors and n.subject.casefold() == f"{a} → {b}".casefold()), None)
+
+    out = ["Ces effets sont déduits des échanges lus dans le code ; aucune panne n'a été jouée.", ""]
+    for o in hurt:
+        name, said = o["part"], []
+        failing = {x["name"]: x["fallback"] for x in o["failing"]}
+        if failing:
+            said.append(f"Son arrêt touche directement {_names(list(failing))}, qui {'appelle' if len(failing) == 1 else 'appellent'} ce composant.")
+        for topic in dict.fromkeys(x["label"] for x in o["starved"]):
+            who = [x["name"] for x in o["starved"] if x["label"] == topic]
+            said.append(f"{_names(who)} ne {'reçoit' if len(who) == 1 else 'reçoivent'} plus ses messages ({topic}).")
+        if o["indirect"]:
+            said.append(f"Par ricochet, {_names(o['indirect'])} {'peut' if len(o['indirect']) == 1 else 'peuvent'} aussi être touché{'s' if len(o['indirect']) > 1 else ''}.")
+        if o["waiting"]:
+            said.append(f"Les messages qui lui sont destinés ({_names(o['waiting'])}) attendent son retour, dans la limite de rétention du broker.")
+        shared = {x["target"] if x["source"] == name else x["source"] for x in links if x["kind"] == "database" and name in (x["source"], x["target"])}
+        if apart := sorted(shared - set(failing) - {x["name"] for x in o["starved"]}):
+            said.append(f"{_names(apart)}, qui {'partage' if len(apart) == 1 else 'partagent'} sa base sans l'appeler, {'continue' if len(apart) == 1 else 'continuent'} tant que la base répond.")
+        if INFRA_RE.search(name):
+            said.append("C'est un composant d'infrastructure : un service qui démarre et un service déjà lancé n'y réagissent pas de la même façon, un essai doit le vérifier.")
+        out += [f"### {name}", "", " ".join(said), ""]
+        if own := next((n for n in notes if n.kind == "component" and n.errors and n.subject.casefold() == name.casefold()), None):
+            out += [f"{own.errors} {sources.mark(own.evidence)}", ""]
+        silent = []
+        for a in dict.fromkeys((*failing, *(x["name"] for x in o["starved"]))):
+            if read := told(a, name) if a in failing else told(name, a):
+                out += [f"**Pour {a}.** {read.errors} {sources.mark(read.evidence)}", ""]
+            elif failing.get(a):
+                out += [f"**Pour {a}.** Un repli ou un disjoncteur est écrit dans {_names([f'`{r}`' for r in failing[a]])}. Vérifier qu'il couvre bien cet appel.", ""]
+            elif a in failing:
+                silent.append(a)
+        if silent and not INFRA_RE.search(name):
+            out += [f"Aucun repli n'a été lu autour des appels de {_names(silent)} : ils échouent tant que {name} est arrêté.", ""]
+    if quiet := [o["part"] for o in effects if o not in hurt]:
+        out += [f"D'après les échanges lus, aucun autre composant n'est touché par ces arrêts : {_names(quiet)}.", ""]
     return out
 
 
@@ -109,8 +159,10 @@ def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence
     chapters = story_sections(story, stale=stale, shared=sources)
     roles = [line for p in view["parts"] for line in _role(p, view["links"], notes, sources)]
     outside = [f"{x['source']} échange avec {x['target']}, qui n'appartient pas à cette application ({x['label']})." for x in view["outside"]]
-    sections = [*chapters, ("Le rôle de chaque dépôt" if len({p["repository"] for p in view["parts"]}) > 1 else "Le rôle de chaque composant", roles),
-                ("Comment ils travaillent ensemble", _exchanges(view, notes, sources)), ("Liens avec l'extérieur", [x for o in outside for x in (o, "")]),
+    several = len({p["repository"] for p in view["parts"]}) > 1
+    sections = [*chapters, ("Le rôle de chaque dépôt" if several else "Le rôle de chaque composant", roles),
+                ("Comment ils travaillent ensemble", _exchanges(view, notes, sources)),
+                ("Si un dépôt s'arrête" if several else "Si un composant s'arrête", _stops(view, notes, sources)), ("Liens avec l'extérieur", [x for o in outside for x in (o, "")]),
                 ("Ce qui reste à vérifier", _doubts(view, notes, story.missing() if story else None)), ("Référence : tous les échanges", _reference(view)),
                 ("Sources", sources.table())]
     lines = [f"# {TITLE} : {name}", "", f"_Généré le {date.today().isoformat()}. Les échanges viennent d'une lecture statique du code._", ""]
@@ -126,7 +178,7 @@ def _write(folder: Path, name: str, view: dict[str, Any], markdown: str) -> dict
     folder.mkdir(parents=True, exist_ok=True)
     files = {k: folder / f"application.{k}" for k in ("md", "json", "docx", "html")}
     files["md"].write_text(markdown, encoding="utf-8")
-    files["json"].write_text(redact_text(json.dumps({"name": name, **view}, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
+    files["json"].write_text(redact_text(json.dumps({"name": name, **view, "outages": outages(view["parts"], [*view["links"], *view["outside"]])}, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
     size = f"{len(view['parts'])} composants, {len({(x['source'], x['target']) for x in view['links']})} relations"
     word = write_blocks_docx(markdown, files["docx"], title=TITLE, header=TITLE, project=name, label="d'application",
                              meta=[["Application", name], ["Date", date.today().isoformat()], ["Taille", size], ["Dépôts", ", ".join(view["group"]["repositories"])]])

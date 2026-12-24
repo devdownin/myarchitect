@@ -18,7 +18,7 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
-from .db_access import is_test_path
+from .db_access import is_test_path, split_declared
 from .kafka_flow import extract_kafka_flow
 from .kafka_landscape import discover_repositories
 from .service_links import extract_service_links
@@ -30,6 +30,10 @@ KIND_FR = {"http": "appel HTTP", "kafka": "message Kafka", "database": "base par
 INFRA_RE = re.compile(r"(?:^|[-_/])(?:config|discovery|admin|eureka|registry)[-_]?(?:server|service)?$", re.I)
 _PATH_LITERAL_RE = re.compile(r"[\"'`](?:https?://[^/\"'`]+)?(/?[\w{}$.:*-]+(?:/[\w{}$.:*-]+)+|/[\w-]+)/?(?:\?[^\"'`]*)?[\"'`]")
 
+_CALLER_CODE = {".java", ".kt", ".cs", ".py", ".ts", ".tsx", ".js"}
+_FALLBACK_RE = re.compile(r"circuit_?breaker|fallback|onErrorRe(?:turn|sume)|AddPolicyHandler|Add(?:Standard)?ResilienceHandler", re.I)
+# L'emploi du repli prouve plus que la déclaration de son champ.
+_APPLIED_RE = re.compile(r"\.create\(|\bfallback\w*\s*[=(:]|onErrorRe|@CircuitBreaker|\bname:|Handler\(", re.I)
 _APPENDED_RE = re.compile(r"\+\s*[\"']([\w{}/-]{3,})[\"']")
 _CREATE_RE = re.compile(r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"\[]?(?:\w+[`\"\]]?\.[`\"\[]?)?(\w+)", re.I)
 _REFERENCES_RE = re.compile(r"\bREFERENCES\s+[`\"\[]?(?:\w+[`\"\]]?\.[`\"\[]?)?(\w+)", re.I)
@@ -70,6 +74,49 @@ def _foreign_tables(root: Path, owner: Callable[[str], str | None], extra_exclud
             for home, ref in made[table].items()]
 
 
+def _fallbacks(root: Path, folder: str, sites: Sequence[str], extra_excludes: Sequence[str]) -> list[str]:
+    """Repli ou disjoncteur écrit dans le fichier qui appelle, ou dans ceux du même composant qui se servent de sa classe."""
+    direct = {s.rpartition(":")[0] for s in sites}
+    users = {Path(p).stem for p in direct if Path(p).suffix.lower() in _CALLER_CODE}
+    named = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(users))) + r")\b") if users else None
+    out = []
+    for path in iter_audit_files(root / folder, extra_excludes=extra_excludes):
+        rel = path.relative_to(root.resolve()).as_posix()
+        if rel not in direct and (named is None or path.suffix.lower() not in _CALLER_CODE) or is_test_path(rel):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if rel in direct or named and named.search(text):
+            hits = [(not _APPLIED_RE.search(line), n) for n, line in enumerate(text.splitlines(), 1) if _FALLBACK_RE.search(line)
+                    and not line.lstrip().startswith(("import ", "using ", "//", "#", "*", "/*"))]
+            out += [f"{rel}:{min(hits)[1]}"] if hits else []
+    return sorted(out, key=lambda r: (r.rpartition(":")[0] not in direct, r))[:2]
+
+
+def outages(parts: Sequence[dict[str, Any]], links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Qui est touché quand une partie s'arrête, déduit du sens des échanges ; les arrêts les plus larges d'abord.
+
+    Un appel HTTP échoue chez l'appelant. Un consommateur Kafka ne reçoit plus rien, un producteur ne remarque rien.
+    Une base commune n'est pas arrêtée avec le dépôt qui s'en sert.
+    """
+    callers: dict[str, list[dict[str, Any]]] = {}
+    for x in links:
+        if x["kind"] == "http":
+            callers.setdefault(x["target"], []).append(x)
+    out = []
+    for name in (p["name"] for p in parts):
+        failing = [{"name": x["source"], "fallback": x.get("fallback") or []} for x in callers.get(name, [])]
+        starved = [{"name": x["target"], "label": x["label"]} for x in links if x["kind"] == "kafka" and x["source"] == name]
+        waiting = [x["label"] for x in links if x["kind"] == "kafka" and x["target"] == name]
+        direct = {x["name"] for x in (*failing, *starved)}
+        reached, queue = {name, *direct}, [x["name"] for x in failing]
+        while queue:
+            found = [x["source"] for x in callers.get(queue.pop(0), []) if x["source"] not in reached]
+            reached.update(found)
+            queue += found
+        out.append({"part": name, "failing": failing, "starved": starved, "waiting": list(dict.fromkeys(waiting)), "indirect": sorted(reached - direct - {name})})
+    return sorted(out, key=lambda o: (-len({x["name"] for x in (*o["failing"], *o["starved"])}), -len(o["indirect"]), o["part"]))
+
+
 def _called(text: str, endpoints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Routes du service appelé que le fichier appelant écrit en toutes lettres, la plus précise d'abord."""
     # Une adresse assemblée : `hostname + "vets"`.
@@ -107,8 +154,9 @@ def _parts(root: Path, extra_excludes: Sequence[str], label: str) -> list[dict[s
                 a = {**a, "name": label}
             path = "/".join(x for x in (base, "" if str(a.get("path") or ".") == "." else str(a["path"])) if x)
             name = str(a["name"]) if alone or a["name"] == base else f"{base}/{a['name']}"
+            used, idle = split_declared(root / path, sorted(set(a.get("datastores") or [])), extra_excludes)
             out.append({"name": name, "path": path or ".", "repository": base or label, "stack": sorted(set(a.get("frameworks") or [])),
-                        "datastores": sorted(set(a.get("datastores") or []))})
+                        "datastores": used, "declared_datastores": idle})
     return out
 
 
@@ -186,6 +234,7 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
         if not is_test_path(ep["path"]) and (o := owner(ep["path"])):
             endpoints.setdefault(o, []).append(ep)
     links: list[dict[str, Any]] = []
+    folder_of = {p["name"]: p["path"] for p in parts}
     for x in extract_service_links(root, parts, extra_excludes):
         code = [s for s in x["sites"] if not re.search(r"\.(?:ya?ml|properties|json|config)$", s["path"])]
         texts = {s["path"]: (root / s["path"]).read_text(encoding="utf-8", errors="replace") for s in code}
@@ -195,6 +244,7 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
         if relayed := _relayed(root, x["sites"]):
             labels.append(f"relais de {', '.join(f'`{p}`' for p in relayed)}")
         links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or x["protocol"], "relay": bool(relayed),
+                      "fallback": _fallbacks(root, folder_of[x["source"]], [f"{s['path']}:{s['line']}" for s in x["sites"]], extra_excludes),
                       "sends": [f"{s['path']}:{s['line']}" for s in (code or x["sites"])][:3], "receives": list(hits)[:3]})
     sites: dict[tuple[str, str, bool], list[str]] = {}
     for ev in surfaces["messaging_and_events"]:
@@ -265,4 +315,4 @@ def application_view(amap: dict[str, Any], name: str) -> dict[str, Any]:
             "outside": [x for x in amap["links"] if (x["source"] in inside) != (x["target"] in inside)]}
 
 
-__all__ = ["APPLICATIONS_FILENAME", "INFRA_RE", "KIND_FR", "application_view", "build_application_map", "map_root", "source_label"]
+__all__ = ["APPLICATIONS_FILENAME", "INFRA_RE", "KIND_FR", "application_view", "build_application_map", "map_root", "outages", "source_label"]
