@@ -26,6 +26,7 @@ from .inventory import (
     LANGUAGE_BY_EXT,
     SOURCE_CODE_EXTENSIONS,
 )
+from .stack_evidence import stack_text
 
 WORKSPACE_MANIFEST_NAMES = ("spec-workspace.yml", "spec-workspace.yaml", "spec-workspace.json")
 ROOT_PROJECT_MARKERS = (
@@ -91,6 +92,7 @@ def _detect_frameworks_and_infra(files: list[Path], root: Path) -> tuple[list[st
                 text = f.read_text(encoding="utf-8", errors="replace")[:150_000]
             except OSError:
                 continue
+            text = stack_text(rel, text)
             for fw_name, _, pat in FRAMEWORK_PATTERNS:
                 if pat.search(text):
                     frameworks.add(fw_name)
