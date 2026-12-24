@@ -47,6 +47,7 @@ class ProjectConfig:
     repository_url: str | None = None
     forge: str | None = None
     answers_validity_days: int = DEFAULT_VALIDITY_DAYS
+    reading_depth: str | None = None
 
 
 CONFIG_TEMPLATE = """# Réglages de MyArchitec pour ce dépôt. Tout est facultatif ; une option de la ligne de commande l'emporte.
@@ -70,10 +71,13 @@ version: 1
 # repository_url: https://git.exemple.fr/equipe/projet
 # forge: gitlab                      # github | gitlab | bitbucket | azure
 
+# Budget de lecture du code par un LLM : quick (600 lignes), standard (3 000) ou full (tout le plan).
+# reading_depth: standard
+
 # answers_validity_days: 365         # au-delà, une réponse est à reconfirmer
 """
 _CHOICES = {"profile": ("auto", "full", "express", "docs"), "audience": ("full", "executive"),
-            "forge": ("github", "gitlab", "bitbucket", "azure")}
+            "forge": ("github", "gitlab", "bitbucket", "azure"), "reading_depth": ("quick", "standard", "full")}
 _LISTS = ("packs", "exclude", "daa_formats")
 
 

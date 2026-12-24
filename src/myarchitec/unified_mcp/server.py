@@ -41,6 +41,58 @@ READ_ONLY_ANNOTATIONS = ToolAnnotations(
 
 TOOLSET_GROUPS: dict[str, set[str]] = {
     "core": {"server_info", "read_source_slice", "search_code"},
+    # Le parcours courant : ce que citent les compétences, les décisions humaines et la vue Kafka. Le reste s'ajoute par son toolset.
+    "essential": {
+        "server_info",
+        "repository_inventory",
+        "architecture_map",
+        "analyze_context_signals",
+        "discover_topology",
+        "extract_spec_surfaces",
+        "kafka_flow_graph",
+        "kafka_landscape",
+        "data_model_graph",
+        "read_source_slice",
+        "search_code",
+        "get_reading_plan",
+        "get_story_brief",
+        "system_landscape",
+        "run_static_analysis",
+        "run_architecture_rules",
+        "bootstrap_audit",
+        "run_pre_audit",
+        "record_audit_evidence",
+        "upsert_finding",
+        "set_compliance_status",
+        "get_audit_plan",
+        "record_examination",
+        "upsert_risk",
+        "upsert_remediation_action",
+        "set_human_review",
+        "export_review_sheet",
+        "apply_human_review",
+        "validate_audit_results",
+        "generate_audit_report",
+        "import_sarif",
+        "validate_and_render_specs",
+        "record_code_notes",
+        "record_application_story",
+        "generate_application_dossier",
+        "generate_daa",
+        "generate_dex",
+        "build_project_dossier",
+        "bootstrap_spec_workspace",
+        "generate_dat",
+        "manage_dat_mapping",
+        "get_review_queue",
+        "review_dat_decision",
+        "list_audits",
+        "get_audit_summary",
+        "get_component_context",
+        "get_documentation_impact",
+        "validate_dossier_consistency",
+        "apply_batch_review",
+    },
     "audit": {
         "server_info",
         "read_source_slice",
@@ -178,6 +230,30 @@ def resolve_allowed_tools(toolsets: Sequence[str] | str | None) -> tuple[list[st
     return active, allowed
 
 
+def _slim(schema: Any) -> Any:
+    """Un paramètre facultatif s'omet : l'annoncer aussi comme « ou null, null par défaut » n'apprend rien au modèle."""
+    if isinstance(schema, list):
+        return [_slim(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: _slim(v) for k, v in schema.items()}
+    options = out.get("anyOf")
+    if isinstance(options, list) and {"type": "null"} in options and "default" in out and out["default"] is None:
+        del out["default"]
+        kept = [x for x in options if x != {"type": "null"}]
+        if len(kept) == 1:
+            del out["anyOf"]
+            return {**kept[0], **out}
+        out["anyOf"] = kept
+    return out
+
+
+def _slim_schemas(server: MCPServer) -> None:
+    """Allège les contrats que le client renvoie au modèle à chaque tour. Un ``null`` explicite reste accepté à l'appel."""
+    for tool in getattr(getattr(server, "_tool_manager", None), "_tools", {}).values():
+        tool.parameters = _slim(tool.parameters)
+
+
 def _unique_tools_list(allowed: set[str] | None = None) -> list[str]:
     ordered: list[str] = ["server_info"]
     for group in (REPO_TOOLS, EXEC_TOOLS, REPORT_TOOLS):
@@ -259,6 +335,7 @@ def create_unified_server(
                 if name not in allowed:
                     del tools_dict[name]
 
+    _slim_schemas(server)
     register_resources_and_prompts(server)
     register_health_route(server, lambda: get_unified_server_info(profile=profile, toolsets=toolsets, server=server))
     return server
@@ -282,7 +359,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--toolsets",
         default=None,
-        help="Sous-ensembles d'outils à exposer (virgule) : all, audit, specs, dat, kafka, argos, exec.",
+        help="Sous-ensembles d'outils à exposer (virgule) : all, essential, audit, specs, dat, kafka, argos, exec.",
     )
     add_transport_args(parser)
     args = parser.parse_args(argv)

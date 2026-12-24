@@ -8,6 +8,7 @@ from typing import Any
 from myarchitec.common.application_story import CHAPTERS, WRITING_RULES, load_story, outdated, record_story
 from myarchitec.common.code_notes import current_notes, load_notes
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.llm_usage import record_usage
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
@@ -74,6 +75,7 @@ def record_application_story(source_path: str | Path, output_dir: str | Path, ch
         notes, _stale = current_notes(load_notes(folder), read)
         result = record_story(folder, chapters, read, notes=notes, parts=[p["name"] for p in amap["parts"]],
                               links={(x["source"], x["target"]) for x in amap["links"]}, application=name, author=author)
+    record_usage(folder, "story", model=author, accepted=len(result["accepted"]), refused=len(result["refused"]))
     return {**result, "application": name or source_label(source_path)}
 
 

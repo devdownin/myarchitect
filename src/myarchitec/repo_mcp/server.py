@@ -704,7 +704,9 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         description=(
             "Dit à l'agent quoi lire pour comprendre l'application : objet, règles, traitements, erreurs, sécurité, exploitation, "
             "avec les lignes exactes et ce qu'il faut expliquer. Avec `output_dir`, écarte ce qui est déjà expliqué dans `code-notes.json`, "
-            "signale les lectures périmées et les exigences d'audit sans preuve. Rendre ensuite les explications par `record_code_notes`."
+            "signale les lectures périmées et les exigences d'audit sans preuve. `depth` fixe le budget : quick (600 lignes de code), standard (3 000), full (tout) ; "
+            "`budget` dit ce qui reste à lire et ce qui est laissé de côté. `read_once` réunit les passages voisins : "
+            "les lire d'abord, une seule fois. `changed_only` ne rend que les lectures dont le code a changé. Rendre ensuite les explications par `record_code_notes`."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -715,9 +717,12 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         cursor: str | None = None,
         include_done: bool = False,
         ref: str | None = None,
+        depth: Literal["quick", "standard", "full"] | None = None,
+        changed_only: bool = False,
     ) -> dict[str, Any]:
         try:
-            return build_reading_plan(source_path, output_dir, ref=ref, limit=limit, cursor=cursor, include_done=include_done)
+            return build_reading_plan(source_path, output_dir, ref=ref, limit=limit, cursor=cursor, include_done=include_done, depth=depth,
+                                      changed_only=changed_only)
         except AuditError as exc:
             return exc.to_dict()
 

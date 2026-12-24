@@ -35,7 +35,7 @@ Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/a
 
 ## Audit complet en 6 étapes
 1. **Pré-collecte :** `bootstrap_audit(source_path="/target", output_dir="/audit-output")` (inventaire, EOL, graphe, cycles, heuristiques, AST, hotspots, contexte).
-2. **Approfondissement :** `import_sarif` si la CI a des rapports SARIF ; `run_static_analysis` et `run_architecture_rules` seulement en profil `full` et après approbation. Puis comprendre : `get_reading_plan(limit=5)`, lire avec `read_source_slice`, expliquer avec `record_code_notes`, jusqu'à couvrir le plan (`to_cover` va dans `covers`) ; raconter avec `get_story_brief` puis `record_application_story`.
+2. **Approfondissement :** `import_sarif` si la CI a des rapports SARIF ; `run_static_analysis` et `run_architecture_rules` seulement en profil `full` et après approbation. Puis comprendre : `get_reading_plan(limit=5)` (`changed_only=true` si le dossier est déjà lu), lire `read_once[]` avec `read_source_slice`, expliquer avec `record_code_notes`, jusqu'à couvrir le plan (`to_cover` va dans `covers`) ; raconter avec `get_story_brief` puis `record_application_story`.
 3. **Évaluation :** suivre `get_audit_plan(limit=5)` : relire, chercher ce qui contredit, rendre par `record_examination`. Puis `record_audit_evidence`, `upsert_finding`, puis `set_compliance_status` par exigence.
 4. **Risques et plan :** `upsert_risk`, `upsert_remediation_action` (P0–P3).
 5. **QA bloquante :** `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == true`.
@@ -76,7 +76,7 @@ def build_kex_spec_skill() -> dict[str, Any]:
 ## Procédure MCP en 5 phases
 1. **Topologie :** appeler `discover_topology(source_path="/target")` (5 modes : distant, local, dossier brut, monorepo, multi-microservices).
 2. **Collecte :** appeler `extract_spec_surfaces` + `repository_inventory` + `architecture_map` (et les outils lecture seule Repowise si connectés : `get_overview`, `get_execution_flows`, `get_dead_code`).
-3. **Lecture du code :** répéter `get_reading_plan(source_path="/target", output_dir="/audit-output", limit=5)`, lire les lignes données (`read_source_slice`, `search_code`), puis `record_code_notes` avec un extrait copié mot pour mot. Un flux porte ses étapes, préconditions, erreurs et effets. Un `usecase` réunit dans `covers` les routes d'une même intention (« Inscrire un propriétaire ») ; un `term` définit un mot du métier. S'arrêter quand `coverage` est complet, ou dire ce qui reste. Raconter ensuite l'application en phrases (`get_story_brief`, `record_application_story`). Puis `bootstrap_spec_workspace` : le brouillon reprend le tout.
+3. **Lecture du code :** répéter `get_reading_plan(source_path="/target", output_dir="/audit-output", limit=5)`, lire une fois les passages de `read_once[]` (`read_source_slice`, `search_code`), puis `record_code_notes` avec un extrait copié mot pour mot. Un flux porte ses étapes, préconditions, erreurs et effets. Un `usecase` réunit dans `covers` les routes d'une même intention (« Inscrire un propriétaire ») ; un `term` définit un mot du métier. S'arrêter quand `coverage` est complet ; dire ce que `budget.left_out` laisse de côté. Raconter ensuite l'application en phrases (`get_story_brief`, `record_application_story`). Puis `bootstrap_spec_workspace` : le brouillon reprend le tout.
 4. **Rédaction :** compléter `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md` (ou passer `spec_data`).
 5. **QA & Livraison :** exécuter `validate_and_render_specs(..., verify_references=True, generate_docx=True)` pour produire le Word `.docx`, `specs-dashboard.html` et `spec-traceability.json`, puis `build_project_dossier` si un audit existe.""".strip()
 
@@ -127,6 +127,14 @@ KEX_EXEC_TOOLS = ("run_static_analysis", "run_architecture_rules")
 
 def _items(value: Any) -> list[dict[str, Any]]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _token_budget(raw: Any) -> dict[str, int] | None:
+    """Jetons du jour et plafonds, tels que Kex les mesure ; ``None`` si la réponse n'a pas la forme attendue."""
+    try:
+        return {"used_today": int(raw["tenantToday"]["tokens"]), "daily_limit": int(raw["limits"]["tenantDailyTokens"]), "exchange_limit": int(raw["limits"]["taskTokens"])}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def probe_kex_integration(
@@ -239,6 +247,11 @@ def probe_kex_integration(
             else "Proposer les compétences à Kex (--import-skills), puis les approuver."
         )
 
+    token_budget = _token_budget(optional("/api/agent/budgets")) if server is not None else None
+    if token_budget and not token_budget["daily_limit"]:
+        warnings.append("Aucun plafond de jetons par jour : une boucle ou un gros dépôt peut dépenser sans limite.")
+        next_steps.append("Fixer KEX_DAILY_TOKEN_LIMIT (Docker Compose de MyArchitec) ou kex.agent.token-budget.tenant-daily-limit.")
+
     return {
         "ok": initialized and bool(tools) and not errors,
         "kex_url": base,
@@ -255,6 +268,7 @@ def probe_kex_integration(
         "skills_published": len(published),
         "skills_approved": sorted(approved) if approved is not None else None,
         "skills_pending": sorted(pending) if pending is not None else None,
+        "token_budget": token_budget,
         "errors": errors,
         "warnings": warnings,
         "next_steps": next_steps,

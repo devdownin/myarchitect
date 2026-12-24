@@ -13,10 +13,12 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
-from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, record_notes
+from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, parse_ref, record_notes
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
+from myarchitec.common.llm_usage import DEPTH_FR, DEPTH_LINES, record_usage, resolve_depth
 from myarchitec.common.pagination import paginate_items
+from myarchitec.common.project import load_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
@@ -30,6 +32,10 @@ _OPERATION_RE = re.compile(r"@PreDestroy|DisposableBean|addShutdownHook|IHostedS
                            r"HealthIndicator|IHealthCheck|AddHealthChecks|SIGTERM")
 _MAX_SCAN = 1_000_000
 _MAX_BODY = 200
+# Lectures d'un même fichier rapprochées d'affilée : au-delà, un gros fichier repousserait tout le reste.
+_SAME_FILE = 4
+_NEAR = 10
+_MAX_SLICE = 600
 _ACCESSOR_RE = re.compile(r"(?:get|set|is)[A-Z]\w*$")
 _ORDER = ("purpose", "exchange", "rule", "flow", "error", "security", "operation")
 _ASK = {
@@ -308,16 +314,130 @@ def _unwritten(folder: Path) -> list[str]:
     return sorted({c for s in stories for c in s.missing()}) if stories else list(CHAPTERS)
 
 
-def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = None, *, ref: str | None = None, limit: int = 10,
-                       cursor: str | None = None, include_done: bool = False) -> dict[str, Any]:
-    """Prochains passages à lire, avancement et exigences d'audit à instruire."""
-    folder = Path(output_dir).expanduser() if output_dir is not None else None
-    with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
-        targets = reading_targets(source_path, root, ref)
-        notes, stale = current_notes(load_notes(folder), source_reader(root)) if folder else ([], [])
+def _spans(target: dict[str, Any]) -> set[tuple[str, int]]:
+    """Les lignes d'une lecture. Deux lectures d'un même passage ne le comptent qu'une fois."""
+    lines: set[tuple[str, int]] = set()
+    for span in target["read"]:
+        try:
+            path, start, end = parse_ref(span)
+        except ValueError:
+            continue
+        lines.update((path, i) for i in range(start, end + 1))
+    return lines
+
+
+def _within(targets: Sequence[dict[str, Any]], limit: int | None) -> list[dict[str, Any]]:
+    """Les lectures qui tiennent dans le budget. Le choix ne dépend pas de l'avancement : le plan reste le même jusqu'au bout."""
+    if limit is None:
+        return list(targets)
+    # Cas d'usage et vocabulaire ferment le plan, mais remplissent les documents : ils partagent le budget avec le reste.
+    late = [t for t in targets if t["kind"] not in _ORDER]
+    early = [t for t in targets if t["kind"] in _ORDER]
+    queue = [t for i in range(max(len(late), len(early))) for t in (*early[i : i + 1], *late[i : i + 1])]
+    kept: set[int] = set()
+    seen: set[tuple[str, int]] = set()
+    for t in queue:
+        new = _spans(t) - seen
+        # Une seule lecture ne prend pas plus du tiers d'un petit budget, sauf l'objet de l'application.
+        if len(seen) + len(new) <= limit and (t["kind"] == "purpose" or len(new) <= limit // 3):
+            kept.add(id(t))
+            seen |= new
+    return [t for t in targets if id(t) in kept]
+
+
+def _volume(root: Path, targets: Sequence[dict[str, Any]]) -> dict[str, int]:
+    """Lignes distinctes à lire, et jetons que ce code représente (quatre caractères par jeton, à titre indicatif)."""
+    lines = {x for t in targets for x in _spans(t)}
+    read, size = source_reader(root), 0
+    for path in {p for p, _i in lines}:
+        text = (read(path) or b"").decode("utf-8", "replace").splitlines()
+        size += sum(len(text[i - 1]) + 1 for p, i in lines if p == path and i <= len(text))
+    return {"lines": len(lines), "estimated_tokens": size // 4}
+
+
+def _by_file(targets: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Garde l'ordre d'utilité, et fait suivre une lecture par celles du même fichier : il n'est envoyé qu'une fois au modèle."""
+    left, out = list(targets), []
+    while left:
+        first = left.pop(0)
+        out.append(first)
+        home = first["read"][0].rpartition(":")[0] if first["read"] else ""
+        near = [t for t in left if home and t["read"] and t["read"][0].rpartition(":")[0] == home][:_SAME_FILE]
+        out += near
+        chosen = {id(t) for t in near}
+        left = [t for t in left if id(t) not in chosen]
+    return out
+
+
+def _read_once(targets: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Les passages de plusieurs lectures, réunis quand ils se touchent, avec les sujets que chacun sert."""
+    spans: dict[str, list[tuple[int, int, str]]] = {}
     for t in targets:
-        t["done"] = _done(t, notes)
-    todo = [t for t in targets if include_done or not t["done"]]
+        for ref in t["read"]:
+            try:
+                path, start, end = parse_ref(ref)
+            except ValueError:
+                continue
+            spans.setdefault(path, []).append((start, end, t["subject"]))
+    out: list[dict[str, Any]] = []
+    for path, found in spans.items():
+        merged: list[tuple[int, int, list[str]]] = []
+        for start, end, subject in sorted(found):
+            last = merged[-1] if merged else None
+            if last and start <= last[1] + _NEAR and max(end, last[1]) - last[0] < _MAX_SLICE:
+                merged[-1] = (last[0], max(end, last[1]), [*last[2], subject])
+            else:
+                merged.append((start, end, [subject]))
+        out += [{"read": f"{path}:{a}-{b}", "for": list(dict.fromkeys(subjects))} for a, b, subjects in merged]
+    return out
+
+
+def _changed_targets(root: Path, stale: Sequence[CodeNote]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Ce qu'il faut relire parce que le code cité a changé, et les lectures dont un fichier a disparu."""
+    read = source_reader(root)
+    again: list[dict[str, Any]] = []
+    gone: list[dict[str, str]] = []
+    for n in stale:
+        spans = []
+        for path, start, end in n.ranges():
+            raw = read(path)
+            if raw is None:
+                continue
+            lines = raw.decode("utf-8", "replace").splitlines()
+            if not lines:
+                continue
+            # L'extrait cité retrouve le passage s'il a bougé ; à défaut, les anciennes lignes restent le meilleur point de départ.
+            at = next((i for i, line in enumerate(lines, 1) if n.quote in " ".join(line.split())), None)
+            first = max(1, at - (end - start) // 2) if at and not start <= at <= end else min(start, len(lines))
+            spans.append(whole_span(root, f"{path}:{first}-{min(len(lines), first + end - start)}"))
+        if spans:
+            again.append({"kind": n.kind, "subject": n.subject, "read": list(dict.fromkeys(spans)), "previous": n.statement,
+                          **({"to_cover": list(n.covers)} if n.covers else {}), "done": False})
+        else:
+            gone.append({"id": n.id, "kind": n.kind, "subject": n.subject})
+    return again, gone
+
+
+def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = None, *, ref: str | None = None, limit: int = 10,
+                       cursor: str | None = None, include_done: bool = False, depth: str | None = None,
+                       changed_only: bool = False) -> dict[str, Any]:
+    """Prochains passages à lire, avancement et exigences d'audit à instruire. ``changed_only`` : seulement ce que le code a rendu caduc."""
+    if changed_only and output_dir is None:
+        raise AuditError(ErrorCode.INVALID_INPUT, "`changed_only` demande `output_dir`, le dossier des lectures déjà faites.")
+    folder = Path(output_dir).expanduser() if output_dir is not None else None
+    # Les réglages sont lus dans le dépôt lui-même : la copie de travail ne les contient pas.
+    chosen = resolve_depth(depth, folder, lambda: load_project(source_path, ref=ref).config.reading_depth)
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
+        everything = reading_targets(source_path, root, ref)
+        targets = _within(everything, DEPTH_LINES[chosen])
+        notes, stale = current_notes(load_notes(folder), source_reader(root)) if folder else ([], [])
+        for t in targets:
+            t["done"] = _done(t, notes)
+        again, gone = _changed_targets(root, stale) if changed_only else ([], [])
+        to_read = _volume(root, again if changed_only else [t for t in targets if not t["done"]])
+    kept = {id(t) for t in targets}
+    left_out = [t for t in everything if id(t) not in kept]
+    todo = _by_file(again if changed_only else [t for t in targets if include_done or not t["done"]])
     page = paginate_items(todo, cursor=cursor, limit=min(max(1, limit), 40))
     kinds = list(dict.fromkeys(t["kind"] for t in targets))
     left = _requirements(folder) if folder else []
@@ -329,20 +449,31 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
         step = "Tout est lu. Écrire maintenant le récit de l'application : `get_story_brief`, puis `record_application_story`."
     else:
         step = "Tout est lu et raconté : régénérer les documents."
+    if changed_only:
+        step = ("Relire ces passages. `previous` dit ce qui avait été compris : l'enregistrer à nouveau s'il reste juste, le corriger sinon, avec `record_code_notes`. "
+                "Puis `get_story_brief` pour les chapitres touchés." if again else "Aucune lecture à refaire : le code cité n'a pas changé.")
+        if left_to_read:
+            step += f" {left_to_read} passage(s) n'ont jamais été lus : reprendre sans `changed_only`."
+    elif left_out:
+        step += f" Lecture {DEPTH_FR[chosen]} : {len(left_out)} passage(s) laissé(s) de côté ; le dire dans la réponse, ou reprendre avec `depth=\"full\"`."
     return {
         "next_step": step,
+        "budget": {"depth": chosen, "max_lines": DEPTH_LINES[chosen], "left_to_read": to_read, "left_out": len(left_out),
+                   "left_out_by_kind": {k: n for k in _ASK if (n := sum(t["kind"] == k for t in left_out))}},
         "coverage": {"explained": sum(t["done"] for t in targets), "total": len(targets),
                      "by_kind": {k: f"{sum(t['done'] for t in targets if t['kind'] == k)}/{sum(t['kind'] == k for t in targets)}" for k in kinds}},
         "next": [{k: v for k, v in t.items() if not k.startswith("_")} for t in page["items"]],
-        "remaining": left_to_read, "next_cursor": page["next_cursor"],
-        "what_to_explain": {k: _ASK[k] for k in kinds},
+        "read_once": _read_once(page["items"]),
+        **({"gone": gone} if changed_only else {}),
+        "remaining": len(again) if changed_only else left_to_read, "next_cursor": page["next_cursor"],
+        "what_to_explain": {k: _ASK[k] for k in kinds if not changed_only or any(t["kind"] == k for t in page["items"])},
         "stale_notes": [{"id": n.id, "kind": n.kind, "subject": n.subject, "evidence": n.evidence} for n in stale[:20]],
         "requirements_without_evidence": {"total": len(left), "first": left[:10]},
     }
 
 
 def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: Sequence[dict[str, Any]], *, reader: str = "",
-                        ref: str | None = None) -> dict[str, Any]:
+                        ref: str | None = None, depth: str | None = None) -> dict[str, Any]:
     """Enregistre des lectures contrôlées contre le dépôt, puis rappelle ce qu'il reste à lire."""
     if not 1 <= len(notes) <= 40:
         raise AuditError(ErrorCode.INVALID_INPUT, "`notes` attend de 1 à 40 lectures par appel.")
@@ -352,8 +483,11 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
         known = reading_targets(source_path, root, ref) if any(isinstance(n, dict) and n.get("kind") == "usecase" for n in notes) else []
         blocked = {i: why for i, n in enumerate(notes) if isinstance(n, dict) and (why := _checked_covers(n, known))}
         result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked)
+    refused = {r["index"] for r in result["refused"]}
+    record_usage(folder, "reading", model=reader, accepted=len(result["accepted"]), refused=len(result["refused"]), depth=depth,
+                 refs=[str(e) for i, n in enumerate(notes) if i not in refused for e in n["evidence"]])
     plan = build_reading_plan(source_path, folder, ref=ref, limit=5)
-    return {**result, "coverage": plan["coverage"], "next": [{"kind": t["kind"], "subject": t["subject"], "read": t["read"], **({"to_cover": t["to_cover"]} if t.get("to_cover") else {})} for t in plan["next"]]}
+    return {**result, "coverage": plan["coverage"], "budget": plan["budget"], "next": [{"kind": t["kind"], "subject": t["subject"], "read": t["read"], **({"to_cover": t["to_cover"]} if t.get("to_cover") else {})} for t in plan["next"]]}
 
 
 def count_terms(root: Path, terms: Sequence[str]) -> dict[str, int]:

@@ -70,6 +70,41 @@ applications:
   Boutique: [shop-front, shop-orders, shop-delivery]
 ```
 
+## Choisir un budget de lecture
+
+`get_reading_plan(depth=...)`, ou `myarchitec code-notes ... --plan --depth quick`, fixe ce que l'agent est invité à lire :
+
+| Profondeur | Lignes de code distinctes | Pour |
+|---|---|---|
+| `quick` | 600 au plus | Un premier aperçu |
+| `standard` (défaut) | 3 000 au plus | La plupart des dépôts ; un petit dépôt est lu en entier |
+| `full` | Tout le plan | Un gros dépôt à documenter complètement |
+
+- Les lectures les plus utiles passent d'abord, à tour de rôle entre les natures. Un passage demandé par deux lectures ne compte qu'une fois.
+- `budget` donne les lignes restantes, une estimation des jetons de ce code, et le nombre de passages laissés de côté. L'estimation ne compte ni les échanges ni les descriptions d'outils.
+- Le choix vient de l'appel, sinon du dernier `depth` passé à `record_code_notes`, sinon de `reading_depth` dans `myarchitec.yml`, sinon de `MYARCHITEC_READING_DEPTH`.
+- C'est un plan, pas une barrière : l'agent peut toujours lire autre chose. Le plafond ferme est celui des jetons, dans Kex.
+
+## Lire moins pour la même compréhension
+
+- **Une seule fois par fichier.** Le plan rapproche les lectures d'un même fichier, et `read_once` réunit leurs passages voisins avec les sujets que chacun sert. L'agent lit ces passages d'abord, puis rédige toutes les lectures.
+- **Seulement ce qui a changé.** Quand un dossier est déjà lu, `get_reading_plan(changed_only=true)`, ou `myarchitec code-notes ./audit-output --source . --plan --changed`, ne rend que les lectures dont le code cité a changé. `previous` rappelle ce qui avait été compris ; `gone` liste celles dont le fichier a disparu.
+
+Le code neuf n'est pas dans ce mode : le plan normal le propose, et `changed_only` dit combien de passages n'ont jamais été lus.
+
+## Suivre l'usage du LLM
+
+`usage-llm.md`, à côté de `code-notes.json`, est mis à jour à chaque enregistrement et à chaque `analyze` :
+
+- **par document** : lectures reprises, validées, périmées, lignes de code citées et modèles ;
+- **par activité et par modèle** : lectures du code, récit et relecture de l'audit, acceptés et refusés. Beaucoup de refus signalent un modèle peu fiable.
+
+```bash
+myarchitec code-notes ./audit-output --source . --usage
+```
+
+MyArchitec ne voit pas les jetons : il n'appelle pas le modèle. Avec Kex, la consommation du jour s'affiche dans l'onglet Intégrations du Studio et dans `myarchitec kex-probe`, tous projets confondus.
+
 ## Où vont les lectures
 
 | Document | Ce qui est repris |

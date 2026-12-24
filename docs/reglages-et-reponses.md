@@ -100,6 +100,7 @@ Une revue, une justification, un risque ou une action ajoutés à l'audit surviv
 | `logo` | Image en page de garde des Word | – |
 | `repository_url`, `forge` | Forge non reconnue automatiquement | déduits d'`origin` |
 | `answers_validity_days` | Durée de validité d'une réponse | `365` |
+| `reading_depth` | Budget de lecture du code par un LLM : `quick`, `standard`, `full` ([détail](lecture-du-code.md#choisir-un-budget-de-lecture)) | `standard` |
 
 Une option de la ligne de commande l'emporte. Une clé inconnue arrête l'analyse avec un message précis. Ce fichier vient du dépôt analysé : il ne peut ni activer l'exécution d'outils, ni choisir où écrire.
 
