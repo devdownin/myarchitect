@@ -524,6 +524,47 @@
       "title": "ContainerBlock",
       "type": "object"
     },
+    "ContradictionRecord": {
+      "description": "Phrase d'un dossier que le code dément, relevée par la contre-lecture.",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "claim": {
+          "title": "Claim",
+          "type": "string"
+        },
+        "code_says": {
+          "title": "Code Says",
+          "type": "string"
+        },
+        "correction": {
+          "title": "Correction",
+          "type": "string"
+        },
+        "trust": {
+          "default": "",
+          "title": "Trust",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "claim",
+        "code_says",
+        "correction"
+      ],
+      "title": "ContradictionRecord",
+      "type": "object"
+    },
     "DeploymentArtifact": {
       "properties": {
         "package_id": {
@@ -858,6 +899,49 @@
         "component_id"
       ],
       "title": "DeploymentMapping",
+      "type": "object"
+    },
+    "DeploymentReading": {
+      "description": "Ce qu'un LLM a lu dans des gabarits que l'outil ne rend pas (Helm).",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "workloads": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Workloads",
+          "type": "array"
+        },
+        "gap": {
+          "default": "",
+          "title": "Gap",
+          "type": "string"
+        },
+        "trust": {
+          "default": "",
+          "title": "Trust",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "text"
+      ],
+      "title": "DeploymentReading",
       "type": "object"
     },
     "DeploymentRelease": {
@@ -1736,6 +1820,21 @@
         "why": {
           "title": "Why",
           "type": "string"
+        },
+        "suggestion": {
+          "default": "",
+          "title": "Suggestion",
+          "type": "string"
+        },
+        "to_confirm": {
+          "default": "",
+          "title": "To Confirm",
+          "type": "string"
+        },
+        "suggestion_proof": {
+          "default": "",
+          "title": "Suggestion Proof",
+          "type": "string"
         }
       },
       "required": [
@@ -2529,6 +2628,42 @@
       "title": "SourceSyncRecord",
       "type": "object"
     },
+    "SuggestedAnswer": {
+      "description": "Ce que le code laisse penser d'une question, à valider par son destinataire.",
+      "properties": {
+        "topic": {
+          "title": "Topic",
+          "type": "string"
+        },
+        "answer": {
+          "title": "Answer",
+          "type": "string"
+        },
+        "to_confirm": {
+          "title": "To Confirm",
+          "type": "string"
+        },
+        "trust": {
+          "title": "Trust",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "topic",
+        "answer",
+        "to_confirm",
+        "trust"
+      ],
+      "title": "SuggestedAnswer",
+      "type": "object"
+    },
     "SupportedComponent": {
       "description": "Composant principal et version lue dans le dépôt. Les dates sont calculées au rendu, depuis le catalogue embarqué.",
       "properties": {
@@ -2707,6 +2842,27 @@
         "$ref": "#/$defs/AnsweredQuestion"
       },
       "title": "Answered Questions",
+      "type": "array"
+    },
+    "suggested_answers": {
+      "items": {
+        "$ref": "#/$defs/SuggestedAnswer"
+      },
+      "title": "Suggested Answers",
+      "type": "array"
+    },
+    "deployment_readings": {
+      "items": {
+        "$ref": "#/$defs/DeploymentReading"
+      },
+      "title": "Deployment Readings",
+      "type": "array"
+    },
+    "contradictions": {
+      "items": {
+        "$ref": "#/$defs/ContradictionRecord"
+      },
+      "title": "Contradictions",
       "type": "array"
     },
     "facts": {

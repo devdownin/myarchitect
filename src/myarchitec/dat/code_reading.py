@@ -15,11 +15,14 @@ from .models import (
     ArchitectureKnowledgeModel,
     ConfidenceLevel,
     ContainerBlock,
+    ContradictionRecord,
+    DeploymentReading,
     ExternalSystem,
     FactQualification,
     FlowScenario,
     Provenance,
     QualifiedFact,
+    SuggestedAnswer,
 )
 
 # Au-delà, un chapitre redevient une liste : le surplus reste dans la section des lectures.
@@ -39,6 +42,10 @@ def short_ref(ref: str) -> str:
     """Projet et fichier suffisent à lire un tableau ; `dat-knowledge.json` garde le chemin entier."""
     parts = ref.split("/")
     return f"{parts[0]}/…/{parts[-1]}" if len(parts) > 3 else ref
+
+
+def proof(trust: str, refs: Sequence[str]) -> str:
+    return f"{trust} : {', '.join(f'`{short_ref(r)}`' for r in refs)}"
 
 
 def _of(notes: Sequence[CodeNote], kind: str) -> list[CodeNote]:
@@ -65,6 +72,7 @@ def _adr_notes(notes: Sequence[CodeNote]) -> list[CodeNote]:
 def placed_notes(notes: Sequence[CodeNote], blocks: Sequence[str]) -> set[str]:
     """Lectures déjà dites dans leur chapitre : les répéter plus loin n'apprend rien."""
     return {n.id for n in (*_role_notes(notes, blocks).values(), *_adr_notes(notes), *_of(notes, "external"), *_of(notes, "strategy"),
+                           *_of(notes, "deployment"), *_of(notes, "answer"), *_of(notes, "contradiction"),
                            *_of(notes, "scenario")[:MAX_SCENARIOS])}
 
 
@@ -72,7 +80,7 @@ def describe_blocks(containers: Sequence[ContainerBlock], notes: Sequence[CodeNo
     for name, note in _role_notes(notes, [c.name for c in containers]).items():
         for c in containers:
             if c.name == name:
-                c.responsibility, c.reading = note.statement, f"{trust_of(note)} : {', '.join(f'`{short_ref(e)}`' for e in note.evidence)}"
+                c.responsibility, c.reading = note.statement, proof(trust_of(note), note.evidence)
 
 
 def external_systems(notes: Sequence[CodeNote], blocks: Sequence[str]) -> list[ExternalSystem]:
@@ -99,6 +107,23 @@ def proposed_adrs(notes: Sequence[CodeNote], known: Sequence[AdrEntry]) -> list[
     return [AdrEntry(adr_id=f"ADR-LLM-{n.id[-8:-4]}", title=n.subject, status="PROPOSED_TO_CONFIRM", decision=n.statement, qualification=FactQualification.INFERRED,
                      source_ref=", ".join(n.evidence), context=n.preconditions, consequences=n.postconditions, considered_options=n.covers, trust=trust_of(n))
             for n in _adr_notes(notes) if n.subject.casefold() not in titles]
+
+
+def deployment_readings(notes: Sequence[CodeNote]) -> list[DeploymentReading]:
+    return [DeploymentReading(title=n.subject, text=n.statement, workloads=n.covers, gap=n.errors, trust=trust_of(n), evidence_refs=n.evidence) for n in _of(notes, "deployment")]
+
+
+def suggested_answers(notes: Sequence[CodeNote]) -> list[SuggestedAnswer]:
+    """Une proposition par question ; celle qu'une personne a validée l'emporte."""
+    first: dict[str, CodeNote] = {}
+    for n in _of(notes, "answer"):
+        first.setdefault(n.covers[0], n)
+    return [SuggestedAnswer(topic=t, answer=n.statement, to_confirm=n.preconditions, trust=trust_of(n), evidence_refs=n.evidence) for t, n in first.items()]
+
+
+def contradictions(notes: Sequence[CodeNote]) -> list[ContradictionRecord]:
+    return [ContradictionRecord(title=n.subject, claim=n.preconditions, code_says=n.statement, correction=n.postconditions, trust=trust_of(n), evidence_refs=n.evidence)
+            for n in _of(notes, "contradiction")]
 
 
 def carry_read_adrs(model: ArchitectureKnowledgeModel, old: ArchitectureKnowledgeModel) -> int:

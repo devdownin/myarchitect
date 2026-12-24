@@ -215,6 +215,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .ans-meta { display: block; font-size: 0.78rem; margin-top: 3px; }
   .ans-form { padding: 0 12px 12px; max-width: 760px; }
   .ans-form .row-inline { margin-top: 12px; }
+  .ans-hint { margin: 10px 0; padding: 10px 14px; border-left: 3px solid #F2A600; background: rgba(242,166,0,0.08); border-radius: 0 6px 6px 0; }
+  .ans-hint p { margin: 4px 0; }
   .ans-err { color: #B91C1C; font-size: 0.86rem; }
   body.dark-mode .ans-err { color: #FCA5A5; }
   .ans-form input[type=date] { display: block; padding: 7px 10px; border: 1px solid #CBD5E1; border-radius: 6px; font: inherit; }
@@ -1469,6 +1471,10 @@ function answerCard(i) {
   if (i.why) html += '<p class="muted">' + escHtml(i.why) + '</p>';
   if (i.problem) html += '<p class="ans-err">' + escHtml(i.problem) + '</p>';
   if (i.source) html += '<p class="muted">Réponse versionnée : <code>' + escHtml(i.source) + '</code>. Modifiez-la dans le dépôt.</p>';
+  if (i.suggestion && !i.answer && !ro) {
+    html += '<div class="ans-hint"><strong>Proposition d\u2019un LLM, à valider</strong><p>' + escHtml(i.suggestion) + '</p><p class="muted">À confirmer : ' + escHtml(i.to_confirm || '') + '</p><p class="muted">' + escHtml((i.suggestion_proof || '').replace(/`/g, '')) + '</p>'
+      + '<button type="button" class="btn" onclick="takeSuggestion(this)">Reprendre pour la corriger</button></div>';
+  }
   if (i.kind !== 'question') {
     const opts = i.kind === 'rule' ? { validated: 'Constat validé', contested: 'Constat contesté', waived: 'Dérogation' } : ANSWER_STATUS;
     html += f('status', 'Statut', '<select@ onchange="toggleExpires(this)"><option value="">Choisir…</option>' + Object.entries(opts).map(([k, v]) => '<option value="' + k + '"' + (i.status === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select>');
@@ -1481,6 +1487,13 @@ function answerCard(i) {
   if (!ro) html += '<div class="row-inline"><button type="button" class="btn btn-primary" onclick="saveAnswer(this)">Enregistrer</button>'
     + (i.answer ? '<button type="button" class="btn" onclick="saveAnswer(this, true)">Effacer la réponse</button>' : '') + '</div>';
   return html + '</div>';
+}
+function takeSuggestion(btn) {
+  const card = btn.closest('.ans-item');
+  const item = ANSWERS.data.items.find(i => i.id === card.dataset.ans);
+  const box = card.querySelector('[data-f="answer"]');
+  box.value = item.suggestion;
+  box.focus();
 }
 function toggleExpires(sel) { sel.closest('.ans-form').querySelector('.ans-exp').hidden = sel.value !== 'waived'; }
 function filterAnswers() {

@@ -326,6 +326,41 @@ class OpenQuestion(DatBaseModel):
     question: str
     recipient: str
     why: str
+    suggestion: str = ""  # réponse proposée par un LLM : elle ne ferme jamais la question
+    to_confirm: str = ""
+    suggestion_proof: str = ""
+
+
+class SuggestedAnswer(DatBaseModel):
+    """Ce que le code laisse penser d'une question, à valider par son destinataire."""
+
+    topic: str
+    answer: str
+    to_confirm: str
+    trust: str
+    evidence_refs: list[str] = Field(default_factory=list)
+
+
+class DeploymentReading(DatBaseModel):
+    """Ce qu'un LLM a lu dans des gabarits que l'outil ne rend pas (Helm)."""
+
+    title: str
+    text: str
+    workloads: list[str] = Field(default_factory=list)
+    gap: str = ""
+    trust: str = ""
+    evidence_refs: list[str] = Field(default_factory=list)
+
+
+class ContradictionRecord(DatBaseModel):
+    """Phrase d'un dossier que le code dément, relevée par la contre-lecture."""
+
+    title: str
+    claim: str
+    code_says: str
+    correction: str
+    trust: str = ""
+    evidence_refs: list[str] = Field(default_factory=list)
 
 
 class SupportedComponent(DatBaseModel):
@@ -538,6 +573,9 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     runtime: RuntimeTopology | None = None
     open_questions: list[OpenQuestion] = Field(default_factory=list)
     answered_questions: list[AnsweredQuestion] = Field(default_factory=list)
+    suggested_answers: list[SuggestedAnswer] = Field(default_factory=list)
+    deployment_readings: list[DeploymentReading] = Field(default_factory=list)
+    contradictions: list[ContradictionRecord] = Field(default_factory=list)
     facts: list[QualifiedFact] = Field(default_factory=list)
     constraints: list[QualifiedFact] = Field(default_factory=list)
     support: list[SupportedComponent] = Field(default_factory=list)

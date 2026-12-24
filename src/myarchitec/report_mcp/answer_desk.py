@@ -58,7 +58,8 @@ def list_answers(folder: str | Path) -> dict[str, Any]:
     items: dict[str, dict[str, Any]] = {}
     for q in found["questions"]:
         if q["topic"] in TOPICS:
-            items[q["topic"]] = {"id": q["topic"], "kind": "question", "question": q["question"], "why": q["why"], "recipient": q["recipient"], "blocking": False}
+            items[q["topic"]] = {"id": q["topic"], "kind": "question", "question": q["question"], "why": q["why"], "recipient": q["recipient"], "blocking": False,
+                                 **{f: q[f] for f in ("suggestion", "to_confirm", "suggestion_proof") if q.get(f)}}
     for r in found["requirements"]:
         items[r["topic"]] = {"id": r["topic"], "kind": "requirement", "question": r["question"], "why": "", "recipient": r["recipient"], "blocking": r["blocking"]}
     for topic, a in given.items():

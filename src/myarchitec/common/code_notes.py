@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from .answers import READABLE_TOPICS, TOPICS
 from .errors import AuditError, ErrorCode
 from .redaction import contains_unredacted_secret, redact_text
 
@@ -27,18 +28,19 @@ MAX_RANGE = 400
 MIN_QUOTE = 8
 
 NoteKind = Literal["purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "operation", "risk",
-                   "usecase", "term", "procedure", "incident", "external", "strategy", "scenario"]
+                   "usecase", "term", "procedure", "incident", "external", "strategy", "scenario", "deployment", "answer", "contradiction"]
 KIND_TITLES: dict[str, str] = {
     "purpose": "Objet de l'application", "component": "Rôle des composants", "exchange": "Échanges entre composants", "flow": "Déroulement des flux", "rule": "Règles métier",
     "data": "Données", "error": "Comportement en erreur", "security": "Sécurité", "decision": "Choix de conception visibles dans le code",
     "operation": "Exploitation", "risk": "Points d'attention",
     "usecase": "Cas d'usage", "term": "Vocabulaire métier", "procedure": "Brouillons de procédures", "incident": "Brouillons de fiches d'incident",
     "external": "Systèmes externes", "strategy": "Stratégie de solution", "scenario": "Scénarios de bout en bout",
+    "deployment": "Déploiement", "answer": "Réponses proposées", "contradiction": "Contradictions entre les dossiers et le code",
 }
 # Ce que chaque document reprend : la même lecture sert partout où elle est utile.
 DOCUMENT_KINDS: dict[str, tuple[str, ...]] = {
     "daa": ("purpose", "term", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "risk"),
-    "dat": ("component", "external", "strategy", "scenario", "exchange", "data", "security", "decision", "operation", "risk"),
+    "dat": ("component", "external", "strategy", "scenario", "exchange", "data", "security", "decision", "operation", "risk", "deployment", "answer", "contradiction"),
     "audit": ("risk", "exchange", "security", "error", "decision", "data"),
 }
 # Ce qu'une lecture doit porter pour être utile : une procédure sans contrôle de réussite ne se suit pas.
@@ -49,9 +51,12 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "incident": ("covers", "steps", "postconditions"),
     "external": ("covers", "preconditions", "errors"),
     "scenario": ("covers", "steps", "errors"),
+    "deployment": ("covers",),
+    "answer": ("covers", "preconditions"),
+    "contradiction": ("preconditions", "postconditions"),
 }
 # Facultatif : les autres voies possibles d'un choix de conception.
-_MAY_COVER = (*_REQUIRED, "decision")
+_MAY_COVER = (*(k for k, fields in _REQUIRED.items() if "covers" in fields), "decision")
 _MIN_STEPS = {"usecase": 1, "procedure": 2, "incident": 2, "scenario": 3}
 # Le sujet d'un cas d'usage est une intention (« Inscrire un propriétaire »), pas une route ni une méthode.
 _ROUTE_RE = re.compile(r"/|^(?:GET|POST|PUT|PATCH|DELETE)\b|\w\.\w|[{}()_]")
@@ -78,7 +83,7 @@ class CodeNote(BaseModel):
     steps: list[str] = Field(default_factory=list, max_length=12, description="Étapes d'un flux, dans l'ordre d'exécution.")
     errors: str = Field(default="", max_length=600)
     postconditions: str = Field(default="", max_length=400)
-    covers: list[str] = Field(default_factory=list, max_length=40, description="Ce que la lecture couvre : routes d'un cas d'usage, noms du code d'un terme, OPS-…, scénario d'incident, blocs qui appellent un système externe ou que traverse un scénario, autres voies d'une décision.")
+    covers: list[str] = Field(default_factory=list, max_length=40, description="Ce que la lecture couvre : routes d'un cas d'usage, noms du code d'un terme, OPS-…, scénario d'incident, blocs qui appellent un système externe ou que traverse un scénario, autres voies d'une décision, charges d'un déploiement, question à laquelle on propose une réponse.")
     # Écrits par l'outil, jamais repris de l'appelant.
     digests: list[str] = Field(default_factory=list)
     reader: str = ""
@@ -152,6 +157,16 @@ def _check_shape(note: CodeNote, texts: Sequence[str]) -> None:
         raise ValueError(f"nom(s) absent(s) des lignes citées : {', '.join(absent)}")
     if note.kind == "external" and not any(w.casefold() in cited.casefold() for w in re.findall(r"\w{3,}", note.subject)):
         raise ValueError(f"`{note.subject}` n'apparaît pas dans les lignes citées : citer le client, la clé ou l'adresse qui le prouve")
+    if note.kind == "deployment":
+        if not any(re.search(r"\.(?:ya?ml|tpl)$|Dockerfile", p) for p, _s, _e in note.ranges()):
+            raise ValueError("un déploiement se lit dans un manifeste ou un gabarit : citer le `.yaml` ou le `.tpl`")
+        if absent := [c for c in note.covers if c.casefold() not in cited.casefold()]:
+            raise ValueError(f"charge(s) absente(s) des lignes citées : {', '.join(absent)}")
+    if note.kind == "answer":
+        if len(note.covers) != 1 or note.covers[0] not in TOPICS:
+            raise ValueError("`covers` d'une réponse proposée : l'identifiant d'une seule question, donné dans `to_cover`")
+        if note.covers[0] not in READABLE_TOPICS:
+            raise ValueError(f"`{note.covers[0]}` relève d'une décision ou d'un engagement : le code ne peut pas y répondre")
     if note.kind in ("procedure", "incident"):
         named = {m for x in [*note.steps, note.postconditions, note.errors] for m in _RESOURCE_RE.findall(x)}
         if absent := sorted(n for n in named if not re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", cited)):
