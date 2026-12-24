@@ -2,7 +2,7 @@
   "use strict";
 
   const MCP_TOOLS = [
-    // repo_mcp (19 tools, including server_info)
+    // repo_mcp (23 tools, including server_info)
     { name: "server_info", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos", "exec"], desc: "Métadonnées, version, profil d'autorisation et capacités du serveur MCP." },
     { name: "repository_inventory", server: "repo", toolsets: ["audit"], desc: "Inventaire technique, modules, langages, CI/K8s, hotspots Git et évaluation EOL (supporte summary_only)." },
     { name: "dependency_graph", server: "repo", toolsets: ["audit"], desc: "Graphe de dépendances Java/.NET, détection de cycles (Tarjan) et métriques de centralité." },
@@ -21,7 +21,10 @@
     { name: "propose_nfr_candidates", server: "repo", toolsets: ["argos"], desc: "Proposition d'ENF candidates à partir des seuils chiffrés de configuration." },
     { name: "extract_nfr_specs", server: "repo", toolsets: ["argos"], desc: "Lecture et validation des ENF déclarées dans argos-supervision.yaml." },
     { name: "export_supervision_manifest", server: "repo", toolsets: ["argos"], desc: "Export du manifeste de supervision Argos avec empreinte JCS vérifiable." },
-    { name: "read_source_slice", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Lecture bornée (≤ 200 lignes) en lecture seule avec blocage path traversal et masquage des secrets." },
+    { name: "read_source_slice", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Lecture bornée (≤ 600 lignes) en lecture seule avec blocage path traversal et masquage des secrets." },
+    { name: "search_code", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Recherche de textes exacts dans le code, paginée, secrets masqués." },
+    { name: "get_reading_plan", server: "repo", toolsets: ["audit", "specs", "dat"], desc: "Passages que l'agent doit lire pour comprendre l'application, avec leurs lignes et l'avancement." },
+    { name: "get_story_brief", server: "repo", toolsets: ["audit", "specs", "dat"], desc: "Matière du récit : parties de l'application, échanges, lectures enregistrées, chapitres à écrire et règles d'écriture." },
     { name: "system_landscape", server: "repo", toolsets: ["audit", "kafka"], desc: "Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées SL-SHARED-DB et Backstage catalog-info.yaml)." },
 
     // tools_mcp (3 unique tools beyond server_info)
@@ -29,7 +32,7 @@
     { name: "run_static_analysis", server: "tools", toolsets: ["exec"], desc: "Exécution isolée (opt-in --allow-exec) de gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint." },
     { name: "run_architecture_rules", server: "tools", toolsets: ["exec"], desc: "Règles statiques ARCH-001..004 et exécution isolée ArchUnit / NetArchTest." },
 
-    // report_mcp (37 unique tools beyond server_info)
+    // report_mcp (42 unique tools beyond server_info)
     { name: "bootstrap_audit", server: "report", toolsets: ["audit"], desc: "Pré-collecte complète Phases 1–3, heuristiques, VAP/DAT et initialisation de audit-results.json." },
     { name: "run_pre_audit", server: "report", toolsets: ["audit"], desc: "Point d'entrée 1-appel : bootstrap_audit + fiche de revue + rapports Word/HTML/MD (+ DAT optionnel)." },
     { name: "load_requirements", server: "report", toolsets: ["audit"], desc: "Chargement du référentiel modulaire (35 exigences défaut, jusqu'à 60 via 10 packs YAML dont DORA & HDS)." },
@@ -68,7 +71,10 @@
     { name: "validate_dossier_consistency", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Exécution des 6 contrôles de validation croisée inter-livrables (API, C4, preuves, Word/HTML/JSON, diff, faits entre audit, DAA, DAT et DEX)." },
     { name: "build_architecture_graph", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Construction ou migration non destructive d'un dossier vers le graphe canonique AKM v2 (myarchitec-graph.json)." },
     { name: "get_audit_history", server: "report", toolsets: ["audit"], desc: "Historique et tendances multi-audits paginés (maturité, deltas P0/P1, taux non vérifiable, STALE)." },
-    { name: "apply_batch_review", server: "report", toolsets: ["audit", "specs"], desc: "Application par lot (jusqu'à 200 items) de décisions de revue humaine sur constats, exigences et règles métier." }
+    { name: "apply_batch_review", server: "report", toolsets: ["audit", "specs"], desc: "Application par lot (jusqu'à 200 items) de décisions de revue humaine sur constats, exigences et règles métier." },
+    { name: "record_code_notes", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Enregistrement des lectures du code par l'agent, citations vérifiées, reprises dans tous les documents." },
+    { name: "record_application_story", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Enregistrement du récit de l'application, paragraphe par paragraphe avec ses preuves, placé en tête des documents." },
+    { name: "generate_application_dossier", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Dossier d'une application faite de plusieurs dépôts : récit, rôle de chacun, échanges avec le code des deux côtés." }
   ];
 
   const MCP_RESOURCES = [
@@ -275,7 +281,7 @@
     { label: "Étape 6 : Piloter le SI & ARGOS (Multi-dépôts)", meta: "#etape-6", action: () => { location.hash = "#etape-6"; } },
     { label: "Section : 5 piliers fonctionnels", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
     { label: "Section : Démarrage rapide (IA, Studio, Docker)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 62 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : Explorateur des 68 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
     { label: "Section : 12 Resources (+ 5 templates) & 11 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },

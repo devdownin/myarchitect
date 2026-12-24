@@ -10,6 +10,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+import json
 from pathlib import Path, PurePosixPath
 import subprocess
 from typing import Any
@@ -17,6 +18,8 @@ from typing import Any
 import yaml
 
 from .answers import ANSWERS_FILENAME, DEFAULT_VALIDITY_DAYS, AnswerBook, merge_books, parse_answers
+from .application_story import Story, load_story, outdated
+from .code_notes import CodeNote, current_notes, load_notes
 from .errors import AuditError, ErrorCode
 from .evidence_links import EvidenceLinker, build_linker
 from .exclusions import project_excludes
@@ -24,6 +27,8 @@ from .models import SourceKind
 from .workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
 
 CONFIG_FILENAME = "myarchitec.yml"
+PROJECTS_DIR = "projets"
+PLACES_FILENAME = "application-map.json"
 _MAX_LOGO = 2 * 1024 * 1024
 
 
@@ -134,6 +139,14 @@ class ProjectContext:
     answers: AnswerBook = field(default_factory=AnswerBook)
     linker: EvidenceLinker | None = None
     logo: bytes | None = None
+    # Lectures du code par un LLM (`code-notes.json` du dossier de sortie), et celles que le code a rendues caduques.
+    code_notes: list[CodeNote] = field(default_factory=list)
+    stale_notes: list[CodeNote] = field(default_factory=list)
+    # Récit de l'application, et ses citations dont le code a changé.
+    story: Story | None = None
+    outdated: set[str] = field(default_factory=set)
+    # Place du projet dans une application à plusieurs dépôts : ``{"application", "essentiel", "links", "part"}``.
+    place: dict[str, Any] = field(default_factory=dict)
 
     def link_html(self, page: str) -> str:
         return self.linker.html(page) if self.linker else page
@@ -163,6 +176,38 @@ def _reader(root: Path, base: Path, ref: str | None) -> Any:
         return None
 
     return read
+
+
+def _portfolio_of(folder: Path) -> tuple[Path, str] | None:
+    """Dossier commun et nom du projet, pour une sortie rangée dans ``<commun>/projets/<nom>``."""
+    folder = folder.expanduser().resolve()
+    base = next((p for p in folder.parents if p.name == PROJECTS_DIR), None)
+    return (base.parent, folder.relative_to(base).as_posix()) if base else None
+
+
+def _shared_notes(folder: Path) -> list[CodeNote]:
+    """Lectures faites une fois sur l'ensemble des dépôts, ramenées aux chemins de ce projet."""
+    where = _portfolio_of(folder)
+    if where is None:
+        return []
+    prefix = where[1] + "/"
+    out = []
+    for n in load_notes(where[0]):
+        kept = [(e, d) for e, d in zip(n.evidence, n.digests, strict=False) if e.startswith(prefix)]
+        # Un échange se lit des deux côtés : il reste dans chaque projet, avec les preuves qui s'y trouvent.
+        if kept and (n.kind == "exchange" or len(kept) == len(n.evidence)):
+            out.append(n.model_copy(update={"evidence": [e.removeprefix(prefix) for e, _d in kept], "digests": [d for _e, d in kept]}))
+    return out
+
+
+def _place(folder: Path) -> dict[str, Any]:
+    where = _portfolio_of(folder)
+    if where is None or not (path := where[0] / PLACES_FILENAME).is_file():
+        return {}
+    try:
+        return dict(json.loads(path.read_text(encoding="utf-8")).get(where[1]) or {})
+    except (OSError, ValueError):
+        return {}
 
 
 def load_project(source: str | Path, *, ref: str | None = None, output_dirs: Sequence[Path] = (),
@@ -202,6 +247,12 @@ def load_project(source: str | Path, *, ref: str | None = None, output_dirs: Seq
             if path.is_file() and path.resolve() != (base / ANSWERS_FILENAME).resolve():
                 texts.append((f"{folder.name}/{ANSWERS_FILENAME}", path.read_text(encoding="utf-8-sig", errors="replace")))
         ctx.answers = merge_books([parse_answers(t, n, validity_days=ctx.config.answers_validity_days) for n, t in texts])
+        read_root = _reader(root, root, at)
+        notes = next((found for d in output_dirs if (found := load_notes(d))), None) or next((found for d in output_dirs if (found := _shared_notes(Path(d)))), [])
+        ctx.code_notes, ctx.stale_notes = current_notes(notes, read_root)
+        ctx.story = next((story for d in output_dirs if (story := load_story(d))), None)
+        ctx.outdated = outdated(ctx.story, read_root) if ctx.story else set()
+        ctx.place = next((place for d in output_dirs if (place := _place(Path(d)))), {})
 
     if descriptor.kind == SourceKind.GIT_REMOTE:
         with IsolatedWorkspace(descriptor) as root:
@@ -230,5 +281,5 @@ def use_project(source: str | Path, *, ref: str | None = None, output_dirs: Sequ
         _current.reset(token)
 
 
-__all__ = ["ANSWERS_FILENAME", "CONFIG_FILENAME", "CONFIG_TEMPLATE", "ProjectConfig", "ProjectContext", "current_project", "load_project", "parse_config",
+__all__ = ["ANSWERS_FILENAME", "CONFIG_FILENAME", "CONFIG_TEMPLATE", "ProjectConfig", "PLACES_FILENAME", "PROJECTS_DIR", "ProjectContext", "current_project", "load_project", "parse_config",
            "use_project"]

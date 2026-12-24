@@ -21,6 +21,8 @@ description: Cartographie les dépendances inter-applications multi-dépôts (Ka
 ## Sorties attendues
 - `system-landscape.html` et `system-landscape.docx` à remettre au lecteur, graphe Mermaid consolidé + table des dépendances inter-applications + constats `SL-*` / `KL-*`.
 
+- Si les dépôts forment une même application, suivre le skill `project-dossiers` sur leur dossier commun : récit et `generate_application_dossier`.
+
 ## Critères de fin & limites
 - Fin : chaque dépôt analysé apparaît avec ses relations sourcées et ses constats transverses.
 - Limites : les URLs construites dynamiquement en runtime ou injectées exclusivement hors dépôt (Vault/Helm externe) peuvent ne pas être résolues statiquement.

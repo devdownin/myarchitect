@@ -12,6 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 from myarchitec import __version__
+from myarchitec.common.code_notes import NOTES_FILENAME
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.mcp_transport import (
     add_transport_args,
@@ -36,6 +37,8 @@ from .review import apply_human_review_sheet, export_human_review_sheet
 from .review_queue import apply_review_decision, build_review_queue
 from .kafka_crosscheck import import_kafka_crosscheck
 from .sarif import import_sarif_report
+from myarchitec.repo_mcp.reading_plan import record_source_notes
+from myarchitec.repo_mcp.storytelling import record_application_story
 from .spec_bootstrap import bootstrap_spec_workspace
 from .spec_docx_generator import generate_spec_docx
 from .spec_exporters import export_spec_artifacts
@@ -65,6 +68,18 @@ OUTPUT_WRITE_ANNOTATIONS = ToolAnnotations(
     open_world_hint=False,
 )
 
+READING_HINT = (
+    "Aucune lecture du code par l'agent dans ce dossier : les documents se limitent à l'analyse statique. "
+    "Suivre `get_reading_plan`, enregistrer par `record_code_notes`, puis régénérer."
+)
+
+
+def _with_reading_hint(result: dict[str, Any], output_dir: str | Path) -> dict[str, Any]:
+    """Dit à l'agent qu'il peut enrichir le document, tant qu'il n'a rien expliqué du code."""
+    out = Path(output_dir).expanduser()
+    return result if any((d / NOTES_FILENAME).is_file() for d in (out, out.parent)) else {**result, "next_step": READING_HINT}
+
+
 IMPLEMENTED_TOOLS = [
     "server_info",
     "bootstrap_audit",
@@ -86,6 +101,9 @@ IMPLEMENTED_TOOLS = [
     "import_kafka_crosscheck",
     "validate_and_render_specs",
     "generate_spec_report",
+    "record_code_notes",
+    "record_application_story",
+    "generate_application_dossier",
     "generate_daa",
     "generate_dex",
     "build_project_dossier",
@@ -282,7 +300,7 @@ def register_tools(
             urls = build_served_report_urls(server, files)
             if urls:
                 payload["report_urls"] = urls
-            return payload
+            return _with_reading_hint(payload, boot["output_dir"])
         except AuditError as exc:
             return exc.to_dict()
 
@@ -733,11 +751,75 @@ def register_tools(
             return exc.to_dict()
 
     @server.tool(
+        name="record_code_notes",
+        description=(
+            "Enregistre ce que l'agent a compris en lisant le code (`code-notes.json`), repris ensuite dans le DAA, le DAT, le DEX, l'audit et les "
+            "spécifications. Chaque note : `kind` (purpose, component, exchange, flow, rule, data, error, security, decision, operation, risk), `subject` "
+            "(celui du plan de lecture), `statement` (20 à 900 caractères), `evidence` (`chemin:début-fin` lus), `quote` (extrait copié mot pour mot dans ces lignes), "
+            "`certainty` (fact, deduction, hypothesis) ; pour un flux : `steps`, `preconditions`, `errors`, `postconditions`. Une note dont l'extrait "
+            "ne se trouve pas dans les lignes citées est refusée avec son motif. `reader` : nom du modèle. La validation reste humaine "
+            "(`myarchitec code-notes --validate`)."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def record_code_notes_tool(
+        source_path: str,
+        output_dir: str,
+        notes: list[dict[str, Any]],
+        reader: str = "",
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return record_source_notes(source_path, output_dir, notes, reader=reader, ref=ref)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="record_application_story",
+        description=(
+            "Enregistre le récit de l'application (`application-story.json`), qui ouvre ensuite le DAA et le dossier d'application, et entre dans le DAT, "
+            "le DEX, l'audit, les spécifications et la synthèse. `chapters` : essentiel, parcours, concepts, choix, fragilites, evolutions ; un chapitre envoyé "
+            "remplace le précédent. Le texte est rédigé en phrases, sans liste ni tableau, et chaque paragraphe cite ses preuves (`chemin:début-fin` ou identifiant "
+            "de note `N-…`). Appeler `get_story_brief` d'abord : il donne le format et la matière. `application` : seulement si la source en contient plusieurs."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def record_application_story_tool(
+        source_path: str,
+        output_dir: str,
+        chapters: dict[str, Any],
+        application: str = "",
+        author: str = "",
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return record_application_story(source_path, output_dir, chapters, application=application, author=author, ref=ref)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="generate_application_dossier",
+        description=(
+            "Pour un dossier de dépôts qui forment une même application, ou un dépôt à plusieurs services : regroupe les dépôts reliés (HTTP, Kafka, base commune) "
+            "et écrit `applications/<nom>/application.{html,docx,md,json}` : récit, rôle de chaque dépôt, échanges avec le code des deux côtés, points à vérifier. "
+            "`myarchitec.applications.yml` corrige le regroupement."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def generate_application_dossier_tool(source_path: str, output_dir: str, ref: str | None = None) -> dict[str, Any]:
+        from myarchitec.application_dossier import generate_application_dossiers
+
+        try:
+            return generate_application_dossiers(source_path, output_dir, ref=ref)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
         name="generate_daa",
         description=(
             "Génère le dossier d'architecture applicative (daa.html, daa.md, daa.docx, daa-knowledge.json) : domaines, composants, modèle "
             "de données, interfaces, flux, règles, écarts, puis les questions que le code laisse ouvertes, chacune "
-            "avec son destinataire. Déterministe, sans LLM ; aucune section vide n'est écrite."
+            "avec son destinataire. Reprend les lectures de `record_code_notes` ; aucune section vide n'est écrite."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -752,8 +834,8 @@ def register_tools(
         from myarchitec.daa import generate_daa
 
         try:
-            return generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
-                                extra_excludes=extra_excludes or (), formats=formats)
+            return _with_reading_hint(generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
+                                                   extra_excludes=extra_excludes or (), formats=formats), output_dir)
         except AuditError as exc:
             return exc.to_dict()
 

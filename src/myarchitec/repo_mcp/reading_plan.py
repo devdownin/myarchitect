@@ -1,0 +1,287 @@
+"""Ce qu'un LLM a intérêt à lire dans un dépôt, et ce qu'il reste à lire.
+
+L'extraction statique trouve les points d'entrée, les règles et les appels ; elle ne dit pas ce qu'ils font. Le plan
+donne, dans l'ordre d'utilité, chaque passage à expliquer avec ses lignes, puis suit l'avancement.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from myarchitec.common.application_story import CHAPTERS, load_story, story_names
+from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, record_notes
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
+from myarchitec.common.pagination import paginate_items
+from myarchitec.common.redaction import redact_text
+from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
+
+from .application_map import INFRA_RE, map_root, source_label
+from .db_access import is_test_path
+from .spec_surfaces import extract_specification_surfaces
+
+_ERROR_RE = re.compile(r"@(?:Rest)?ControllerAdvice|@ExceptionHandler|IExceptionHandler|IExceptionFilter|UseExceptionHandler|@app\.exception_handler|"
+                       r"\.errorhandler\(|app\.use\(\s*\(\s*err\b|implements\s+ExceptionFilter|ExceptionMapper<|@CircuitBreaker|@Retry(?:able|Topic)?\b|DeadLetter")
+_OPERATION_RE = re.compile(r"@PreDestroy|DisposableBean|addShutdownHook|IHostedService|BackgroundService|CommandLineRunner|ApplicationRunner|"
+                           r"HealthIndicator|IHealthCheck|AddHealthChecks|SIGTERM")
+_MAX_SCAN = 1_000_000
+_MAX_BODY = 200
+_ACCESSOR_RE = re.compile(r"(?:get|set|is)[A-Z]\w*$")
+_ORDER = ("purpose", "exchange", "rule", "flow", "error", "security", "operation")
+_ASK = {
+    "purpose": "À quoi sert l'application, pour qui, et ce qu'elle ne fait pas.",
+    "exchange": "Pourquoi ces deux composants se parlent, ce qui passe entre eux, ce qui se produit si l'un des deux est absent ou change son contrat. Lire les deux côtés.",
+    "flow": "Ce que fait ce traitement, étape par étape, ses contrôles, ses erreurs et ses effets. Remplir `steps`, `errors`, `preconditions`, `postconditions`.",
+    "rule": "La règle métier appliquée, ses valeurs limites et ce qui se passe quand elle échoue.",
+    "error": "Quelles erreurs sont traitées, ce que voit l'appelant, ce qui est repris ou perdu.",
+    "security": "Qui a accès à quoi, et ce qui reste ouvert.",
+    "operation": "Ce que l'exploitation doit savoir au démarrage, à l'arrêt ou en surveillance.",
+}
+
+
+def source_reader(root: Path) -> Any:
+    """Lit un fichier du dépôt par son chemin relatif, sans jamais en sortir."""
+
+    def read(rel: str) -> bytes | None:
+        try:
+            path = ensure_within_root(root, root / rel)
+        except AuditError:
+            return None
+        return path.read_bytes() if path.is_file() else None
+
+    return read
+
+
+def _span(item: dict[str, Any]) -> str:
+    start = max(1, int(item.get("start_line") or item.get("line") or 1))
+    end = max(start, int(item.get("end_line") or start))
+    return f"{item['path']}:{start}-{end}" if end != start else f"{item['path']}:{start}"
+
+
+def _whole(root: Path, span: str) -> str:
+    """Étend une plage au corps complet de la méthode ou de la classe : l'extraction n'en donne que les premières lignes."""
+    path, _, lines = span.rpartition(":")
+    start, _, end = lines.partition("-")
+    first, last = int(start), int(end or start)
+    try:
+        text = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return span
+    if path.endswith(".py"):
+        head = next((i for i in range(first - 1, min(first + 10, len(text))) if re.match(r"\s*(?:async\s+def|def|class)\b", text[i])), None)
+        if head is None:
+            return span
+        indent = len(text[head]) - len(text[head].lstrip())
+        stop = next((i for i in range(head + 1, len(text)) if text[i].strip() and len(text[i]) - len(text[i].lstrip()) <= indent
+                     and not text[i].lstrip().startswith(")")), len(text))
+        last = max(last, stop)
+    else:
+        depth, opened = 0, False
+        for i in range(first - 1, min(first - 1 + _MAX_BODY, len(text))):
+            # Les accolades d'une chaîne (`"/owners/{id}"`) ou d'un commentaire ne délimitent rien.
+            code = re.sub(r'"(?:\\.|[^"\\])*"|//.*', "", text[i])
+            if not opened and ";" in code and "{" not in code:
+                break  # déclaration sans corps
+            depth += code.count("{") - code.count("}")
+            opened = opened or "{" in code
+            if opened and depth <= 0:
+                last = max(last, i + 1)
+                break
+        else:
+            last = max(last, min(len(text), first - 1 + _MAX_BODY)) if opened else last
+    last = min(last, len(text), first + _MAX_BODY - 1)
+    return f"{path}:{first}-{last}" if last > first else f"{path}:{first}"
+
+
+def _around(root: Path, span: str) -> str:
+    """Une adresse de service tient sur une ligne : ce qu'on en fait est écrit juste après."""
+    path, _, line = span.rpartition(":")
+    total = len((root / path).read_text(encoding="utf-8", errors="replace").splitlines())
+    return f"{path}:{max(1, int(line) - 5)}-{min(total, int(line) + 35)}"
+
+
+def _target(kind: str, subject: str, read: Iterable[str], names: Iterable[str] = (), weight: int = 0) -> dict[str, Any]:
+    return {"kind": kind, "subject": subject, "read": list(dict.fromkeys(read))[:6], "_names": [subject, *names], "_weight": weight}
+
+
+def _signals(root: Path) -> list[dict[str, Any]]:
+    """Gestion d'erreurs et points d'exploitation, que l'extraction des surfaces ne relève pas."""
+    out: list[dict[str, Any]] = []
+    for path in iter_audit_files(root):
+        rel = path.relative_to(root).as_posix()
+        if path.suffix.lower() not in {".java", ".kt", ".cs", ".py", ".ts", ".js"} or is_test_path(rel) or path.stat().st_size > _MAX_SCAN:
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for kind, pattern in (("error", _ERROR_RE), ("operation", _OPERATION_RE)):
+            hits = [i for i, line in enumerate(lines, 1) if pattern.search(line) and not line.lstrip().startswith(("import ", "using "))]
+            if hits:
+                out.append(_target(kind, path.stem, [f"{rel}:{hits[0]}-{min(len(lines), max(hits[0] + 40, min(hits[-1] + 15, hits[0] + 160)))}"], weight=len(hits)))
+    return out
+
+
+def _purpose(root: Path, path: str, name: str, fallback: Sequence[dict[str, Any]]) -> tuple[str, list[str]]:
+    """Le README, ou à défaut les premiers points d'entrée : ce qu'une partie offre dit à quoi elle sert."""
+    folder = root if path == "." else root / path
+    readme = next((p for p in sorted(folder.iterdir()) if p.is_file() and p.name.lower().startswith("readme")), None)
+    if readme is None:
+        inside = "" if path == "." else path + "/"
+        return name, [_span(x) for x in fallback if x["path"].startswith(inside)][:3]
+    lines = len(readme.read_text(encoding="utf-8", errors="replace").splitlines())
+    return name, [f"{readme.relative_to(root).as_posix()}:1-{max(1, min(120, lines))}"]
+
+
+def reading_targets(source_path: str | Path, root: Path, ref: str | None = None) -> list[dict[str, Any]]:
+    """Passages à expliquer, les plus utiles d'abord."""
+    surfaces = extract_specification_surfaces(source_path, ref=ref, max_items_per_category=5000)["surfaces"]
+
+    def kept(name: str) -> list[dict[str, Any]]:
+        return [x for x in surfaces.get(name) or [] if x.get("path") and not is_test_path(x["path"])]
+
+    amap = map_root(root, label=source_label(source_path))
+    parts = amap["parts"]
+    targets = [_target("purpose", *_purpose(root, p["path"], p["name"] if len(parts) > 1 else "application", kept("endpoints"))) for p in parts or [{"path": ".", "name": ""}]
+               if len(parts) < 2 or not INFRA_RE.search(p["name"])]
+    # Sans README ni point d'entrée, une partie garde sa ligne dans l'ensemble ; un dépôt seul n'a rien à y lire.
+    targets = [t for t in targets if t["read"] or len(parts) > 1]
+    pairs: dict[tuple[str, str], list[str]] = {}
+    for x in amap["links"]:
+        if not INFRA_RE.search(x["source"]) and not INFRA_RE.search(x["target"]):
+            pairs.setdefault((x["source"], x["target"]), []).extend([*x["sends"][:2], *x["receives"][:2]])
+    targets += [_target("exchange", f"{a} → {b}", refs, weight=len(refs)) for (a, b), refs in pairs.items()]
+    for ep in kept("endpoints"):
+        det = ep.get("details") or {}
+        calls = det.get("calls") or []
+        method, route, symbol = str(det.get("method") or "").upper(), str(det.get("route") or ""), str(ep.get("symbol") or "")
+        name = f"{method} {route}".strip() or str(det.get("tool_name") or symbol)
+        writes = method not in ("", "GET", "HEAD", "OPTIONS")
+        targets.append(_target("flow", name, [_span(ep), *(f"{c['path']}:{c['line']}" for c in calls
+                                                             if not _ACCESSOR_RE.search(c["symbol"].partition(".")[2]))], [symbol, route],
+                               weight=10 * writes + len({c["symbol"].split(".")[0] for c in calls})))
+    for ev in kept("messaging_and_events"):
+        if re.search(r"consum|listen|subscri", str(ev.get("kind")), re.I):
+            targets.append(_target("flow", str(ev.get("symbol") or ev["kind"]), [_span(ev)], weight=12))
+    targets += [_target("flow", str(j.get("symbol") or j["kind"]), [_span(j)], weight=11) for j in kept("scheduled_and_async_jobs")]
+    # Une contrainte de validation se lit telle quelle ; un composant de règles ou un état demande une explication.
+    targets += [_target("rule", str(h.get("symbol") or h["kind"]), [_span(h)], weight=5 if h["kind"] == "rule_component" else 3)
+                for h in kept("business_rules_hints") if h.get("kind") in ("rule_component", "state_enum", "threshold_constant")]
+    targets += [_target("security", str(s.get("symbol") or s["kind"]), [_span(s)], weight=4) for s in kept("security_boundaries")]
+    targets += _signals(root)
+    unique: dict[tuple[str, str], dict[str, Any]] = {}
+    for t in targets:
+        unique.setdefault((t["kind"], t["subject"]), t)
+    # À tour de rôle entre les natures : cent routes ne doivent pas repousser la seule gestion d'erreurs.
+    queues = [sorted((t for t in unique.values() if t["kind"] == k), key=lambda t: (-t["_weight"], t["subject"])) for k in _ORDER]
+    ordered: list[dict[str, Any]] = []
+    while any(queues):
+        ordered += [q.pop(0) for q in queues if q]
+    for t in ordered:
+        if t["kind"] not in ("purpose", "error", "operation"):
+            t["read"] = [_around(root, span) if t["kind"] == "exchange" and ":" in span and "-" not in span.rpartition(":")[2]
+                         else _whole(root, span) for span in t["read"]]
+    return ordered
+
+
+def _requirements(folder: Path) -> list[dict[str, Any]]:
+    """Exigences d'audit encore sans preuve, les bloquantes d'abord."""
+    path = folder / "audit-results.json"
+    if not path.is_file():
+        return []
+    try:
+        matrix = json.loads(path.read_text(encoding="utf-8")).get("compliance_matrix") or []
+    except (OSError, ValueError):
+        return []
+    left = [e for e in matrix if e.get("status") == "not_verifiable"]
+    return [{"req_id": e["req_id"], "requirement": e["requirement"], "blocking": e.get("gate") == "blocking_cat"}
+            for e in sorted(left, key=lambda e: (e.get("gate") != "blocking_cat", e["req_id"]))]
+
+
+def _done(target: dict[str, Any], notes: Sequence[CodeNote]) -> bool:
+    if target["subject"] == "application":
+        return any(n.kind == "purpose" for n in notes)
+    return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] and target["kind"] not in ("purpose", "exchange") else "") is not None
+
+
+def _unwritten(folder: Path) -> list[str]:
+    stories = [s for name in story_names(folder) if (s := load_story(folder, name))]
+    return sorted({c for s in stories for c in s.missing()}) if stories else list(CHAPTERS)
+
+
+def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = None, *, ref: str | None = None, limit: int = 10,
+                       cursor: str | None = None, include_done: bool = False) -> dict[str, Any]:
+    """Prochains passages à lire, avancement et exigences d'audit à instruire."""
+    folder = Path(output_dir).expanduser() if output_dir is not None else None
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
+        targets = reading_targets(source_path, root, ref)
+        notes, stale = current_notes(load_notes(folder), source_reader(root)) if folder else ([], [])
+    for t in targets:
+        t["done"] = _done(t, notes)
+    todo = [t for t in targets if include_done or not t["done"]]
+    page = paginate_items(todo, cursor=cursor, limit=min(max(1, limit), 40))
+    kinds = list(dict.fromkeys(t["kind"] for t in targets))
+    left = _requirements(folder) if folder else []
+    left_to_read = sum(not t["done"] for t in targets)
+    unwritten = _unwritten(folder) if folder else []
+    if left_to_read:
+        step = "Lire ces passages, puis `record_code_notes`. Quand les traitements et les échanges principaux sont compris, écrire le récit : `get_story_brief`."
+    elif unwritten:
+        step = "Tout est lu. Écrire maintenant le récit de l'application : `get_story_brief`, puis `record_application_story`."
+    else:
+        step = "Tout est lu et raconté : régénérer les documents."
+    return {
+        "next_step": step,
+        "coverage": {"explained": sum(t["done"] for t in targets), "total": len(targets),
+                     "by_kind": {k: f"{sum(t['done'] for t in targets if t['kind'] == k)}/{sum(t['kind'] == k for t in targets)}" for k in kinds}},
+        "next": [{k: v for k, v in t.items() if not k.startswith("_")} for t in page["items"]],
+        "remaining": left_to_read, "next_cursor": page["next_cursor"],
+        "what_to_explain": {k: _ASK[k] for k in kinds},
+        "stale_notes": [{"id": n.id, "kind": n.kind, "subject": n.subject, "evidence": n.evidence} for n in stale[:20]],
+        "requirements_without_evidence": {"total": len(left), "first": left[:10]},
+    }
+
+
+def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: Sequence[dict[str, Any]], *, reader: str = "",
+                        ref: str | None = None) -> dict[str, Any]:
+    """Enregistre des lectures contrôlées contre le dépôt, puis rappelle ce qu'il reste à lire."""
+    if not 1 <= len(notes) <= 40:
+        raise AuditError(ErrorCode.INVALID_INPUT, "`notes` attend de 1 à 40 lectures par appel.")
+    local = Path(str(source_path)).expanduser()
+    folder = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
+        result = record_notes(folder, notes, source_reader(root), reader=reader)
+    plan = build_reading_plan(source_path, folder, ref=ref, limit=5)
+    return {**result, "coverage": plan["coverage"], "next": [{"kind": t["kind"], "subject": t["subject"], "read": t["read"]} for t in plan["next"]]}
+
+
+def search_code(source_path: str | Path, terms: Sequence[str], *, ref: str | None = None, path_contains: str = "", include_tests: bool = False,
+                context: int = 0, limit: int = 40, cursor: str | None = None) -> dict[str, Any]:
+    """Cherche des textes exacts (sans expression rationnelle, casse ignorée) dans les fichiers analysés."""
+    wanted = [t.strip().casefold() for t in terms if t and t.strip()]
+    if not wanted or len(wanted) > 10 or any(len(t) < 2 or len(t) > 120 for t in wanted):
+        raise AuditError(ErrorCode.INVALID_INPUT, "`terms` attend de 1 à 10 textes, de 2 à 120 caractères chacun.")
+    around, hits, files = max(0, min(context, 5)), [], set()
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
+        for path in iter_audit_files(root):
+            rel = path.relative_to(root).as_posix()
+            if (path_contains and path_contains.casefold() not in rel.casefold()) or (not include_tests and is_test_path(rel)) or path.stat().st_size > _MAX_SCAN:
+                continue
+            raw = path.read_bytes()
+            if b"\0" in raw[:4096]:
+                continue
+            lines = raw.decode("utf-8", "replace").splitlines()
+            for i, line in enumerate(lines, 1):
+                low = line.casefold()
+                if any(t in low for t in wanted):
+                    files.add(rel)
+                    first, last = max(1, i - around), min(len(lines), i + around)
+                    hits.append((rel, i, lines[first - 1 : last], first))
+    page = paginate_items(hits, cursor=cursor, limit=min(max(1, limit), 100))
+    return {"total": page["total"], "files": len(files), "next_cursor": page["next_cursor"],
+            "matches": [{"path": rel, "line": i, "text": redact_text("\n".join(x[:240] if not around else f"{first + k}: {x[:240]}" for k, x in enumerate(block))).text}
+                        for rel, i, block, first in page["items"]]}
+
+
+__all__ = ["build_reading_plan", "reading_targets", "record_source_notes", "search_code", "source_reader"]

@@ -668,6 +668,8 @@ def _render_from_spec_data(
         )
     extra_func_md = ("\n".join(extra_func_parts) + "\n") if extra_func_parts else ""
 
+    told = str(spec_data.get("journeys") or "")
+    journeys = f"### Parcours de bout en bout\n\n{told}\n\n### Détail par cas d'usage\n\n" if told else ""
     doc02 = f"""# 02 — Spécifications fonctionnelles : {project_name}
 
 > {nav_bar}
@@ -682,7 +684,7 @@ def _render_from_spec_data(
 
 ## 3. Cas d'usage détaillés (`UC-*`)
 
-{uc_section}
+{journeys}{uc_section}
 
 ## 4. Règles métier (`RG-*`), seuils & états
 

@@ -8,6 +8,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [Non publié]
 
 ### Ajouté
+- **Lecture du code par le LLM, reprise dans tous les documents.** `get_reading_plan` dit à l'agent quoi lire, `search_code` l'aide à suivre un appel, `record_code_notes` enregistre ce qu'il a compris si la citation est exacte. Le DAA, le DAT, le DEX, l'audit, la synthèse et les spécifications reprennent ces lectures, signalées comme interprétation à valider. `myarchitec code-notes` affiche le plan, importe des lectures et enregistre la validation humaine. Sans lecture, les documents restent les mêmes. Voir `docs/lecture-du-code.md`.
+- **Récit de l'application en tête des documents.** Une fois le code lu, l'agent rédige ce que fait l'application, ses parcours de bout en bout, ses notions, ses choix, ses fragilités et ce qu'il faut savoir avant de la modifier (`get_story_brief`, `record_application_story`). Le DAA s'ouvre sur ces chapitres et garde les inventaires en référence ; le DAT, le DEX, l'audit, les spécifications et la synthèse reprennent les chapitres qui les concernent. Le texte est en phrases, les listes sont refusées, et chaque paragraphe cite ses preuves.
+- **Dossier d'application pour plusieurs dépôts** (`generate_application_dossier`, et `analyze` sur un dossier de dépôts) : les dépôts qui échangent par HTTP, Kafka ou une base commune sont réunis, avec le rôle de chacun, leurs échanges et le code des deux côtés. Le plan de lecture demande d'expliquer chaque échange. Le DAA de chaque projet dit sa place dans l'ensemble. `myarchitec.applications.yml` corrige le regroupement.
+- Une clé étrangère vers une table créée par un autre dépôt est reconnue comme un partage de base.
+- `read_source_slice` lit jusqu'à 600 lignes par appel (200 par défaut).
 - **Docker Compose préréglé sur OpenRouter** (`docker-compose.openrouter.yml`) : MyArchitec et l'agent Kex raccordés, seule la clé `OPENROUTER_API_KEY` est à fournir.
 - **Kex-anHarness dans le Studio** : l'onglet Intégrations donne les étapes, teste la connexion et propose les compétences à Kex.
 - **Skill `project-dossiers`** : produire et contrôler le DAA, le DAT et le DEX d'un projet (14 skills au total).
@@ -41,6 +46,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
 
 ### Corrigé
+- La vue système ne trouvait pas un appel HTTP quand le service ne porte pas le nom de son dépôt (`http://orders-service` pour le dépôt `shop-orders`). `spring.application.name` est maintenant lu.
 - **`kex-probe` échouait toujours contre un vrai Kex** : elle lit maintenant la connexion déclarée, et signale les outils de décision non gouvernés, les compétences en attente et l'étape suivante.
 - **Pile Kex : `set_human_review` était laissé au modèle**, qui pouvait déroger seul à une exigence ; il attend désormais une approbation.
 - `get_audit_summary` donnait un score chiffré quand la file de revue le disait N/S.

@@ -35,7 +35,7 @@ def _slug(title: str) -> str:
     return f"annexe-{m[1].lower()}" if m and m[1] else f"s{m[2]}" if m else "s"
 
 
-def _body(markdown: str) -> tuple[str, str]:
+def blocks_html(markdown: str) -> tuple[str, str]:
     body: list[str] = []
     toc: list[tuple[str, list[str]]] = []
     anchor, heading, listing = "", "", False
@@ -94,7 +94,7 @@ def _link_procedures(page: str) -> str:
 
 def render_dex_html(k: dict[str, Any], markdown: str, portal_file: Path | None = None) -> str:
     q, src = k["quality"], k["source"]
-    body, toc = _body(markdown)
+    body, toc = blocks_html(markdown)
     files = "".join(f'<a class="btn-hdr" href="{n}">{t}</a>' for n, t in (("dex.docx", "Word"), ("dex-knowledge.json", "JSON"))
                     if portal_file and portal_file.with_name(n).is_file())
     score = f"{q['score']:.1f} %".replace(".", ",")
@@ -102,9 +102,15 @@ def render_dex_html(k: dict[str, Any], markdown: str, portal_file: Path | None =
               f'<a href="#s22">{len(q["blocking"])} point(s) bloquant(s), {len(q["reserves"])} réserve(s)</a> · <a href="#priorites">{len(q["priorities"])} point(s) à traiter avant la production</a></div>')
     where = " · ".join(x for x in (f"{k['standard']['reference']} v{k['standard']['version']}", f"Statut : {STATUS[q['status']]}", f"Généré le {k['generated_at']}",
                                    f"Commit : {src['commit'][:8]}" if src["commit"] else "") if x)
+    return blocks_page("Dossier d'exploitation", k["project_name"], where, banner + _link_procedures(body), toc, files=files, hint="OPS-006, MON-001, commande…",
+                       nav=render_portal_cross_nav("dex", portal_file) if portal_file else "")
+
+
+def blocks_page(title: str, name: str, where: str, body: str, toc: str, *, files: str = "", hint: str = "Mot, composant, fichier…", nav: str = "") -> str:
+    """Page autonome d'un dossier écrit en Markdown : sommaire, recherche, impression."""
     values = {"css": _CSS + _DEX_CSS + SHARED_DARK_AND_PRINT_CSS + _PRINT + _DEX_PRINT, "js": SHARED_PRINT_DETAILS_JS + _JS + _DEX_JS,
-              "name": _esc(k["project_name"]), "nav": render_portal_cross_nav("dex", portal_file) if portal_file else "", "where": _esc(where), "files": files,
-              "toc": toc, "body": banner + _link_procedures(body)}
+              "title": _esc(title), "hint": _esc(hint), "name": _esc(name), "nav": nav, "where": _esc(where), "files": files,
+              "toc": toc, "body": body}
     if project := current_project():
         values["body"] = project.link_html(values["body"])
     return re.sub(r"@@(\w+)@@", lambda m: values[m[1]], _PAGE)
@@ -125,14 +131,14 @@ _PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Dossier d'exploitation — @@name@@</title>
+<title>@@title@@ — @@name@@</title>
 <style>@@css@@</style>
 </head>
 <body>
 <a class="skip" href="#contenu">Aller au contenu</a>
 <header>
   <div>@@nav@@
-    <h1>Dossier d'exploitation · @@name@@</h1>
+    <h1>@@title@@ · @@name@@</h1>
     <div class="where">@@where@@</div>
   </div>
   <div class="hdr-actions">@@files@@
@@ -142,7 +148,7 @@ _PAGE = """<!DOCTYPE html>
 </header>
 <div class="shell">
   <aside id="daaSidebar">
-    <input type="search" id="daaSearch" aria-label="Rechercher dans le dossier" placeholder="OPS-006, MON-001, commande…" />
+    <input type="search" id="daaSearch" aria-label="Rechercher dans le dossier" placeholder="@@hint@@" />
     <p id="daaCount" class="sub" role="status"></p>
     <label class="flt" hidden>Environnement <select id="fltEnv" data-col="Environnement"></select></label>
     <label class="flt" hidden>Composant <select id="fltComp" data-col="Composant"></select></label>

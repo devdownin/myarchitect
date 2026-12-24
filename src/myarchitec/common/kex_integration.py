@@ -35,7 +35,7 @@ Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/a
 
 ## Audit complet en 6 étapes
 1. **Pré-collecte :** `bootstrap_audit(source_path="/target", output_dir="/audit-output")` (inventaire, EOL, graphe, cycles, heuristiques, AST, hotspots, contexte).
-2. **Approfondissement :** `import_sarif` si la CI a des rapports SARIF ; `run_static_analysis` et `run_architecture_rules` seulement en profil `full` et après approbation. Lire le code autour des indices avec `read_source_slice`.
+2. **Approfondissement :** `import_sarif` si la CI a des rapports SARIF ; `run_static_analysis` et `run_architecture_rules` seulement en profil `full` et après approbation. Puis comprendre : `get_reading_plan(limit=5)`, lire avec `read_source_slice`, expliquer avec `record_code_notes`, jusqu'à couvrir le plan ; raconter avec `get_story_brief` puis `record_application_story`.
 3. **Évaluation :** `record_audit_evidence`, `upsert_finding`, puis `set_compliance_status` par exigence.
 4. **Risques et plan :** `upsert_risk`, `upsert_remediation_action` (P0–P3).
 5. **QA bloquante :** `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == true`.
@@ -76,8 +76,8 @@ def build_kex_spec_skill() -> dict[str, Any]:
 ## Procédure MCP en 5 phases
 1. **Topologie :** appeler `discover_topology(source_path="/target")` (5 modes : distant, local, dossier brut, monorepo, multi-microservices).
 2. **Collecte :** appeler `extract_spec_surfaces` + `repository_inventory` + `architecture_map` (et les outils lecture seule Repowise si connectés : `get_overview`, `get_execution_flows`, `get_dead_code`).
-3. **Analyse :** appliquer les skills `spec-*` recommandés et lire les contrôleurs, services, modèles/migrations, sécurité et tests réels.
-4. **Rédaction :** rédiger `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md` (ou passer `spec_data`).
+3. **Lecture du code :** répéter `get_reading_plan(source_path="/target", output_dir="/audit-output", limit=5)`, lire les lignes données (`read_source_slice`, `search_code`), puis `record_code_notes` avec un extrait copié mot pour mot. Un flux porte ses étapes, préconditions, erreurs et effets. S'arrêter quand `coverage` est complet, ou dire ce qui reste. Raconter ensuite l'application en phrases (`get_story_brief`, `record_application_story`). Puis `bootstrap_spec_workspace` : le brouillon reprend le tout.
+4. **Rédaction :** compléter `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md` (ou passer `spec_data`).
 5. **QA & Livraison :** exécuter `validate_and_render_specs(..., verify_references=True, generate_docx=True)` pour produire le Word `.docx`, `specs-dashboard.html` et `spec-traceability.json`, puis `build_project_dossier` si un audit existe.""".strip()
 
     return {

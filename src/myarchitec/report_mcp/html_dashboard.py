@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import html
 import json
 from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.code_notes import KIND_TITLES, CodeNote, notes_banner
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import (
     MIN_SIGNIFICANT_COVERAGE,
@@ -1166,6 +1167,29 @@ def _review_select_options(current_val: str) -> str:
     )
 
 
+def _story_html(story: Sequence[tuple[str, list[str]]]) -> str:
+    if not story:
+        return ""
+    parts = []
+    for title, body in story:
+        parts.append(f"<h2>{_esc(title)}</h2>")
+        for line in filter(None, body):
+            small = line.startswith(("_", "Sources :"))
+            text = re.sub(r"`([^`]+)`", r"<code>\1</code>", _esc(line.strip("_")))
+            parts.append(f'<p class="vis-hint">{text}</p>' if small else f"<p>{text}</p>")
+    return f'<section id="sec-story">{"".join(parts)}</section>'
+
+
+def _code_notes_html(notes: Sequence[CodeNote]) -> str:
+    if not notes:
+        return ""
+    rows = "".join(f"<tr><td>{_esc(KIND_TITLES[n.kind])}</td><td><strong>{_esc(n.subject)}</strong></td><td>{_esc(n.statement)}</td>"
+                   f"<td>{', '.join(f'<code>{_esc(e)}</code>' for e in n.evidence)}</td></tr>" for n in notes)
+    return (f'<section id="sec-reading"><h2>Lecture du code par un LLM <span class="count-pill">{len(notes)}</span></h2>'
+            f'<p class="vis-hint">{_esc(notes_banner(notes).strip("_"))}</p>'
+            f"<table><thead><tr><th>Nature</th><th>Sujet</th><th>Lecture</th><th>Preuve</th></tr></thead><tbody>{rows}</tbody></table></section>")
+
+
 def build_html_dashboard(
     results: AuditResults,
     output_dir: Path,
@@ -1174,6 +1198,8 @@ def build_html_dashboard(
     html_path: Path | None = None,
     specs_dir: Path | None = None,
     baseline_results: AuditResults | None = None,
+    code_notes: Sequence[CodeNote] = (),
+    story: Sequence[tuple[str, list[str]]] = (),
 ) -> Path:
     """Construit le portail HTML unique offline (Audit d'architecture + onglets Spécifications si présents)."""
     target = html_path or (Path(output_dir) / "audit-dashboard.html")
@@ -1553,10 +1579,12 @@ def build_html_dashboard(
   <div class="nav-title">Sommaire rapide</div>
   <a href="#sec-kpis">Synthèse & CAT</a>
   {'<a href="#sec-next">À traiter</a>' if next_steps_html else ''}
+  {'<a href="#sec-story">Comprendre</a>' if story else ''}
   <a href="#sec-strengths">Points forts</a>
   <a href="#sec-visuals">Indicateurs</a>
   {'<a href="#sec-architecture">Architecture</a>' if (diagram_cards or c4_interactive_html) else ''}
   {'<a href="#sec-kafka">Flux Kafka</a>' if kafka_html else ''}
+  {'<a href="#sec-reading">Lecture du code</a>' if code_notes else ''}
   <a href="#sec-matrix">Matrice ({stats.total})</a>
   <a href="#sec-findings" class="tech-only">Constats ({len(results.findings)})</a>
   <a href="#sec-remediation">Remédiation ({len(results.remediation_plan)})</a>
@@ -1590,6 +1618,8 @@ def build_html_dashboard(
       <ul>{strengths_html}</ul>
     </section>
 
+    {_story_html(story)}
+
     <section id="sec-visuals">
       <h2>Indicateurs</h2>
       <div class="vis-grid">
@@ -1602,6 +1632,7 @@ def build_html_dashboard(
       <div class="vis-grid">{''.join(diagram_cards)}</div>
     </section>''' if (diagram_cards or c4_interactive_html) else ''}
     {kafka_html}
+    {_code_notes_html(code_notes)}
 
     <section id="sec-matrix">
       <h2>Matrice de conformité ({stats.total} exigences) <span class="count-pill" id="matrixCount"></span></h2>
