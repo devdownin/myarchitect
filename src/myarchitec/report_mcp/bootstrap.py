@@ -32,7 +32,7 @@ from myarchitec.common.models import (
 )
 from myarchitec.common.project import ProjectContext, use_project
 from myarchitec.common.redaction import redact_structure
-from myarchitec.common.workspace import infer_project_name, prepare_output_dir, resolve_source
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.ast_analyzer import analyze_code_ast
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
@@ -415,7 +415,8 @@ def _bootstrap_audit(
     plan: list[Any] = []
     human_notes: list[str] = []
     if keep_previous:
-        initial_matrix, candidate_findings, risks, plan, human_notes = carry_previous(out, slug, initial_matrix, candidate_findings)
+        with IsolatedWorkspace(descriptor) as root:
+            initial_matrix, candidate_findings, risks, plan, human_notes = carry_previous(out, slug, initial_matrix, candidate_findings, Path(root))
     before_answers = (list(initial_matrix), list(candidate_findings))
     initial_matrix, candidate_findings, notes = apply_audit_answers(project.answers, initial_matrix, candidate_findings)
     human_notes += [*notes, *project.answers.problems]

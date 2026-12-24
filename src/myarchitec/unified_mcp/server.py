@@ -65,6 +65,8 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_audit_evidence",
         "upsert_finding",
         "set_compliance_status",
+        "get_audit_plan",
+        "record_examination",
         "upsert_risk",
         "upsert_remediation_action",
         "set_human_review",

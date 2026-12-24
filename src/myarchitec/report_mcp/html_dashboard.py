@@ -26,12 +26,13 @@ from myarchitec.common.labels import (
     HUMAN_REVIEW_FR,
     SEVERITY_FR,
 )
-from myarchitec.common.models import AuditResults, ComplianceStatus
+from myarchitec.common.models import AuditResults, ComplianceStatus, Finding
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret_in_html
 from myarchitec.repo_mcp.kafka_flow import kafka_client_tables, kafka_flow_table, load_kafka_flow
 
 from .docx_theme import clean_md_inline
+from .examination import VERDICT_FR, examination_rows, examination_sentence, search_sentence
 from .graph_view import build_component_context_index
 from .portal_theme import (
     SHARED_C4_DRAWER_JS,
@@ -1167,6 +1168,17 @@ def _review_select_options(current_val: str) -> str:
     )
 
 
+def _analysis_html(f: Finding) -> str:
+    """L'analyse propre au code quand elle existe ; sinon le texte général de la règle."""
+    if f.examination is None:
+        rows = [("Impact", f.impact), ("Recommandation", f.recommendation)]
+    else:
+        rows = examination_rows(f.examination, len(f.proofs))
+        if f.examination.verdict != "confirmed":
+            rows.append(("Impact, selon la règle", f.impact))
+    return "".join(f"<p><strong>{_esc(label)} :</strong> {_esc_code(text)}</p>" for label, text in rows)
+
+
 def _story_html(story: Sequence[tuple[str, list[str]]]) -> str:
     if not story:
         return ""
@@ -1361,7 +1373,7 @@ def build_html_dashboard(
             '<div class="req-detail-home"><div class="req-detail" hidden><dl>'
             f"<dt>Statut</dt><dd><span class=\"badge {_badge_class(c.status.value)}\">{_esc(st_fr)}</span>"
             f" · criticité {_esc(sev_fr)} · confiance {_esc(conf_fr)}</dd>"
-            f"<dt>Justification</dt><dd>{_esc(c.justification) or '—'}</dd>"
+            f"<dt>Justification</dt><dd>{_esc(' '.join(filter(None, (c.justification, search_sentence(c))))) or '—'}</dd>"
             f"<dt>Constats liés</dt><dd>{_esc(findings_txt)}</dd>"
             + (f"<dt>Tags</dt><dd>{tags_html}</dd>" if tags_html else "")
             + '<dt class="tech-only">Revue contradictoire</dt>'
@@ -1427,6 +1439,8 @@ def build_html_dashboard(
             if f.origin == "deterministic"
             else ""
         )
+        if f.examination:
+            auto_f_badge += f' <span class="badge badge-info" title="Avis d\'un LLM, à valider">{_esc(VERDICT_FR[f.examination.verdict])} à la relecture</span>'
         finding_cards.append(
             f'<details class="finding-card" data-finding-id="{_esc(f.finding_id)}" '
             f'data-title="{_esc(_display_finding_title(f.title))}" data-severity="{_esc(f.severity.value)}" '
@@ -1440,8 +1454,7 @@ def build_html_dashboard(
             f'<div class="finding-body">'
             f'<p><strong>Statut :</strong> {_esc(st_fr)} · <strong>Confiance :</strong> {_esc(CONFIDENCE_FR[f.confidence])}</p>'
             f"<p><strong>Observation :</strong> {_esc(f.observation)}</p>"
-            f"<p><strong>Impact :</strong> {_esc_code(f.impact)}</p>"
-            f"<p><strong>Recommandation :</strong> {_esc_code(f.recommendation)}</p>"
+            f"{_analysis_html(f)}"
             f"<p><strong>Critère d'acceptation :</strong> {_esc(f.acceptance_criteria)}</p>"
             f"{finding_review_ctrl}"
             f'<div class="tech-only">{"".join(proof_blocks)}</div>'
@@ -1675,6 +1688,7 @@ def build_html_dashboard(
 
     <section id="sec-findings" class="tech-only">
       <h2>Registre des constats ({len(results.findings)}) <span class="count-pill" id="findingsCount"></span></h2>
+      {f'<p>{_esc(read_by_llm)}</p>' if (read_by_llm := examination_sentence(results)) else ''}
       <div class="review-bar">
         <label for="reviewerName"><strong>Relecteur :</strong></label>
         <input type="text" id="reviewerName" placeholder="Nom / rôle du relecteur..." oninput="onReviewChange()" />

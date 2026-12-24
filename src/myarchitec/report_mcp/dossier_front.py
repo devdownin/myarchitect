@@ -139,12 +139,17 @@ def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], l
         # Toutes les occurrences sont dans la documentation, les tests ou des exemples : rarement un risque réel.
         aside = f.get("origin") == "deterministic" and (f.get("occurrences") or 1) <= len(f["proofs"]) and all(_is_secondary(p["path"]) for p in f["proofs"])
         pending = f.get("origin") == "deterministic" and review.get("status") != "validated"
+        read = f.get("examination") or {}
         action = f["recommendation"]
         if action.startswith(_GENERIC):
             action = "Confirmer, puis corriger ou accorder une dérogation."
         action = action.split(EXAMPLE)[0]
+        if read.get("verdict") == "confirmed":
+            action = read["fix"]
+        elif read:
+            action = f"Trancher : la relecture par un LLM {'écarte' if read['verdict'] == 'refuted' else 'nuance'} ce constat."
         rows.append(((-1 if f["finding_id"] in blocking else _RANK[f["severity"]] + 2 * aside, int(f.get("confidence") == "low"), -(f.get("occurrences") or 1)), f["domain"], {
-            "title": f["title"].removeprefix("[Indice automatique] ") + (" (à confirmer)" if pending and f.get("confidence") == "low" else ""),
+            "title": f["title"].removeprefix("[Indice automatique] ") + (" (à confirmer)" if pending and f.get("confidence") == "low" and not read else ""),
             "severity": f["severity"], "evidence": _ref(proof["path"], proof.get("start_line")), "action": action}))
     high = [m for m in (daa.get("data_model") or {}).get("mismatches") or [] if m["severity"] == "high"]
     if high:

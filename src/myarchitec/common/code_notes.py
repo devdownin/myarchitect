@@ -127,6 +127,27 @@ def _note_id(kind: str, subject: str) -> str:
     return f"N-{kind.upper()}-{hashlib.sha256(_squash(subject).casefold().encode('utf-8')).hexdigest()[:8]}"
 
 
+def passages(refs: Iterable[str], read: Reader) -> list[tuple[str, str, str]]:
+    """``(référence, empreinte, texte)`` de chaque passage cité ; ``ValueError`` s'il n'existe pas."""
+    out = []
+    for path, start, end in map(parse_ref, refs):
+        data = read(path)
+        if data is None:
+            raise ValueError(f"`{path}` est introuvable dans le dépôt")
+        lines = _lines(data)
+        if end > len(lines):
+            raise ValueError(f"`{path}` a {len(lines)} lignes, la citation va jusqu'à {end}")
+        cited = lines[start - 1 : end]
+        out.append((f"{path}:{start}-{end}" if end != start else f"{path}:{start}", _digest(cited), "\n".join(cited)))
+    return out
+
+
+def quoted(quote: str, texts: Iterable[str]) -> bool:
+    """L'extrait figure-t-il dans un des passages ? L'agent lit un texte dont les secrets sont masqués : le masque est accepté."""
+    wanted = _squash(quote)
+    return any(wanted in _squash(x) or wanted in _squash(redact_text(x).text) for x in texts)
+
+
 def check_note(raw: dict[str, Any], read: Reader, *, reader: str = "", today: date | None = None) -> CodeNote:
     """Valide une lecture contre le code réel ; ``ValueError`` dit à l'agent ce qu'il doit corriger."""
     allowed = {"kind", "subject", "statement", "evidence", "quote", "certainty", "preconditions", "steps", "errors", "postconditions"}
@@ -136,26 +157,15 @@ def check_note(raw: dict[str, Any], read: Reader, *, reader: str = "", today: da
         note = CodeNote.model_validate(raw)
     except ValidationError as exc:
         raise ValueError(" ; ".join(f"{'.'.join(map(str, e['loc']))} : {e['msg']}" for e in exc.errors()[:4])) from exc
-    refs, digests, excerpts = [], [], []
-    for path, start, end in note.ranges():
-        data = read(path)
-        if data is None:
-            raise ValueError(f"`{path}` est introuvable dans le dépôt")
-        lines = _lines(data)
-        if end > len(lines):
-            raise ValueError(f"`{path}` a {len(lines)} lignes, la citation va jusqu'à {end}")
-        refs.append(f"{path}:{start}-{end}" if end != start else f"{path}:{start}")
-        digests.append(_digest(lines[start - 1 : end]))
-        excerpts.append("\n".join(lines[start - 1 : end]))
+    found = passages(note.evidence, read)
     quote = _squash(note.quote)
     if len(quote) < MIN_QUOTE:
         raise ValueError(f"`quote` : {MIN_QUOTE} caractères au moins")
-    # L'agent lit un extrait dont les secrets sont masqués : sa citation peut porter le masque.
-    if not any(quote in _squash(x) or quote in _squash(redact_text(x).text) for x in excerpts):
+    if not quoted(quote, [text for _ref, _digest_, text in found]):
         raise ValueError("`quote` ne se trouve pas dans les lignes citées : relire le passage et copier le texte exact")
     if leak := contains_unredacted_secret(" ".join([note.subject, note.statement, note.quote, note.preconditions, note.errors, note.postconditions, *note.steps])):
         raise ValueError(f"secret en clair ({', '.join(leak)}) : le décrire sans le citer")
-    return note.model_copy(update={"id": _note_id(note.kind, note.subject), "evidence": refs, "digests": digests, "quote": quote,
+    return note.model_copy(update={"id": _note_id(note.kind, note.subject), "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "quote": quote,
                                    "reader": " ".join(reader.split())[:80], "recorded_on": (today or date.today()).isoformat()})
 
 

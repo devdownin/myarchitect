@@ -291,6 +291,12 @@ def _ordered_ids(found: Sequence[Finding]) -> list[str]:
     return [f.finding_id for f in found]
 
 
+def rule_theme(finding: Finding) -> str:
+    """Thème de risque de la règle à l'origine du constat ; vide si elle est inconnue."""
+    guide = _guide_of(finding)
+    return guide.risk if guide else ""
+
+
 def propose_risks_and_plan(findings: Sequence[Finding], risks: Sequence[RiskItem], plan: Sequence[RemediationAction],
                            ) -> tuple[list[RiskItem], list[RemediationAction]]:
     """Complète la saisie de l'auditeur : un risque par thème et une action par règle (``origin="deterministic"``).

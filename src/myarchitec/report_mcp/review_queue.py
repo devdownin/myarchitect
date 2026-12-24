@@ -11,6 +11,7 @@ from myarchitec.common.governance import compute_cat_verdict, evaluated_coverage
 from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReview, HumanReviewStatus
 from myarchitec.dat.models import FactQualification
 
+from .examination import examination_text
 from .spec_registry import find_spec_registry, load_spec_registry, save_spec_registry
 from .state import _load_audit_results, set_compliance_entry, set_human_review_status
 
@@ -97,6 +98,7 @@ def build_review_queue(
                 "finding_ids": list(c.finding_ids),
                 "linked_findings": linked,
                 "tags": list(c.tags),
+                "examination": examination_text(c.examination),
                 "review": _review_dict(c.human_review),
                 "done": reviewed,
             }
@@ -122,6 +124,7 @@ def build_review_queue(
                 "domain": f.domain,
                 "severity": f.severity.value,
                 "observation": f.observation,
+                "examination": examination_text(f.examination, len(f.proofs)),
                 "impact": f.impact,
                 "recommendation": f.recommendation,
                 "related_requirements": list(f.related_requirements),

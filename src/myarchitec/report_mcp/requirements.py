@@ -500,6 +500,17 @@ def _load_single_referential_file(target: Path) -> tuple[RequirementCatalog, str
     return catalog, _sha256_file(target)
 
 
+def all_requirements() -> dict[str, Requirement]:
+    """Exigences de tous les packs livrés, par identifiant."""
+    folder = default_referentials_dir()
+    found: dict[str, Requirement] = {}
+    for name in PACK_FILES.values():
+        if (path := folder / name).is_file():
+            payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+            found.update({r.id: r for r in _normalize_structured_payload(payload, path).requirements})
+    return found
+
+
 def load_requirements_catalog(
     referential_path: str | Path | None = None,
     profiles: Sequence[str] | str | None = None,

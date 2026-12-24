@@ -76,6 +76,8 @@ Les chapitres du récit vont ici :
 | Spécifications | L'essentiel comme finalité, les parcours avant les cas d'usage |
 | Synthèse | Premier paragraphe de l'essentiel, si personne n'a déclaré l'objet |
 
+Pour l'audit, l'agent relit aussi chaque constat : voir [`instruction-audit.md`](instruction-audit.md).
+
 Une lecture ne change ni le score d'audit, ni le verdict du CAT, ni la note du DEX. Les vues transverses (Kafka, système) ne reprennent pas les lectures.
 
 ## Ce qui est contrôlé, et ce qui ne l'est pas
