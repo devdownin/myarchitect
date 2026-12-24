@@ -8,19 +8,19 @@ from PIL import Image
 import pytest
 
 from myarchitec.daa import figures
-from myarchitec.daa.figures import LANDSCAPE, PORTRAIT, _split_name, render_figure
+from myarchitec.daa.figures import LANDSCAPE, PORTRAIT, split_name, render_figure
 
 
 def _drawn(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Textes réellement dessinés."""
     seen: list[str] = []
-    original = figures._Canvas.text
+    original = figures.Canvas.text
 
     def spy(self, x, y, s, *a, **k):  # noqa: ANN001, ANN002, ANN003
         seen.append(s)
         return original(self, x, y, s, *a, **k)
 
-    monkeypatch.setattr(figures._Canvas, "text", spy)
+    monkeypatch.setattr(figures.Canvas, "text", spy)
     return seen
 
 
@@ -34,14 +34,14 @@ def _size_ok(path: Path, landscape: bool) -> bool:
 @pytest.mark.parametrize("name", ["UserOrganizationRepository", "com.acme.shop.reservation", "POST /api/v2/{id}/x", "HTTPServer2Ab", "a"])
 def test_un_nom_coupe_reste_entier(name: str) -> None:
     for width in (20, 45, 200):
-        assert "".join(_split_name(name, width)) == name
+        assert "".join(split_name(name, width)) == name
 
 
 def test_sequence_garde_les_appels_internes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _drawn(monkeypatch)
     arrows: list[tuple[float, float, int]] = []
-    original = figures._Canvas.arrow
-    monkeypatch.setattr(figures._Canvas, "arrow", lambda self, x, y, dx, *a, **k: (arrows.append((x, y, dx)), original(self, x, y, dx, *a, **k))[1])
+    original = figures.Canvas.arrow
+    monkeypatch.setattr(figures.Canvas, "arrow", lambda self, x, y, dx, *a, **k: (arrows.append((x, y, dx)), original(self, x, y, dx, *a, **k))[1])
     src = ('sequenceDiagram\n    participant Client as "Client"\n    participant A as "VeryLongControllerNameForAClass"\n'
            "    Client->>A: GET /x\n    A->>A: findSomethingVeryPrecise()\n")
     (fig,) = render_figure(src, tmp_path / "s.png")

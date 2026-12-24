@@ -236,7 +236,7 @@ def test_c4_svg_has_interactive_data_component_id_and_offline_drawers(tmp_path: 
 
     # audit-dashboard.html autonome offline avec C4 drawer + Ctrl+K
     res_obj = AuditResults.model_validate(json.loads(audit_path.read_text(encoding="utf-8")))
-    dash_path = build_html_dashboard(res_obj, proj, {}, {})
+    dash_path = build_html_dashboard(res_obj, proj, [])
     dash_html = dash_path.read_text(encoding="utf-8")
     assert 'id="c4ContextDrawer"' in dash_html
     assert 'id="dashCmdModal"' in dash_html
@@ -385,7 +385,7 @@ def test_ui_ux_optimizations_portals_in_memory_graph_and_site(tmp_path: Path) ->
 
     # 3. audit-dashboard.html : délégation data-cmd-idx (zéro onclick concaténé) + ArrowDown/ArrowUp + backdrop
     res_obj = AuditResults.model_validate(json.loads(audit_path.read_text(encoding="utf-8")))
-    dash_html = build_html_dashboard(res_obj, proj, {}, {}).read_text(encoding="utf-8")
+    dash_html = build_html_dashboard(res_obj, proj, []).read_text(encoding="utf-8")
     assert 'id="btnDashCmd"' in dash_html
     assert 'id="c4DrawerBackdrop"' in dash_html
     assert 'data-cmd-idx="' in dash_html
