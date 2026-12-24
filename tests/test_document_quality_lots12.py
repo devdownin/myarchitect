@@ -44,7 +44,8 @@ from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
 from myarchitec.report_mcp.review import apply_human_review_sheet, export_human_review_sheet
 from myarchitec.report_mcp.spec_bootstrap import build_draft_spec_data
-from myarchitec.report_mcp.spec_charts import parse_spec_metrics, render_spec_coverage_dashboard
+from myarchitec.report_mcp.spec_charts import parse_spec_metrics
+from myarchitec.report_mcp.spec_figures import render_spec_coverage_dashboard
 from myarchitec.report_mcp.spec_exporters import export_inferred_openapi
 from myarchitec.report_mcp.spec_renderer import validate_and_render_spec_bundle
 

@@ -20,7 +20,7 @@ from starlette.routing import Route
 import uvicorn
 
 from myarchitec import __version__
-from myarchitec.common.visual_theme import font_face_css
+from myarchitec.common.visual_theme import dark_figures_css, font_face_css
 from myarchitec.common.client_integrations import build_all_client_snippets
 from myarchitec.common.errors import AuditError
 from myarchitec.common.exclusions import ensure_within_root
@@ -104,7 +104,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MyArchitec Studio — Portail d'Audit & Spécifications</title>
 <style>
-""" + font_face_css() + """
+""" + font_face_css() + dark_figures_css() + """
   :root {
     --primary: #1B365D; --secondary: #2B4C7E; --bg: #F8FAFC; --card: #FFFFFF;
     --border: #E2E8F0; --text: #1E293B; --muted: #64748B; --even: #F1F5F9;
@@ -188,8 +188,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   body.dark-mode .btn { background: #0F172A; border-color: #475569; color: #E2E8F0; }
   .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
   body.dark-mode .btn-primary { background: #2563EB; border-color: #2563EB; color: #fff; }
-  .btn-warn { background: #FEF3C7; border-color: #F59E0B; color: #92400E; }
-  body.dark-mode .btn-warn { background: #78350F; border-color: #F59E0B; color: #FEF3C7; }
+  .btn-warn { background: #FEF3C7; border-color: #F2A600; color: #92400E; }
+  body.dark-mode .btn-warn { background: #78350F; border-color: #F2A600; color: #FEF3C7; }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .kpi-card { background: var(--even); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
@@ -227,7 +227,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .pack-chip { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; }
   .progress-wrap { width: 100%; height: 12px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin: 10px 0; }
   body.dark-mode .progress-wrap { background: #334155; }
-  .progress-bar { height: 100%; background: linear-gradient(90deg, #1B365D, #16A34A); width: 0%; transition: width 0.3s ease; }
+  .progress-bar { height: 100%; background: var(--fig-bar, #2F6DB5); width: 0%; transition: width 0.3s ease; }
   pre.logbox { background: #0F172A; color: #E2E8F0; padding: 12px; border-radius: 8px; font-size: 0.8rem; max-height: 240px; overflow-y: auto; white-space: pre-wrap; }
   table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
   th { background: var(--primary); color: #fff; text-align: left; padding: 8px 10px; }
@@ -240,15 +240,19 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .rv-head { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: center; }
   .cov-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: #E2E8F0; margin: 8px 0 6px 0; }
   .cov-bar span { display: block; height: 100%; }
-  .seg-c { background: #16A34A; } .seg-p { background: #F59E0B; } .seg-n { background: #DC2626; } .seg-a { background: #94A3B8; }
-  .seg-v { background: repeating-linear-gradient(45deg, #E2E8F0 0 4px, #CBD5E1 4px 8px); }
+  /* Même signe que dans les figures d'audit : plein, à moitié plein, barré, vide. L'état se lit sans la couleur. */
+  .seg-c { background: #0E9F7E; } .seg-p { background: linear-gradient(#FDEFD3 50%, #F2A600 50%); } .seg-a { background: #94A3B8; }
+  .seg-n { background: repeating-linear-gradient(45deg, #C2263B 0 5px, #E58E99 5px 7px); } .seg-v { background: var(--card); }
+  .cov-bar { border: 1px solid #94A3B8; } .cov-bar span + span { border-left: 1px solid var(--card); }
+  .cov-key { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 0.78rem; color: var(--muted); }
+  .cov-key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; border: 1px solid #94A3B8; margin-right: 5px; vertical-align: -1px; }
   .rv-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
   .q-list { border: 1px solid var(--border); border-radius: 8px; max-height: 560px; overflow-y: auto; background: var(--card); }
   .q-item { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid var(--border); padding: 8px 10px; cursor: pointer; font: inherit; font-size: 0.82rem; color: var(--text); }
   .q-item.cur { background: #EEF2FF; font-weight: 600; }
   body.dark-mode .q-item.cur { background: #1E3A8A; color: #fff; }
   .q-item .mk { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid #CBD5E1; font-size: 0.7rem; display: flex; align-items: center; justify-content: center; }
-  .q-item.done .mk { background: #16A34A; border-color: #16A34A; color: #fff; }
+  .q-item.done .mk { background: #0B7F65; border-color: #0B7F65; color: #fff; }
   .q-sep { padding: 6px 10px; font-size: 0.72rem; font-weight: 700; color: var(--muted); background: var(--even); border-bottom: 1px solid var(--border); }
   .rv-card { border: 1px solid var(--border); border-radius: 8px; padding: 16px; background: var(--card); }
   .rv-card h3 { margin: 0 0 4px 0; color: var(--primary); font-size: 1.02rem; }
@@ -265,17 +269,17 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .fid-list { display: flex; flex-wrap: wrap; gap: 6px; }
   .fid-list label { border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; background: var(--card); }
   .cmp-table { margin-top: 10px; }
+  .kf-figure { overflow-x: auto; margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--fig-paper, #FFFFFF); }
   .cmp-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 8px; }
   .cmp-bar-wrap { height: 10px; background: #CBD5E1; border-radius: 999px; overflow: hidden; margin-top: 4px; }
   body.dark-mode .cmp-bar-wrap { background: #334155; }
-  .cmp-bar-fill { height: 100%; background: var(--primary); }
-  body.dark-mode .cmp-bar-fill { background: #38BDF8; }
+  .cmp-bar-fill { height: 100%; background: var(--fig-bar, #2F6DB5); }
   .snippet-det { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-top: 8px; background: var(--even); }
   .snippet-det summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 700; color: var(--muted); }
   .stepper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
   .stepper-item { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--even); font-size: 0.82rem; font-weight: 600; display: flex; align-items: center; gap: 8px; color: var(--muted); }
-  .stepper-item.ready { border-color: #16A34A; color: #166534; background: #DCFCE7; }
-  body.dark-mode .stepper-item.ready { background: #14532D; color: #BBF7D0; border-color: #22C55E; }
+  .stepper-item.ready { border-color: #0E9F7E; color: #166534; background: #DCFCE7; }
+  body.dark-mode .stepper-item.ready { background: #14532D; color: #BBF7D0; border-color: #0E9F7E; }
   .art-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
   .art-chip { font-size: 0.7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--even); border: 1px solid var(--border); color: var(--muted); }
   .cmd-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none; align-items: flex-start; justify-content: center; padding-top: 10vh; z-index: 2000; }
@@ -719,7 +723,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 const STUDIO_BOOT = __STUDIO_BOOT_JSON__;
 
 function escHtml(s) {
-  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 const TAB_HASH = {
   panelGallery: 'gallery', panelPortfolio: 'portfolio', panelWizard: 'wizard', panelReview: 'review',
@@ -1016,7 +1020,7 @@ function renderPortfolio(data) {
       { v: k.p0_actions_total || 0, l: 'Actions P0' },
       { v: nvTxt, l: 'Hors code moyen' },
       { v: landscapesTotal, l: 'Cartographies SI' },
-    ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('');
+    ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('');
   }
 
   const matWrap = document.getElementById('siPortfolioMatrix');
@@ -1095,7 +1099,7 @@ function renderPortfolioKafka(kl) {
     { v: s.unresolved ?? 0, l: 'Non résolus' },
     { v: s.orphans ?? 0, l: 'Orphelins' },
     { v: kl.findings_count ?? 0, l: 'Constats' },
-  ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+  ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
 
   const links = [];
   if (kl.rel_html) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + escHtml(kl.rel_html) + '">Ouvrir Topologie HTML</a>');
@@ -1135,7 +1139,7 @@ function renderPortfolioSystem(sls) {
       { v: s.edges_count ?? 0, l: 'Dépendances' },
       { v: s.shared_datastores_count ?? (sl.shared_datastores || []).length, l: 'BDD partagées' },
       { v: s.findings_count ?? (sl.findings || []).length, l: 'Constats' },
-    ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+    ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
     const links = [];
     if (sl.rel_html) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + escHtml(sl.rel_html) + '">Vue système (HTML)</a>');
     if (sl.rel_docx) links.push('<a class="btn" href="/reports/' + escHtml(sl.rel_docx) + '">Vue système (.docx)</a>');
@@ -1209,10 +1213,11 @@ async function runKafkaFlow() {
     + (v.of_topics ? ' sur ' + v.of_topics : '') + ' · <strong>' + (data.services || []).length + '</strong> service(s) · '
     + '<strong>' + (data.unresolved || []).length + '</strong> appel(s) non résolu(s)'
     + (v.note ? '<div class="muted">' + escHtml(v.note) + '</div>' : '') + '</div>'
-    + '<table class="cmp-table"><thead><tr><th>Service</th><th>Sens</th><th>Topic</th><th>Groupes</th></tr></thead><tbody>'
-    + rows.map(r => '<tr>' + r.map(c => '<td>' + escHtml(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
+    + (data.figure ? '<div class="kf-figure">' + data.figure + '</div>' : '')
+    + '<div style="overflow-x:auto;"><table class="cmp-table"><thead><tr><th>Service</th><th>Sens</th><th>Topic</th><th>Groupes</th></tr></thead><tbody>'
+    + rows.map(r => '<tr>' + r.map(c => '<td>' + escHtml(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'
     + '<p><button type="button" class="btn" onclick="copyTextSafe(KF_MERMAID, &quot;Mermaid copié.&quot;)">Copier le Mermaid</button></p>'
-    + '<pre style="max-height:320px;overflow:auto;">' + escHtml(KF_MERMAID) + '</pre>';
+    + '<details><summary>Source Mermaid</summary><pre style="max-height:320px;overflow:auto;">' + escHtml(KF_MERMAID) + '</pre></details>';
 }
 let KF_MERMAID = '';
 function compareTable(title, rows, cols) {
@@ -1758,8 +1763,11 @@ function renderReviewHead() {
   const st = s.stats || {};
   const tot = st.total || 1;
   const seg = (cls, n) => n ? '<span class="' + cls + '" style="width:' + (100 * n / tot).toFixed(2) + '%"></span>' : '';
-  head.innerHTML = '<div><div class="muted">Couverture de l’évaluation</div><strong style="font-size:1.3rem;color:var(--primary);">' + Number(s.coverage_pct).toFixed(0) + ' %</strong> <span class="muted">· ' + escHtml(s.score_label) + '</span>'
-    + '<div class="cov-bar">' + seg('seg-c', st.compliant) + seg('seg-p', st.partially_compliant) + seg('seg-n', st.non_compliant) + seg('seg-a', st.not_applicable) + seg('seg-v', st.not_verifiable) + '</div>'
+  const parts = [['seg-c', st.compliant, 'conformes'], ['seg-p', st.partially_compliant, 'partielles'], ['seg-n', st.non_compliant, 'non conformes'],
+    ['seg-a', st.not_applicable, 'sans objet'], ['seg-v', st.not_verifiable, 'à instruire']].filter(p => p[1]);
+  head.innerHTML = '<div><div class="muted">Couverture de l’évaluation</div><strong style="font-size:1.3rem;">' + Number(s.coverage_pct).toFixed(0) + ' %</strong> <span class="muted">· ' + escHtml(s.score_label) + '</span>'
+    + '<div class="cov-bar">' + parts.map(p => seg(p[0], p[1])).join('') + '</div>'
+    + '<div class="cov-key">' + parts.map(p => '<span><i class="' + p[0] + '"></i>' + p[1] + ' ' + p[2] + '</span>').join('') + '</div>'
     + '<div class="muted">' + (st.not_verifiable || 0) + ' exigence(s) encore à instruire sur ' + (st.total || 0) + '</div></div>'
     + '<div><div class="muted">Porte CAT</div>' + badgeForCat(s.cat_verdict) + (s.cat_not_verifiable ? ' <span class="muted">' + s.cat_not_verifiable + ' CAT non vérifiable(s)</span>' : '')
     + '<div class="progress-wrap" aria-label="Avancement de la file"><div class="progress-bar" style="width:' + (s.queue_total ? (100 * s.queue_done / s.queue_total) : 0).toFixed(1) + '%"></div></div>'
@@ -2376,7 +2384,7 @@ async function loadPortfolioTrends() {
       const latestStale = (s.points && s.points.length) ? (s.points[s.points.length - 1].stale_count || 0) : 0;
       const stalePill = latestStale > 0 ? ' <span class="pill pill-warn">STALE : ' + latestStale + '</span>' : '';
       const p01Txt = ' · P0/P1 ' + (dP01 > 0 ? '+' + dP01 : dP01);
-      return '<div class="card" style="flex:1;min-width:300px;"><div class="card-head"><h3>' + escHtml(s.project) + '</h3><div><span class="pill ' + cls + '">' + escHtml(label) + ' (' + (dScore >= 0 ? '+' : '') + dScore + escHtml(p01Txt) + ')</span>' + stalePill + '</div></div><div>' + (s.trend_svg || '') + '</div></div>';
+      return '<div class="card" style="flex:1;min-width:min(300px,100%);"><div class="card-head" style="flex-wrap:wrap;gap:4px 10px;"><h3>' + escHtml(s.project) + '</h3><div><span class="pill ' + cls + '">' + escHtml(label) + ' (' + (dScore >= 0 ? '+' : '') + dScore + escHtml(p01Txt) + ' depuis le précédent)</span>' + stalePill + '</div></div><div>' + (s.trend_svg || '') + '</div></div>';
     }).join('');
     if (sec && box) { sec.style.display = 'block'; box.innerHTML = htmlCards; }
     if (siSec && siBox) { siSec.style.display = 'block'; siBox.innerHTML = htmlCards; }
@@ -2928,7 +2936,7 @@ def create_studio_app(
             return _audit_error_response(exc)
 
     async def api_kafka_flow(request: Request) -> Response:
-        from myarchitec.repo_mcp.kafka_flow import filter_kafka_flow, load_kafka_flow
+        from myarchitec.repo_mcp.kafka_flow import filter_kafka_flow, flow_svg, load_kafka_flow
 
         rel_dir = str(request.query_params.get("rel_dir") or "").strip()
         try:
@@ -2950,7 +2958,9 @@ def create_studio_app(
             request.query_params.get("topic_prefix") or None,
             group,
         )
-        return JSONResponse({k: view.get(k) for k in ("services", "topics", "edges", "unresolved", "view", "mermaid")})
+        payload = {k: view.get(k) for k in ("services", "topics", "edges", "unresolved", "view", "mermaid")}
+        payload["figure"] = flow_svg(view) if view.get("edges") else ""
+        return JSONResponse(payload)
 
     def _results_file_from(raw_rel: str) -> Path:
         target = _safe_file_within_root(root, raw_rel)

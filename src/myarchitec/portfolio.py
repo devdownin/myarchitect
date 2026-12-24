@@ -66,7 +66,7 @@ def analyze_projects(source: Path, repos: list[Path], out: Path, analyze: Callab
 
 
 def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: list[tuple[str, dict[str, str]]], out: Path) -> str:
-    from myarchitec.repo_mcp.kafka_landscape import HTML_STYLE
+    from myarchitec.repo_mcp.landscape_page import DARK_BUTTON, DARK_JS, HTML_STYLE
     from myarchitec.repo_mcp.system_landscape_render import FILTER_JS
 
     esc = html.escape
@@ -83,7 +83,7 @@ def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: 
     return "\n".join([
         '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
         f"<title>Portefeuille — {esc(source.name)}</title><style>{HTML_STYLE}</style></head><body>",
-        f"<h1>Portefeuille — {esc(source.name)}</h1>",
+        f"{DARK_BUTTON}<h1>Portefeuille — {esc(source.name)}</h1>",
         f'<div class="kpis"><div class="kpi"><b>{len(projects)}</b>projets</div>'
         f'<div class="kpi"><b>{len(projects) - failed}</b>terminés</div><div class="kpi"><b>{failed}</b>en échec</div></div>',
         "<h2>Documents transverses</h2>", f"<ul>{shared}</ul>" if shared else "<p>Aucune vue produite.</p>",
@@ -91,7 +91,7 @@ def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: 
         '<input class="filter" data-table="t-projets" aria-label="Filtrer les projets" placeholder="Filtrer…">' if len(projects) > 8 else "",
         '<table id="t-projets"><thead><tr><th>Projet</th>' + "".join(f"<th>{esc(title)}</th>" for title, _ in DOCUMENTS)
         + f"<th>État</th></tr></thead><tbody>{rows}</tbody></table>",
-        f"<script>{FILTER_JS}</script></body></html>"])
+        f"<script>{DARK_JS}{FILTER_JS}</script></body></html>"])
 
 
 def analyze_portfolio(source_path: str | Path, output_dir: str | Path, *, analyze: Callable[[Path, Path], dict[str, Any]],

@@ -23,7 +23,8 @@ from myarchitec.report_mcp.dossier import build_project_dossier
 from myarchitec.report_mcp.html_dashboard import _img_data_uri
 from myarchitec.report_mcp.report_generator import _friendly_diagram_title
 from myarchitec.report_mcp.spec_bootstrap import build_draft_spec_data
-from myarchitec.report_mcp.spec_charts import parse_spec_metrics, render_tech_landscape
+from myarchitec.report_mcp.spec_charts import parse_spec_metrics
+from myarchitec.report_mcp.spec_figures import render_tech_landscape
 from myarchitec.report_mcp.spec_exporters import export_inferred_openapi
 from myarchitec.report_mcp.spec_renderer import _render_from_spec_data
 

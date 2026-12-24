@@ -37,12 +37,19 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Schémas redessinés.** Vues C4, contexte, conteneurs, dépendances et séquences partagent un même moteur et une même charte : une couleur par rôle, un trait pointillé pour ce qui est déduit, une légende limitée à ce qui est dessiné. Le préfixe commun des noms est retiré et annoncé, deux paquets de même nom gardent leur contexte, et un service utilisé par presque tous les autres est cité une fois au lieu d'être relié partout. Les cycles de dépendances ressortent en rouge.
 - **Schémas vectoriels dans le tableau de bord**, lisibles en mode sombre et au zoom. `architecture_map` écrit un `.svg` à côté de chaque `.png`.
 - **Police Inter livrée avec l'outil** (licence SIL OFL 1.1), dans les figures Word comme dans les pages HTML, sans appel réseau. Les textes des schémas d'architecture sont imprimés à 8 points au moins, et Word n'agrandit plus une petite figure.
+- **Figures des spécifications redessinées** : couverture, carte fonctionnelle, accès, paysage technique et schémas Mermaid suivent la même charte. Le texte des liens est conservé, un grand schéma est partagé en plusieurs figures, et `specs-dashboard.html` les affiche en vectoriel.
+- **Cartes Kafka redessinées** : noms entiers, sélection d'un élément qui met les autres en retrait, clavier, mode sombre et téléphone. `kafka-flow.html` contient le schéma, sans image séparée. Dans Word, un grand nombre de topics est réuni par famille.
+- **Studio à la charte** : la couverture se lit sans la couleur et donne le nombre d'exigences par état, la tendance dit son résultat dans le titre, et le panneau « Flux Kafka » dessine le schéma.
+- `system-landscape.html` a un mode sombre et s'adapte au téléphone.
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
 - **Bases, brokers et frameworks fantômes** : un nom lu dans un test, la CI, la documentation, un commentaire ou une dépendance de portée test n'est plus pris pour une brique de l'application. « contredisent » ne donne plus Redis.
 - **Vue des conteneurs : bases et brokers reliés au bon module.** Ils étaient tous rattachés au premier module, quel qu'il soit. Chacun est maintenant relié aux modules dont les fichiers le citent ; sans module identifié, il reste sans lien et le schéma le dit.
 - Un dossier qui contient un `pom.xml` et un `build.gradle` compte pour un seul module.
+- Spécifications : un accès « À préciser » n'est plus dessiné en rouge comme un accès sans authentification.
+- Studio : un indicateur à zéro s'affichait vide, et ceux du portefeuille n'avaient pas de mise en forme.
+- Cartes Kafka : un nom lu dans le code est échappé dans le panneau de détail et dans la trace.
 - Le DAT ne déborde plus de l'écran d'un téléphone.
 - La vue système ne trouvait pas un appel HTTP quand le service ne porte pas le nom de son dépôt (`http://orders-service` pour le dépôt `shop-orders`). `spring.application.name` est maintenant lu.
 - **`kex-probe` échouait toujours contre un vrai Kex** : elle lit maintenant la connexion déclarée, et signale les outils de décision non gouvernés, les compétences en attente et l'étape suivante.

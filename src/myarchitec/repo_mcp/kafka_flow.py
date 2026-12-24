@@ -16,8 +16,10 @@ from collections.abc import Sequence
 from html import escape as _html_escape
 from pathlib import Path
 import re
+import tempfile
 from typing import Any
 
+from myarchitec.common.visual_theme import ROLES
 from myarchitec.common.workspace import prepare_output_dir
 
 from .catalog_info import IdentityResolver, merge_identities
@@ -37,6 +39,7 @@ from .kafka_topics import (
     extract_kafka_serialization,
     normalize_property,
 )
+from .landscape_page import DARK_BUTTON, DARK_JS, HTML_STYLE
 from .spec_surfaces import _scan_root, new_buckets, resolve_messaging, scan_roots
 
 LISTENER_TOPICS_RE = re.compile(r"\btopics\s*=\s*(\{[^}]*\}?|\"[^\"]*\"|[^,)]+)")
@@ -60,6 +63,25 @@ def classify_topic_role(name: str) -> str:
     if _RETRY_TOPIC_RE.search(name):
         return "retry"
     return "business"
+
+
+_ROLE_LABELS = {"dlt_dlq": "file d'erreurs", "retry": "nouvel essai", "streams_internal": "interne à Kafka Streams"}
+
+
+def topic_role_label(topic: dict[str, Any]) -> str:
+    """« nouvel essai · OrderCreated » : rôle technique du topic, s'il en a un, puis ses deux premiers types de message."""
+    role = topic.get("role") or classify_topic_role(topic["name"])
+    return " · ".join(x for x in (_ROLE_LABELS.get(role, ""), ", ".join((topic.get("message_types") or [])[:2])) if x)
+
+
+def _class_def(name: str, role: str) -> str:
+    fill, edge, ink = ROLES[role]
+    return f"    classDef {name} fill:{fill},stroke:{edge},color:{ink}"
+
+
+def dot_colors(role: str) -> str:
+    fill, edge, ink = ROLES[role]
+    return f'fillcolor="{fill}", color="{edge}", fontcolor="{ink}"'
 
 
 def _site(entry: dict[str, Any]) -> str:
@@ -848,9 +870,9 @@ def render_mermaid_groups(graph: dict[str, Any], hide_internal: bool = False) ->
     }
     lines = [
         "flowchart LR",
-        "    classDef app fill:#EEF2FF,stroke:#4338CA,color:#111827",
-        "    classDef group fill:#F5F3FF,stroke:#7C3AED,color:#111827",
-        "    classDef topic fill:#FEF3C7,stroke:#B45309,color:#111827",
+        _class_def("app", "app"),
+        _class_def("group", "component"),
+        _class_def("topic", "topic"),
     ]
     for n in tg["nodes"]:
         if n["id"] in hidden_tids:
@@ -898,18 +920,13 @@ def render_dot(graph: dict[str, Any], hide_internal: bool = False) -> str:
         sid = _id("svc_", s["name"])
         is_streams = s.get("node_type") == "streams_app"
         shape = "diamond" if is_streams else "box"
-        fill = "#EDE9FE" if is_streams else "#EEF2FF"
-        color = "#6D28D9" if is_streams else "#4338CA"
-        lines.append(f'    {sid} [label="{_label(s["name"])}", shape={shape}, style="filled,rounded", fillcolor="{fill}", color="{color}"];')
+        lines.append(f'    {sid} [label="{_label(s["name"])}", shape={shape}, style="filled,rounded", {dot_colors("app")}];')
     for t in topics:
         tid = _id("topic_", t["name"])
         role = t.get("role", classify_topic_role(t["name"]))
-        style = "filled,dashed" if role != "business" else "filled"
-        fill = "#FEE2E2" if role == "dlt_dlq" else ("#FEF3C7" if role == "retry" else "#ECFDF5")
-        color = "#B91C1C" if role == "dlt_dlq" else ("#B45309" if role == "retry" else "#047857")
-        types = t.get("message_types") or []
-        lbl = f"{t['name']}\\n({', '.join(types[:2])})" if types else t["name"]
-        lines.append(f'    {tid} [label="{_label(lbl)}", shape=hexagon, style="{style}", fillcolor="{fill}", color="{color}"];')
+        note = topic_role_label({**t, "role": role})
+        lbl = f"{t['name']}\\n({note})" if note else t["name"]
+        lines.append(f'    {tid} [label="{_label(lbl)}", shape=hexagon, style=filled, {dot_colors("topic")}];')
     for e in edges:
         sid, tid = _id("svc_", e["service"]), _id("topic_", e["topic"])
         if e["kind"] == "produces":
@@ -978,9 +995,9 @@ def render_mermaid(graph: dict[str, Any], group: str = "auto", hide_internal: bo
         return _render_grouped(graph)
     lines = [
         "flowchart LR",
-        "    classDef service fill:#EEF2FF,stroke:#4338CA,color:#111827",
-        "    classDef topic fill:#FEF3C7,stroke:#B45309,color:#111827",
-        "    classDef db fill:#ECFDF5,stroke:#047857,color:#111827",
+        _class_def("service", "app"),
+        _class_def("topic", "topic"),
+        _class_def("db", "database"),
     ]
     shown_services = {e["service"] for e in graph["edges"]} | {
         s["name"] for s in graph["services"] if s["database"]["detected"]
@@ -1022,8 +1039,8 @@ def _render_grouped(graph: dict[str, Any]) -> str:
     lines = [
         "flowchart LR",
         f"    %% Vue regroupée : {len(graph['topics'])} topics en {len(families)} familles (premier segment du nom).",
-        "    classDef service fill:#EEF2FF,stroke:#4338CA,color:#111827",
-        "    classDef topic fill:#FEF3C7,stroke:#B45309,color:#111827",
+        _class_def("service", "app"),
+        _class_def("topic", "topic"),
     ]
     for s in graph["services"]:
         if any(e["service"] == s["name"] for e in graph["edges"]):
@@ -1251,23 +1268,22 @@ def extract_kafka_flow(
         data.write_text(json.dumps({k: v for k, v in full.items() if k != "artifacts"}, indent=2, ensure_ascii=False), encoding="utf-8")
         graph["artifacts"]["json_files"].append(str(data))
         if render_png:
-            from .diagram_renderer import render_kafka_flow_png
+            from .diagram_renderer import render_kafka_flow_figure
 
-            png = render_kafka_flow_png(graph, diagrams / "kafka-flow.png")
+            png = render_kafka_flow_figure(graph, diagrams / "kafka-flow.png")
+            render_kafka_flow_figure(graph, diagrams / "kafka-flow.svg")
             if png is not None:
                 graph["artifacts"]["png_files"].append(str(png))
         md_p = out / "kafka-flow.md"
         md_p.write_text(render_kafka_flow_markdown(graph), encoding="utf-8")
         graph["artifacts"]["md_files"].append(str(md_p))
         html_p = out / "kafka-flow.html"
-        has_png = (diagrams / "kafka-flow.png").is_file()
         from myarchitec.report_mcp.portal_theme import render_portal_cross_nav
 
         cross_nav = render_portal_cross_nav("kafka", html_p)
         html_p.write_text(
             render_kafka_flow_html(
                 graph,
-                png_rel="evidence/diagrams/kafka-flow.png" if has_png else None,
                 cross_nav_html=cross_nav,
             ),
             encoding="utf-8",
@@ -1457,10 +1473,19 @@ def render_kafka_flow_markdown(graph: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def flow_svg(graph: dict[str, Any]) -> str:
+    from myarchitec.common.visual_theme import page_svg
+
+    from .diagram_renderer import render_kafka_flow_figure
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = render_kafka_flow_figure(graph, Path(tmp) / "kafka-flow.svg")
+        return page_svg(path.read_text(encoding="utf-8"), "Flux Kafka : services, topics et bases de données") if path else ""
+
+
 def render_kafka_flow_html(
     graph: dict[str, Any],
     *,
-    png_rel: str | None = None,
     cross_nav_html: str = "",
 ) -> str:
     """Page HTML autonome (100 % offline) de synthèse des flux Kafka d'un dépôt (`kafka-flow.html`)."""
@@ -1472,29 +1497,19 @@ def render_kafka_flow_html(
     ev_headers, ev_rows = kafka_events_table(graph)
     serializers = sorted({ser for s in graph.get("services") or [] for ser in (s.get("serializers") or [])})
 
-    css = (
-        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#0f172a;background:#f8fafc}"
-        "header.kf-hdr{background:linear-gradient(135deg,#1B365D,#2B4C7E);color:#fff;padding:1.25rem 2rem;margin-bottom:1.5rem}"
-        "header.kf-hdr h1{font-size:1.45rem;margin:0}"
-        "main.kf-main{margin:0 auto 2rem;max-width:1280px;padding:0 1.25rem}"
-        "h2{font-size:1.15rem;margin-top:1.8rem;border-bottom:2px solid #e2e8f0;padding-bottom:.25rem;color:#1B365D}"
+    css = HTML_STYLE + (
+        "body{margin:0;max-width:none;padding:0}"
+        "header.kf-hdr{background:linear-gradient(135deg,#1B365D,#2B4C7E);padding:1.1rem 1.5rem}header.kf-hdr h1{font-size:1.35rem;color:#fff}"
+        "header.kf-hdr #btnDark{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35);color:#fff}"
+        "main.kf-main{margin:0 auto 2rem;max-width:1280px;padding:0 1.25rem}td{white-space:pre-line;overflow-wrap:anywhere}td .badge{margin:0}"
         ".portal-cross-nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}"
-        ".portal-cross-link{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.74rem;font-weight:600;color:#E2E8F0;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);text-decoration:none}"
-        ".portal-cross-link:hover{background:rgba(255,255,255,.26);color:#fff}"
-        ".portal-cross-current{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.74rem;font-weight:700;color:#1B365D;background:#fff;border:1px solid #fff}"
-        ".note{background:#eff6ff;border-left:4px solid #2563eb;padding:.6rem 1rem;margin:1rem 0;border-radius:4px}"
-        ".kpis{display:flex;flex-wrap:wrap;gap:.8rem;margin:1rem 0}"
-        ".kpi{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:8.5rem}"
-        ".kpi b{display:block;font-size:1.45rem;color:#1e3a8a}"
-        "table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:.9rem;background:#fff}"
-        "th,td{border:1px solid #e2e8f0;padding:.45rem .6rem;text-align:left;vertical-align:top}td{white-space:pre-line;overflow-wrap:anywhere}"
-        "th{background:#f1f5f9;font-weight:600}tr:nth-child(even){background:#f8fafc}"
-        "pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto;font-size:.83rem}"
-        "img.flow{max-width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:.5rem}"
-        ".badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;background:#e2e8f0;color:#334155}"
-        ".badge-dlt_dlq{background:#fee2e2;color:#991b1b}.badge-retry{background:#fef3c7;color:#92400e}"
-        "@media print{.portal-cross-nav{display:none!important}body{background:#fff}}"
+        ".portal-cross-link,.portal-cross-current{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.74rem;font-weight:600;border:1px solid rgba(255,255,255,.28)}"
+        ".portal-cross-link{color:#E2E8F0;background:rgba(255,255,255,.14);text-decoration:none}.portal-cross-link:hover{background:rgba(255,255,255,.26);color:#fff}"
+        ".portal-cross-current{color:#1B365D;background:#fff}"
+        "summary{cursor:pointer}pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto;font-size:.83rem}"
+        "@media print{.portal-cross-nav{display:none!important}}"
     )
+    figure = flow_svg(graph)
 
     def _tbl(headers: list[str], rows: list[list[str]]) -> str:
         th = "".join(f"<th>{esc(h)}</th>" for h in headers)
@@ -1502,10 +1517,10 @@ def render_kafka_flow_html(
         return f"<table><thead><tr>{th}</tr></thead><tbody>{tb}</tbody></table>"
 
     parts = [
-        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">",
+        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
         f"<title>{esc(KAFKA_FLOW_TITLE)}</title>",
         f"<style>{css}</style></head><body>",
-        f"<header class=\"kf-hdr\"><h1>{esc(KAFKA_FLOW_TITLE)}</h1>{cross_nav_html}</header>",
+        f"<header class=\"kf-hdr\">{DARK_BUTTON}<h1>{esc(KAFKA_FLOW_TITLE)}</h1>{cross_nav_html}</header>",
         "<main class=\"kf-main\">",
         f"<div class=\"note\">{esc(sentence)}</div>",
         "<div class=\"kpis\">",
@@ -1515,7 +1530,8 @@ def render_kafka_flow_html(
         f"<div class=\"kpi\"><b>{len(unresolved)}</b>Appels non résolus</div>",
         f"<div class=\"kpi\"><b>{esc(', '.join(serializers) if serializers else '—')}</b>Sérialisation</div>",
         "</div>",
-        "<h2>Services & accès BDD</h2>",
+        *(["<h2>Schéma des flux</h2>", f"<div class=\"figure\">{figure}</div>"] if figure else []),
+        "<h2>Services et accès aux bases</h2>",
         _tbl(svc_headers, svc_rows) if svc_rows else "<p>Aucun service Kafka détecté.</p>",
         "<h2>Topics nommés</h2>",
     ]
@@ -1526,7 +1542,7 @@ def render_kafka_flow_html(
             t_rows.append(
                 "<tr>"
                 f"<td><code>{esc(t['name'])}</code></td>"
-                f"<td><span class=\"badge badge-{esc(role)}\">{esc(role)}</span></td>"
+                f"<td><span class=\"badge badge-{esc(role)}\">{esc(_ROLE_LABELS.get(role, 'métier'))}</span></td>"
                 f"<td>{esc(', '.join(t.get('producers') or []) or '—')}</td>"
                 f"<td>{esc(', '.join(t.get('consumers') or []) or '—')}</td>"
                 f"<td>{esc(', '.join(t.get('configured_by') or []) or '—')}</td>"
@@ -1548,10 +1564,7 @@ def render_kafka_flow_html(
     for title, text, headers, rows in kafka_client_tables(graph, "\n"):
         parts.extend([f"<h2>{esc(title)}</h2>", f"<p>{esc(text)}</p>" if text else "", _tbl(headers, rows)])
 
-    parts.append("<h2>Diagramme des flux Kafka</h2>")
-    if png_rel:
-        parts.append(f"<p><img class=\"flow\" src=\"{esc(png_rel)}\" alt=\"Diagramme des flux Kafka\"></p>")
-    parts.append(f"<pre>{esc((graph.get('mermaid') or 'flowchart LR').rstrip())}</pre>")
+    parts.append(f"<details><summary>Source Mermaid du schéma</summary><pre>{esc((graph.get('mermaid') or 'flowchart LR').rstrip())}</pre></details>")
 
     if unresolved:
         u_rows = [
@@ -1560,5 +1573,5 @@ def render_kafka_flow_html(
         ]
         parts.extend(["<h2>Appels non résolus</h2>", _tbl(["Service", "Rôle", "Site", "Appel", "Raison"], u_rows)])
 
-    parts.append("</main></body></html>")
+    parts.append(f"</main><script>{DARK_JS}</script></body></html>")
     return "\n".join(parts)
