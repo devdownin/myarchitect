@@ -15,6 +15,7 @@ from myarchitec.common.application_story import Story, render_chapter, story_ban
 from myarchitec.common.code_notes import CodeNote, notes_banner, notes_table
 from myarchitec.common.redaction import redact_text
 
+from .drafts import DRAFTS_FILENAME, step_parts
 from .inputs import DexInput, ProcedureSheet
 from .priorities import ANNEX, defer
 from .quality import components, engines
@@ -84,6 +85,7 @@ class _Doc:
         self.apps = [w for w in f["workloads"] if w["role"] == "application"]
         self.sheets = {s.id: s for s in d.procedures}
         self.waived = {w.id: w for w in d.not_applicable}
+        self.drafts = {part: {key: CodeNote.model_validate(n) for key, n in rows.items()} for part, rows in (k.get("drafts") or {}).items()}
 
     def said(self, topic: str) -> str:
         a = self.f["answers"].get(topic)
@@ -95,7 +97,7 @@ class _Doc:
         if ident in self.waived:
             return f"{ident}, sans objet"
         s = self.sheets.get(ident)
-        return f"{ident} « {title} »" + (" (à rédiger)" if s is None else " (incomplète)" if s.gaps else "")
+        return f"{ident} « {title} »" + (" (brouillon à tester, rubrique 21)" if s is None and ident in self.drafts.get("procedures", {}) else " (à rédiger)" if s is None else " (incomplète)" if s.gaps else "")
 
     def first(self) -> list[str]:
         """Les points sans lesquels l'application ne passe pas en production, avant tout le reste."""
@@ -488,7 +490,8 @@ class _Doc:
     def incidents(self) -> list[str]:
         covered = {s.scenario: s for s in self.d.incidents if s.scenario}
         out = ["### 16.1 Couverture des scénarios", "", *_table(["Scénario", "Fiche"], [
-            (i.title, s.id + ("" if s.documented else " (incomplète)") if (s := covered.get(i.key)) else "")
+            (i.title, s.id + ("" if s.documented else " (incomplète)") if (s := covered.get(i.key))
+             else "brouillon à relire et tester (16.5)" if i.key in self.drafts.get("incidents", {}) else "")
             for i in INCIDENTS if i.key in self.q["applicable"]["incidents"]])]
         titles = {i.key: i.title for i in INCIDENTS}
         if self.d.incidents:
@@ -503,8 +506,41 @@ class _Doc:
                 "- logs, métriques et traces de la période, identifiant de corrélation ;", "- changements récents, commandes exécutées et résultats.", "",
                 *_note("ni dump, ni configuration sensible, ni donnée personnelle dans un ticket.")]
         # Un flux n'intéresse l'astreinte que par ce qui arrive quand il échoue.
-        flows = [n.model_copy(update={"statement": n.errors}) for n in self.notes("flow") if n.errors]
-        return self.told("Ce qui peut casser", "fragilites") + out + self.reading("16.4 Comportement en erreur, lu dans le code", [*self.notes("error"), *flows])
+        flows = [n.model_copy(update={"statement": n.errors}) for n in self.notes("flow") if n.errors and not n.errors.casefold().startswith("aucune erreur")]
+        return self.told("Ce qui peut casser", "fragilites") + out + self.reading("16.4 Comportement en erreur, lu dans le code", [*self.notes("error"), *flows]) + self.draft_incidents(titles)
+
+    def _draft_intro(self, notes: list[CodeNote]) -> list[str]:
+        return [notes_banner(notes), "", "Un brouillon n'a été ni relu ni joué. Il ne compte pas dans la note et ne lève aucun point bloquant. "
+                f"Pour l'adopter, une personne le recopie de `{DRAFTS_FILENAME}` dans `myarchitec.dex.yml`, le corrige et le teste.", ""]
+
+    def _draft_steps(self, note: CodeNote) -> list[str]:
+        shell = "powershell" if self.p["windows"] and not self.p["linux"] else "bash"
+        out: list[str] = []
+        for n, (action, command) in enumerate(map(step_parts, note.steps), 1):
+            out += [f"**Étape {n}.** {_line(action)}", "", *(_code(shell, command) if command else [])]
+        return out
+
+    def draft_incidents(self, titles: dict[str, str]) -> list[str]:
+        found = self.drafts.get("incidents") or {}
+        if not found:
+            return []
+        out = ["### 16.5 Brouillons de fiches", "", *self._draft_intro(list(found.values()))]
+        for key, note in found.items():
+            out += [f"**Brouillon : {titles[key]}**", "", _line(note.statement), "", *self._draft_steps(note), f"**Retour à la normale :** {_line(note.postconditions)}", "",
+                    f"Lu dans {', '.join(f'`{e}`' for e in note.evidence)}.", ""]
+        return out
+
+    def draft_procedures(self, titles: dict[str, str]) -> list[str]:
+        found = self.drafts.get("procedures") or {}
+        if not found:
+            return []
+        out = ["### Brouillons de procédures", "", *self._draft_intro(list(found.values()))]
+        for ident, note in sorted(found.items()):
+            out += [f"**{ident} : {titles[ident]} (brouillon)**", "", _line(note.statement), ""]
+            out += [f"**Avant de commencer :** {_line(note.preconditions)}", ""] if note.preconditions else []
+            out += [*self._draft_steps(note), f"**Contrôle de réussite :** {_line(note.postconditions)}", "", f"**En cas d'échec :** {_line(note.errors)}", "",
+                    f"Lu dans {', '.join(f'`{e}`' for e in note.evidence)}.", ""]
+        return out
 
     def told(self, title: str, chapter: str) -> list[str]:
         """Chapitre du récit utile à l'exploitation ; sans récit, rien."""
@@ -591,14 +627,14 @@ class _Doc:
             elif p.id not in self.q["applicable"]["procedures"]:
                 state = "Sans objet : aucun flux asynchrone trouvé"
             else:
-                state = "**À rédiger**"
+                state = "Brouillon à relire et tester" if p.id in self.drafts.get("procedures", {}) else "**À rédiger**"
             rows.append((p.id, p.title, p.priority, state))
         out = _table(["ID", "Procédure", "Priorité", "État"], rows)
         out += ["Une procédure absente est signalée, jamais inventée : le dépôt ne dit pas comment l'exploitation doit agir.", ""]
         info = {p.id: p for p in PROCEDURES}
         for s in sorted(self.d.procedures, key=lambda s: s.id):
             out += self._sheet(s, info[s.id].title if s.id in info else "Procédure", info[s.id].priority if s.id in info else "Propre à l'application")
-        return out
+        return out + self.draft_procedures({p.id: p.title for p in PROCEDURES})
 
     def quality(self) -> list[str]:
         q = self.q

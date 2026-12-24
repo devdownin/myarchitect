@@ -6,7 +6,7 @@ lesquels l'application ne peut pas passer en production.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import date
 import re
 from typing import Any
@@ -26,7 +26,7 @@ def _some(values: Sequence[str], most: int = 4) -> str:
     return ", ".join(values[:most]) + (f" et {len(values) - most} autres" if len(values) > most else "")
 
 
-def priorities(d: DexInput, quality: dict[str, Any]) -> list[dict[str, Any]]:
+def priorities(d: DexInput, quality: dict[str, Any], drafted_procedures: Collection[str] = (), drafted_incidents: Collection[str] = ()) -> list[dict[str, Any]]:
     """Points à traiter avant la production, bloquants d'abord : ``{what, detail, key, section, blocking, required}``."""
     out: list[dict[str, Any]] = []
     blocking = list(quality["blocking"])
@@ -50,7 +50,8 @@ def priorities(d: DexInput, quality: dict[str, Any]) -> list[dict[str, Any]]:
                       ("Rédiger déploiement et retour arrière", ("OPS-005", "OPS-006")),
                       ("Rédiger les procédures de crise", ("OPS-010", "OPS-013", "OPS-014", "OPS-020"))):
         if mine := [i for i in ids if i in absent]:
-            add(what, " ; ".join(f"{i} {titles[i].lower()}" + (" (incomplète)" if "incomplète" in absent[i] else "") for i in mine), "`procedures`", "21", True)
+            add(what, " ; ".join(f"{i} {titles[i].lower()}" + (" (incomplète)" if "incomplète" in absent[i] else "") for i in mine)
+                + (f" ; brouillon à relire et tester pour {', '.join(ready)}" if (ready := [i for i in mine if i in drafted_procedures]) else ""), "`procedures`", "21", True)
     if take(r"^Aucune restauration réussie"):
         add("Tester une restauration", "Un essai réussi depuis moins d'un an", "`continuity.tests`", "15.4", True)
     for other in blocking:
@@ -72,7 +73,8 @@ def priorities(d: DexInput, quality: dict[str, Any]) -> list[dict[str, Any]]:
     if found := lacking("supervision", "^MON-", "logs", "Tableaux"):
         add("Rendre la supervision utilisable", _some([x.split(" : ")[0] for x in found]), "`monitoring`", "14")
     if found := missing.get("incidents") and lacking("incidents", "^Fiche"):
-        add("Écrire les fiches d'incident", _some([x.removeprefix("Fiche « ").removesuffix(" »") for x in found], 3), "`incidents`", "16")
+        add("Écrire les fiches d'incident", _some([x.removeprefix("Fiche « ").removesuffix(" »") for x in found], 3)
+            + (f" ; {len(drafted_incidents)} brouillon{'s' if len(drafted_incidents) > 1 else ''} à relire et tester" if drafted_incidents else ""), "`incidents`", "16")
     approved = {a.domain for a in d.document.approvals if a.status == "valide" and a.validator and isinstance(a.date, date)}
     if left := [APPROVAL_DOMAINS[x] for x in REQUIRED_APPROVALS if x not in approved]:
         add("Obtenir les validations signées", ", ".join(left), "`document`", "3.4")

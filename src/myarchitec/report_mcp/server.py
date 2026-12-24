@@ -472,7 +472,7 @@ def register_tools(
             "Enregistre la relecture de constats et d'exigences (1 à 20). Champs : `id`, `verdict`, `why` (pourquoi c'est un problème dans ce code), `scenario` "
             "(ce qui arrive, à qui), `fix` (la correction ici), `evidence` (`chemin:début-fin` relus), `quote` (extrait exact), `counter_terms` (textes que l'outil "
             "cherche dans le code pour contredire le constat), `counter` (ce que cette recherche a donné). Verdicts d'un constat : confirmed, nuanced (avec "
-            "`proposed_severity`), refuted. D'une exigence : nothing_found. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
+            "`proposed_severity`), refuted. D'une exigence : nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
             "verdict qui l'atténue. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
@@ -801,9 +801,10 @@ def register_tools(
         name="record_code_notes",
         description=(
             "Enregistre ce que l'agent a compris en lisant le code (`code-notes.json`), repris ensuite dans le DAA, le DAT, le DEX, l'audit et les "
-            "spécifications. Chaque note : `kind` (purpose, component, exchange, flow, rule, data, error, security, decision, operation, risk), `subject` "
+            "spécifications. Chaque note : `kind` (purpose, component, exchange, flow, rule, data, error, security, decision, operation, risk, usecase, term, procedure, incident), `subject` "
             "(celui du plan de lecture), `statement` (20 à 900 caractères), `evidence` (`chemin:début-fin` lus), `quote` (extrait copié mot pour mot dans ces lignes), "
-            "`certainty` (fact, deduction, hypothesis) ; pour un flux : `steps`, `preconditions`, `errors`, `postconditions`. Une note dont l'extrait "
+            "`certainty` (fact, deduction, hypothesis) ; pour un flux : `steps`, `preconditions`, `errors`, `postconditions`. usecase, term, procedure et incident portent aussi `covers` (repris de `to_cover`) ; "
+            "les deux derniers donnent des brouillons du DEX, à tester par une personne. Une note dont l'extrait "
             "ne se trouve pas dans les lignes citées est refusée avec son motif. `reader` : nom du modèle. La validation reste humaine "
             "(`myarchitec code-notes --validate`)."
         ),

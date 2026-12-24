@@ -40,6 +40,14 @@ _ASK = {
     "error": "Quelles erreurs sont traitées, ce que voit l'appelant, ce qui est repris ou perdu.",
     "security": "Qui a accès à quoi, et ce qui reste ouvert.",
     "operation": "Ce que l'exploitation doit savoir au démarrage, à l'arrêt ou en surveillance.",
+    "usecase": "Ce que l'utilisateur vient faire, d'un bout à l'autre. Une lecture par intention : `subject` est un verbe et son objet (« Inscrire un propriétaire »), "
+               "`covers` réunit les routes qui y servent, formulaire et enregistrement compris. Remplir `preconditions`, `steps`, `errors`, `postconditions`.",
+    "term": "Les mots du métier. Une lecture par notion : `subject` est le mot français, `statement` sa définition telle que le code l'applique, "
+            "`covers` les noms du code (classe, table, segment de route). Passer les noms purement techniques.",
+    "procedure": "Un brouillon de procédure par identifiant (`covers` : `OPS-001`…), tiré des manifestes cités : `preconditions`, `steps` avec la commande entre accents graves, "
+                 "`postconditions` (contrôle de réussite), `errors` (conduite en cas d'échec). Ce que le dépôt ne dit pas s'écrit `<à préciser>`.",
+    "incident": "Un brouillon de fiche par scénario (`covers`) : `statement` dit ce qu'on voit et pourquoi dans cette application, `steps` le diagnostic puis la remédiation, "
+                "en lecture seule d'abord, `postconditions` le retour à la normale.",
 }
 
 
@@ -134,6 +142,86 @@ def _purpose(root: Path, path: str, name: str, fallback: Sequence[dict[str, Any]
     return name, [f"{readme.relative_to(root).as_posix()}:1-{max(1, min(120, lines))}"]
 
 
+def _endpoint_name(ep: dict[str, Any]) -> str:
+    det = ep.get("details") or {}
+    return f"{str(det.get('method') or '').upper()} {det.get('route') or ''}".strip() or str(det.get("tool_name") or ep.get("symbol") or "")
+
+
+def _business_targets(endpoints: Sequence[dict[str, Any]], models: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Cas d'usage par intention, à partir des routes d'une même classe, et vocabulaire du métier."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for ep in endpoints:
+        groups.setdefault(str(ep.get("symbol") or ep["path"]).rsplit(".", 1)[0], []).append(ep)
+    out = []
+    for owner, eps in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
+        out.append({**_target("usecase", f"Intentions servies par {owner}", [_span(e) for e in eps]), "to_cover": list(dict.fromkeys(map(_endpoint_name, eps)))})
+    names = {str(m.get("symbol") or ""): m for m in models if re.fullmatch(r"[A-Z]\w+", str(m.get("symbol") or ""))
+             and not re.search(r"^(?:Base|Abstract|I[A-Z])|(?:Entity|Dto|DTO|Request|Response|Mapper|Repository)$", str(m.get("symbol")))}
+    for chunk in (list(names.items())[i : i + 6] for i in range(0, min(len(names), 60), 6)):
+        out.append({**_target("term", "Notions : " + ", ".join(n for n, _m in chunk), [_span(m) for _n, m in chunk]), "to_cover": [n for n, _m in chunk]})
+    return out
+
+
+# Ce que des manifestes permettent d'écrire. Restaurer ou basculer dépend d'une organisation que le dépôt ne décrit pas.
+_DRAFTABLE = ("OPS-001", "OPS-002", "OPS-003", "OPS-004", "OPS-005", "OPS-006", "OPS-010")
+_NOT_DRAFTABLE = ("OPS-013", "OPS-014", "OPS-020")
+_DRAFT_INCIDENTS = ("indisponibilite", "base", "regression", "erreurs-latence", "dependance-externe", "messagerie")
+_RUNBOOK_RE = re.compile(r"(?:^|/)(?:docker-)?compose[\w.-]*\.ya?ml$|(?:^|/)Dockerfile[\w.-]*$|(?:^|/)\.github/workflows/[^/]+\.ya?ml$|(?:^|/)\.gitlab-ci\.yml$|(?:^|/)Jenkinsfile$|\.service$", re.I)
+_K8S_RE = re.compile(r"^kind:\s*(?:Deployment|StatefulSet|DaemonSet|CronJob)\b", re.M)
+_SETTINGS_RE = re.compile(r"(?:^|/)(?:application|bootstrap)(?:-[\w.-]+)?\.(?:ya?ml|properties)$|(?:^|/)appsettings[\w.-]*\.json$", re.I)
+
+
+def _runbook_targets(root: Path) -> list[dict[str, Any]]:
+    """Procédures et fiches d'incident dont les manifestes donnent la matière. Sans déploiement décrit, rien à proposer."""
+    deploy, settings = [], []
+    for path in iter_audit_files(root):
+        rel = path.relative_to(root.resolve()).as_posix()
+        if is_test_path(rel) or rel.startswith(".devcontainer/") or path.stat().st_size > 100_000:
+            continue
+        if not (_RUNBOOK_RE.search(rel) or _SETTINGS_RE.search(rel) or rel.endswith((".yml", ".yaml"))):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = len(text.splitlines())
+        if not lines:
+            continue
+        span = f"{rel}:1-{min(lines, 200)}"
+        if _K8S_RE.search(text):
+            deploy.insert(0, span)
+        elif _RUNBOOK_RE.search(rel):
+            deploy.append(span)
+        elif _SETTINGS_RE.search(rel):
+            settings.append(span)
+    if not deploy:
+        return []
+    ops, incidents = _runbook_catalog(root)
+    return [{**_target("procedure", "Procédures lisibles dans les manifestes", [*deploy[:4], *settings[:2]]), "to_cover": ops},
+            {**_target("incident", "Incidents lisibles dans les manifestes et la configuration", [*deploy[:3], *settings[:3]]), "to_cover": incidents}]
+
+
+def _runbook_catalog(root: Path) -> tuple[list[str], list[str]]:
+    has_broker = bool(sum(count_terms(root, ["kafka", "rabbitmq", "activemq"]).values()))
+    return list(_DRAFTABLE), [i for i in _DRAFT_INCIDENTS if i != "messagerie" or has_broker]
+
+
+def _checked_covers(raw: dict[str, Any], known: Sequence[dict[str, Any]]) -> str:
+    """Motif de refus quand une lecture prétend couvrir ce qui n'existe pas ; vide si tout est connu."""
+    kind, covers = raw.get("kind"), raw.get("covers")
+    if kind not in ("usecase", "procedure", "incident") or not isinstance(covers, list) or not all(isinstance(c, str) for c in covers):
+        return ""
+    if kind == "usecase":
+        names = {n.casefold() for t in known if t["kind"] == "flow" for n in t["_names"] if n}
+        allowed = "les noms donnés dans `to_cover`"
+    else:
+        from myarchitec.dex.standard import INCIDENTS, PROCEDURES
+
+        if kind == "procedure" and (own := sorted(set(covers) & set(_NOT_DRAFTABLE))):
+            return f"{', '.join(own)} : le dépôt ne dit pas comment restaurer ni basculer ; cette procédure revient à l'exploitation"
+        names = {p.id.casefold() for p in PROCEDURES} if kind == "procedure" else {i.key for i in INCIDENTS}
+        allowed = ", ".join(sorted(p.id for p in PROCEDURES if p.id not in _NOT_DRAFTABLE) if kind == "procedure" else [i.key for i in INCIDENTS])
+    unknown = [c for c in covers if " ".join(c.split()).casefold() not in names]
+    return f"`covers` inconnu : {', '.join(unknown)} ; attendu : {allowed}" if unknown else ""
+
+
 def reading_targets(source_path: str | Path, root: Path, ref: str | None = None) -> list[dict[str, Any]]:
     """Passages à expliquer, les plus utiles d'abord."""
     surfaces = extract_specification_surfaces(source_path, ref=ref, max_items_per_category=5000)["surfaces"]
@@ -182,7 +270,11 @@ def reading_targets(source_path: str | Path, root: Path, ref: str | None = None)
         if t["kind"] not in ("purpose", "error", "operation"):
             t["read"] = [_around(root, span) if t["kind"] == "exchange" and ":" in span and "-" not in span.rpartition(":")[2]
                          else _whole(root, span) for span in t["read"]]
-    return ordered
+    # Ces lectures s'appuient sur les précédentes : elles viennent après.
+    business = _business_targets(kept("endpoints"), kept("data_models"))
+    for t in business:
+        t["read"] = [_whole(root, span) for span in t["read"]]
+    return ordered + business + _runbook_targets(root)
 
 
 def _requirements(folder: Path) -> list[dict[str, Any]]:
@@ -200,6 +292,12 @@ def _requirements(folder: Path) -> list[dict[str, Any]]:
 
 
 def _done(target: dict[str, Any], notes: Sequence[CodeNote]) -> bool:
+    if to_cover := target.get("to_cover"):
+        covered = {c.casefold() for n in notes if n.kind == target["kind"] for c in n.covers}
+        target["to_cover"] = [c for c in to_cover if c.casefold() not in covered] or to_cover
+        left = [c for c in to_cover if c.casefold() not in covered]
+        # Une notion technique n'a pas de définition métier, un scénario peut ne pas exister ici : la moitié suffit.
+        return len(left) <= len(to_cover) // 2 if target["kind"] in ("term", "incident") else not left
     if target["subject"] == "application":
         return any(n.kind == "purpose" for n in notes)
     return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] and target["kind"] not in ("purpose", "exchange") else "") is not None
@@ -251,9 +349,11 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
     local = Path(str(source_path)).expanduser()
     folder = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
-        result = record_notes(folder, notes, source_reader(root), reader=reader)
+        known = reading_targets(source_path, root, ref) if any(isinstance(n, dict) and n.get("kind") == "usecase" for n in notes) else []
+        blocked = {i: why for i, n in enumerate(notes) if isinstance(n, dict) and (why := _checked_covers(n, known))}
+        result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked)
     plan = build_reading_plan(source_path, folder, ref=ref, limit=5)
-    return {**result, "coverage": plan["coverage"], "next": [{"kind": t["kind"], "subject": t["subject"], "read": t["read"]} for t in plan["next"]]}
+    return {**result, "coverage": plan["coverage"], "next": [{"kind": t["kind"], "subject": t["subject"], "read": t["read"], **({"to_cover": t["to_cover"]} if t.get("to_cover") else {})} for t in plan["next"]]}
 
 
 def count_terms(root: Path, terms: Sequence[str]) -> dict[str, int]:

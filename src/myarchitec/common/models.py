@@ -362,7 +362,7 @@ class ExaminationSearch(StrictModel):
 class Examination(StrictModel):
     """Relecture d'un constat ou d'une exigence par un LLM. Ne change ni la criticité, ni le score, ni la revue humaine."""
 
-    verdict: Literal["confirmed", "nuanced", "refuted", "nothing_found"]
+    verdict: Literal["confirmed", "nuanced", "refuted", "nothing_found", "not_applicable"]
     why: str = ""
     scenario: str = ""
     fix: str = ""
