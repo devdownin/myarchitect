@@ -9,7 +9,7 @@ from io import BytesIO
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import tempfile
 
 from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
@@ -26,6 +26,7 @@ from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 
 from .template_builder import PRIMARY_HEX
+from .toc_pages import fill_toc_page_numbers, run_soffice_to_pdf
 
 MAX_EXCERPT_LINES = 15
 
@@ -932,22 +933,26 @@ def add_cover_page(
 
 
 def convert_docx_to_pdf(docx_path: Path, output_dir: Path) -> tuple[Path | None, str | None]:
-    """Convertit un DOCX en PDF via LibreOffice (`soffice`) si disponible."""
+    """Convertit un DOCX en PDF via LibreOffice (`soffice`) si disponible.
+
+    Le sommaire du Word est numéroté d'abord : dans un PDF, personne ne le recalculera.
+    """
     soffice = shutil.which("soffice")
     if not soffice:
         return None, "Conversion PDF ignorée : `soffice` absent du PATH."
-    proc = subprocess.run(
-        [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(output_dir), str(docx_path)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    pdf_path = docx_path.with_suffix(".pdf")
-    if proc.returncode == 0 and pdf_path.exists():
-        return pdf_path, None
-    return None, f"Conversion PDF échouée: {proc.stderr.strip()}"
+    fill_toc_page_numbers([docx_path])
+    pdf_path = output_dir / f"{docx_path.stem}.pdf"
+    with tempfile.TemporaryDirectory() as tmp:
+        # Passage par un dossier neuf : un PDF d'une exécution précédente ne passe pas pour le résultat de celle-ci
+        said = run_soffice_to_pdf(soffice, [docx_path], Path(tmp))
+        fresh = Path(tmp) / pdf_path.name
+        if not fresh.is_file():
+            return None, f"Conversion PDF échouée : {said}"
+        try:
+            shutil.copyfile(fresh, pdf_path)
+        except OSError as exc:
+            return None, f"PDF non écrit dans '{pdf_path}' : {exc.strerror or exc}"
+    return pdf_path, None
 
 
 def safe_save_docx(doc: Document, target_path: Path) -> tuple[Path, str | None]:

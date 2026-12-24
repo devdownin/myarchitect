@@ -44,6 +44,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- **Export PDF dans les conteneurs.** Le pré-audit isolé (`--convert-pdf`) ne rendait aucun PDF et ne le disait pas : LibreOffice voulait écrire dans un dossier en lecture seule. Deux exports simultanés n'en rendaient parfois qu'un. Un PDF manquant est maintenant signalé, avec sa cause, dans la CLI et dans `limitations` de `run_pre_audit`.
+- **Le sommaire du PDF porte ses numéros de page** ; il montrait « — » partout.
+- `build_project_dossier` rend enfin les liens `/reports/` du rapport d'audit, PDF compris.
 - **Piles Docker sous Linux : rien ne s'écrivait dans `audit-output`** quand Docker créait lui-même le dossier. Une étape `myarchitec-output` le donne d'abord à l'utilisateur de l'image ; un dossier qui appartient à quelqu'un d'autre n'est pas touché, l'étape le signale.
 - **L'agent lit la cause d'un échec de fichier** (« Accès refusé : /audit-output/evidence… ») au lieu de « Error executing tool run_pre_audit ».
 - **Pile Kex : l'espace utilisateur (`/app`) répondait 500 à toute demande**, faute d'un dossier inscriptible.

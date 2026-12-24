@@ -1951,6 +1951,9 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Dossier consolidé ({res_dos['project_slug']}) -> {res_dos['index_path']}"
             )
+            for part in ("specs", "audit"):
+                for note in (res_dos.get(part) or {}).get("limitations") or []:
+                    print(f"- Attention : {note}")
         return 0
 
     if args.command == "spec-docx":
@@ -2432,6 +2435,8 @@ def main(argv: list[str] | None = None) -> int:
                 deliverable_lines += f"\n- Markdown : {files_out['md']}"
             if files_out.get("pdf"):
                 deliverable_lines += f"\n- PDF : {files_out['pdf']}"
+            for note in (summary.get("report") or {}).get("limitations") or []:
+                deliverable_lines += f"\n- Attention : {note}"
             print(
                 f"Pre-audit {summary['audit_id']} -> {summary['output_dir']}\n"
                 f"- Packs : {', '.join(m.get('active_packs') or ['custom'])} ({m.get('requirements_count', 0)} exigences, {m.get('cat_blocking_count', 0)} bloquantes CAT)\n"
