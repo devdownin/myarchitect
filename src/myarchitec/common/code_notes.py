@@ -27,17 +27,18 @@ MAX_RANGE = 400
 MIN_QUOTE = 8
 
 NoteKind = Literal["purpose", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "operation", "risk",
-                   "usecase", "term", "procedure", "incident"]
+                   "usecase", "term", "procedure", "incident", "external", "strategy", "scenario"]
 KIND_TITLES: dict[str, str] = {
     "purpose": "Objet de l'application", "component": "Rôle des composants", "exchange": "Échanges entre composants", "flow": "Déroulement des flux", "rule": "Règles métier",
     "data": "Données", "error": "Comportement en erreur", "security": "Sécurité", "decision": "Choix de conception visibles dans le code",
     "operation": "Exploitation", "risk": "Points d'attention",
     "usecase": "Cas d'usage", "term": "Vocabulaire métier", "procedure": "Brouillons de procédures", "incident": "Brouillons de fiches d'incident",
+    "external": "Systèmes externes", "strategy": "Stratégie de solution", "scenario": "Scénarios de bout en bout",
 }
 # Ce que chaque document reprend : la même lecture sert partout où elle est utile.
 DOCUMENT_KINDS: dict[str, tuple[str, ...]] = {
     "daa": ("purpose", "term", "component", "exchange", "flow", "rule", "data", "error", "security", "decision", "risk"),
-    "dat": ("component", "exchange", "data", "security", "decision", "operation", "risk"),
+    "dat": ("component", "external", "strategy", "scenario", "exchange", "data", "security", "decision", "operation", "risk"),
     "audit": ("risk", "exchange", "security", "error", "decision", "data"),
 }
 # Ce qu'une lecture doit porter pour être utile : une procédure sans contrôle de réussite ne se suit pas.
@@ -46,8 +47,12 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "term": ("covers",),
     "procedure": ("covers", "steps", "postconditions", "errors"),
     "incident": ("covers", "steps", "postconditions"),
+    "external": ("covers", "preconditions", "errors"),
+    "scenario": ("covers", "steps", "errors"),
 }
-_MIN_STEPS = {"usecase": 1, "procedure": 2, "incident": 2}
+# Facultatif : les autres voies possibles d'un choix de conception.
+_MAY_COVER = (*_REQUIRED, "decision")
+_MIN_STEPS = {"usecase": 1, "procedure": 2, "incident": 2, "scenario": 3}
 # Le sujet d'un cas d'usage est une intention (« Inscrire un propriétaire »), pas une route ni une méthode.
 _ROUTE_RE = re.compile(r"/|^(?:GET|POST|PUT|PATCH|DELETE)\b|\w\.\w|[{}()_]")
 _RESOURCE_RE = re.compile(r"\b(?:deployments?|deploy|statefulsets?|sts|daemonsets?|ds|services?|svc|secrets?|configmaps?|cm|ingress|jobs?|cronjobs?|pods?|po)/([a-z0-9][a-z0-9.-]*)")
@@ -73,7 +78,7 @@ class CodeNote(BaseModel):
     steps: list[str] = Field(default_factory=list, max_length=12, description="Étapes d'un flux, dans l'ordre d'exécution.")
     errors: str = Field(default="", max_length=600)
     postconditions: str = Field(default="", max_length=400)
-    covers: list[str] = Field(default_factory=list, max_length=40, description="Ce que la lecture couvre : routes d'un cas d'usage, noms du code d'un terme, OPS-… ou scénario d'incident.")
+    covers: list[str] = Field(default_factory=list, max_length=40, description="Ce que la lecture couvre : routes d'un cas d'usage, noms du code d'un terme, OPS-…, scénario d'incident, blocs qui appellent un système externe ou que traverse un scénario, autres voies d'une décision.")
     # Écrits par l'outil, jamais repris de l'appelant.
     digests: list[str] = Field(default_factory=list)
     reader: str = ""
@@ -136,8 +141,8 @@ def _check_shape(note: CodeNote, texts: Sequence[str]) -> None:
     """Règles propres aux lectures qui remplissent une partie précise d'un document."""
     if missing := [f for f in _REQUIRED.get(note.kind, ()) if not getattr(note, f)]:
         raise ValueError(f"`{note.kind}` demande aussi : {', '.join(f'`{f}`' for f in missing)}")
-    if note.covers and note.kind not in _REQUIRED:
-        raise ValueError(f"`covers` ne sert que pour {', '.join(_REQUIRED)}")
+    if note.covers and note.kind not in _MAY_COVER:
+        raise ValueError(f"`covers` ne sert que pour {', '.join(_MAY_COVER)}")
     if len(note.steps) < _MIN_STEPS.get(note.kind, 0):
         raise ValueError(f"`{note.kind}` demande au moins {_MIN_STEPS[note.kind]} étapes")
     if note.kind == "usecase" and _ROUTE_RE.search(note.subject):
@@ -145,6 +150,8 @@ def _check_shape(note: CodeNote, texts: Sequence[str]) -> None:
     cited = "\n".join(texts)
     if note.kind == "term" and (absent := [c for c in note.covers if not re.search(rf"\b{re.escape(c)}\b", cited, re.I)]):
         raise ValueError(f"nom(s) absent(s) des lignes citées : {', '.join(absent)}")
+    if note.kind == "external" and not any(w.casefold() in cited.casefold() for w in re.findall(r"\w{3,}", note.subject)):
+        raise ValueError(f"`{note.subject}` n'apparaît pas dans les lignes citées : citer le client, la clé ou l'adresse qui le prouve")
     if note.kind in ("procedure", "incident"):
         named = {m for x in [*note.steps, note.postconditions, note.errors] for m in _RESOURCE_RE.findall(x)}
         if absent := sorted(n for n in named if not re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", cited)):
@@ -333,7 +340,7 @@ def level_of(note: CodeNote) -> str:
     return "deduction" if note.certainty == "fact" and note.review != "validated" else note.certainty
 
 
-def _trust(note: CodeNote) -> str:
+def trust_of(note: CodeNote) -> str:
     said = CERTAINTY_FR[note.certainty]
     return f"{said}, validé par {note.reviewer}" if note.review == "validated" else said
 
@@ -351,7 +358,7 @@ def notes_banner(notes: Sequence[CodeNote]) -> str:
 
 
 def notes_table(notes: Iterable[CodeNote]) -> list[str]:
-    rows = [f"| **{_cell(n.subject)}** | {_cell(n.statement)} | {_cell(_trust(n))} | {_refs(n)} |" for n in notes]
+    rows = [f"| **{_cell(n.subject)}** | {_cell(n.statement)} | {_cell(trust_of(n))} | {_refs(n)} |" for n in notes]
     return ["| Sujet | Lecture | Certitude | Preuve |", "|---|---|---|---|", *rows, ""] if rows else []
 
 
@@ -385,7 +392,7 @@ def render_notes(notes: Sequence[CodeNote], kinds: Sequence[str], *, level: int 
             # Un formulaire affiché tient sur une ligne ; le déroulé est gardé pour les traitements qui en ont un.
             brief = [n for n in group if len(n.steps) < 3]
             for n in (n for n in group if len(n.steps) >= 3):
-                out += [f"**{n.subject}** : {n.statement} ({_trust(n)} ; {_refs(n)})", ""]
+                out += [f"**{n.subject}** : {n.statement} ({trust_of(n)} ; {_refs(n)})", ""]
                 out += [f"- **Avant :** {n.preconditions}"] if n.preconditions else []
                 out += [f"- **Étape {i}.** {s}" for i, s in enumerate(n.steps, 1)]
                 out += [f"- **En erreur :** {n.errors}"] if n.errors else []
@@ -398,4 +405,4 @@ def render_notes(notes: Sequence[CodeNote], kinds: Sequence[str], *, level: int 
 
 
 __all__ = ["DOCUMENT_KINDS", "KIND_TITLES", "NOTES_FILENAME", "CodeNote", "check_note", "current_notes", "find_note", "folder_notes", "level_of", "load_notes", "notes_banner", "notes_table",
-           "overlaps", "parse_ref", "record_notes", "render_notes", "review_notes", "save_notes", "stale_line"]
+           "overlaps", "parse_ref", "record_notes", "render_notes", "review_notes", "save_notes", "stale_line", "trust_of"]

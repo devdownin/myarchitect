@@ -50,6 +50,28 @@
           "default": null,
           "title": "Source Ref"
         },
+        "context": {
+          "default": "",
+          "title": "Context",
+          "type": "string"
+        },
+        "consequences": {
+          "default": "",
+          "title": "Consequences",
+          "type": "string"
+        },
+        "considered_options": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Considered Options",
+          "type": "array"
+        },
+        "trust": {
+          "default": "",
+          "title": "Trust",
+          "type": "string"
+        },
         "linked_components": {
           "items": {
             "type": "string"
@@ -463,6 +485,11 @@
           ],
           "default": null,
           "title": "Responsibility"
+        },
+        "reading": {
+          "default": "",
+          "title": "Reading",
+          "type": "string"
         },
         "interfaces": {
           "items": {
@@ -1271,6 +1298,54 @@
       "title": "EnvironmentActiveState",
       "type": "object"
     },
+    "ExternalSystem": {
+      "description": "Système que l'équipe ne maîtrise pas, lu dans le code par un LLM.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "callers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Callers",
+          "type": "array"
+        },
+        "exchanged": {
+          "default": "",
+          "title": "Exchanged",
+          "type": "string"
+        },
+        "outage": {
+          "default": "",
+          "title": "Outage",
+          "type": "string"
+        },
+        "trust": {
+          "default": "",
+          "title": "Trust",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "role"
+      ],
+      "title": "ExternalSystem",
+      "type": "object"
+    },
     "FactQualification": {
       "description": "Qualification épistémique obligatoire d'une information du DAT.",
       "enum": [
@@ -1310,6 +1385,23 @@
           },
           "title": "Participants",
           "type": "array"
+        },
+        "steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Steps",
+          "type": "array"
+        },
+        "errors": {
+          "default": "",
+          "title": "Errors",
+          "type": "string"
+        },
+        "trust": {
+          "default": "",
+          "title": "Trust",
+          "type": "string"
         },
         "qualification": {
           "$ref": "#/$defs/FactQualification",
@@ -2657,6 +2749,13 @@
         "$ref": "#/$defs/FlowScenario"
       },
       "title": "Dynamics",
+      "type": "array"
+    },
+    "external_systems": {
+      "items": {
+        "$ref": "#/$defs/ExternalSystem"
+      },
+      "title": "External Systems",
       "type": "array"
     },
     "c4_diagrams": {

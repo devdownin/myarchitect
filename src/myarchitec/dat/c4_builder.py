@@ -12,7 +12,7 @@ Règles de modélisation (Section 3.3) :
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import html
 from pathlib import Path
 import re
@@ -182,6 +182,7 @@ def build_c4_diagrams(
     has_oidc_or_ingress: bool,
     modules_for_components: list[str],
     service_links: Sequence[dict[str, Any]] = (),
+    external_callers: Mapping[str, Sequence[str]] | None = None,
 ) -> list[C4DiagramSpec]:
     """Construit et valide les 3 niveaux C4 (Context, Container, Component conditionnel)."""
     diagrams: list[C4DiagramSpec] = []
@@ -321,9 +322,11 @@ def build_c4_diagrams(
         cnt_elements.append(
             C4Element(id=eid, name=ext_name, kind="external_system", technology=ext_tech, status=st)  # type: ignore[arg-type]
         )
-        cnt_relations.append(
-            C4Relation(source_id=primary_app, target_id=eid, label="Appelle", protocol=ext_tech, status=st)  # type: ignore[arg-type]
-        )
+        callers = [by_name[c] for c in (external_callers or {}).get(ext_name, ()) if c in by_name]
+        for caller in callers or [primary_app]:
+            cnt_relations.append(
+                C4Relation(source_id=caller, target_id=eid, label="Appelle", protocol=ext_tech, status=st)  # type: ignore[arg-type]
+            )
 
     cnt_spec = C4DiagramSpec(
         level="container",

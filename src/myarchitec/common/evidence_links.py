@@ -60,6 +60,10 @@ class EvidenceLinker:
         if not m:
             return None
         path = m["path"].removeprefix("./")
+        if "/…/" in path:  # chemin abrégé dans un tableau : suivi seulement s'il désigne un seul fichier
+            head, _, tail = path.partition("/…/")
+            found = [f for f in self.files if f.startswith(head + "/") and f.endswith("/" + tail)]
+            path = found[0] if len(found) == 1 else path
         if path not in self.files:
             return None
         a, b = m["a"], m["b"]

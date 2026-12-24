@@ -21,6 +21,7 @@ from myarchitec.repo_mcp.support_table import support_notes, support_rows
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
+from .code_reading import carry_read_adrs, placed_notes, short_ref
 from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
 from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
@@ -114,6 +115,19 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
         data["security"]["axes"] = _sanitize_md_table_cells(data["security"]["axes"])
     data["kafka_clients"] = _sanitize_md_table_cells(data.get("kafka_clients"))
     data.update(_established_only(data))
+    # Un scénario lu dans le code se raconte ; un traitement planifié tient sur une ligne.
+
+    def proof(trust: str, refs: Sequence[str]) -> str:
+        return f"{trust} : {', '.join(f'`{short_ref(r)}`' for r in refs)}"
+
+    data["scenarios"] = [{**x, "proof": proof(x["trust"], x["evidence_refs"]), "path": ", ".join(x["participants"]), "steps": [{"n": str(i), "text": t} for i, t in enumerate(x["steps"], 1)]} for x in data["dynamics"] if x["steps"]]
+    data["dynamics"] = [x for x in data["dynamics"] if not x["steps"]]
+    strategy = data["architecture_strategy"]
+    data["strategy_read"] = [{**x, "proof": proof(x["provenance"]["source"], x["provenance"]["evidence_refs"])} for x in strategy if x["provenance"]["source_type"] == "ai"]
+    data["architecture_strategy"] = [x for x in strategy if x["provenance"]["source_type"] != "ai"]
+    data["roles_read"] = any(c.reading for c in model.containers)
+    data["external_systems"] = _sanitize_md_table_cells([{**x, "proof": proof(x["trust"], x["evidence_refs"])} for x in data["external_systems"]])
+    data["adr_details"] = [{**a, "options": " ; ".join(a["considered_options"])} for a in (*data["adrs_validated"], *data["adrs_proposed"]) if a["trust"]]
     data["runtime_view"] = _runtime_view(model)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
     keys = ("component", "version", "lts", "end", "extended", "source")
@@ -399,6 +413,7 @@ def _render_offline_html(
   body.dark-mode h2 {{ color:#93C5FD; }}
   table {{ width:100%; border-collapse:collapse; margin:12px 0; font-size:0.86rem; }}
   th {{ background:var(--primary); color:#fff; text-align:left; padding:8px 10px; }}
+  main a {{ color:#1D4ED8; }} body.dark-mode main a {{ color:#93C5FD; }}
   td {{ padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }}
   blockquote {{ margin:12px 0; padding:10px 14px; border-left:4px solid var(--primary); background:rgba(27,54,93,0.06); border-radius:6px; }}
   @media screen and (max-width: 800px) {{ table {{ display:block; overflow-x:auto; }} }}
@@ -546,7 +561,7 @@ def regenerate_dat_from_snapshot(
     return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)
 
 
-def _with_code_notes(markdown: str) -> str:
+def _with_code_notes(markdown: str, model: ArchitectureKnowledgeModel) -> str:
     """Ajoute les lectures du code par un LLM avant les annexes ; sans lecture, le document ne change pas."""
     project = current_project()
     if project is None:
@@ -556,7 +571,8 @@ def _with_code_notes(markdown: str) -> str:
         story = "\n".join(line for title, lines in told for line in (f"## {title}", "", *lines))
         markdown = f"{markdown[: first.start()]}{story}\n{markdown[first.start() :]}"
     kinds = DOCUMENT_KINDS["dat"]
-    body = [*render_notes(project.code_notes, kinds), *stale_line(project.stale_notes, kinds)]
+    placed = placed_notes(project.code_notes, [c.name for c in model.containers])
+    body = [*render_notes([n for n in project.code_notes if n.id not in placed], kinds), *stale_line(project.stale_notes, kinds)]
     if not body:
         return markdown
     section = "\n".join(["## Lecture du code par un LLM", "", *body])
@@ -585,7 +601,7 @@ def render_dat_outputs(
         forbid_secrets=True,
     )
     rendered_md = re.sub(r"\n{3,}", "\n\n", rendered_md)
-    rendered_md = _with_code_notes(rendered_md)
+    rendered_md = _with_code_notes(rendered_md, model)
     _validate_rendered_dat_markdown(rendered_md, model)
 
     generated: dict[str, str] = {}
@@ -655,7 +671,7 @@ def carry_dat_decisions(model: ArchitectureKnowledgeModel, previous: Path) -> in
         return 0
     if old.component_id != model.component_id:
         return 0
-    count = 0
+    count = carry_read_adrs(model, old)
     known = {a.title for a in model.adrs_validated}
     for adr in old.adrs_validated:
         if adr.title in known or not any(p.title == adr.title for p in model.adrs_proposed):
