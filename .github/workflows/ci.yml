@@ -22,6 +22,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # les tags servent au contrôle
+
+      - name: Check that code, changelog and tags agree on the version
+        run: python3 scripts/check_version.py
+
   test-linux:
     runs-on: ubuntu-latest
     strategy:
@@ -87,7 +97,7 @@ jobs:
           EOF
 
       - name: Run test suite
-        run: pytest -v
+        run: pytest -n auto --dist worksteal --durations=15
 
       - name: Run dogfood self pre-audit
         if: matrix.python-version == '3.12'
@@ -131,7 +141,7 @@ jobs:
           }
 
       - name: Run test suite
-        run: pytest -v
+        run: pytest -n auto --dist worksteal --durations=15
 
   docker-validate:
     runs-on: ubuntu-latest
@@ -230,7 +240,7 @@ jobs:
           REPOWISE_ACCEPT_AGPL_LICENSE=true docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml config --quiet
 
   docker-publish:
-    needs: [test-linux, test-windows, docker-validate]
+    needs: [version, test-linux, test-windows, docker-validate]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:

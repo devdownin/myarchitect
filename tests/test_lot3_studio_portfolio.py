@@ -243,5 +243,5 @@ def test_changelog_exists_and_tracks_releases() -> None:
     changelog = ROOT / "CHANGELOG.md"
     assert changelog.is_file()
     content = changelog.read_text(encoding="utf-8")
-    for version in ("[Non publié]", "[0.5.1]", "[0.5.0]", "[0.4.0]"):
+    for version in ("[0.9.0]", "[0.8.1]", "[0.5.1]", "[0.5.0]", "[0.4.0]"):
         assert version in content
