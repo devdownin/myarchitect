@@ -49,10 +49,17 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Word : le sommaire porte ses numéros de page dès la génération, si LibreOffice est installé.
 
 ### Modifié
+- **Schémas redessinés.** Vues C4, contexte, conteneurs, dépendances et séquences partagent un même moteur et une même charte : une couleur par rôle, un trait pointillé pour ce qui est déduit, une légende limitée à ce qui est dessiné. Le préfixe commun des noms est retiré et annoncé, deux paquets de même nom gardent leur contexte, et un service utilisé par presque tous les autres est cité une fois au lieu d'être relié partout. Les cycles de dépendances ressortent en rouge.
+- **Schémas vectoriels dans le tableau de bord**, lisibles en mode sombre et au zoom. `architecture_map` écrit un `.svg` à côté de chaque `.png`.
+- **Police Inter livrée avec l'outil** (licence SIL OFL 1.1), dans les figures Word comme dans les pages HTML, sans appel réseau. Les textes des schémas d'architecture sont imprimés à 8 points au moins, et Word n'agrandit plus une petite figure.
+- États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 - **Licence : passage d'Apache-2.0 à l'AGPL v3** (`AGPL-3.0-only`). Les versions publiées jusqu'à la 0.8.0 restent sous Apache-2.0.
 - L'exigence d'audit STD-034 lit le même catalogue de dates : Java 11 est encore maintenu (Eclipse Temurin), Spring Boot 4.0 approche de sa fin de support. Des statuts peuvent changer sans modification du code.
 
 ### Corrigé
+- **Vue des conteneurs : bases et brokers reliés au bon module.** Ils étaient tous rattachés au premier module, quel qu'il soit. Chacun est maintenant relié aux modules dont les fichiers le citent ; sans module identifié, il reste sans lien et le schéma le dit.
+- Un dossier qui contient un `pom.xml` et un `build.gradle` compte pour un seul module.
+- Le DAT ne déborde plus de l'écran d'un téléphone.
 - La vue système ne trouvait pas un appel HTTP quand le service ne porte pas le nom de son dépôt (`http://orders-service` pour le dépôt `shop-orders`). `spring.application.name` est maintenant lu.
 - **`kex-probe` échouait toujours contre un vrai Kex** : elle lit maintenant la connexion déclarée, et signale les outils de décision non gouvernés, les compétences en attente et l'étape suivante.
 - **Pile Kex : `set_human_review` était laissé au modèle**, qui pouvait déroger seul à une exigence ; il attend désormais une approbation.

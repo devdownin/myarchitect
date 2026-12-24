@@ -380,7 +380,7 @@ def _render_offline_html(
   :root {{ --primary:#1B365D; --bg:#F8FAFC; --card:#FFFFFF; --border:#E2E8F0; --text:#1E293B; --muted:#64748B; --even:#F1F5F9; }}
   body.dark-mode {{ --bg:#0F172A; --card:#1E293B; --border:#334155; --text:#F1F5F9; --muted:#94A3B8; --even:#0B1220; }}
   * {{ box-sizing:border-box; }}
-  body {{ margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }}
+  body {{ margin:0; font-family:Inter, "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }}
   header {{ background:linear-gradient(135deg,#1B365D,#2B4C7E); color:#fff; padding:16px 26px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }}
   .hdr-actions {{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }}
   .btn-hdr {{ background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.35); color:#fff; border-radius:6px; padding:5px 10px; font-size:0.8rem; font-weight:600; cursor:pointer; text-decoration:none; }}
@@ -401,6 +401,7 @@ def _render_offline_html(
   th {{ background:var(--primary); color:#fff; text-align:left; padding:8px 10px; }}
   td {{ padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }}
   blockquote {{ margin:12px 0; padding:10px 14px; border-left:4px solid var(--primary); background:rgba(27,54,93,0.06); border-radius:6px; }}
+  @media screen and (max-width: 800px) {{ table {{ display:block; overflow-x:auto; }} }}
   pre {{ background:#0F172A; color:#E2E8F0; padding:12px; border-radius:8px; overflow-x:auto; font-size:0.8rem; }}
   .c4-card {{ border:1px solid var(--border); border-radius:10px; padding:12px; margin:14px 0; background:var(--even); }}
   .mermaid-src {{ margin-top:8px; }}

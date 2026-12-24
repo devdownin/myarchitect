@@ -281,8 +281,8 @@ def test_c4_svg_unique_markers_semantic_columns_and_spec_charts_and_compare(tmp_
         modules_for_components=["api", "domain", "infra", "events", "batch", "security"],
     )
     svgs = {d.level: render_c4_svg(d) for d in diagrams}
-    assert 'id="arrow-solid-context"' in svgs["context"]
-    assert 'id="arrow-solid-container"' in svgs["container"]
+    # Plusieurs schémas dans la même page : aucun identifiant ne peut se répéter.
+    assert not any(' id="' in s for s in svgs.values())
     assert "<path " in svgs["context"]  # courbe Bézier pour relation intra-colonne actor -> gateway
     assert "<title>" in svgs["context"]
     # Conteneur 2 (orders-worker) est bien relié à PostgreSQL/Kafka (plus orphelin)

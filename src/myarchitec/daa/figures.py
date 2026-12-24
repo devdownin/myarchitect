@@ -1,6 +1,6 @@
 """Figures du DAA, dessinées à partir des mêmes sources Mermaid que ``daa.md`` : PNG à taille d'impression ou SVG.
 
-Tout est exprimé en points : une police de 7,5 pt dans la figure fait 7,5 pt sur la page. Un nom n'est jamais
+Tout est exprimé en points : une police de 9 pt dans la figure fait 9 pt sur la page. Un nom n'est jamais
 tronqué. Quand un schéma ne tient pas lisiblement, il est simplifié (attributs, puis matrice), jamais rétréci.
 Un chemin en ``.svg`` donne la version écran : la page défile, le schéma garde donc tous ses attributs.
 """
@@ -8,7 +8,7 @@ Un chemin en ``.svg`` donne la version écran : la page défile, le schéma gard
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -21,28 +21,30 @@ import matplotlib
 
 matplotlib.use("Agg")
 from matplotlib.figure import Figure  # noqa: E402
-from matplotlib.font_manager import FontProperties, get_font_names  # noqa: E402
-from matplotlib.patches import Polygon, Rectangle  # noqa: E402
+from matplotlib.font_manager import FontProperties  # noqa: E402
+from matplotlib.patches import FancyBboxPatch, Polygon, Rectangle  # noqa: E402
 from matplotlib.path import Path as MplPath  # noqa: E402
 from matplotlib.patches import PathPatch  # noqa: E402
 from matplotlib.textpath import text_to_path  # noqa: E402
 
-from myarchitec.common.visual_theme import BORDER_GRAY, BROKER_BG, BROKER_BORDER, DATA_BG, DATA_BORDER, FONT_SANS, MODULE_BG, PRIMARY, SECONDARY, SLATE  # noqa: E402
+from myarchitec.common.visual_theme import (  # noqa: E402
+    BG_LIGHT, BORDER_GRAY, CYCLE_RED, FONT_SANS, MODULE_BG, PRIMARY, ROLES, ROLES_FR, SECONDARY, SLATE, css_color,
+)
 
 DPI = 240
 CM = 72 / 2.54
 # Zone laissée à une figure, titres et légende déduits.
 PORTRAIT = (16.8 * CM, 20.0 * CM)
 LANDSCAPE = (25.6 * CM, 12.4 * CM)
-SCREEN = (1000.0, 1300.0)
-PX = 1.6  # pixels par point à l'écran : le texte y fait 12 px
-FONT = 7.5
-NOTE = 6.5
-MIN_SCALE = 0.8  # soit 6 pt imprimés au plus petit
+SCREEN = (1100.0, 1430.0)
+PX = 1.45  # pixels par point à l'écran : le texte y fait 13 px
+FONT = 9.0
+NOTE = 8.4
+MIN_SCALE = 0.96  # soit 8 pt imprimés au plus petit
 LINE = 1.45
 MAX_ARROWS = 28  # au-delà, des flèches ne se suivent plus à l'œil : matrice
-# Une seule police, présente sur le poste : la mesure et le dessin doivent utiliser la même.
-_FAMILY = next((f for f in FONT_SANS if f in set(get_font_names())), "DejaVu Sans")
+# La mesure et le dessin utilisent la même police, livrée avec le paquet.
+_FAMILY = FONT_SANS
 _BOLD = FontProperties(family=_FAMILY, weight="bold")
 _REGULAR = FontProperties(family=_FAMILY)
 
@@ -101,8 +103,10 @@ class _Canvas:
                      fontweight="bold" if bold else "normal", color=color, ha=ha, va="center", bbox=box, zorder=6,
                      rotation=rotation)
 
-    def rect(self, x: float, y: float, w: float, h: float, fill: str, edge: str = SECONDARY, lw: float = 0.8, z: int = 4) -> None:
-        self.ax.add_patch(Rectangle((x, y), w, h, facecolor=fill, edgecolor=edge, linewidth=lw, zorder=z))
+    def rect(self, x: float, y: float, w: float, h: float, fill: str, edge: str = SECONDARY, lw: float = 0.8, z: int = 4,
+             r: float = 0, dashed: bool = False) -> None:
+        style: dict[str, Any] = {"facecolor": fill, "edgecolor": edge, "linewidth": lw, "zorder": z, "linestyle": (0, (3, 2)) if dashed else "-"}
+        self.ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle=f"round,pad=0,rounding_size={r}", **style) if r else Rectangle((x, y), w, h, **style))
 
     def line(self, pts: list[tuple[float, float]], color: str = SECONDARY, lw: float = 0.9, dashed: bool = False, z: int = 2) -> None:
         self.ax.add_patch(PathPatch(MplPath(pts), facecolor="none", edgecolor=color, linewidth=lw, zorder=z,
@@ -123,7 +127,7 @@ class _Canvas:
         self.ax.add_patch(PathPatch(MplPath(verts, codes), facecolor="none", edgecolor=color, linewidth=0.9, zorder=2,
                                     linestyle=(0, (3, 2)) if dashed else "-"))
 
-    def group(self, kind: str, *names: str, title: str = "") -> Any:
+    def group(self, kind: str, *names: str, title: str = "", attrs: str = "") -> Any:
         """Regroupe un élément du schéma ; sans effet dans une image."""
         return nullcontext()
 
@@ -155,15 +159,17 @@ class _SvgCanvas:
         w = _width(s, size, bold)
         if halo:
             left = x - {"left": 0, "center": w / 2, "right": w}[ha]
-            self.out.append(f'<rect x="{left - 1:.1f}" y="{y - size * 0.62:.1f}" width="{w + 2:.1f}" height="{size * 1.24:.1f}" fill="#fff"/>')
+            self.out.append(f'<rect x="{left - 1:.1f}" y="{y - size * 0.62:.1f}" width="{w + 2:.1f}" height="{size * 1.24:.1f}" fill="{css_color("#FFFFFF")}"/>')
         # ``textLength`` : la largeur mesurée est tenue même si la police du poste diffère.
         anchor = {"left": "start", "center": "middle", "right": "end"}[ha]
-        self.out.append(f'<text x="{x:.1f}" y="{y + size * 0.35:.1f}" font-size="{size:g}" text-anchor="{anchor}" fill="{color}"'
+        self.out.append(f'<text x="{x:.1f}" y="{y + size * 0.35:.1f}" font-size="{size:g}" text-anchor="{anchor}" fill="{css_color(color)}"'
                         + (' font-weight="700"' if bold else "") + f' textLength="{w:.1f}" lengthAdjust="spacingAndGlyphs"'
                         + f' xml:space="preserve">{html.escape(s)}</text>')
 
-    def rect(self, x: float, y: float, w: float, h: float, fill: str, edge: str = SECONDARY, lw: float = 0.8, z: int = 4) -> None:
-        self.out.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" fill="{fill}" stroke="{edge}" stroke-width="{lw:g}"/>')
+    def rect(self, x: float, y: float, w: float, h: float, fill: str, edge: str = SECONDARY, lw: float = 0.8, z: int = 4,
+             r: float = 0, dashed: bool = False) -> None:
+        self.out.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}"' + (f' rx="{r:g}"' if r else "")
+                        + f' fill="{css_color(fill)}" stroke="{css_color(edge)}" stroke-width="{lw:g}"' + (' stroke-dasharray="3 2"' if dashed else "") + "/>")
 
     def line(self, pts: list[tuple[float, float]], color: str = SECONDARY, lw: float = 0.9, dashed: bool = False, z: int = 2) -> None:
         self._path("M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in pts), color, lw, dashed)
@@ -177,25 +183,27 @@ class _SvgCanvas:
 
     def _path(self, d: str, color: str, lw: float, dashed: bool) -> None:
         dash = ' stroke-dasharray="3 2"' if dashed else ""
-        self.out.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{lw:g}"{dash}/>')
+        self.out.append(f'<path d="{d}" fill="none" stroke="{css_color(color)}" stroke-width="{lw:g}"{dash}/>')
 
     def arrow(self, x: float, y: float, dx: int, color: str = SECONDARY, hollow: bool = False, z: int = 5) -> None:
         self.out.append(f'<path d="M{x:.1f} {y:.1f}L{x - dx * 6:.1f} {y - 3:.1f}L{x - dx * 6:.1f} {y + 3:.1f}Z" '
-                        f'fill="{"#fff" if hollow else color}" stroke="{color}" stroke-width="0.8"/>')
+                        f'fill="{css_color("#FFFFFF" if hollow else color)}" stroke="{css_color(color)}" stroke-width="0.8"/>')
 
     @contextmanager
-    def group(self, kind: str, *names: str, title: str = "") -> Iterator[None]:
-        attrs = "".join(f' data-{k}="{html.escape(n, quote=True)}"' for k, n in zip(("a", "b"), names, strict=False))
+    def group(self, kind: str, *names: str, title: str = "", attrs: str = "") -> Iterator[None]:
+        attrs = (" " + attrs if attrs else "") + "".join(f' data-{k}="{html.escape(n, quote=True)}"' for k, n in zip(("a", "b"), names, strict=False))
         self.out.append(f'<g class="{kind}"{attrs}>' + (f"<title>{html.escape(title)}</title>" if title else ""))
         yield
         self.out.append("</g>")
 
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w:.1f} {self.h:.1f}" width="{self.w * PX:.0f}" '
-                        f'height="{self.h * PX:.0f}" font-family="{_FAMILY}, Segoe UI, Arial, sans-serif">' + "".join(self.out)
-                        + "</svg>\n", encoding="utf-8")
+        path.write_text(self.markup() + "\n", encoding="utf-8")
         return path
+
+    def markup(self) -> str:
+        return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w:.1f} {self.h:.1f}" width="{self.w * PX:.0f}" '
+                f'height="{self.h * PX:.0f}" font-family="Inter, Segoe UI, Arial, sans-serif">' + "".join(self.out) + "</svg>")
 
 
 def _is_screen(path: Path | None) -> bool:
@@ -221,6 +229,9 @@ class _Node:
     rank: int = 0
     note: list[str] = field(default_factory=list)  # sous le titre, en petit
     colors: tuple[str, str, str] = (MODULE_BG, SECONDARY, PRIMARY)  # fond, bord, texte
+    dashed: bool = False  # à confirmer, ou hors du système
+    attrs: str = ""  # attributs du groupe, dans un SVG
+    full: str = ""  # nom complet, quand le titre est abrégé
 
 
 @dataclass(frozen=True)
@@ -230,7 +241,7 @@ class _Edge:
     label: str = ""
     start: str = ""
     end: str = ""
-    kind: str = "arrow"  # arrow | soft (pointillé) | relation | inherit
+    kind: str = "arrow"  # arrow | soft (pointillé) | cycle | relation | inherit
 
 
 def _ranks(ids: list[str], edges: list[_Edge]) -> dict[str, int]:
@@ -334,6 +345,14 @@ def _layered(nodes: list[_Node], edges: list[_Edge], gap_x: float, gap_y: float,
             shift = sum(w - v for w, v in zip(want, low, strict=True)) / len(col)
             for i, v in zip(col, low, strict=True):
                 pos[i] = v + shift
+    # Bande vide sur toute la largeur, entre deux groupes sans lien : resserrée.
+    end = shift = 0.0
+    for k, i in enumerate(sorted(pos, key=lambda i: pos[i] - height(i) / 2)):
+        start = pos[i] - height(i) / 2
+        if k and start - end > gap_y * 1.4:
+            shift += start - end - gap_y * 1.4
+        end = max(end, pos[i] + height(i) / 2) if k else pos[i] + height(i) / 2
+        pos[i] -= shift
     top = min((pos[i] - height(i) / 2 for i in pos), default=0.0)
     x = bottom = 0.0
     col_x: dict[int, tuple[float, float]] = {}
@@ -386,7 +405,7 @@ def _ports(nodes: dict[str, _Node], edges: list[_Edge], tracks: dict[_Edge, list
 
 
 def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, gap_x: float, only_landscape: bool = False,
-                  screen: bool = False, force: bool = False, only_portrait: bool = False) -> RenderedFigure | None:
+                  screen: bool = False, force: bool = False, only_portrait: bool = False, legend: str = "") -> RenderedFigure | None:
     """Dessine le schéma si une orientation l'accueille sans descendre sous la taille lisible ; sans ``path``, vérifie seulement.
 
     À l'écran, la figure garde sa taille ; ``force`` accepte celle qui dépasse la zone prévue.
@@ -394,18 +413,21 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
     # La boîte grandit avec ses liens, pour que chacun garde son point d'attache et sa cardinalité lisible.
     for n in nodes:
         links = max(sum(e.source == n.id for e in edges), sum(e.target == n.id for e in edges))
-        n.h = max(n.h, links * (7.0 if edges[0].kind in ("arrow", "soft") else 8.5) + 4) if links else n.h
+        n.h = max(n.h, links * (8.0 if edges[0].kind in ("arrow", "soft", "cycle") else 10.5) + 4) if links else n.h
     width, height, tracks = _layered(nodes, edges, gap_x, 13.0, PORTRAIT[1])
     columns: dict[int, tuple[float, float]] = _layered.columns  # type: ignore[attr-defined]
     pad = 8.0
     loops = any(e.source == e.target for e in edges)
     full = (width + 2 * pad + (26 if loops else 0), height + 2 * pad + (10 if loops else 0))
+    keys = _legend_rows(nodes, edges, legend, max(full[0], 260.0) - 2 * pad) if legend else []
+    body = full[1]
+    full = (max(full[0], 260.0) if keys else full[0], full[1] + len(keys) * 15 + (6 if keys else 0))
     fits = {ls: min(1.0, page[0] / full[0], page[1] / full[1]) for ls, page in ((False, PORTRAIT), (True, LANDSCAPE))}
     landscape = only_landscape or not only_portrait and fits[False] < 1.0 and fits[True] > fits[False] + 0.05
     if screen:
         landscape = False
         fits[landscape] = 1.0 if force or full[0] <= SCREEN[0] and full[1] <= SCREEN[1] else 0.0
-    if fits[landscape] < MIN_SCALE:
+    if fits[landscape] < MIN_SCALE and not force:
         return None
     if path is None:
         return RenderedFigure(Path(), landscape)
@@ -421,13 +443,13 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
     for e in edges:
         with c.group("edge", names[e.source], names[e.target], title=f"{names[e.source]} → {names[e.target]}"
                      + (f" : {e.label}" if e.label else "")):
-            color = SLATE if e.kind == "inherit" else SECONDARY
+            color = {"inherit": SLATE, "cycle": CYCLE_RED}.get(e.kind, SECONDARY)
             if e.source == e.target:
                 n = by_id[e.source]
                 x, y = n.x + n.w, n.y + 9
                 c.line([(x, y), (x + 14, y), (x + 14, n.y - 8), (x - 18, n.y - 8), (x - 18, n.y)], color)
-                c.text(x + 3, y + 6, e.end, 6.5, color=SLATE, ha="left")
-                c.text(x - 21, n.y - 5, e.start, 6.5, color=SLATE, ha="right")
+                c.text(x + 3, y + 6, e.end, NOTE, color=SLATE, ha="left")
+                c.text(x - 21, n.y - 5, e.start, NOTE, color=SLATE, ha="right")
                 continue
             (sx, sy, sd), (tx, ty, td) = ports[(e, "s")], ports[(e, "t")]
             lo, hi = sorted((by_id[e.source].rank, by_id[e.target].rank))
@@ -439,35 +461,62 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
                 pts += span if sd > 0 else span[::-1]
             pts.append((tx, ty))
             c.curve(pts, color, dashed=e.kind in ("inherit", "soft"))
-            if e.kind in ("arrow", "soft"):
+            if e.kind in ("arrow", "soft", "cycle"):
                 c.arrow(tx, ty, -td, color)
             elif e.kind == "inherit":
                 c.arrow(sx, sy, -sd, color, hollow=True)
             else:
                 for (x, y, d), s in (((sx, sy, sd), e.start), ((tx, ty, td), e.end)):
-                    c.text(x + d * 3, y - 4.6, s, 6.5, bold=True, color=PRIMARY, ha="left" if d > 0 else "right")
+                    c.text(x + d * 3, y - 5.4, s, NOTE, bold=True, color=PRIMARY, ha="left" if d > 0 else "right", halo=True)
     for n in nodes:
-        with c.group("node", names[n.id]):
+        with c.group("node", names[n.id], title=n.full if n.full != names[n.id] else "", attrs=n.attrs):
             head = FONT * LINE + 5
             titles = n.title.split("\n")
             fill, edge, ink = n.colors
-            c.rect(n.x, n.y, n.w, n.h, "white" if n.rows else fill, SECONDARY if n.rows else edge)
+            c.rect(n.x, n.y, n.w, n.h, "#FFFFFF" if n.rows else fill, SECONDARY if n.rows else edge, r=0 if n.rows else 4, dashed=n.dashed)
             if n.rows:
-                c.rect(n.x, n.y, n.w, head, PRIMARY, PRIMARY)
-                c.text(n.x + n.w / 2, n.y + head / 2, n.title, bold=True, color="white")
+                c.rect(n.x, n.y, n.w, head, MODULE_BG, SECONDARY)
+                c.text(n.x + n.w / 2, n.y + head / 2, n.title, bold=True, color=PRIMARY)
                 for k, (left, right) in enumerate(n.rows):
                     y = n.y + head + 3 + FONT * LINE * (k + 0.5)
                     c.text(n.x + 5, y, left, ha="left", bold=right.endswith("PK"))
-                    c.text(n.x + n.w - 5, y, right, 6.5, ha="right", color=SLATE)
+                    c.text(n.x + n.w - 5, y, right, NOTE, ha="right", color=SLATE)
             else:
                 y = n.y + n.h / 2 - (len(titles) * FONT + len(n.note) * NOTE) * LINE / 2
                 for size, bold, group in ((FONT, True, titles), (NOTE, False, n.note)):
                     for s in group:
                         c.text(n.x + n.w / 2, y + size * LINE / 2, s, size, bold=bold, color=ink)
                         y += size * LINE
+    for k, row in enumerate(keys):
+        x, y = pad, body + 4 + 15 * (k + 0.5)
+        for role, label, w in row:
+            if role in ROLES:
+                c.rect(x, y - 4.5, 9, 9, ROLES[role][0], ROLES[role][1], r=2, dashed=role == "link")
+            elif role:
+                c.line([(x, y), (x + 16, y)], CYCLE_RED if role == "cycle-line" else SECONDARY, 1.2, dashed=role == "soft")
+            c.text(x + (0 if not role else 13 if role in ROLES else 20), y, label, NOTE, color=SLATE, ha="left")
+            x += w
     out = c.save(path)
     _set_print_width(out, full[0] * scale)
     return RenderedFigure(out, landscape, height=full[1] * scale)
+
+
+def _legend_rows(nodes: list[_Node], edges: list[_Edge], legend: str, room: float) -> list[list[tuple[str, str, float]]]:
+    """Clé des couleurs présentes, puis des traits : ``legend`` liste ``trait=libellé`` séparés par ``|``."""
+    used, drawn = {n.colors for n in nodes}, {e.kind for e in edges}
+    items = [(r, ROLES_FR[r]) for r, c in ROLES.items() if c in used]
+    items = (items if len(items) > 1 else []) + [(k, v) for k, _, v in (x.partition("=") for x in legend.split("|") if x)
+                                              if not k or k.removesuffix("-line") in drawn]
+    rows: list[list[tuple[str, str, float]]] = [[]]
+    x = 0.0
+    for role, label in items:
+        w = _width(label, NOTE) + (0 if not role else 13 if role in ROLES else 20) + 16
+        if x and x + w - 16 > room:
+            rows.append([])
+            x = 0.0
+        rows[-1].append((role, label, w))
+        x += w
+    return rows if rows[0] else []
 
 
 def _set_print_width(path: Path, points: float) -> None:
@@ -489,25 +538,25 @@ def _matrix(names: list[str], edges: list[_Edge], path: Path) -> RenderedFigure:
     """Matrice de dépendances : la ligne utilise la colonne."""
     ids = [str(i) for i in range(len(names))]
     pairs = {(int(e.source), int(e.target)) for e in edges if e.source != e.target}
-    cell = 13.0
+    cell = 14.0
     room = 260.0 if _is_screen(path) else PORTRAIT[0] - cell * (len(ids) + 1) - 24
-    label = min(max(_width(n, 7.0) for n in names), room)
-    wrapped = [_split_name(n, label, 7.0, bold=False) for n in names]
-    heights = [max(cell, len(w) * 7.0 * 1.25 + 3) for w in wrapped]
+    label = min(max(_width(n, NOTE) for n in names), room)
+    wrapped = [_split_name(n, label, NOTE, bold=False) for n in names]
+    heights = [max(cell, len(w) * NOTE * 1.25 + 3) for w in wrapped]
     x0, y0 = label + 24, 16.0
     c = _canvas(path, x0 + cell * len(ids) + 6, y0 + sum(heights) + 6)
     y = y0
     for i, (lines, h) in enumerate(zip(wrapped, heights, strict=True)):
         if i % 2 == 0:
-            c.rect(0, y, c.w - 6, h, "#F8FAFC", "none", 0, 1)
+            c.rect(0, y, c.w - 6, h, BG_LIGHT, "none", 0, 1)
         for k, s in enumerate(lines):
-            c.text(x0 - 20, y + h / 2 + (k - (len(lines) - 1) / 2) * 7.0 * 1.25, s, 7.0, ha="right")
-        c.text(x0 - 9, y + h / 2, str(i + 1), 6.5, bold=True, color=PRIMARY)
-        c.text(x0 + cell * (i + 0.5), y0 / 2 + 2, str(i + 1), 6.5, bold=True, color=PRIMARY)
+            c.text(x0 - 20, y + h / 2 + (k - (len(lines) - 1) / 2) * NOTE * 1.25, s, NOTE, ha="right")
+        c.text(x0 - 9, y + h / 2, str(i + 1), NOTE, bold=True, color=PRIMARY)
+        c.text(x0 + cell * (i + 0.5), y0 / 2 + 2, str(i + 1), NOTE, bold=True, color=PRIMARY)
         for j in range(len(names)):
             x = x0 + cell * j
             both = (i, j) in pairs and (j, i) in pairs
-            fill = "#CBD5E1" if i == j else "#D97706" if both else SECONDARY if (i, j) in pairs else "none"
+            fill = BORDER_GRAY if i == j else CYCLE_RED if both else SECONDARY if (i, j) in pairs else "none"
             used = i != j and (i, j) in pairs
             with c.group("cell", title=f"{names[i]} → {names[j]}" if used else "") if used else nullcontext():
                 c.rect(x, y, cell, h, fill, BORDER_GRAY, 0.4, 3)
@@ -516,7 +565,7 @@ def _matrix(names: list[str], edges: list[_Edge], path: Path) -> RenderedFigure:
     _set_print_width(out, c.w)
     mutual = any((b, a) in pairs for a, b in pairs)
     return RenderedFigure(out, False, "Une case pleine : le composant de la ligne utilise celui de la colonne."
-                          + (" En orange, la dépendance va dans les deux sens." if mutual else ""), height=c.h, matrix=True)
+                          + (" En rouge, la dépendance va dans les deux sens." if mutual else ""), height=c.h, matrix=True)
 
 
 def _components(src: str, path: Path, only_landscape: bool = False) -> RenderedFigure:
@@ -536,20 +585,15 @@ def _components(src: str, path: Path, only_landscape: bool = False) -> RenderedF
 
 # --- Graphes découpés -------------------------------------------------------------------------------------
 
-TONES = {
-    "app": (MODULE_BG, SECONDARY, PRIMARY), "topic": (DATA_BG, DATA_BORDER, "#064E3B"), "link": ("#F8FAFC", "#64748B", "#334155"),
-    "database": (BROKER_BG, BROKER_BORDER, "#78350F"),
-    "DECLARED": ("#DCFCE7", "#166534", "#14532D"), "OBSERVED": ("#DBEAFE", "#1D4ED8", "#1E3A8A"),
-    "INFERRED": ("#FEF3C7", "#B45309", "#78350F"), "TO_CONFIRM": ("#F1F5F9", "#64748B", "#334155"),
-}
-
-
 @dataclass(frozen=True)
 class DiagramNode:
     id: str
     title: str
     note: str = ""
     tone: str = "app"
+    dashed: bool = False
+    attrs: str = ""  # attributs ajoutés au groupe SVG
+    full: str = ""  # nom complet, au survol
 
 
 @dataclass(frozen=True)
@@ -558,10 +602,36 @@ class DiagramEdge:
     target: str
     dashed: bool = False
     group: str = ""  # les liens d'un même groupe restent ensemble tant qu'ils tiennent
+    cycle: bool = False
+
+
+def _boxes(nodes: Iterable[DiagramNode]) -> list[_Node]:
+    out = []
+    for n in nodes:
+        lines, note = _split_name(n.title, 135), _split_name(n.note, 135, NOTE, bold=False) if n.note else []
+        width = max([_width(s, bold=True) for s in lines] + [_width(s, NOTE) for s in note])
+        out.append(_Node(n.id, "\n".join(lines), w=width + 16, h=(len(lines) * FONT + len(note) * NOTE) * LINE + 11, note=note,
+                         colors=ROLES[n.tone], dashed=n.dashed, attrs=n.attrs, full=n.full))
+    return out
+
+
+def _links(edges: Iterable[DiagramEdge]) -> list[_Edge]:
+    return list(dict.fromkeys(_Edge(e.source, e.target, kind="cycle" if e.cycle else "soft" if e.dashed else "arrow") for e in edges))
+
+
+def render_diagram(nodes: list[DiagramNode], edges: list[DiagramEdge], path: Path, *, legend: str = "", max_edges: int = 40) -> RenderedFigure:
+    """Dessine un graphe en une seule figure ; trop dense pour des flèches, il devient une matrice."""
+    if len(edges) <= max_edges or _is_screen(path):
+        fig = _draw_layered(_boxes(nodes), _links(edges), path, gap_x=52, screen=_is_screen(path), legend=legend,
+                            force=_is_screen(path) or not edges)
+        if fig:
+            return fig
+    index = {n.id: str(k) for k, n in enumerate(nodes)}
+    return _matrix([n.title for n in nodes], [_Edge(index[e.source], index[e.target]) for e in edges], path)
 
 
 def render_split(nodes: list[DiagramNode], edges: list[DiagramEdge], folder: Path, prefix: str, *, landscape: bool = True,
-                 max_edges: int = MAX_ARROWS, suffix: str = ".png") -> list[RenderedFigure]:
+                 max_edges: int = MAX_ARROWS, suffix: str = ".png", legend: str = "") -> list[RenderedFigure]:
     """Dessine un graphe en une ou plusieurs figures : trop grand, il est partagé, jamais rétréci ni amputé."""
     for old in folder.glob(f"{prefix}-*{suffix}"):
         old.unlink()
@@ -572,16 +642,8 @@ def render_split(nodes: list[DiagramNode], edges: list[DiagramEdge], folder: Pat
     def draw(ids: list[str], part: list[DiagramEdge]) -> bool:
         if len(part) > max_edges:
             return False
-        boxes = []
-        for i in ids:
-            n = by_id[i]
-            lines, note = _split_name(n.title, 125), _split_name(n.note, 125, NOTE, bold=False) if n.note else []
-            width = max([_width(s, bold=True) for s in lines] + [_width(s, NOTE) for s in note])
-            boxes.append(_Node(i, "\n".join(lines), w=width + 14, h=(len(lines) * FONT + len(note) * NOTE) * LINE + 9, note=note,
-                               colors=TONES[n.tone]))
-        links = list(dict.fromkeys(_Edge(e.source, e.target, kind="soft" if e.dashed else "arrow") for e in part))
         path = folder / f"{prefix}-{len(out) + 1:02d}{suffix}"
-        fig = _draw_layered(boxes, links, path, gap_x=60, only_landscape=landscape, only_portrait=not landscape,
+        fig = _draw_layered(_boxes(by_id[i] for i in ids), _links(part), path, legend=legend, gap_x=60, only_landscape=landscape, only_portrait=not landscape,
                             screen=_is_screen(path), force=len(ids) <= 2)
         if fig:
             out.append(fig)
@@ -654,7 +716,7 @@ def _entities(src: str, path: Path, only_landscape: bool = False) -> list[Render
 
 def _entity(name: str, rows: list[tuple[str, str]], detail: str) -> _Node:
     shown = rows if detail == "all" else [r for r in rows if detail == "keys" and r[1].endswith((" PK", " FK"))]
-    w = max([_width(name, bold=True) + 14, *(_width(a, bold=b.endswith("PK")) + _width(b, 6.5) + 20 for a, b in shown)])
+    w = max([_width(name, bold=True) + 14, *(_width(a, bold=b.endswith("PK")) + _width(b, NOTE) + 20 for a, b in shown)])
     return _Node(name, name, shown, w, FONT * LINE + 5 + (6 + len(shown) * FONT * LINE if shown else 6))
 
 
@@ -708,10 +770,10 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
     names = dict(re.findall(r'^\s*participant (\w+) as "(.*)"\s*$', src, re.M))
     steps = [(a, b, m.strip()) for a, b, m in re.findall(r"^\s*(\w+)->>(\w+): (.*)$", src, re.M)]
     ids = list(names)
-    size = 7.0
+    size = 8.4
     landscape = len(ids) > 6 and not _is_screen(path)
     page = SCREEN[0] if _is_screen(path) else (LANDSCAPE if landscape else PORTRAIT)[0]
-    step_x = min(page / len(ids), 118.0)
+    step_x = min(page / len(ids), 132.0)
     box_w = step_x - 8
     heads = {i: _split_name(n, box_w - 6, size) for i, n in names.items()}
     head_h = max(len(h) for h in heads.values()) * size * 1.3 + 8
@@ -727,25 +789,34 @@ def _sequence(src: str, path: Path) -> RenderedFigure:
     c = _canvas(path, width, head_h + sum(heights) + 14)
     for i in ids:
         c.line([(xs[i], head_h), (xs[i], c.h - 4)], "#94A3B8", 0.7, dashed=True, z=1)
-        c.rect(xs[i] - box_w / 2, 1, box_w, head_h - 1, PRIMARY, PRIMARY)
+        c.rect(xs[i] - box_w / 2, 1, box_w, head_h - 1, *ROLES["component"][:2], r=4)
         for k, s in enumerate(heads[i]):
-            c.text(xs[i], head_h / 2 + (k - (len(heads[i]) - 1) / 2) * size * 1.3, s, size, bold=True, color="white")
+            c.text(xs[i], head_h / 2 + (k - (len(heads[i]) - 1) / 2) * size * 1.3, s, size, bold=True, color=PRIMARY)
+    # Barre d'activation : du premier au dernier message auquel le participant prend part.
+    marks: dict[str, list[float]] = defaultdict(list)
+    at = head_h + 6
+    for (a, b, _m), lines, h in zip(steps, wrapped, heights, strict=True):
+        marks[a].append(at + len(lines) * size * 1.3 + 3)
+        marks[b].append(at + len(lines) * size * 1.3 + (11 if a == b else 3))
+        at += h
+    for i, seen in marks.items():
+        c.rect(xs[i] - 2.5, min(seen) - 2, 5, max(seen) - min(seen) + 5, MODULE_BG, SECONDARY, 0.6, 2, r=1.5)
     y = head_h + 6
     for n, ((a, b, _m), lines, h) in enumerate(zip(steps, wrapped, heights, strict=True), 1):
         text_h = len(lines) * size * 1.3
-        left = min(xs[a], xs[b]) + 4
+        left = min(xs[a], xs[b]) + 6
         need = max(_width(s, size) for s in lines) + 14
         left = max(2.0, min(left, width - need - 2))
         for k, s in enumerate(lines):
-            c.text(left, y + (k + 0.5) * size * 1.3, (f"{n}. " if k == 0 else "    ") + s, size, ha="left", halo=True)
+            c.text(left, y + (k + 0.5) * size * 1.3, (f"{n}. " if k == 0 else "    ") + s, size, ha="left", halo=True, color=SLATE if a == b else "#0F172A")
         ay = y + text_h + 3
         if a == b:
-            c.line([(xs[a], ay), (xs[a] + 16, ay), (xs[a] + 16, ay + 8), (xs[a] + 4, ay + 8)], lw=1.0, z=3)
-            c.arrow(xs[a], ay + 8, -1)
+            c.line([(xs[a] + 2.5, ay), (xs[a] + 17, ay), (xs[a] + 17, ay + 8), (xs[a] + 7, ay + 8)], SLATE, 0.9, z=3)
+            c.arrow(xs[a] + 2.5, ay + 8, -1, SLATE)
         else:
             d = 1 if xs[b] > xs[a] else -1
-            c.line([(xs[a], ay), (xs[b] - d * 5, ay)], lw=1.0, z=3)
-            c.arrow(xs[b], ay, d)
+            c.line([(xs[a] + d * 2.5, ay), (xs[b] - d * 7, ay)], lw=1.0, z=3)
+            c.arrow(xs[b] - d * 2.5, ay, d)
         y += h
     out = c.save(path)
     _set_print_width(out, width)

@@ -45,7 +45,7 @@ def test_portail_complet_autonome_et_sans_lien_mort(tmp_path: Path) -> None:
     k = build_daa_knowledge(_repo(tmp_path, count=4, routes=95))
     page = render_daa_html(k)
     # Aucune ressource externe ; seul l'espace de noms SVG est une URL.
-    assert not re.findall(r'(?:src|href)="(?:https?:)?//|@import|url\(', page)
+    assert not re.findall(r'(?:src|href)="(?:https?:)?//|@import|url\((?!data:font/woff2)', page)
     assert set(re.findall(r"https?://[^\"'\s<]+", page)) <= {"http://www.w3.org/2000/svg"}
     # Le Markdown s'arrête à 80 routes, le portail les donne toutes.
     assert all(f"<code>/shop/r{n}</code>" in _plain(page) for n in range(95))

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.visual_theme import font_face_css
 from myarchitec.common.workspace import is_git_remote_url, prepare_output_dir
 
 from .kafka_client_review import REVIEW_HEADERS, REVIEW_TITLE, SETTINGS_HEADERS, SETTINGS_TITLE, build_client_settings, review_rows, settings_rows, settings_sentence
@@ -1170,8 +1171,8 @@ def render_landscape_markdown(landscape: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-HTML_STYLE = """
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:2rem auto;max-width:1400px;color:#0f172a;padding:0 1rem}
+HTML_STYLE = font_face_css() + """
+body{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:2rem auto;max-width:1400px;color:#0f172a;padding:0 1rem}
 h1{font-size:1.6rem;margin-bottom:.3rem}h2{font-size:1.2rem;margin-top:2rem;border-bottom:2px solid #e2e8f0;padding-bottom:.3rem}
 .note{background:#eff6ff;border-left:4px solid #2563eb;padding:.6rem 1rem;margin:1rem 0}
 .kpis{display:flex;flex-wrap:wrap;gap:.8rem}.kpi{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem 1rem;min-width:9rem}
@@ -1419,7 +1420,7 @@ def _add_landscape_figures(doc: Any, landscape: dict[str, Any], figures_dir: Pat
             cid = f"c:{m['application']}|{label}"
             nodes[cid] = DiagramNode(cid, m["application"], f"groupe : {label}" if label else "groupe non lu", "app")
             edges.append(DiagramEdge(tid, cid, group=tid))
-    legend = "En bleu les applications, en vert les topics. " + (
+    legend = "En bleu les applications, en ambre les topics. " + (
         "Pointillé : l'application configure le topic, aucun envoi ni lecture n'a été lu." if config_only else
         "Une flèche va du producteur vers le topic, puis du topic vers chaque consommateur ; une application qui fait les deux figure des deux côtés.")
     if len(topics) > len(shown):

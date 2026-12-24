@@ -16,7 +16,7 @@ from .kafka_landscape import HTML_STYLE, SEVERITY_ORDER
 TITLE = "Vue transverse système — applications, flux et bases partagées"
 NOTE = ("Lecture statique du code et de la configuration : un lien absent ici n'est pas une preuve d'absence. Une application "
         "correspond à un dépôt ; le détail des services et des groupes de consommateurs est dans la vue transverse Kafka.")
-LEGEND = ("En bleu les applications, en vert les topics Kafka, en jaune les bases partagées, en gris les appels HTTP et les "
+LEGEND = ("En bleu les applications, en ambre les topics Kafka, en vert les bases partagées, en gris les appels HTTP et les "
           "dépendances déclarées. Une flèche va de l'émetteur ou de l'appelant vers le destinataire.")
 KIND_FR = {"kafka": "Kafka", "http": "HTTP/REST", "shared_db": "Base partagée", "backstage_depends_on": "Dépendance déclarée"}
 FILTER_JS = """document.querySelectorAll('input.filter').forEach(function(i){i.addEventListener('input',function(){
