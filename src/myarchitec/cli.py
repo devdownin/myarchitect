@@ -988,7 +988,7 @@ def main(argv: list[str] | None = None) -> int:
             "  Démarrer       : myarchitec analyze <repo_ou_dossier> --open  |  myarchitec ui --open  |  myarchitec doctor\n"
             "  Analyser       : pre-audit, spec-discover, dat, kafka-flow, dossier, validate-dossier\n"
             "  Portefeuille   : kafka-landscape, system-landscape, graph\n"
-            "  CI/CD & IA     : impact-pr, setup, mcp, packs, export-issues, supervision-manifest"
+            "  CI/CD & IA     : impact-pr, setup, mcp, packs, export-issues, supervision-candidates, supervision-manifest"
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1316,6 +1316,15 @@ def main(argv: list[str] | None = None) -> int:
     p_kland.add_argument("--no-discover", action="store_true", help="Chaque source est un dépôt, sans découverte.")
     p_kland.add_argument("--exclude", action="append", default=[], help="Motif d'exclusion supplémentaire (répétable).")
     p_kland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_scand = sub.add_parser(
+        "supervision-candidates",
+        help="Propose, sans seuil, les exigences de supervision que l'équipe peut déclarer dans argos-supervision.yaml.",
+    )
+    p_scand.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_scand.add_argument("--out", default=None, help="Dossier où écrire un brouillon commenté par composant.")
+    p_scand.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_scand.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_smf = sub.add_parser(
         "supervision-manifest",
@@ -2022,6 +2031,30 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Spec Export ({res_exp['project_name']}) -> {', '.join(res_exp['formats'])} dans {res_exp['output_dir']}"
             )
+        return 0
+
+    if args.command == "supervision-candidates":
+        from myarchitec.daa.nfr_candidates import propose_supervision_candidates, render_draft, write_drafts
+
+        try:
+            proposed = propose_supervision_candidates(args.source, ref=args.ref)
+            files = write_drafts(proposed, args.out) if args.out else []
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps({**proposed, "files": files}, indent=2, ensure_ascii=False))
+        elif files:
+            print(f"{proposed['count']} exigence(s) candidate(s), à trier et à chiffrer par l'équipe :")
+            for path in files:
+                print(f"- {path}")
+        elif proposed["count"]:
+            print("\n".join(render_draft(c) for c in proposed["components"] if c["candidates"]))
+        else:
+            print("Aucune exigence candidate : rien de ce que Kex sait mesurer n'a été lu dans ce code.")
         return 0
 
     if args.command == "supervision-manifest":

@@ -555,7 +555,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             "configuration (classes de délai, tolérances, rétentions, volumétries, limites Kafka, reprises, "
             "disjoncteurs), avec type, métrique, unité, seuil proposé et source fichier:ligne. Les valeurs "
             "posées au déploiement (#{…}, ${…}) sont signalées. Des candidates, pas des ENF : ni data_source "
-            "ni criticité, un responsable les valide."
+            "ni criticité, un responsable les valide. Avec supervision=true, ajoute les recommandations de "
+            "supervision que Kex saurait mesurer, sans seuil : l'équipe les trie et les chiffre."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -564,14 +565,21 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         ref: str | None = None,
         extra_excludes: list[str] | None = None,
         max_items: int = 200,
+        supervision: bool = False,
     ) -> dict[str, Any]:
         try:
-            return propose_nfr_candidates(
+            result = propose_nfr_candidates(
                 source_path=source_path,
                 ref=ref,
                 extra_excludes=extra_excludes or (),
                 max_items=max_items,
             )
+            if supervision:
+                # Import tardif : le DAA lit déjà ce paquet, et l'analyse complète ne sert qu'ici.
+                from myarchitec.daa.nfr_candidates import propose_supervision_candidates
+
+                result["supervision"] = propose_supervision_candidates(source_path, ref=ref, extra_excludes=extra_excludes or ())
+            return result
         except AuditError as exc:
             return exc.to_dict()
 

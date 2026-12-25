@@ -173,6 +173,9 @@ flowchart TD
   # Flux Kafka d'un dépôt avec nœuds CONSUMER_GROUP explicites, traçage précis par méthode et export DOT
   myarchitec kafka-flow ./mon-projet --out ./audit-output --group groups --trace orders.created --hide-internal --dot
 
+  # Proposer, sans seuil, les exigences de supervision à trier par l'équipe (brouillon commenté)
+  myarchitec supervision-candidates ./mon-projet --out ./candidates
+
   # Exporter puis publier les manifestes de supervision ARGOS (empreinte JCS RFC 8785)
   myarchitec supervision-manifest ./mon-projet --out ./manifests-out
   ```

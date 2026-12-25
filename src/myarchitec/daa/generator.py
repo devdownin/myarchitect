@@ -37,7 +37,7 @@ from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_ru
 
 from .supervision import supervision_advice
 
-SCHEMA_VERSION = "1.6"
+SCHEMA_VERSION = "1.7"
 MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
