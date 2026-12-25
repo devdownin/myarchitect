@@ -193,6 +193,53 @@ Le bloc `nfrs` reste donc **déclaratif**, et `propose_nfr_candidates` l'amorce 
 L'absence de candidate ne prouve pas l'absence d'exigence : une ENF peut vivre dans un document hors
 dépôt ou dans l'outil de déploiement.
 
+## Exigences tirées des recommandations du DAA : `supervision-candidates`
+
+Le DAA recommande quoi surveiller (disponibilité, erreurs, temps de réponse, appels sortants…). Ces
+recommandations ne mesurent rien tant qu'elles restent dans le document. La commande suivante les
+rend sous la forme que Kex sait mesurer :
+
+```bash
+myarchitec supervision-candidates ./mon-projet --out ./candidates
+```
+
+Elle écrit un brouillon `<composant>.nfr-candidates.yaml` par composant, **entièrement en commentaire** :
+posé tel quel dans un dépôt, il ne déclare rien. L'équipe décommente dans `argos-supervision.yaml` les
+exigences qui comptent, puis fixe le seuil, la fenêtre et la criticité. MyArchitec ne les propose pas :
+le code ne les donne pas. L'export refuse une exigence laissée incomplète.
+
+Chaque candidate dit aussi ce qu'il faut faire **avant** : créer la métrique, la faire collecter,
+activer les histogrammes. Une métrique déjà déclarée n'est pas reproposée. Le même résultat s'obtient
+par `propose_nfr_candidates(supervision=true)`, sous la clé `supervision`.
+
+Le vocabulaire est fermé. Avec `data_source: prometheus`, Kex-anHarness ne lit que ces métriques, si
+`kex.agent.argos.prometheus.enabled` est allumé chez lui :
+
+| `metric` | `unit` | `aggregation` |
+|---|---|---|
+| `availability` | `ratio`, `%` | `avg`, `min` |
+| `http_error_rate`, `outbound_error_rate`, `scheduled_task_error_rate` | `ratio`, `%` | `ratio` |
+| `http_latency`, `outbound_latency` | `s`, `ms` | `p50`, `p90`, `p95`, `p99`, `avg` |
+| `db_pool_pending` | `count` | `max`, `avg` |
+| `heap_usage`, `cpu_usage` | `ratio`, `%` | `max`, `avg` |
+| `log_error_count` | `count` | `sum` |
+
+`consumer_time_lag` (`ms`, `max` ou `avg`) passe par `data_source: kafka_explorer` et demande que le
+topic et le groupe soient déclarés dans `kafka.consumes`.
+
+Trois limites :
+
+- Kex lit les noms de **Micrometer**, et ceux d'**OpenTelemetry** pour HTTP seulement. Une application
+  qui mesure autrement (Python, Node.js, Go, `prometheus-net`) voit ces métriques listées comme non
+  proposées, avec la raison ;
+- les **métriques métier** du DAA ne sont pas couvertes ; leur nombre est rendu dans
+  `business_metrics_not_covered` ;
+- le label `job` de Prometheus doit valoir le `component_id`, ou être déclaré dans la configuration de
+  Kex.
+
+`tests/fixtures/prometheus-vocabulary.json` est le même fichier dans les deux dépôts, et chaque côté se
+teste contre lui : un ajout se fait des deux côtés.
+
 ## ENF déclarées : `argos-supervision.yaml` et `extract_nfr_specs` (action A1.3)
 
 Le bloc `nfrs` s'écrit dans `argos-supervision.yaml`, à côté du `catalog-info.yaml` du composant
@@ -293,8 +340,8 @@ docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
 
 ## Ce que Kex-anHarness en fait
 
-La réception est le côté Kex de cette chaîne (paquets `manifest/`, `architecture/`, `proposal/` et
-`metricsync/`, tous éteints par défaut, voir `docs/CONFIGURATION.md` de Kex-anHarness) :
+La réception est le côté Kex de cette chaîne (paquets `manifest/`, `architecture/`, `proposal/`,
+`metricsync/` et `requirement/`, tous éteints par défaut, voir `docs/CONFIGURATION.md` de Kex-anHarness) :
 
 - **réception** par `POST /api/agent/supervision/manifests`, par l'événement et par un rattrapage
   du dépôt au démarrage. L'empreinte est recalculée en Java ; les vecteurs de `manifest_hash.py`
@@ -306,7 +353,9 @@ La réception est le côté Kex de cette chaîne (paquets `manifest/`, `architec
   principal déclaré pour le `spec.owner` du `catalog-info.yaml` (décision D2), jamais appliquée par
   celui qui l'a approuvée ;
 - **application** à Kafka Explorer des ENF `data_source: kafka_explorer` qui correspondent à un
-  modèle de métrique, vérifiée par relecture, reprise sans doublon, puis contrôle de dérive.
+  modèle de métrique, vérifiée par relecture, reprise sans doublon, puis contrôle de dérive ;
+- **mesure** des ENF `data_source: prometheus` du dernier contrat approuvé (paquet `requirement/`), en
+  lecture seule. Une exigence sans mesure exploitable n'est jamais dite tenue.
 
 C'est pourquoi `component_id`, `spec.owner` et `data_source` comptent ici : ils décident qui valide
 et ce qui sera mesuré.

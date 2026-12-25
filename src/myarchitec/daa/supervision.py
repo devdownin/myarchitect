@@ -65,7 +65,7 @@ def _how(table: dict[str, str], apps: Sequence[dict[str, Any]], other: str = "")
     return " ".join(dict.fromkeys(table.get(a["stack"], other) or other for a in apps)).strip()
 
 
-def _apps_of(evidence: str, apps: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+def apps_of(evidence: str, apps: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Les applications qui embarquent le module d'une preuve ``chemin:ligne``."""
     path = evidence.rpartition(":")[0] or evidence
     modules = sorted({m for a in apps for m in a["modules"]}, key=len, reverse=True)
@@ -83,7 +83,7 @@ def _business(k: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[st
     out: dict[str, dict[str, Any]] = {}
 
     def add(name: str, kind: str, question: str, component: str, evidence: str) -> None:
-        owners = _apps_of(evidence, apps)
+        owners = apps_of(evidence, apps)
         # Le nom de l'application sépare deux services qui écrivent la même ressource.
         prefix = _slug(owners[0]["name"]) if len(owners) == 1 else _slug(k["project_name"])
         full = f"{prefix}.{name}"
@@ -131,10 +131,10 @@ def _indicators(k: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[
     out: list[dict[str, Any]] = []
 
     def owners(evidences: Sequence[str]) -> list[dict[str, Any]]:
-        names = {a["name"] for e in evidences for a in _apps_of(e, apps)}
+        names = {a["name"] for e in evidences for a in apps_of(e, apps)}
         return [a for a in apps if a["name"] in names]
 
-    def add(subject: str, concerned: Sequence[dict[str, Any]], sets: Sequence[str], indicator: Callable[[str], str], fallback: str, alert: str, first_look: str) -> None:
+    def add(key: str, subject: str, concerned: Sequence[dict[str, Any]], sets: Sequence[str], indicator: Callable[[str], str], fallback: str, alert: str, first_look: str) -> None:
         if not concerned:
             return
         names = {a["name"]: next((metrics[s, a["name"]] for s in sets if (s, a["name"]) in metrics), None) for a in concerned}
@@ -144,39 +144,39 @@ def _indicators(k: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[
         parts = [(ready, "collecté"), (kept, "mesuré, collecte non lue"), (missing, "**à créer**")]
         said = [(n, text) for n, text in parts if n]
         known = list(dict.fromkeys(m for m in names.values() if m))
-        out.append({"subject": subject, "indicator": " ; ".join(indicator(m) for m in known) or fallback, "apps": [a["name"] for a in concerned],
+        out.append({"key": key, "subject": subject, "indicator": " ; ".join(indicator(m) for m in known) or fallback, "apps": [a["name"] for a in concerned],
                     "status": said[0][1] if len(said) == 1 else " ; ".join(f"{text} ({len(n)})" for n, text in said), "alert": alert, "first_look": first_look})
 
     healthy = [a for a in apps if a["observability"]["health"]]
     if i["endpoints"] or healthy or i["messages"] or i["jobs"]:
-        out.append({"subject": "Disponibilité", "indicator": "contrôle de santé, interrogé de l'extérieur", "apps": [a["name"] for a in apps],
+        out.append({"key": "availability", "subject": "Disponibilité", "indicator": "contrôle de santé, interrogé de l'extérieur", "apps": [a["name"] for a in apps],
                     "status": "route de santé lue" if len(healthy) == len(apps) else "**à créer**" if not healthy else f"route de santé lue ({len(healthy)}) ; **à créer** ({len(apps) - len(healthy)})",
                     "alert": "plusieurs échecs de suite", "first_look": "dernier déploiement, puis base et dépendances"})
     http = owners([e["evidence"] for e in i["endpoints"]])
     http_sets = ("HTTP entrant", "HTTP", "Django")
-    add("Erreurs HTTP", http, http_sets, lambda m: f"part des réponses 5xx de `{m}`", "part des réponses 5xx, par route",
+    add("http_errors", "Erreurs HTTP", http, http_sets, lambda m: f"part des réponses 5xx de `{m}`", "part des réponses 5xx, par route",
         "la part dépasse l'objectif de service", "journaux d'erreur de la route touchée")
-    add("Temps de réponse", http, http_sets, lambda m: f"95e centile de `{m}`, par route", "95e centile de la durée, par route",
+    add("http_latency", "Temps de réponse", http, http_sets, lambda m: f"95e centile de `{m}`, par route", "95e centile de la durée, par route",
         "le 95e centile dépasse l'objectif de service", "attente de connexion à la base, puis appels sortants")
     bases = [d for d in i["datastores"] if _RELATIONAL.search(d["name"])]
     # Un simple script de déploiement cite la base sans l'utiliser : seule une application lue compte.
     pooled = [a for a in apps if "Pool de connexions" in a.get("set_names", [])]
     base_apps = pooled or (owners([f"{f}:1" for d in bases for f in d["evidence_files"] if not re.search(r"(?:^|/)(?:k8s|charts|deploy|docker)/|compose", f)]) if bases else [])
-    add("Connexions à la base", base_apps, ("Pool de connexions", "Django"),
+    add("db_pool", "Connexions à la base", base_apps, ("Pool de connexions", "Django"),
         lambda m: "`hikaricp.connections.pending` et `hikaricp.connections.active`" if m.startswith(("jdbc", "hikari")) else f"`{m}`",
         "connexions actives et en attente", "des demandes restent en attente de connexion", "requêtes lentes, transactions longues")
     consumers = [m for m in i["messages"] if _CONSUMER.search(f"{m['kind']} {m['component'] or ''}")]
-    add("Retard de consommation", owners([m["evidence"] for m in consumers]), ("Kafka", "RabbitMQ", "JMS"),
+    add("consumer_lag", "Retard de consommation", owners([m["evidence"] for m in consumers]), ("Kafka", "RabbitMQ", "JMS"),
         lambda m: "`kafka.consumer.fetch.manager.records.lag`" if m.startswith("kafka") else f"`{m}`", "messages en attente, par file ou topic",
         "le retard augmente sans redescendre", "erreurs du consommateur, message rejoué en boucle")
-    add("Traitements planifiés", owners([j["evidence"] for j in i["jobs"]]), ("Tâches planifiées", "Spring Batch"), lambda m: f"`{m}`",
+    add("jobs", "Traitements planifiés", owners([j["evidence"] for j in i["jobs"]]), ("Tâches planifiées", "Spring Batch"), lambda m: f"`{m}`",
         "date du dernier succès et durée", "aucun succès depuis plus d'une période", "journal du dernier passage")
-    add("Appels sortants", owners([f"{o['path']}:{o['line']}" for o in i["outbound"]]), ("HTTP sortant", "Clients Feign", "HTTP", "Resilience4j"),
+    add("outbound", "Appels sortants", owners([f"{o['path']}:{o['line']}" for o in i["outbound"]]), ("HTTP sortant", "Clients Feign", "HTTP", "Resilience4j"),
         lambda m: f"erreurs et durée de `{m}`", "erreurs et durée, par système appelé", "les erreurs ou la durée s'écartent de l'habitude", "état du système appelé, délais d'attente")
     runtime = [a for a in apps if a["stack"]]
-    add("Mémoire et processeur", runtime, ("JVM", "JVM et système", "Processus et .NET", "Moteur .NET", "Processus et Python", "Processus et Node.js", "Processus et Go", "MicroProfile"),
+    add("runtime", "Mémoire et processeur", runtime, ("JVM", "JVM et système", "Processus et .NET", "Moteur .NET", "Processus et Python", "Processus et Node.js", "Processus et Go", "MicroProfile"),
         lambda m: f"`{m}` et processeur", "mémoire et processeur du processus", "la mémoire reste haute après nettoyage", "volume traité, puis fuite depuis le dernier déploiement")
-    add("Erreurs dans les journaux", runtime, ("Journaux",), lambda m: f"`{m}` au niveau `error`", "nombre d'erreurs par composant",
+    add("log_errors", "Erreurs dans les journaux", runtime, ("Journaux",), lambda m: f"`{m}` au niveau `error`", "nombre d'erreurs par composant",
         "le nombre s'écarte de l'habitude", "première erreur de la série")
     return out
 
@@ -251,14 +251,14 @@ def _actions(k: dict[str, Any], apps: Sequence[dict[str, Any]], business: Sequen
     if platform["workloads"] and not platform["probes"]:
         add("Déclarer les sondes Kubernetes", "Des déploiements sont décrits sans sonde : un conteneur bloqué continue de recevoir des requêtes.", apps,
             "`readinessProbe` sur la disponibilité, `livenessProbe` sur la vivacité seule, sans y tester la base.", platform["workloads"][0])
-    served = {a["name"] for e in i["endpoints"] for a in _apps_of(e["evidence"], apps)}
+    served = {a["name"] for e in i["endpoints"] for a in apps_of(e["evidence"], apps)}
     flat = [a for a in apps if a["stack"] == "spring" and a["name"] in served and a["sets"] and not a["observability"]["histograms"]]
     add("Activer les histogrammes de durée", "Sans eux, le temps de réponse n'est connu qu'en moyenne et en maximum, pas au 95e centile.", flat,
         "`management.metrics.distribution.percentiles-histogram.http.server.requests=true`.")
     if len(apps) > 1 or i["outbound"] or i["messages"] or k["service_links"]:
         # Un serveur de configuration ou d'annuaire n'est pas sur le chemin d'une requête métier.
         sites = [*(e["evidence"] for e in i["endpoints"]), *(x["evidence"] for x in i["messages"]), *(f"{o['path']}:{o['line']}" for o in i["outbound"])]
-        on_path = {a["name"] for e in sites for a in _apps_of(e, apps)}
+        on_path = {a["name"] for e in sites for a in apps_of(e, apps)}
         blind = [a for a in apps if a["name"] in on_path and not a["observability"]["traces"]]
         add("Suivre une requête d'un système à l'autre", "L'application échange avec d'autres systèmes, et aucune trace distribuée n'a été lue.", blind, _how(_TRACES, blind, _OTHER_TRACES))
     plain = [a for a in apps if not a["observability"]["logs"]]
@@ -304,4 +304,4 @@ def supervision_advice(k: dict[str, Any]) -> dict[str, Any]:
             "indicators": _indicators(k, apps), "business": business}
 
 
-__all__ = ["supervision_advice"]
+__all__ = ["apps_of", "supervision_advice"]
