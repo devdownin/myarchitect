@@ -54,6 +54,9 @@ class EvidenceLinker:
     forge: Forge
     commit: str
     files: frozenset[str] = field(repr=False)
+    # Le chemin du dossier analysé dans le dépôt (« services/billing/ »), vide à la racine : les preuves
+    # sont relatives au dossier analysé, la forge attend un chemin depuis la racine.
+    prefix: str = ""
 
     def url(self, ref: str) -> str | None:
         m = _REF_RE.match(ref.strip())
@@ -67,6 +70,7 @@ class EvidenceLinker:
         if path not in self.files:
             return None
         a, b = m["a"], m["b"]
+        path = self.prefix + path
         safe = quote(path)
         if self.forge == "azure":
             lines = f"&line={a}&lineEnd={int(b or a) + 1}&lineStartColumn=1&lineEndColumn=1" if a else ""
@@ -107,10 +111,12 @@ def build_linker(root: Path, commit: str, *, repository_url: str | None = None, 
         seen = _run_git(root, ["branch", "-r", "--contains", commit, "--format=%(refname)"], timeout_sec=30)
         if seen.returncode != 0 or not seen.stdout.strip():
             return None
-    listed = _run_git(root, ["ls-tree", "-r", "--name-only", "-z", "--full-tree", commit], timeout_sec=60)
+    # Sans --full-tree : les fichiers du dossier analysé, relatifs à lui, comme le sont les preuves.
+    listed = _run_git(root, ["ls-tree", "-r", "--name-only", "-z", commit], timeout_sec=60)
     if listed.returncode != 0:
         return None
     files = set(filter(None, listed.stdout.split("\0")))
     if working_tree:  # un fichier modifié localement n'a plus les mêmes lignes que le commit
-        files -= set(_run_git(root, ["diff", "--name-only", "-z", "HEAD"], timeout_sec=60).stdout.split("\0"))
-    return EvidenceLinker(base, kind, commit, frozenset(files))
+        files -= set(_run_git(root, ["diff", "--relative", "--name-only", "-z", "HEAD"], timeout_sec=60).stdout.split("\0"))
+    prefix = _run_git(root, ["rev-parse", "--show-prefix"], timeout_sec=5).stdout.strip()
+    return EvidenceLinker(base, kind, commit, frozenset(files), prefix)

@@ -160,7 +160,8 @@ class _Components:
 def _old_spans(root: Path, base: str, change: FileChange) -> list[Span]:
     if not change.old_path or change.status == "added":
         return []
-    proc = _git(root, ["show", f"{base}:{change.old_path}"])
+    # « ./ » : relatif au dossier analysé, qui peut être un sous-dossier du dépôt (diff en --relative).
+    proc = _git(root, ["show", f"{base}:./{change.old_path}"])
     if proc.returncode != 0:
         return []
     lang = _language(change.old_path)
@@ -202,6 +203,7 @@ def analyze_commit_impact(
             "commit_impact compare deux commits : il lui faut un dépôt Git local (cloner d'abord un dépôt distant).",
             {"source_kind": str(kind)},
         )
+    # Le dossier analysé ; git y trouve son dépôt, et --relative y ramène les chemins du diff.
     git_root = Path(descriptor.resolved_root)
     sha = descriptor.commit or ""
     parents = _git(git_root, ["rev-list", "--parents", "-n", "1", sha]).stdout.split()[1:]
@@ -222,7 +224,9 @@ def analyze_commit_impact(
         empty = _git(git_root, ["hash-object", "-t", "tree", "--stdin"])
         base_sha, base_rule = empty.stdout.strip(), "commit racine : arbre vide"
 
-    diff = _git(git_root, ["diff", "--no-color", "--no-ext-diff", "--unified=0", "-M", base_sha, sha], timeout=300)
+    # --relative : les chemins du sous-dossier analysé, relatifs à lui, comme ceux du graphe du commit.
+    diff = _git(git_root, ["diff", "--relative", "--no-color", "--no-ext-diff", "--unified=0", "-M", base_sha, sha],
+                timeout=300)
     if diff.returncode != 0:
         raise AuditError(ErrorCode.INTERNAL_ERROR, "git diff a échoué.", {"stderr": diff.stderr.strip()[:500]})
     changes = parse_unified_diff(diff.stdout)

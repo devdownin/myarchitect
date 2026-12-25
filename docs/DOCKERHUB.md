@@ -103,7 +103,7 @@ docker run --rm -p 8090:8090 \
 
 | Élément | Détail |
 |---|---|
-| **`/workspace`** | Dépôt Git ou dossier source à analyser — montage recommandé en lecture seule (`:ro`) |
+| **`/workspace`** | Dépôt Git ou dossier source à analyser — montage recommandé en lecture seule (`:ro`). Pour un seul service d'un monorepo, montez le dépôt et visez son sous-dossier (`analyze /workspace/services/billing`) : il est audité seul, au commit du dépôt |
 | **`/audit-output`** | Répertoire de sortie des livrables (`.docx`, `.pdf`, `.html`, `.json`, `.md`, `evidence/`) |
 | **Port `8090`** | Serveur MCP Streamable HTTP et galerie de rapports `/reports/` |
 | **Utilisateur** | `auditor` (non-root) |

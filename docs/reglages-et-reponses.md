@@ -1,6 +1,6 @@
 # Réglages, réponses humaines et synthèse
 
-Deux fichiers facultatifs, à la racine du dépôt analysé, suffisent pour des documents complets et reproductibles. MyArchitec les lit, il ne les modifie jamais.
+Deux fichiers facultatifs, à la racine du dossier analysé (celle du sous-dossier quand on audite un service d'un monorepo), suffisent pour des documents complets et reproductibles. MyArchitec les lit, il ne les modifie jamais.
 
 | Fichier | Rôle |
 |---|---|

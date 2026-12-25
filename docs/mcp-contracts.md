@@ -42,6 +42,10 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 - **Permission :** `read_only` (aucune écriture dans le dépôt ou dossier audité, aucune exécution de build/code du projet).
 - **Entrypoint :** `myarchitec-repo-mcp` (`python -m myarchitec.repo_mcp`).
 
+### Source analysée : `SourceDescriptor`
+
+`resolved_root` est le dossier analysé, toujours celui que désigne `source_path`. Pour un sous-dossier suivi d'un dépôt Git, `git_root` donne la racine du dépôt (absente sinon) : le commit, la branche et l'historique sont ceux du dépôt, mais l'inventaire, les copies isolées, les hotspots, la co-évolution, l'impact de commit et les liens de preuve restent bornés au sous-dossier. Les chemins cités sont relatifs à `resolved_root` ; un lien de preuve vers la forge y ajoute le chemin du sous-dossier dans le dépôt.
+
 ### Outils exposés
 
 | Outil | Statut | Entrées principales | Sortie principale | Limites / Notes |

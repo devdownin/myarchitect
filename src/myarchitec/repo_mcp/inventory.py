@@ -362,7 +362,7 @@ def _collect_git_hotspots(
     max_hotspots: int,
 ) -> list[dict[str, Any]]:
     proc = subprocess.run(
-        ["git", "log", "--format=", "--name-only", "-n", "500"],
+        ["git", "log", "--relative", "--format=", "--name-only", "-n", "500"],
         cwd=git_root,
         capture_output=True,
         text=True,
