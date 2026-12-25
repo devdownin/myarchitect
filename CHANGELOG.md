@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.9.0] — Non publié
 
 ### Ajouté
+- **Vues des projets.** Quand les projets sont nombreux, le Studio (onglets Projets et Portefeuille SI) et la page d'accueil d'un portefeuille les organisent par répertoires, en gardant l'arborescence analysée, par langage principal, par socle technique, par application ou par verdict. Chaque groupe se replie sur son bilan : nombre de projets, score moyen, NO-GO, constats critiques, reste à instruire. L'onglet Projets s'affiche en cartes ou en liste, filtre par langage et garde la vue choisie, aussi dans l'adresse de la page. Voir `docs/parcours-utilisation.md`.
+- L'inventaire reconnaît PHP, Ruby, Rust, Scala, Swift, Dart, C/C++ et COBOL.
 - **Cohérence entre dépôts.** Le dossier d'application compare les versions de chaque dépôt à une cible déclarée (`myarchitec.coherence.yml`) ou à celle de la majorité, et signale les bases partagées, les clés étrangères entre dépôts et les appels en boucle, avec leurs preuves. Un écart s'accepte avec un motif et une date de revue. Pas de note globale ; ni le score ni le verdict CAT ne changent. Voir `docs/coherence-multi-depots.md`.
 - **Liens RabbitMQ entre dépôts** dans la vue système et le dossier d'application, et appels HTTP dont l'adresse est assemblée dans le code.
 - **DAA : une phrase à retenir par tableau.** Une fois le DAA généré, le plan de lecture donne ses tableaux de trois lignes ou plus ; le LLM dit en une phrase ce que chacun montre (lecture `takeaway`). La phrase cite le code et disparaît dès que son tableau change. Sans elle, le DAA ne change pas. `daa-knowledge.json` passe au schéma `1.6` (clé `tables`).
@@ -52,6 +54,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- Studio : un projet rangé dans un sous-dossier d'un portefeuille (`equipe/projet`) n'apparaissait pas. Deux projets de même nom rangés dans des dossiers différents ne forment plus une fausse tendance.
 - **Vue système et dossier d'application donnent les mêmes liens HTTP.** La vue système lisait aussi les tests et ignorait les relais `lb://` ; le dossier d'application perdait les dépôts sans manifeste (Go, par exemple).
 - **Base partagée signalée à tort** quand deux services ont une base du même nom sur deux serveurs. Les adresses Oracle et SQL Server sont désormais lues.
 - Dossier d'application : une base relationnelle dont seul le pilote figure dans les dépendances n'est plus annoncée comme employée. Le dossier dit qu'elle est déclarée, sans accès lu. Le schéma C4 des conteneurs du DAT ne relie plus un tel service à la base.

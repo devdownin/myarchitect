@@ -9,8 +9,36 @@ from pathlib import Path
 from typing import Any
 
 from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score
+from myarchitec.common.project import PLACES_FILENAME, PROJECTS_DIR
 from myarchitec.common.visual_theme import font_face_css
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
+from myarchitec.report_mcp.project_views import project_profile, source_segments
+
+# Un portefeuille garde l'arborescence des dépôts, jusqu'à quatre dossiers, sous `projets/` ; leurs livrables sont un cran plus bas.
+_PORTFOLIO_DEPTH = 5
+
+
+def _too_deep(folders: Sequence[str], max_depth: int = 3) -> bool:
+    """Vrai pour une copie enfouie (sauvegarde), faux pour un projet rangé dans un portefeuille."""
+    if PROJECTS_DIR in folders:
+        return len(folders) - folders.index(PROJECTS_DIR) - 1 > _PORTFOLIO_DEPTH
+    return len(folders) > max_depth
+
+
+def _application_of(root: Path, rel_dir: str, cache: dict[Path, dict[str, Any]]) -> str | None:
+    """L'application à laquelle l'analyse du portefeuille a rattaché ce projet."""
+    base, found, name = f"/{rel_dir}".partition(f"/{PROJECTS_DIR}/")
+    if not found:
+        return None
+    path = root / base.strip("/") / PLACES_FILENAME
+    if path not in cache:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        cache[path] = raw if isinstance(raw, dict) else {}
+    place = cache[path].get(name)
+    return str(place["application"]) if isinstance(place, dict) and place.get("application") else None
 
 
 def _rel_posix(path: Path, root: Path) -> str | None:
@@ -79,7 +107,7 @@ def _iter_results_files(root: Path, max_depth: int = 3) -> list[Path]:
         except ValueError:
             continue
         # Ignorer work/ ou backup profonds (> max_depth sous-dossiers)
-        if len(rel_parts) - 1 > max_depth or "work" in rel_parts:
+        if _too_deep(rel_parts[:-1], max_depth) or "work" in rel_parts:
             continue
         found.append(path)
     return sorted(found, key=lambda p: p.as_posix().lower())
@@ -200,6 +228,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "kafka_html_rel": kafka_html_rel,
                 "kafka_md_rel": kafka_md_rel,
                 "argos_present": argos_present,
+                **project_profile(data, rel_dir, str(meta.get("project") or proj_dir.name)),
             }
         )
 
@@ -212,7 +241,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
             rel_parts = spec_dir.relative_to(root).parts
         except ValueError:
             continue
-        if len(rel_parts) > 3:
+        if _too_deep(rel_parts):
             continue
         rel_dir = "." if spec_dir == root else spec_dir.relative_to(root).as_posix()
         projects.append(
@@ -267,7 +296,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
             rel_parts = d_dir.relative_to(root).parts
         except ValueError:
             continue
-        if len(rel_parts) > 3:
+        if _too_deep(rel_parts):
             continue
         try:
             d_data = json.loads(dat_json.read_text(encoding="utf-8"))
@@ -321,6 +350,11 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
             }
         )
 
+    places: dict[Path, dict[str, Any]] = {}
+    for p in projects:
+        p["application"] = _application_of(root, p["rel_dir"], places)
+        # Sans audit, l'emplacement des livrables tient lieu d'emplacement du code.
+        p.setdefault("source_segments", source_segments("", p["rel_dir"], p["project"]))
     projects.sort(key=lambda p: (p["audit_date"] or "", p["project"].lower()), reverse=True)
     return projects
 
@@ -482,6 +516,21 @@ def _count_stale_nodes_in_dir(proj_dir: Path) -> int:
         return 0
 
 
+def _split_homonyms(by_slug: dict[str, list[dict[str, Any]]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Dans un portefeuille, `a/api` et `b/api` sont deux projets : leurs scores ne forment pas une tendance."""
+    out: list[tuple[str, list[dict[str, Any]]]] = []
+    for slug, points in sorted(by_slug.items()):
+        named: dict[str, list[dict[str, Any]]] = {}
+        for p in points:
+            named.setdefault(f"/{p['rel_dir']}".partition(f"/{PROJECTS_DIR}/")[2], []).append(p)
+        if len(named.keys() - {""}) < 2:
+            out.append((slug, points))
+            continue
+        for name, mine in sorted(named.items()):
+            out.append((slug, [{**p, "project": f"{p['project']} ({name})"} for p in mine] if name else mine))
+    return out
+
+
 def build_project_history(
     reports_root: str | Path,
     *,
@@ -530,7 +579,7 @@ def build_project_history(
         )
 
     series: list[dict[str, Any]] = []
-    for slug, points in sorted(by_slug.items()):
+    for slug, points in _split_homonyms(by_slug):
         points.sort(key=lambda p: (p["audit_date"], p["audit_id"], p["rel_dir"]))
         latest = points[-1]
         first = points[0]
