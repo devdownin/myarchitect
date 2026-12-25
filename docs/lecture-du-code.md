@@ -115,6 +115,8 @@ applications:
   Boutique: [shop-front, shop-orders, shop-delivery]
 ```
 
+Le dossier compare aussi les dépôts entre eux : voir [Cohérence entre dépôts](coherence-multi-depots.md).
+
 ## Choisir un budget de lecture
 
 `get_reading_plan(depth=...)`, ou `myarchitec code-notes ... --plan --depth quick`, fixe ce que l'agent est invité à lire :

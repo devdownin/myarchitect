@@ -12,7 +12,7 @@ from myarchitec.common.llm_usage import record_usage
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
-from .application_map import KIND_FR, application_view, map_root, outages, source_label
+from .application_map import KIND_FR, application_view, map_root, outages, repositories_of, source_label
 from .reading_plan import source_reader
 
 _TELLING = ("purpose", "exchange", "flow", "rule", "decision", "risk", "error", "security", "data", "component", "operation", "term", "usecase", "strategy", "external", "scenario")
@@ -35,7 +35,7 @@ def story_brief(source_path: str | Path, output_dir: str | Path, *, application:
     folder = Path(output_dir).expanduser()
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         read = source_reader(Path(root))
-        amap = map_root(Path(root), label=source_label(source_path), folders=[folder])
+        amap = map_root(Path(root), label=source_label(source_path), folders=[folder], repositories=repositories_of(source_path))
         name = _pick(amap, application)
         view = application_view(amap, name) if name else {"parts": amap["parts"], "links": amap["links"]}
         notes, _stale = current_notes(load_notes(folder), read)
@@ -73,7 +73,7 @@ def record_application_story(source_path: str | Path, output_dir: str | Path, ch
     folder = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         read = source_reader(Path(root))
-        amap = map_root(Path(root), label=source_label(source_path), folders=[folder])
+        amap = map_root(Path(root), label=source_label(source_path), folders=[folder], repositories=repositories_of(source_path))
         name = _pick(amap, application)
         notes, _stale = current_notes(load_notes(folder), read)
         result = record_story(folder, chapters, read, notes=notes, parts=[p["name"] for p in amap["parts"]],

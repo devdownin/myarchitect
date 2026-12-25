@@ -7,7 +7,7 @@ réunis, et ``myarchitec.applications.yml`` a le dernier mot.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 import re
 from typing import Any
@@ -21,12 +21,14 @@ from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 from .db_access import is_test_path, split_declared
 from .kafka_flow import extract_kafka_flow
 from .kafka_landscape import discover_repositories
+from .rabbit_links import extract_rabbit_links
 from .service_links import extract_service_links
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
 
 APPLICATIONS_FILENAME = "myarchitec.applications.yml"
-KIND_FR = {"http": "appel HTTP", "kafka": "message Kafka", "database": "base partagée"}
+KIND_FR = {"http": "appel HTTP", "kafka": "message Kafka", "rabbitmq": "message RabbitMQ", "database": "base partagée"}
+MESSAGES = frozenset({"kafka", "rabbitmq"})
 INFRA_RE = re.compile(r"(?:^|[-_/])(?:config|discovery|admin|eureka|registry)[-_]?(?:server|service)?$", re.I)
 _PATH_LITERAL_RE = re.compile(r"[\"'`](?:https?://[^/\"'`]+)?(/?[\w{}$.:*-]+(?:/[\w{}$.:*-]+)+|/[\w-]+)/?(?:\?[^\"'`]*)?[\"'`]")
 
@@ -95,7 +97,7 @@ def _fallbacks(root: Path, folder: str, sites: Sequence[str], extra_excludes: Se
 def outages(parts: Sequence[dict[str, Any]], links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Qui est touché quand une partie s'arrête, déduit du sens des échanges ; les arrêts les plus larges d'abord.
 
-    Un appel HTTP échoue chez l'appelant. Un consommateur Kafka ne reçoit plus rien, un producteur ne remarque rien.
+    Un appel HTTP échoue chez l'appelant. Un consommateur de messages ne reçoit plus rien, un producteur ne remarque rien.
     Une base commune n'est pas arrêtée avec le dépôt qui s'en sert.
     """
     callers: dict[str, list[dict[str, Any]]] = {}
@@ -105,8 +107,8 @@ def outages(parts: Sequence[dict[str, Any]], links: Sequence[dict[str, Any]]) ->
     out = []
     for name in (p["name"] for p in parts):
         failing = [{"name": x["source"], "fallback": x.get("fallback") or []} for x in callers.get(name, [])]
-        starved = [{"name": x["target"], "label": x["label"]} for x in links if x["kind"] == "kafka" and x["source"] == name]
-        waiting = [x["label"] for x in links if x["kind"] == "kafka" and x["target"] == name]
+        starved = [{"name": x["target"], "label": x["label"]} for x in links if x["kind"] in MESSAGES and x["source"] == name]
+        waiting = [x["label"] for x in links if x["kind"] in MESSAGES and x["target"] == name]
         direct = {x["name"] for x in (*failing, *starved)}
         reached, queue = {name, *direct}, [x["name"] for x in failing]
         while queue:
@@ -136,14 +138,24 @@ def _span(item: dict[str, Any]) -> str:
     return f"{item['path']}:{start}-{max(start, int(item.get('end_line') or start))}"
 
 
-def _parts(root: Path, extra_excludes: Sequence[str], label: str) -> list[dict[str, Any]]:
-    repos = discover_repositories(root)
+def repositories_of(source_path: str | Path) -> dict[str, bool]:
+    """Dépôts d'un dossier local, en chemins relatifs, et vrai pour ceux qui portent un ``.git``. À lire avant l'isolement : la copie perd les ``.git`` qui font reconnaître un dépôt sans manifeste."""
+    local = Path(str(source_path)).expanduser()
+    if not local.is_dir():
+        return {}
+    base = local.resolve()
+    return {r.resolve().relative_to(base).as_posix(): (r / ".git").exists() for r in discover_repositories(base)}
+
+
+def _parts(root: Path, extra_excludes: Sequence[str], label: str, repositories: Mapping[str, bool]) -> list[dict[str, Any]]:
+    known = [root / r for r in repositories]
+    repos = known if known and all(r.is_dir() for r in known) else discover_repositories(root)
     alone = len(repos) == 1
     out: list[dict[str, Any]] = []
     for repo in repos:
         base = "" if repo.resolve() == root.resolve() else repo.relative_to(root).as_posix()
         try:
-            apps = discover_project_topology(repo, extra_excludes=extra_excludes)["applications"]
+            apps = discover_project_topology(repo, extra_excludes=extra_excludes, single_repository=repositories.get(base or ".", False))["applications"]
         except AuditError:
             apps = []
         run = [a for a in apps if a.get("role") not in ("test", "library")]
@@ -219,9 +231,11 @@ def _groups(root: Path, parts: list[dict[str, Any]], links: list[dict[str, Any]]
     return out
 
 
-def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
+def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra_excludes: Sequence[str] = (),
+             repositories: Mapping[str, bool] | None = None) -> dict[str, Any]:
+    """``repositories`` : voir ``repositories_of``, à fournir quand ``root`` est une copie."""
     label = label or root.name
-    parts = _parts(root, extra_excludes, label)
+    parts = _parts(root, extra_excludes, label, repositories or {})
     if len(parts) < 2:
         return {"parts": parts, "links": [], "applications": []}
     by_path = sorted((p for p in parts if p["path"] != "."), key=lambda p: -len(p["path"]))
@@ -244,7 +258,7 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
         labels = [f"`{ep['details'].get('route')}`" for ep in hits.values()]
         if relayed := _relayed(root, x["sites"]):
             labels.append(f"relais de {', '.join(f'`{p}`' for p in relayed)}")
-        links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or x["protocol"], "relay": bool(relayed),
+        links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or x["protocol"] + (", adresse assemblée dans le code" if x["assembled"] else ""), "relay": bool(relayed),
                       "fallback": _fallbacks(root, folder_of[x["source"]], [f"{s['path']}:{s['line']}" for s in x["sites"]], extra_excludes),
                       "sends": [f"{s['path']}:{s['line']}" for s in (code or x["sites"])][:3], "receives": list(hits)[:3]})
     sites: dict[tuple[str, str, bool], list[str]] = {}
@@ -281,6 +295,9 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
             for b in sorted(takes[topic] - {a}):
                 links.append({"source": a, "target": b, "kind": "kafka", "label": f"topic `{topic}`", "sends": sites.get((a, topic, False), [])[:3],
                               "receives": (sites.get((b, topic, True)) or group_sites.get((b, topic), []))[:3]})
+    folder_map = {p["name"]: [root / p["path"]] for p in parts if p["path"] != "."}
+    links += [{"source": x["source"], "target": x["target"], "kind": "rabbitmq", "label": f"file `{x['queue']}`", "sends": x["sends"][:3], "receives": x["receives"]}
+              for x in extract_rabbit_links(folder_map, extra_excludes, {n: f"{folder_of[n]}/" for n in folder_map})]
     # Une base commune relie deux parties sans qu'aucune n'appelle l'autre : le couplage le plus facile à oublier.
     stores: dict[str, dict[str, str]] = {}
     for s in flow.get("services") or []:
@@ -304,7 +321,7 @@ def source_label(source_path: str | Path) -> str:
 def build_application_map(source_path: str | Path, *, ref: str | None = None, folders: Sequence[Path] = (), extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
     """``{"parts", "links", "applications"}`` d'un dossier de dépôts ou d'un dépôt à plusieurs modules."""
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
-        return map_root(Path(root), label=source_label(source_path), folders=folders, extra_excludes=extra_excludes)
+        return map_root(Path(root), label=source_label(source_path), folders=folders, extra_excludes=extra_excludes, repositories=repositories_of(source_path))
 
 
 def application_view(amap: dict[str, Any], name: str) -> dict[str, Any]:
@@ -316,4 +333,4 @@ def application_view(amap: dict[str, Any], name: str) -> dict[str, Any]:
             "outside": [x for x in amap["links"] if (x["source"] in inside) != (x["target"] in inside)]}
 
 
-__all__ = ["APPLICATIONS_FILENAME", "INFRA_RE", "KIND_FR", "application_view", "build_application_map", "map_root", "outages", "source_label"]
+__all__ = ["APPLICATIONS_FILENAME", "INFRA_RE", "KIND_FR", "MESSAGES", "application_view", "build_application_map", "map_root", "outages", "repositories_of", "source_label"]

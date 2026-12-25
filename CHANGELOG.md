@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.9.0] — Non publié
 
 ### Ajouté
+- **Cohérence entre dépôts.** Le dossier d'application compare les versions de chaque dépôt à une cible déclarée (`myarchitec.coherence.yml`) ou à celle de la majorité, et signale les bases partagées, les clés étrangères entre dépôts et les appels en boucle, avec leurs preuves. Un écart s'accepte avec un motif et une date de revue. Pas de note globale ; ni le score ni le verdict CAT ne changent. Voir `docs/coherence-multi-depots.md`.
+- **Liens RabbitMQ entre dépôts** dans la vue système et le dossier d'application, et appels HTTP dont l'adresse est assemblée dans le code.
 - **DAA : une phrase à retenir par tableau.** Une fois le DAA généré, le plan de lecture donne ses tableaux de trois lignes ou plus ; le LLM dit en une phrase ce que chacun montre (lecture `takeaway`). La phrase cite le code et disparaît dès que son tableau change. Sans elle, le DAA ne change pas. `daa-knowledge.json` passe au schéma `1.6` (clé `tables`).
 - **Dossier d'application : « Si un dépôt s'arrête ».** Pour chaque dépôt : qui l'appelle, qui ne reçoit plus ses messages, qui est touché par ricochet, et le repli ou le disjoncteur lu autour des appels. Les lectures du LLM sur chaque échange y sont reprises. `get_story_brief` donne la même matière dans `if_stopped`.
 - **DAT : la lecture du code étoffe aussi les chapitres 1, 2, 5, 8, 10, 11 et 12.** Objet et usages, contraintes imposées par le code, échanges et données de chaque bloc, règles communes (persistance, erreurs, résilience, configuration…), scénarios de qualité, points d'attention et vocabulaire métier. Trois natures de lecture s'ajoutent : `constraint`, `concept` et `quality` ; le plan demande enfin `data` et `risk`.
@@ -50,6 +52,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- **Vue système et dossier d'application donnent les mêmes liens HTTP.** La vue système lisait aussi les tests et ignorait les relais `lb://` ; le dossier d'application perdait les dépôts sans manifeste (Go, par exemple).
+- **Base partagée signalée à tort** quand deux services ont une base du même nom sur deux serveurs. Les adresses Oracle et SQL Server sont désormais lues.
 - Dossier d'application : une base relationnelle dont seul le pilote figure dans les dépendances n'est plus annoncée comme employée. Le dossier dit qu'elle est déclarée, sans accès lu. Le schéma C4 des conteneurs du DAT ne relie plus un tel service à la base.
 - Contrats des outils MCP : les titres automatiques des paramètres, de retour avec `mcp` 2.3.0, sont de nouveau retirés.
 - **Export PDF dans les conteneurs.** Le pré-audit isolé (`--convert-pdf`) ne rendait aucun PDF et ne le disait pas : LibreOffice voulait écrire dans un dossier en lecture seule. Deux exports simultanés n'en rendaient parfois qu'un. Un PDF manquant est maintenant signalé, avec sa cause, dans la CLI et dans `limitations` de `run_pre_audit`.
