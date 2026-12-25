@@ -18,18 +18,20 @@ from .landscape_page import DARK_BUTTON, DARK_JS, HTML_STYLE
 TITLE = "Vue transverse système — applications, flux et bases partagées"
 NOTE = ("Lecture statique du code et de la configuration : un lien absent ici n'est pas une preuve d'absence. Une application "
         "correspond à un dépôt ; le détail des services et des groupes de consommateurs est dans la vue transverse Kafka.")
-LEGEND = ("En bleu les applications, en ambre les topics Kafka, en vert les bases partagées, en gris les appels HTTP et les "
+LEGEND = ("En bleu les applications, en ambre les topics Kafka et les files RabbitMQ, en vert les bases partagées, en gris les appels HTTP et les "
           "dépendances déclarées. Une flèche va de l'émetteur ou de l'appelant vers le destinataire.")
-KIND_FR = {"kafka": "Kafka", "http": "HTTP/REST", "shared_db": "Base partagée", "backstage_depends_on": "Dépendance déclarée"}
+KIND_FR = {"kafka": "Kafka", "rabbitmq": "RabbitMQ", "http": "HTTP/REST", "shared_db": "Base partagée", "backstage_depends_on": "Dépendance déclarée"}
 FILTER_JS = """document.querySelectorAll('input.filter').forEach(function(i){i.addEventListener('input',function(){
 var q=i.value.toLowerCase();document.querySelectorAll('#'+i.dataset.table+' tbody tr').forEach(function(r){
 r.style.display=r.textContent.toLowerCase().indexOf(q)>=0?'':'none';});});});"""
+
+_MESSAGES = {"kafka": "topic Kafka", "rabbitmq": "file RabbitMQ"}
 
 Section = tuple[str, list[str], list[list[str]], str]
 
 
 def _detail(edge: dict[str, Any]) -> str:
-    return str(edge["detail"]).removeprefix("topic:")
+    return str(edge["detail"]).removeprefix("topic:").removeprefix("queue:")
 
 
 def system_sections(landscape: dict[str, Any]) -> list[Section]:
@@ -67,7 +69,7 @@ def _figures(landscape: dict[str, Any], folder: Path, suffix: str) -> list[Any]:
 
     nodes: dict[str, DiagramNode] = {}
     links: dict[DiagramEdge, None] = {}
-    for e in sorted(landscape["edges"], key=lambda e: (e["kind"] != "kafka", e["kind"], e["detail"], e["target"])):
+    for e in sorted(landscape["edges"], key=lambda e: (e["kind"] not in _MESSAGES, e["kind"], e["detail"], e["target"])):
         src, dst, kind = e["source"], e["target"], e["kind"]
         left = f"s:{src}"
         nodes[left] = DiagramNode(left, src)
@@ -75,8 +77,8 @@ def _figures(landscape: dict[str, Any], folder: Path, suffix: str) -> list[Any]:
             mid = f"m:{dst}"
             nodes[mid] = DiagramNode(mid, dst.removeprefix("db:"), "base partagée", "database")
         else:
-            mid = f"m:kafka:{_detail(e)}" if kind == "kafka" else f"m:{kind}:{dst}"
-            nodes[mid] = DiagramNode(mid, _detail(e), "topic Kafka", "topic") if kind == "kafka" else \
+            mid = f"m:{kind}:{_detail(e)}" if kind in _MESSAGES else f"m:{kind}:{dst}"
+            nodes[mid] = DiagramNode(mid, _detail(e), _MESSAGES[kind], "topic") if kind in _MESSAGES else \
                 DiagramNode(mid, KIND_FR.get(kind, kind), "" if kind == "http" else "catalog-info.yaml", "link")
             right = f"t:{dst}"
             nodes[right] = DiagramNode(right, dst)

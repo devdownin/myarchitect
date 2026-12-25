@@ -27,7 +27,7 @@ from .eol import APPROACHING_DAYS, EOL_CATALOG_DATE, JAVA_DEFAULT, PRODUCTS, dot
 _ORDER = ("eclipse-temurin", "oracle-jdk", "amazon-corretto", "microsoft-build-of-openjdk", "azul-zulu", "dotnet", "dotnetfx", "nodejs", "python",
           "spring-boot", "quarkus-framework", "micronaut", "angular", "angularjs", "react", "vue", "nextjs", *COMMERCIAL, "postgresql", "mysql", "mariadb", "mssqlserver",
           "oracle-database", "mongodb", "redis", "valkey", "elasticsearch", "opensearch", "apache-kafka", "rabbitmq", "tomcat", "keycloak")
-_JAVA = frozenset(_ORDER[:5])
+JAVA_PRODUCTS = _JAVA = frozenset(_ORDER[:5])
 _UI = frozenset({"angular", "angularjs", "react", "vue", "nextjs", *COMMERCIAL})
 _ASIDE = re.compile(r"(?:^|/)(?:samples?|examples?|demos?|templates?|docs?|benchmarks?|perf(?:ormance)?|e2e|integration-?tests?|test-?utils?|"
                     r"\.devcontainer|test(?:s|ing|suite|[-_.][^/]*)?|[^/]*(?:\.|-)(?:unit|integration|functional)?tests?)(?:/|$)", re.I)
@@ -524,4 +524,4 @@ def support_markdown(table: Sequence[dict[str, Any]], today: date | None = None)
             *(f"- {n}" for n in support_notes(table, today)), ""]
 
 
-__all__ = ["SUPPORT_HEADERS", "build_support_table", "collect_support_table", "image_product", "support_markdown", "support_notes", "support_rows"]
+__all__ = ["JAVA_PRODUCTS", "SUPPORT_HEADERS", "build_support_table", "collect_support_table", "image_product", "support_markdown", "support_name", "support_notes", "support_rows"]

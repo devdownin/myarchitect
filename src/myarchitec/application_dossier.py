@@ -18,7 +18,8 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import PLACES_FILENAME
 from myarchitec.common.redaction import html_secret_error, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
-from myarchitec.repo_mcp.application_map import INFRA_RE, KIND_FR, application_view, map_root, outages, source_label
+from myarchitec.repo_mcp.application_map import INFRA_RE, KIND_FR, application_view, map_root, outages, repositories_of, source_label
+from myarchitec.repo_mcp.coherence import COHERENCE_FILENAME, coherence_summary, load_target, measure_coherence
 from myarchitec.repo_mcp.reading_plan import source_reader
 
 APPLICATIONS_DIR = "applications"
@@ -125,6 +126,73 @@ def _stops(view: dict[str, Any], notes: Sequence[CodeNote], sources: Sources) ->
     return out
 
 
+MAX_COLUMNS = 5
+
+
+def _gap(g: dict[str, Any]) -> str:
+    against = {"declared": "la cible déclarée", "majority": "la version de la majorité"}.get(g["basis"])
+    seen = f"{g['observed']} au lieu de {g['expected']}, {against}" if against else g["observed"]
+    seen = seen[0].upper() + seen[1:]
+    # Quand le constat nomme déjà les composants, les répéter dans le titre suffit.
+    text = f"**{g['name']} : {_names(g['parts'])}** (gravité {g['severity']}). {seen}. {g['advice']}"
+    if (waiver := g.get("accepted")) and waiver["expired"]:
+        text += f" Cet écart était accepté ({waiver['reason'].rstrip('.')}), mais sa revue était attendue le {waiver['review']}."
+    return text + (f" Lu dans {_names([f'`{e}`' for e in g['evidence'][:4]])}." if g["evidence"] else "")
+
+
+def _coherence(view: dict[str, Any], result: dict[str, Any] | None) -> list[str]:
+    """Ce qui est aligné et ce qui diverge entre les composants : la matrice, puis chaque écart avec sa preuve."""
+    if not result or not result["measures"]:
+        return []
+    stack = [m for m in result["measures"] if m["axis"] == "stack"]
+    diverging = {(g["subject"], n) for g in result["gaps"] for n in g["parts"]}
+    accepted = {(g["subject"], n) for g in result["accepted"] for n in g["parts"]}
+    basis = "la cible déclarée par l'équipe" if result["declared"] else "la version de la majorité, faute de cible déclarée"
+    out = [f"Les versions sont comparées à {basis}. Un écart n'est pas forcément une erreur ; une version non lue n'est pas un écart.", ""]
+    said = []
+    for s in coherence_summary(result):
+        if s["compared"]:
+            said.append(f"{s['aligned']} version{'s' if s['aligned'] > 1 else ''} sur {s['compared']} {'suivent' if s['aligned'] > 1 else 'suit'} la référence" if s["axis"] == "stack"
+                        else f"{s['aligned']} composant{'s' if s['aligned'] > 1 else ''} sur {s['compared']} {'gardent leurs données pour eux' if s['aligned'] > 1 else 'garde ses données pour lui'}")
+    if said:
+        out += [f"**{' ; '.join(said)}.**", ""]
+    shown = sorted(stack, key=lambda m: (-(m["compared"] - (m["aligned"] if m["aligned"] is not None else 0 if m["lines"] > 1 else m["compared"])), -m["compared"], m["name"]))[:MAX_COLUMNS]
+    data = next((m for m in result["measures"] if m["subject"] == "data"), None)
+
+    def mark(subject: str, name: str) -> str:
+        return " (écart)" if (subject, name) in diverging else " (accepté)" if (subject, name) in accepted else ""
+
+    rows = []
+    for name in (p["name"] for p in view["parts"]):
+        cells = [", ".join(dict.fromkeys(v["version"] for v in m["versions"][name])) + mark(m["subject"], name) if name in m["versions"]
+                 else "non lue" if name in m["unread"] else "–" for m in shown]
+        if data:
+            cells.append("–" if name not in data["parts"] else "partagées" + mark("data", name) if mark("data", name) else "à lui")
+        rows.append(f"| {name} | {' | '.join(cells)} |")
+    heads = ["Composant", *(m["name"] for m in shown), *(["Données"] if data else [])]
+    reference = [m["reference"] or "aucune" for m in shown]
+    out += [f"| {' | '.join(heads)} |", "|" + "---|" * len(heads), *([f"| **Référence** | {' | '.join([*reference, *(['un propriétaire'] if data else [])])} |"] if shown else []), *rows, ""]
+    if rest := [m["name"] for m in stack if m not in shown]:
+        out += [f"Aussi comparés, dans `application.json` : {_names(rest)}.", ""]
+    for m in stack:
+        if m["reference"] is None and m["lines"] > 1:
+            seen = _names([f"{', '.join(dict.fromkeys(v['version'] for v in found))} pour {n}" for n, found in m["versions"].items()])
+            out += [f"**{m['name']} : pas de version commune.** {seen}. Aucune ne domine : la choisir dans `{COHERENCE_FILENAME}`.", ""]
+        elif m["reference_support"] == "past":
+            out += [f"**{m['name']} {m['reference']} n'est plus maintenue**, alors que c'est la référence : l'alignement ne suffit pas.", ""]
+    if result["gaps"]:
+        out += ["### Les écarts à examiner", ""]
+        out += [x for g in result["gaps"] for x in (_gap(g), "")]
+    else:
+        out += ["Aucun écart n'a été trouvé sur ce qui a pu être comparé.", ""]
+    if result["accepted"]:
+        out += ["### Les écarts acceptés", ""]
+        for g in result["accepted"]:
+            review = f" À revoir le {g['accepted']['review']}." if g["accepted"]["review"] else ""
+            out += [f"**{g['name']} : {_names(g['parts'])}.** {g['observed'][0].upper()}{g['observed'][1:]}. Motif : {g['accepted']['reason'].rstrip('.')}.{review}", ""]
+    return [*out, "Les contrats d'échange, les pratiques transverses, la structure du code et les décisions ne sont pas encore comparés.", ""]
+
+
 def _doubts(view: dict[str, Any], notes: Sequence[CodeNote], story_missing: Sequence[str] | None) -> list[str]:
     """Ce que le dossier ne sait pas : le lecteur doit savoir où s'arrête la preuve."""
     links, out = view["links"], []
@@ -154,7 +222,8 @@ def _reference(view: dict[str, Any]) -> list[str]:
     return ["| De | Vers | Nature | Contenu | Code émetteur | Code récepteur |", "|---|---|---|---|---|---|", *rows, ""] if rows else []
 
 
-def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence[CodeNote], story: Any, stale: set[str]) -> str:
+def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence[CodeNote], story: Any, stale: set[str],
+                                coherence: dict[str, Any] | None = None) -> str:
     sources = Sources(stale)
     chapters = story_sections(story, stale=stale, shared=sources)
     roles = [line for p in view["parts"] for line in _role(p, view["links"], notes, sources)]
@@ -162,7 +231,8 @@ def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence
     several = len({p["repository"] for p in view["parts"]}) > 1
     sections = [*chapters, ("Le rôle de chaque dépôt" if several else "Le rôle de chaque composant", roles),
                 ("Comment ils travaillent ensemble", _exchanges(view, notes, sources)),
-                ("Si un dépôt s'arrête" if several else "Si un composant s'arrête", _stops(view, notes, sources)), ("Liens avec l'extérieur", [x for o in outside for x in (o, "")]),
+                ("Si un dépôt s'arrête" if several else "Si un composant s'arrête", _stops(view, notes, sources)),
+                ("Ce qui tient ensemble, ce qui diverge", _coherence(view, coherence)), ("Liens avec l'extérieur", [x for o in outside for x in (o, "")]),
                 ("Ce qui reste à vérifier", _doubts(view, notes, story.missing() if story else None)), ("Référence : tous les échanges", _reference(view)),
                 ("Sources", sources.table())]
     lines = [f"# {TITLE} : {name}", "", f"_Généré le {date.today().isoformat()}. Les échanges viennent d'une lecture statique du code._", ""]
@@ -171,14 +241,14 @@ def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence
     return redact_text("\n".join(lines).rstrip() + "\n", code_context=True).text
 
 
-def _write(folder: Path, name: str, view: dict[str, Any], markdown: str) -> dict[str, str]:
+def _write(folder: Path, name: str, view: dict[str, Any], markdown: str, coherence: dict[str, Any]) -> dict[str, str]:
     from myarchitec.daa.docx import write_blocks_docx
     from myarchitec.dex.html import blocks_html, blocks_page
 
     folder.mkdir(parents=True, exist_ok=True)
     files = {k: folder / f"application.{k}" for k in ("md", "json", "docx", "html")}
     files["md"].write_text(markdown, encoding="utf-8")
-    files["json"].write_text(redact_text(json.dumps({"name": name, **view, "outages": outages(view["parts"], [*view["links"], *view["outside"]])}, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
+    files["json"].write_text(redact_text(json.dumps({"name": name, **view, "outages": outages(view["parts"], [*view["links"], *view["outside"]]), "coherence": coherence}, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
     size = f"{len(view['parts'])} composants, {len({(x['source'], x['target']) for x in view['links']})} relations"
     word = write_blocks_docx(markdown, files["docx"], title=TITLE, header=TITLE, project=name, label="d'application",
                              meta=[["Application", name], ["Date", date.today().isoformat()], ["Taille", size], ["Dépôts", ", ".join(view["group"]["repositories"])]])
@@ -216,7 +286,8 @@ def generate_application_dossiers(source_path: str | Path, output_dir: str | Pat
     done = []
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         read = source_reader(Path(root))
-        amap = map_root(Path(root), label=source_label(source_path), folders=[out], extra_excludes=extra_excludes)
+        amap = map_root(Path(root), label=source_label(source_path), folders=[out], extra_excludes=extra_excludes,
+                        repositories=None if ref else repositories_of(source_path))
         notes = current_notes(load_notes(out), read)[0]
         write_places(out, amap)
         views = [(g["name"], g["name"], application_view(amap, g["name"])) for g in amap["applications"] if len(g["parts"]) > 1]
@@ -224,12 +295,14 @@ def generate_application_dossiers(source_path: str | Path, output_dir: str | Pat
             # Un seul dépôt à plusieurs services : le même besoin d'une vue d'ensemble.
             name = source_label(source_path)
             views = [(name, "", {"group": {"name": name, "repositories": [name]}, "parts": amap["parts"], "links": amap["links"], "outside": []})]
+        target = load_target([Path(root), out], [p["repository"] for p in amap["parts"]]) if views else None
         for name, key, view in views:
             story = load_story(out, key)
-            markdown = render_application_markdown(name, view, notes, story, outdated(story, read) if story else set())
+            coherence = measure_coherence(Path(root), view["parts"], view["links"], target, extra_excludes=extra_excludes)
+            markdown = render_application_markdown(name, view, notes, story, outdated(story, read) if story else set(), coherence)
             folder = out / APPLICATIONS_DIR / _slug(name)
-            done.append({"name": name, "repositories": view["group"]["repositories"], "links": len(view["links"]), "story": bool(story),
-                         "files": _write(folder, name, view, markdown)})
+            done.append({"name": name, "repositories": view["group"]["repositories"], "links": len(view["links"]), "story": bool(story), "coherence": coherence_summary(coherence),
+                         "files": _write(folder, name, view, markdown, coherence)})
     alone = [p["repository"] for p in amap["parts"] if not any(p["repository"] in g["repositories"] for g in amap["applications"])] if amap["applications"] else []
     result: dict[str, Any] = {"applications": done, "standalone_repositories": sorted(set(alone))}
     if not done:

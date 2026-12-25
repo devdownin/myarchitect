@@ -14,6 +14,7 @@ description: Cartographie les dépendances inter-applications multi-dépôts (Ka
 2. Inspecter les relations consolidées :
    - **Kafka** (producteurs → topics → consommateurs, groupes partagés `KL-*`).
    - **HTTP / REST** (`@FeignClient`, `RestTemplate`, `WebClient`, `HttpClient`, `httpx`, `fetch`).
+   - **RabbitMQ** (celui qui publie → file → celui qui la lit).
    - **Bases partagées** (`SL-SHARED-DB` : couplage fort entre ≥ 2 applications).
    - **Backstage** (`catalog-info.yaml` : `spec.dependsOn`, `providesApis`, `consumesApis`, écarts `SL-UNDECLARED-DEP`).
 3. Synthétiser les couplages à risque et proposer un plan de découplage (API dédiée, événementiel, alignement `catalog-info.yaml`).
@@ -21,7 +22,7 @@ description: Cartographie les dépendances inter-applications multi-dépôts (Ka
 ## Sorties attendues
 - `system-landscape.html` et `system-landscape.docx` à remettre au lecteur, graphe Mermaid consolidé + table des dépendances inter-applications + constats `SL-*` / `KL-*`.
 
-- Si les dépôts forment une même application, suivre le skill `project-dossiers` sur leur dossier commun : récit et `generate_application_dossier`.
+- Si les dépôts forment une même application, suivre le skill `project-dossiers` sur leur dossier commun : récit et `generate_application_dossier`. Son chapitre « Ce qui tient ensemble, ce qui diverge » compare les versions et les données ; la cible et les écarts acceptés (`myarchitec.coherence.yml`) se décident par une personne.
 
 ## Critères de fin & limites
 - Fin : chaque dépôt analysé apparaît avec ses relations sourcées et ses constats transverses.

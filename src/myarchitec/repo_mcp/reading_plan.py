@@ -24,7 +24,7 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.table_takeaways import KIND as TAKEAWAY, folder_tables, sort_notes
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
-from .application_map import INFRA_RE, map_root, source_label
+from .application_map import INFRA_RE, map_root, repositories_of, source_label
 from .architecture_reading import answer_targets, architecture_targets, claims_to_check, unknown_blocks
 from .db_access import is_test_path
 from .spec_surfaces import extract_specification_surfaces
@@ -261,7 +261,7 @@ def reading_targets(source_path: str | Path, root: Path, ref: str | None = None)
     def kept(name: str) -> list[dict[str, Any]]:
         return [x for x in surfaces.get(name) or [] if x.get("path") and not is_test_path(x["path"])]
 
-    amap = map_root(root, label=source_label(source_path))
+    amap = map_root(root, label=source_label(source_path), repositories=repositories_of(source_path))
     parts = amap["parts"]
     targets = [_target("purpose", *_purpose(root, p["path"], p["name"] if len(parts) > 1 else "application", kept("endpoints"))) for p in parts or [{"path": ".", "name": ""}]
                if len(parts) < 2 or not INFRA_RE.search(p["name"])]
@@ -548,7 +548,7 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
         known = reading_targets(source_path, root, ref) if any(isinstance(n, dict) and n.get("kind") == "usecase" for n in notes) else []
         blocked = {i: why for i, n in enumerate(notes) if isinstance(n, dict) and (why := _checked_covers(n, known))}
         if any(isinstance(n, dict) and n.get("kind") in ("external", "scenario") for n in notes):
-            blocks = [p["name"] for p in map_root(root, label=source_label(source_path))["parts"]]
+            blocks = [p["name"] for p in map_root(root, label=source_label(source_path), repositories=repositories_of(source_path))["parts"]]
             blocked |= {i: why for i, n in enumerate(notes) if isinstance(n, dict) and n.get("kind") in ("external", "scenario")
                         and (why := unknown_blocks(n, blocks, _cited(n, source_reader(root))))}
         for i, n in enumerate(notes):
