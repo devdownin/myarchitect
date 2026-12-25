@@ -147,6 +147,17 @@ flowchart TD
 ### Étape 6 — Piloter le portefeuille SI & Superviser (*« Comment s'intègre-t-il dans le SI ? »*)
 
 - **Pourquoi en dernier ?** Une fois les applications maîtrisées individuellement, vous prenez de la hauteur sur l'ensemble du portefeuille : flux Kafka inter-dépôts, appels HTTP/REST, bases de données partagées (`SL-SHARED-DB`), dépendances Backstage non déclarées (`SL-UNDECLARED-DEP`) et contrat de supervision signé **ARGOS**.
+- **S'y retrouver dans de nombreux projets :** les onglets **Projets** et **Portefeuille SI** du Studio, comme `index.html`, proposent « Organiser par » :
+
+  | Vue | Ce qu'elle montre |
+  |---|---|
+  | Répertoires | L'arborescence du dossier analysé, avec un bilan par dossier |
+  | Langage principal | Le langage qui a le plus de fichiers de code (configuration et documentation exclues) |
+  | Socle technique | Spring Boot, ASP.NET Core, Angular, React… : le plus structurant, si l'outil le reconnaît |
+  | Application | Les dépôts qui échangent entre eux, selon le dossier d'application |
+  | Verdict | NO-GO d'abord, puis non statuable, sous réserve, GO |
+
+  Une vue sans donnée n'est pas proposée. Au-delà de 12 projets, la vue par répertoires s'ouvre d'office ; au-delà de 60, les groupes s'ouvrent repliés. Le choix est gardé d'une visite à l'autre.
 - **Commandes CLI clés :**
   ```powershell
   # Tout en une fois : audit, DAA, DAT et DEX de chaque projet (à la racine ou en sous-dossier), plus les vues transverses.

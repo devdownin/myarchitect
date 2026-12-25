@@ -44,6 +44,7 @@ from myarchitec.report_mcp.answer_desk import dossier_root, list_answers, save_a
 from myarchitec.report_mcp.whats_new import remember_dossier
 from myarchitec.report_mcp.review_queue import apply_review_decision, build_review_queue
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
+from myarchitec.report_mcp.project_views import VIEWS_CSS, VIEWS_JS, views_toolbar
 from myarchitec.report_mcp.studio_gallery import (
     build_project_history,
     render_reports_gallery_html,
@@ -288,6 +289,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .cmd-list { max-height: 320px; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
   .cmd-item { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 7px; padding: 8px 10px; cursor: pointer; color: var(--text); font: inherit; font-size: 0.86rem; display: flex; justify-content: space-between; align-items: center; }
   .cmd-item:hover, .cmd-item:focus-visible { background: var(--even); border-color: var(--border); }
+""" + VIEWS_CSS + """
   @media (max-width: 820px) { .rv-head, .rv-grid, .stepper { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .progress-bar { transition: none; } }
 </style>
@@ -321,7 +323,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       <h2><span>Projets audités &amp; spécifications</span> <button type="button" class="btn" onclick="refreshGallery()">Actualiser</button></h2>
       <div id="portfolioKpi" class="kpi-row"></div>
       <div class="toolbar" style="margin-bottom:14px;">
-        <input type="text" id="galSearch" placeholder="Rechercher un projet, ID d'audit ou verdict..." oninput="applyGalleryFilters()" style="flex:1;min-width:220px;" />
+        <input type="text" id="galSearch" placeholder="Rechercher un projet, un dossier, un langage, un verdict..." aria-label="Rechercher un projet" oninput="applyGalleryFilters()" style="flex:1;min-width:220px;" />
         <div id="galFilterChips" class="chip-group" role="group" aria-label="Filtrer par verdict CAT">
           <button type="button" class="chip-btn active" data-gal-filter="all" onclick="setGalleryFilter('all')">Tous</button>
           <button type="button" class="chip-btn" data-gal-filter="GO" onclick="setGalleryFilter('GO')">GO CAT</button>
@@ -329,6 +331,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <button type="button" class="chip-btn" data-gal-filter="NOGO" onclick="setGalleryFilter('NOGO')">NO-GO / Non statuable</button>
           <button type="button" class="chip-btn" data-gal-filter="OPEN" onclick="setGalleryFilter('OPEN')">À instruire</button>
         </div>
+        <select id="galLang" onchange="applyGalleryFilters()" style="width:auto;min-width:150px;display:none;" aria-label="Filtrer par langage"></select>
         <select id="galSort" onchange="applyGalleryFilters()" style="width:auto;min-width:190px;" aria-label="Trier la galerie">
           <option value="date-desc">Plus récents d'abord</option>
           <option value="score-asc">Score croissant</option>
@@ -337,7 +340,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <option value="name-asc">Nom A → Z</option>
         </select>
       </div>
-      <div id="galleryGrid" class="grid"></div>
+      """ + views_toolbar("gal", cards=True) + """
+      <div id="galleryGrid"></div>
     </section>
     <section id="secCompare">
       <h2>Comparer deux audits</h2>
@@ -674,7 +678,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     <section>
       <h2><span>Vue consolidée Portefeuille SI</span> <button type="button" class="btn" onclick="refreshPortfolio()">Actualiser</button></h2>
       <div id="siPortfolioKpi" class="kpi-row"></div>
-      <div id="siPortfolioMatrix" style="margin-top:12px;overflow-x:auto;"></div>
+      """ + views_toolbar("si") + """
+      <div id="siPortfolioMatrix"></div>
     </section>
     <section>
       <h2>
@@ -723,6 +728,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 
 <script>
 const STUDIO_BOOT = __STUDIO_BOOT_JSON__;
+""" + VIEWS_JS + """
 
 function escHtml(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -738,6 +744,7 @@ const HASH_TAB = {
 function syncUrlHash(panelId) {
   const slug = TAB_HASH[panelId] || 'gallery';
   let h = '#' + slug;
+  if (panelId === 'panelGallery' && GAL_VIEW && (GAL_VIEW.mode || GAL_VIEW.shape)) { const now = GAL_VIEW.resolved(); h += '&vue=' + now.mode + '&affichage=' + now.shape; }
   if (panelId === 'panelReview' && RV.path) h += '&audit=' + encodeURIComponent(RV.path);
   if (location.hash !== h) history.replaceState(null, '', h);
 }
@@ -807,6 +814,9 @@ function badgeForCat(v) {
 
 let GALLERY_PROJECTS = [];
 let GAL_FILTER = 'all';
+let GAL_LIST = [];
+let GAL_VIEW = null;
+let SI_VIEW = null;
 
 function renderPortfolioKpi(projects) {
   const wrap = document.getElementById('portfolioKpi');
@@ -853,6 +863,7 @@ function applyGalleryFilters() {
   if (secCmp) secCmp.style.display = GALLERY_PROJECTS.length ? '' : 'none';
   if (secKf) secKf.style.display = GALLERY_PROJECTS.length ? '' : 'none';
   if (!GALLERY_PROJECTS.length) {
+    document.getElementById('galBar').style.display = 'none';
     grid.innerHTML = '<div class="empty-guide">'
       + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un dossier complet (Audit CAT + DAA + Auto-DAT + DEX + Kafka) en 1 clic depuis un chemin local ou une URL Git.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'all-in-one\\')">Analyser un dépôt</button></div>'
       + '<div class="step-box"><h3>2. Cartographier un portefeuille SI</h3><p class="muted">Pointez un dossier contenant plusieurs dépôts pour générer Kafka Transverse et System Landscape (bases partagées).</p><button type="button" class="btn" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'portfolio\\')">Cartographier le SI</button></div>'
@@ -862,13 +873,15 @@ function applyGalleryFilters() {
   }
   const q = (document.getElementById('galSearch')?.value || '').trim().toLowerCase();
   const sortKey = document.getElementById('galSort')?.value || 'date-desc';
+  const lang = document.getElementById('galLang')?.value || '';
   let list = GALLERY_PROJECTS.filter(p => {
     if (GAL_FILTER === 'GO' && p.cat_verdict !== 'GO CAT') return false;
     if (GAL_FILTER === 'RESERVE' && p.cat_verdict !== 'GO SOUS RÉSERVE CAT') return false;
     if (GAL_FILTER === 'NOGO' && p.cat_verdict !== 'NO-GO CAT' && p.cat_verdict !== 'NON STATUABLE CAT') return false;
     if (GAL_FILTER === 'OPEN' && !(Number(p.review_open_count || 0) > 0)) return false;
+    if (lang && !(p.languages || []).some(x => x.name === lang)) return false;
     if (!q) return true;
-    const hay = [p.project, p.audit_id, p.cat_verdict, p.rel_dir, p.audit_date].filter(Boolean).join(' ').toLowerCase();
+    const hay = [p.project, p.audit_id, p.cat_verdict, p.rel_dir, p.audit_date, (p.source_segments || []).join('/'), p.application, p.stack].concat((p.languages || []).map(x => x.name), p.frameworks || []).filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
   });
   list.sort((a, b) => {
@@ -878,11 +891,28 @@ function applyGalleryFilters() {
     if (sortKey === 'name-asc') return String(a.project || '').localeCompare(String(b.project || ''));
     return String(b.audit_date || '').localeCompare(String(a.audit_date || ''));
   });
-  if (!list.length) {
-    grid.innerHTML = '<p class="muted">Aucun dossier ne correspond aux filtres sélectionnés.</p>';
-    return;
-  }
-  grid.innerHTML = list.map(p => {
+  GAL_LIST = list.map(pvItem);
+  GAL_VIEW.render();
+}
+function galleryRow(item, mode) {
+  const p = item.p;
+  const key = p.results_rel_path || p.dat_json_rel || p.rel_dir;
+  const openN = Number(p.review_open_count || 0);
+  const review = p.results_rel_path ? '<button type="button" class="btn" data-review="' + escHtml(p.results_rel_path) + '">Instruire</button>'
+    : (p.dat_json_rel ? '<button type="button" class="btn" data-dat-review="' + escHtml(p.dat_json_rel) + '">Instruire DAT</button>' : '');
+  const where = mode === 'repertoires' ? '' : item.path.slice(0, -1).join('/');
+  return [
+    '<strong>' + escHtml(p.project) + '</strong>' + (p.audit_date ? ' <span class="muted">' + escHtml(p.audit_date) + '</span>' : '') + (where ? '<div class="muted">' + escHtml(where) + '</div>' : ''),
+    pvLanguages(p) + (p.stack ? '<div class="muted">' + escHtml(p.stack) + '</div>' : ''),
+    escHtml(p.score_display || (typeof p.maturity_score === 'number' ? p.maturity_score.toFixed(1) + '/100' : '—')),
+    badgeForCat(p.cat_verdict),
+    p.kind === 'audit' ? escHtml(p.findings_critical) + ' / ' + escHtml(p.findings_high) : '—',
+    openN || '—',
+    '<div class="row-inline" style="gap:4px;"><button type="button" class="btn btn-primary" data-open-hub="' + escHtml(key) + '">Ouvrir</button>' + review + '</div>'
+  ];
+}
+function galleryCard(item, mode) {
+    const p = item.p;
     const projKey = p.results_rel_path || p.dat_json_rel || p.rel_dir;
     const primary = [
       '<button type="button" class="btn btn-primary" data-open-hub="' + escHtml(projKey) + '">Ouvrir le dossier</button>'
@@ -933,13 +963,23 @@ function applyGalleryFilters() {
       + artHtml
       + nextAction
       + '<div class="muted">' + escHtml(meta) + '</div>'
+      + ((p.languages || []).length ? '<div class="muted">' + pvLanguages(p) + (p.stack ? ' · ' + escHtml(p.stack) : '') + '</div>' : '')
+      + (mode !== 'repertoires' && item.path.length > 1 ? '<div class="muted" style="overflow-wrap:anywhere;">' + escHtml(item.path.join('/')) + '</div>' : '')
       + '<div class="row-inline" style="margin-top:6px;">' + primary.join('')
       + '<details class="menu-more"><summary class="btn">Plus ▾</summary><div class="menu-more-panel">' + secondary.join('') + '</div></details>'
       + '</div></article>';
-  }).join('');
+}
+function fillLanguageFilter() {
+  const sel = document.getElementById('galLang');
+  const names = [...new Set(GALLERY_PROJECTS.flatMap(p => (p.languages || []).map(x => x.name)))].sort(pvName);
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Tous les langages</option>' + names.map(n => '<option value="' + escHtml(n) + '">Contient ' + escHtml(n) + '</option>').join('');
+  sel.value = names.includes(prev) ? prev : '';
+  sel.style.display = names.length > 1 ? '' : 'none';
 }
 function renderGallery(projects) {
   GALLERY_PROJECTS = projects || [];
+  fillLanguageFilter();
   const baseSel = document.getElementById('cmpBase');
   const currSel = document.getElementById('cmpCurr');
   renderPortfolioKpi(GALLERY_PROJECTS);
@@ -1001,6 +1041,37 @@ async function refreshGallery() {
 let PORTFOLIO_DATA = STUDIO_BOOT.portfolio || null;
 let PORTFOLIO_KAFKA_IDX = 0;
 
+function portfolioRow(item, mode) {
+  const p = item.p;
+  const scoreTxt = p.kind === 'audit' && typeof p.maturity_score === 'number'
+    ? (p.score_display || (p.maturity_score.toFixed(1) + '/100'))
+    : (p.score_display || p.maturity_level_fr || p.kind);
+  const nvTxt = p.kind === 'audit' ? (Number(p.not_verifiable_rate || 0).toFixed(1) + ' %') : '—';
+  const datTxt = p.dat_html_rel
+    ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.dat_html_rel) + '">' + escHtml(p.dat_completeness || 'DAT') + '</a>'
+    : (p.dat_completeness ? '<span class="pill pill-muted">' + escHtml(p.dat_completeness) + '</span>' : '<span class="muted">—</span>');
+  const kfTxt = p.kafka_html_rel
+    ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.kafka_html_rel) + '">Flux HTML</a>'
+    : (p.kafka_present ? '<span class="pill pill-ok">Oui</span>' : '<span class="muted">—</span>');
+  const links = [];
+  if (p.html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.html_rel) + '">Audit</a>');
+  if (p.exec_docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.exec_docx_rel) + '">CODIR</a>');
+  else if (p.docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.docx_rel) + '">Word</a>');
+  if (p.specs_html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.specs_html_rel) + '">Specs</a>');
+  return [
+    '<strong>' + escHtml(p.project) + '</strong><div class="muted">' + escHtml(mode === 'repertoires' ? (p.audit_date || '') : item.path.slice(0, -1).join('/') || p.audit_date || p.rel_dir) + '</div>',
+    pvLanguages(p),
+    escHtml(scoreTxt),
+    badgeForCat(p.cat_verdict),
+    (p.kind === 'audit' ? (escHtml(p.findings_critical) + ' / ' + escHtml(p.findings_high)) : '—'),
+    (p.kind === 'audit' ? escHtml(p.actions_p0 || 0) : '—'),
+    escHtml(nvTxt),
+    datTxt,
+    kfTxt,
+    '<div class="row-inline" style="gap:4px;">' + (links.join('') || '<span class="muted">—</span>') + '</div>'
+  ];
+}
+
 function renderPortfolio(data) {
   PORTFOLIO_DATA = data || { kpis: {}, projects: [], kafka_landscapes: [], system_landscapes: [] };
   const k = PORTFOLIO_DATA.kpis || {};
@@ -1028,37 +1099,10 @@ function renderPortfolio(data) {
   const matWrap = document.getElementById('siPortfolioMatrix');
   if (matWrap) {
     if (!projects.length) {
+      document.getElementById('siBar').style.display = 'none';
       matWrap.innerHTML = '<p class="muted">Aucun livrable projet détecté dans ce dossier de rapports. Lancez un audit ou un dossier depuis l’onglet <strong>Nouvel Audit</strong>.</p>';
     } else {
-      const rows = projects.map(p => {
-        const scoreTxt = p.kind === 'audit' && typeof p.maturity_score === 'number'
-          ? (p.score_display || (p.maturity_score.toFixed(1) + '/100'))
-          : (p.score_display || p.maturity_level_fr || p.kind);
-        const nvTxt = p.kind === 'audit' ? (Number(p.not_verifiable_rate || 0).toFixed(1) + ' %') : '—';
-        const datTxt = p.dat_html_rel
-          ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.dat_html_rel) + '">' + escHtml(p.dat_completeness || 'DAT') + '</a>'
-          : (p.dat_completeness ? '<span class="pill pill-muted">' + escHtml(p.dat_completeness) + '</span>' : '<span class="muted">—</span>');
-        const kfTxt = p.kafka_html_rel
-          ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.kafka_html_rel) + '">Flux HTML</a>'
-          : (p.kafka_present ? '<span class="pill pill-ok">Oui</span>' : '<span class="muted">—</span>');
-        const links = [];
-        if (p.html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.html_rel) + '">Audit</a>');
-        if (p.exec_docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.exec_docx_rel) + '">CODIR</a>');
-        else if (p.docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.docx_rel) + '">Word</a>');
-        if (p.specs_html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.specs_html_rel) + '">Specs</a>');
-        return '<tr>'
-          + '<td><strong>' + escHtml(p.project) + '</strong><div class="muted">' + escHtml(p.audit_date || p.rel_dir) + '</div></td>'
-          + '<td>' + escHtml(scoreTxt) + '</td>'
-          + '<td>' + badgeForCat(p.cat_verdict) + '</td>'
-          + '<td>' + (p.kind === 'audit' ? (escHtml(p.findings_critical) + ' / ' + escHtml(p.findings_high)) : '—') + '</td>'
-          + '<td>' + (p.kind === 'audit' ? escHtml(p.actions_p0 || 0) : '—') + '</td>'
-          + '<td>' + escHtml(nvTxt) + '</td>'
-          + '<td>' + datTxt + '</td>'
-          + '<td>' + kfTxt + '</td>'
-          + '<td><div class="row-inline" style="gap:4px;">' + (links.join('') || '<span class="muted">—</span>') + '</div></td>'
-          + '</tr>';
-      }).join('');
-      matWrap.innerHTML = '<table><thead><tr><th>Projet</th><th>Maturité</th><th>Verdict CAT</th><th>Crit. / Élev.</th><th>P0</th><th>Hors code</th><th>Auto-DAT</th><th>Kafka</th><th>Livrables</th></tr></thead><tbody>' + rows + '</tbody></table>';
+      SI_VIEW.render();
     }
   }
 
@@ -2268,6 +2312,10 @@ function applyHashNavigation() {
   const panelId = HASH_TAB[slug];
   if (!panelId) return;
   showTab(panelId, null, true);
+  if (panelId === 'panelGallery') {
+    const arg = k => (parts.find(x => x.startsWith(k + '=')) || '').slice(k.length + 1);
+    if (arg('vue') || arg('affichage')) GAL_VIEW.set(arg('vue'), arg('affichage'));
+  }
   if (panelId === 'panelReview') {
     const auditPair = parts.find(x => x.startsWith('audit='));
     if (auditPair) {
@@ -2299,6 +2347,15 @@ window.addEventListener('DOMContentLoaded', () => {
     const totalReq = STUDIO_BOOT.packs.reduce((a, p) => a + Number(p.count || 0), 0);
     allPackOpt.textContent = 'Tous les packs (' + totalReq + ' exigences)';
   }
+  GAL_VIEW = pvSetup({
+    name: 'projets', bar: document.getElementById('galBar'), el: document.getElementById('galleryGrid'), items: () => GAL_LIST, all: () => GALLERY_PROJECTS.map(pvItem),
+    head: ['Projet', 'Langages', 'Score', 'Verdict CAT', 'Crit. / Élev.', 'À instruire', 'Actions'], row: galleryRow, card: galleryCard,
+    empty: 'Aucun dossier ne correspond aux filtres sélectionnés.', onChange: () => syncUrlHash('panelGallery')
+  });
+  SI_VIEW = pvSetup({
+    name: 'portefeuille', bar: document.getElementById('siBar'), el: document.getElementById('siPortfolioMatrix'), items: () => ((PORTFOLIO_DATA && PORTFOLIO_DATA.projects) || []).map(pvItem),
+    head: ['Projet', 'Langages', 'Maturité', 'Verdict CAT', 'Crit. / Élev.', 'P0', 'Hors code', 'Auto-DAT', 'Kafka', 'Livrables'], row: portfolioRow
+  });
   renderGallery(STUDIO_BOOT.projects || []);
   renderPortfolio(STUDIO_BOOT.portfolio || null);
   loadIntegrations();
