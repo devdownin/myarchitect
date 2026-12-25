@@ -2,7 +2,7 @@
 
 **Version :** 1.2  
 **Transports :** `stdio` (JSON-RPC MCP), `streamable-http`, `sse`  
-**Langage :** Python 3.11+ (`mcp>=2.0` / `MCPServer`, Pydantic v2)
+**Langage :** Python 3.11+ (`mcp>=2.4` / `MCPServer`, Pydantic v2)
 
 L'architecture MCP est découpée en **trois serveurs spécialisés** afin d'isoler strictement les opérations de lecture du code, l'exécution d'outils tiers et la production des livrables dans `audit-output/`.
 

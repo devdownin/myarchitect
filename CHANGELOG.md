@@ -41,6 +41,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- **Bornes basses des dépendances relevées : `mcp>=2.4.0`, `tree-sitter>=0.25.0`, `tree-sitter-c-sharp>=0.25.0`.** Sous les anciennes bornes, une installation passait et les résultats étaient faux sans erreur : un appelant C# par `?.` disparaissait de l'impact d'un commit, une grammaire était refusée au chargement. Un job de CI (`test-lowest`) installe désormais ces planchers.
 - **Un fichier SARIF ou de croisement illisible est une erreur d'entrée.** Le code d'erreur nommé n'existait pas : l'import levait une `AttributeError` au lieu de rendre `INVALID_INPUT`.
 - **Le test du README ne confond plus deux comptes égaux** (12 Resources, 12 Prompts) : il indexait par nombre.
 - **Bases, brokers et frameworks fantômes** : un nom lu dans un test, la CI, la documentation, un commentaire ou une dépendance de portée test n'est plus pris pour une brique de l'application. « contredisent » ne donne plus Redis.
