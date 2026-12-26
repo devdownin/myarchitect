@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/brand/architect-dark.svg">
+  <img src="site/brand/architect.svg" alt="" width="96">
+</picture>
+
 # Argos Architect — De votre code source à une architecture gouvernée, prouvée et vivante
 
 > **Site web & documentation :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Docker GHCR :** `ghcr.io/devdownin/myarchitect:latest` · **Licence :** [AGPL v3](LICENSE)

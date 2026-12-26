@@ -20,7 +20,7 @@ from starlette.routing import Route
 import uvicorn
 
 from myarchitec import __version__
-from myarchitec.common.visual_theme import dark_figures_css, font_face_css
+from myarchitec.common.visual_theme import app_icon_uri, dark_figures_css, font_face_css
 from myarchitec.common.client_integrations import build_all_client_snippets
 from myarchitec.common.errors import AuditError
 from myarchitec.common.exclusions import ensure_within_root
@@ -104,6 +104,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Argos Architect Studio — Portail d'Audit & Spécifications</title>
+<link rel="icon" type="image/svg+xml" href='""" + app_icon_uri() + """'>
 <style>
 """ + font_face_css() + dark_figures_css() + """
   :root {
@@ -117,6 +118,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
   header { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 18px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+  header .app-icon { flex: none; }
+  header .app-icon + div { flex: 1; min-width: 240px; }
   header h1 { margin: 0; font-size: 1.45rem; }
   header .sub { font-size: 0.88rem; opacity: 0.9; margin-top: 3px; }
   .nav-tabs { background: var(--card); border-bottom: 1px solid var(--border); padding: 0 26px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
@@ -296,6 +299,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 </head>
 <body>
 <header>
+  <img class="app-icon" src='""" + app_icon_uri() + """' alt="" width="44" height="44">
   <div>
     <h1>Argos Architect Studio</h1>
     <div class="sub">Lanceur guidé d'audit, Auto-DAT arc42 &amp; spécifications · Galerie multi-projets · Gouvernance CAT</div>

@@ -108,18 +108,6 @@ a:hover {
 }
 .brand:hover { text-decoration: none; }
 
-.brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--primary), var(--accent));
-  color: #fff;
-  display: grid;
-  place-items: center;
-  font-weight: 800;
-  font-size: 0.9rem;
-}
-
 .nav-links {
   display: flex;
   align-items: center;

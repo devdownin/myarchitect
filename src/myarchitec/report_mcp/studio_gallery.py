@@ -10,7 +10,7 @@ from typing import Any
 
 from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score
 from myarchitec.common.project import PLACES_FILENAME, PROJECTS_DIR
-from myarchitec.common.visual_theme import font_face_css
+from myarchitec.common.visual_theme import app_icon_uri, font_face_css
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
 from myarchitec.report_mcp.project_views import project_profile, source_segments
 
@@ -458,10 +458,13 @@ def render_reports_gallery_html(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Argos Architect — Galerie des livrables</title>
+<link rel="icon" type="image/svg+xml" href="{app_icon_uri()}" />
 <style>
   {font_face_css()}
   body {{ margin: 0; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #F8FAFC; color: #1E293B; }}
   header {{ background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }}
+  header .app-icon {{ flex: none; }}
+  header .app-icon + div {{ flex: 1; min-width: 240px; }}
   header h1 {{ margin: 0; font-size: 1.4rem; }}
   main {{ max-width: 1220px; margin: 24px auto; padding: 0 20px; }}
   .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; margin-bottom: 24px; }}
@@ -486,6 +489,7 @@ def render_reports_gallery_html(
 </head>
 <body>
 <header>
+  <img class="app-icon" src="{app_icon_uri()}" alt="" width="44" height="44" />
   <div>
     <h1>Livrables d'audit Argos Architect</h1>
     <div style="font-size:0.85rem;opacity:0.9;">Répertoire : {html.escape(str(root))} · {len(projects)} projet(s)</div>
