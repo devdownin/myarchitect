@@ -1,5 +1,5 @@
 services:
-  # Sous Linux, Docker crée au nom de root le dossier de sortie qui n'existe pas : MyArchitec (utilisateur
+  # Sous Linux, Docker crée au nom de root le dossier de sortie qui n'existe pas : Argos Architect (utilisateur
   # `auditor`) ne pouvait rien y écrire. Cette étape le lui donne, puis s'arrête. Un dossier qui appartient
   # déjà à quelqu'un d'autre n'est pas touché : elle dit seulement ce qu'il faut corriger.
   myarchitec-output:

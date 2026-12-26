@@ -1,12 +1,14 @@
-# MyArchitec — De votre code source à une architecture gouvernée, prouvée et vivante
+# Argos Architect — De votre code source à une architecture gouvernée, prouvée et vivante
 
 > **Site web & documentation :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Docker GHCR :** `ghcr.io/devdownin/myarchitect:latest` · **Licence :** [AGPL v3](LICENSE)
+>
+> Argos Architect (code `AS-ARC`) est le nouveau nom de **MyArchitec**. Le dépôt `myarchitect`, la commande `myarchitec` et les images gardent leur nom. Il fait partie d'ARGOS, avec Argos Explorer et Argos Supervisor.
 
-**MyArchitec** transforme n'importe quel dépôt de code en **spécifications fonctionnelles et techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source.
+**Argos Architect** transforme n'importe quel dépôt de code en **spécifications fonctionnelles et techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source.
 
 Conçu pour les équipes d'architecture, les Tech Leads, les responsables conformité et les DSI, il combine le meilleur de **l'analyse statique déterministe** et des **assistants IA (MCP & Agent Skills)**, sur des projets **Java / Spring Boot**, **.NET / ASP.NET Core**, **Python** et **TypeScript**.
 
-| Sans MyArchitec | Avec MyArchitec |
+| Sans Argos Architect | Avec Argos Architect |
 |---|---|
 | Documentation et DAT obsolètes dès le sprint suivant | **Documentation vivante** : détection automatique des dérives (`STALE`) sur chaque PR |
 | Audits longs, subjectifs ou difficiles à opposer en comité | **Preuves vérifiées verbatim (`fichier:lignes`)** et verdict objectif **Go/No-Go CAT** |
@@ -15,20 +17,20 @@ Conçu pour les équipes d'architecture, les Tech Leads, les responsables confor
 
 ---
 
-## Pourquoi choisir MyArchitec ?
+## Pourquoi choisir Argos Architect ?
 
 - **Zéro hallucination, 100 % traçable** — Chaque constat, cas d'usage (`UC-*`) ou règle métier (`RG-*`) s'appuie sur une citation `fichier:lignes` contrôlée automatiquement ; toute information est qualifiée (`DECLARED`, `OBSERVED`, `INFERRED`, `STALE`, `CONFLICT`) et l'absence de preuve n'est jamais assimilée à `CONFORME`.
 - **Sécurité *by design* (lecture seule & anti-fuite)** — Le dépôt audité n'est jamais modifié (`git worktree --detach` ou copie isolée). Les secrets potentiels sont masqués automatiquement et bloqués par la QA (`SECRET_EXPOSURE_BLOCKED`). L'exécution d'outils externes reste strictement opt-in (`--allow-exec`) et le code analysé est traité uniquement comme donnée (résistant aux injections de prompt).
 - **Livrables prêts pour le CODIR, le CAT et les équipes** — Rapports Word structurés (profil complet 13 sections ou synthèse exécutive CODIR/CAT), portails HTML **100 % offline** avec filtres interactifs et revue contradictoire humaine, plus exports standards SI (**OpenAPI 3.1**, **Structurizr C4**, **FINOS CALM**, **ADR MADR**, **Backstage TechDocs**).
 - **Conformité modulaire & sectorielle** — **35 exigences** par défaut (`STD-001` à `STD-035`), extensibles jusqu'à **60 exigences** via **10 packs YAML** activables à la demande ou automatiquement : `DORA` (banque), `HDS` (santé), `NIS2 / Supply Chain`, `RGAA`, `FinOps / GreenIT`, `AI / MCP`, `Souveraineté multi-tenant`, `Release & SRE`.
 - **Polyglotte & multi-topologies** — Analyse indifféremment un dépôt Git distant (`https://`, `ssh://`, `git@`), un clone local, un simple dossier sans Git, un monorepo multi-modules ou un portefeuille complet de microservices. Un sous-dossier de dépôt (`monorepo/services/billing`) est audité **seul**, au commit du dépôt : ni le reste du monorepo ni son historique n'entrent dans l'analyse.
-- **IA-natif ET autonome en CI/CD sans LLM** — Pilotable depuis **Gemini, Claude, ChatGPT, Codex CLI ou Kex-anHarness** grâce au protocole **MCP** et à **14 Agent Skills**, tout en fonctionnant de façon 100 % déterministe dans vos pipelines CI/CD et en conteneur Docker **air-gapped**.
+- **IA-natif ET autonome en CI/CD sans LLM** — Pilotable depuis **Gemini, Claude, ChatGPT, Codex CLI ou Argos Supervisor** grâce au protocole **MCP** et à **14 Agent Skills**, tout en fonctionnant de façon 100 % déterministe dans vos pipelines CI/CD et en conteneur Docker **air-gapped**.
 
 ---
 
 ## Un parcours unifié en 6 étapes
 
-Avant de juger une architecture, MyArchitec commence par **comprendre ce que fait le système**, documente son architecture vivante, évalue sa conformité, unifie les preuves dans un graphe canonique, puis gouverne les évolutions en continu :
+Avant de juger une architecture, Argos Architect commence par **comprendre ce que fait le système**, documente son architecture vivante, évalue sa conformité, unifie les preuves dans un graphe canonique, puis gouverne les évolutions en continu :
 
 ```mermaid
 flowchart LR
@@ -49,7 +51,7 @@ flowchart LR
 | **2 quinquies. Raconter l'application** (option, avec un agent IA) | Un récit en tête des documents, et pour plusieurs dépôts d'une même application un dossier commun : rôle de chacun, parcours de bout en bout, échanges avec le code des deux côtés | `application-story.json`, `applications/<nom>/application.{html,docx}` | [`docs/lecture-du-code.md`](docs/lecture-du-code.md) |
 | **2 sexies. Instruire l'audit** (option, avec un agent IA) | Relecture de chaque constat automatique, contre-lecture des plus graves, explication et correction propres au code | Rapport d'audit, file de revue du Studio | [`docs/instruction-audit.md`](docs/instruction-audit.md) |
 | **3. Auditer & Prioriser** | Évaluation objective sur 13 axes, verdict **Go/No-Go CAT**, risques et plan P0–P3 chiffré | Rapport Word 13 sections (ou exécutif), `audit-dashboard.html`, `human-review.yml`, export Jira/GitHub | [`docs/audit.md`](docs/audit.md) |
-| **4. Unifier & Valider** | Contradictions contrôlées entre l'audit, le DAA, le DAT et le DEX, synthèse d'une page, changements depuis le dossier précédent et questions à répondre dans le Studio | `synthese.docx` (une page), `quoi-de-neuf.docx`, `questions.docx`, `myarchitec-graph.json` (AKM v2), `dossier-index.md`, interface **MyArchitec Studio** | [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) |
+| **4. Unifier & Valider** | Contradictions contrôlées entre l'audit, le DAA, le DAT et le DEX, synthèse d'une page, changements depuis le dossier précédent et questions à répondre dans le Studio | `synthese.docx` (une page), `quoi-de-neuf.docx`, `questions.docx`, `myarchitec-graph.json` (AKM v2), `dossier-index.md`, interface **Argos Architect Studio** | [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) |
 | **5. Gouverner les PR** | Détection déterministe sans LLM des impacts documentaires et dérives à chaque Pull Request | Rapport d'impact `STALE`, comparatif d'évolution entre versions | [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) |
 | **6. Piloter le SI & ARGOS** | Cartographie multi-dépôts (Kafka, HTTP/REST, BDD partagées) et continuité vers la supervision | `system-landscape` et `kafka-landscape` (Word, HTML, Markdown, JSON), manifeste de supervision signé RFC 8785 | [`docs/supervision-manifest.md`](docs/supervision-manifest.md) |
 
@@ -66,11 +68,11 @@ Fini les DAT figés et oubliés. Le moteur **Auto-DAT** génère un dossier arc4
 ### 3. Audit d'architecture & Décision CAT
 Conduisez des revues rigoureuses sur **13 axes** : inventaire technique & fin de vie (**EOL** Java / Spring Boot / .NET), cycles de dépendances (**Tarjan**), analyse **AST polyglotte** (Java, C#, Python, TypeScript), hotspots de dette technique, séquences critiques, flux Kafka, sécurité et conformité croisée VAP/DAT. La **revue contradictoire humaine** (`human-review.yml` ou directement dans le portail HTML) permet de valider, contester ou déroger chaque constat avant export du plan de remédiation vers **Jira** ou **GitHub Issues**.
 
-### 4. Gouvernance continue (PR `STALE`) & MyArchitec Studio
-Intégrez MyArchitec directement dans vos pipelines CI/CD **sans coût LLM** pour bloquer les régressions (secrets, cycles, dérives documentaires `STALE` sur chaque PR). En local, **MyArchitec Studio** offre une interface web dédiée : assistant 3 étapes, onglet Auto-DAT, réponses aux questions ouvertes, courbes de tendances multi-audits, revue humaine par lot, galerie multi-projets, palette `Ctrl+K` et assistant de connexion aux clients IA.
+### 4. Gouvernance continue (PR `STALE`) & Argos Architect Studio
+Intégrez Argos Architect directement dans vos pipelines CI/CD **sans coût LLM** pour bloquer les régressions (secrets, cycles, dérives documentaires `STALE` sur chaque PR). En local, **Argos Architect Studio** offre une interface web dédiée : assistant 3 étapes, onglet Auto-DAT, réponses aux questions ouvertes, courbes de tendances multi-audits, revue humaine par lot, galerie multi-projets, palette `Ctrl+K` et assistant de connexion aux clients IA.
 
 ### 5. Cartographie Portefeuille SI & Continuité ARGOS
-Passez de l'application unique au système d'information complet, en Word comme en HTML : cartographiez la topologie **Kafka** multi-dépôts (`kafka-landscape` : producteurs, consommateurs, nœuds `CONSUMER_GROUP` & `STREAMS_APP`, contrats **Avro / Protobuf / AsyncAPI**, clés de partitionnement & sérialiseurs, traçage bout-en-bout précis par méthode, détection des orphelins/divergences/lag via fusion hybride *code × broker*, export Graphviz `.dot` et **graphe producteurs / consommateurs** interactif en HTML, dessiné aussi dans le Word), les appels **HTTP/REST**, les **bases de données partagées** (`SL-SHARED-DB`) et les dépendances **Backstage** (`catalog-info.yaml`). MyArchitec assure également le volet conception d'[**ARGOS**](https://devdownin.github.io/Argos/) en exportant vers [**Kex-anHarness**](https://github.com/devdownin/Kex-anHarness) des manifestes de supervision déclaratifs signés (**RFC 8785** / Sigstore) à partir de `argos-supervision.yaml`.
+Passez de l'application unique au système d'information complet, en Word comme en HTML : cartographiez la topologie **Kafka** multi-dépôts (`kafka-landscape` : producteurs, consommateurs, nœuds `CONSUMER_GROUP` & `STREAMS_APP`, contrats **Avro / Protobuf / AsyncAPI**, clés de partitionnement & sérialiseurs, traçage bout-en-bout précis par méthode, détection des orphelins/divergences/lag via fusion hybride *code × broker*, export Graphviz `.dot` et **graphe producteurs / consommateurs** interactif en HTML, dessiné aussi dans le Word), les appels **HTTP/REST**, les **bases de données partagées** (`SL-SHARED-DB`) et les dépendances **Backstage** (`catalog-info.yaml`). Argos Architect assure également le volet conception d'[**ARGOS**](https://devdownin.github.io/Argos/) en exportant vers [**Argos Supervisor**](https://github.com/devdownin/Kex-anHarness) des manifestes de supervision déclaratifs signés (**RFC 8785** / Sigstore) à partir de `argos-supervision.yaml`.
 
 ---
 
@@ -92,13 +94,13 @@ docker pull ghcr.io/devdownin/myarchitect:latest
 
 ### 3 façons de démarrer immédiatement
 
-1. **Connecter votre assistant IA en 1 commande** (Gemini, Claude, ChatGPT, Codex CLI ou Kex-anHarness) :
+1. **Connecter votre assistant IA en 1 commande** (Gemini, Claude, ChatGPT, Codex CLI ou Argos Supervisor) :
    ```powershell
    .\.venv\Scripts\myarchitec.exe setup --client all --write-instructions --target-dir .
    ```
    Puis demandez simplement à votre assistant :
    > *« Lance un audit d'architecture complet en lecture seule sur `C:\repos\order-service` et génère le dossier complet (spécifications, Auto-DAT et rapport CAT) dans `./audit-output/`. »*
-2. **Analyser un dépôt ou un portefeuille en 1 commande (ou piloter visuellement depuis MyArchitec Studio) :**
+2. **Analyser un dépôt ou un portefeuille en 1 commande (ou piloter visuellement depuis Argos Architect Studio) :**
    ```powershell
    .\.venv\Scripts\myarchitec.exe analyze C:\repos\order-service --open
    .\.venv\Scripts\myarchitec.exe analyze C:\repos --open    # dossier de projets : tous les documents de chacun, plus les vues transverses
@@ -116,11 +118,11 @@ docker pull ghcr.io/devdownin/myarchitect:latest
 
 ## Architecture & Écosystème MCP
 
-MyArchitec sépare strictement les privilèges en **3 niveaux d'isolation** accessibles via un serveur MCP unifié (`myarchitec-mcp`, filtrable par `--toolsets`) et **14 Agent Skills** (publiés sur `kex://skills`) :
+Argos Architect sépare strictement les privilèges en **3 niveaux d'isolation** accessibles via un serveur MCP unifié (`myarchitec-mcp`, filtrable par `--toolsets`) et **14 Agent Skills** (publiés sur `kex://skills`) :
 
 ```mermaid
 flowchart LR
-    User["Architecte / Tech Lead / DSI"] --> Agent["Assistant IA + Agent Skills\n(Gemini, Claude, ChatGPT, Codex, Kex-anHarness)"]
+    User["Architecte / Tech Lead / DSI"] --> Agent["Assistant IA + Agent Skills\n(Gemini, Claude, ChatGPT, Codex, Argos Supervisor)"]
     Agent -->|"lecture seule"| RepoMCP["myarchitec-repo-mcp\n(inventaire, AST, Tarjan, flux Kafka, specs)"]
     Agent -->|"opt-in --allow-exec"| ToolsMCP["myarchitec-tools-mcp\n(gitleaks, semgrep, trivy, ArchUnit, NetArchTest)"]
     Agent -->|"écriture isolée"| ReportMCP["myarchitec-report-mcp\n(conformité, QA, Auto-DAT, Word/HTML, AKM v2)"]
@@ -169,6 +171,6 @@ flowchart LR
 
 Distribué sous licence **GNU Affero General Public License v3.0** (`AGPL-3.0-only`) — voir [`LICENSE`](LICENSE).
 
-Si vous distribuez MyArchitec, ou si vous proposez une version modifiée à des utilisateurs à travers un réseau (Studio, serveurs MCP en HTTP), vous devez leur donner accès au code source correspondant sous la même licence. Les versions publiées jusqu'à la 0.8.0 restent disponibles sous Apache License 2.0.
+Si vous distribuez Argos Architect, ou si vous proposez une version modifiée à des utilisateurs à travers un réseau (Studio, serveurs MCP en HTTP), vous devez leur donner accès au code source correspondant sous la même licence. Les versions publiées jusqu'à la 0.8.0 restent disponibles sous Apache License 2.0.
 
 La police [Inter](https://rsms.me/inter/) est livrée avec l'outil sous [SIL Open Font License 1.1](src/myarchitec/common/fonts/OFL.txt).

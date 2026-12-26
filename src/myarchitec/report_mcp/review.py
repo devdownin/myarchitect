@@ -137,7 +137,7 @@ def export_human_review_sheet(
     }
     if spec_rows:
         payload["spec_items"] = spec_rows
-    header = "# Fiche de revue contradictoire humaine — MyArchitec\n"
+    header = "# Fiche de revue contradictoire humaine — Argos Architect\n"
     body = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
     full_yaml = header + body
     from myarchitec.common.redaction import contains_unredacted_secret

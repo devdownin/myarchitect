@@ -1,4 +1,4 @@
-"""Tests complets du moteur MyArchitect Auto-DAT Engine (Lots 1, 2 et 3)."""
+"""Tests complets du moteur Argos Architect Auto-DAT Engine (Lots 1, 2 et 3)."""
 
 from __future__ import annotations
 

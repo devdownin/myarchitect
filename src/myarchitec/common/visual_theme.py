@@ -133,7 +133,7 @@ def font_face_css() -> str:
 
 
 def configure_matplotlib() -> None:
-    """Applique la configuration typographique homogène MyArchitec à Matplotlib."""
+    """Applique la configuration typographique homogène Argos Architect à Matplotlib."""
     plt.rcParams["font.sans-serif"] = FONT_SANS
     plt.rcParams["axes.unicode_minus"] = False
 

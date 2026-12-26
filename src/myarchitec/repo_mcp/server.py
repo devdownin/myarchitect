@@ -556,7 +556,7 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             "disjoncteurs), avec type, métrique, unité, seuil proposé et source fichier:ligne. Les valeurs "
             "posées au déploiement (#{…}, ${…}) sont signalées. Des candidates, pas des ENF : ni data_source "
             "ni criticité, un responsable les valide. Avec supervision=true, ajoute les recommandations de "
-            "supervision que Kex saurait mesurer, sans seuil : l'équipe les trie et les chiffre."
+            "supervision qu'Argos Supervisor saurait mesurer, sans seuil : l'équipe les trie et les chiffre."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )

@@ -1,4 +1,4 @@
-"""Des recommandations du DAA aux ENF candidates : rien d'inventé, rien que Kex ne sache lire."""
+"""Des recommandations du DAA aux ENF candidates : rien d'inventé, rien qu'Argos Supervisor ne sache lire."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _one(result: dict) -> dict:
 
 
 def test_le_vocabulaire_est_celui_que_kex_sait_lire() -> None:
-    # Le même fichier est testé dans Kex-anHarness : une métrique ajoutée d'un seul côté casse l'un des deux.
+    # Le même fichier est testé dans Argos Supervisor : une métrique ajoutée d'un seul côté casse l'un des deux.
     shared = json.loads(FIXTURE.read_text(encoding="utf-8"))
     ours = {name: {"units": sorted(m.units), "aggregations": sorted(m.aggregations)} for name, m in VOCABULARY.items() if m.data_source == "prometheus"}
     assert ours == shared

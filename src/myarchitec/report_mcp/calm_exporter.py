@@ -249,11 +249,11 @@ def export_calm_architecture(
         "$schema": CALM_SCHEMA_URL,
         "unique-id": _calm_id("arch", project_name),
         "name": project_name,
-        "description": f"Architecture FINOS CALM générée par MyArchitec pour {project_name}.",
+        "description": f"Architecture FINOS CALM générée par Argos Architect pour {project_name}.",
         "nodes": nodes,
         "relationships": relationships,
         "metadata": {
-            "generator": "MyArchitec",
+            "generator": "Argos Architect",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "topology": topology_res.get("topology"),
         },

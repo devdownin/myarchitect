@@ -1,4 +1,4 @@
-"""Aides d'intégration avancée avec Kex-anHarness : compétence condensée (<= 3 000 car.) et sonde HTTP."""
+"""Aides d'intégration avancée avec Argos Supervisor : compétence condensée (<= 3 000 car.) et sonde HTTP."""
 
 from __future__ import annotations
 
@@ -17,15 +17,15 @@ KEX_SKILL_MAX_CHARS = 3000
 
 
 def build_kex_compact_skill() -> dict[str, Any]:
-    """Génère la compétence MyArchitec calibrée sous `characters-per-skill: 3000` de Kex-anHarness."""
-    procedure = """# Audit d'architecture logicielle (MyArchitec MCP)
+    """Génère la compétence Argos Architect calibrée sous `characters-per-skill: 3000` d'Argos Supervisor."""
+    procedure = """# Audit d'architecture logicielle (Argos Architect MCP)
 
 ## Règles impératives
 - Ne jamais modifier le dépôt cible (`/target`) ni écrire hors de `/audit-output`.
 - Ne jamais exposer de secret en clair ni marquer `CONFORME` sans preuve vérifiée (`fichier:lignes`).
 - Avant tout constat `critical`/`high`, effectuer la passe de contre-vérification avec `analyze_context_signals` (ADR + mécanismes transverses globaux).
 
-- Trancher reste à un humain : `set_human_review`, `apply_batch_review`, `apply_human_review` et `review_dat_decision` passent par une action approuvée dans Kex. Proposer la décision, ne pas la prendre.
+- Trancher reste à un humain : `set_human_review`, `apply_batch_review`, `apply_human_review` et `review_dat_decision` passent par une action approuvée dans Argos Supervisor. Proposer la décision, ne pas la prendre.
 
 ## Audit déjà fait
 Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/audit-output")`, puis `get_audit_summary` et `get_review_queue(limit=10)`. Citer `score_label`, pas `score_0_100` : sous 60 % de couverture le score est `N/S`.
@@ -45,7 +45,7 @@ Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/a
         "name": "software-architecture-audit",
         "title": "Audit d'architecture logicielle (Java / .NET)",
         "description": (
-            "Orchestre un audit d'architecture Java/.NET reproductible via MyArchitec MCP "
+            "Orchestre un audit d'architecture Java/.NET reproductible via Argos Architect MCP "
             "(inventaire, EOL, AST, graphes, SARIF, QA bloquante et livraison DOCX/HTML)."
         ),
         "max_chars": KEX_SKILL_MAX_CHARS,
@@ -65,8 +65,8 @@ Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/a
 
 
 def build_kex_spec_skill() -> dict[str, Any]:
-    """Génère la compétence Software Specification Discovery calibrée <= 3 000 car. pour Kex-anHarness."""
-    procedure = """# Software Specification Discovery (MyArchitec MCP)
+    """Génère la compétence Software Specification Discovery calibrée <= 3 000 car. pour Argos Supervisor."""
+    procedure = """# Software Specification Discovery (Argos Architect MCP)
 
 ## Règles impératives
 - Lecture seule stricte sur `/target` ; écrire exclusivement dans `/audit-output/specs`.
@@ -113,8 +113,8 @@ def _default_http_get(url: str, headers: dict[str, str], timeout_sec: int) -> tu
         return int(exc.code), body
 
 
-# Outils que le modèle ne doit pas pouvoir appeler seul dans Kex : ils tranchent à la place d'un humain
-# ou exécutent du code. Kex les retire de la liste du modèle quand ils sont `governed-only`.
+# Outils que le modèle ne doit pas pouvoir appeler seul dans Argos Supervisor : ils tranchent à la place d'un humain
+# ou exécutent du code. Argos Supervisor les retire de la liste du modèle quand ils sont `governed-only`.
 KEX_DECISION_TOOLS = (
     "set_human_review",
     "apply_batch_review",
@@ -130,7 +130,7 @@ def _items(value: Any) -> list[dict[str, Any]]:
 
 
 def _token_budget(raw: Any) -> dict[str, int] | None:
-    """Jetons du jour et plafonds, tels que Kex les mesure ; ``None`` si la réponse n'a pas la forme attendue."""
+    """Jetons du jour et plafonds, tels qu'Argos Supervisor les mesure ; ``None`` si la réponse n'a pas la forme attendue."""
     try:
         return {"used_today": int(raw["tenantToday"]["tokens"]), "daily_limit": int(raw["limits"]["tenantDailyTokens"]), "exchange_limit": int(raw["limits"]["taskTokens"])}
     except (KeyError, TypeError, ValueError):
@@ -144,7 +144,7 @@ def probe_kex_integration(
     timeout_sec: int = 10,
     fetch_fn: Callable[[str, dict[str, str], int], tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
-    """Diagnostique le raccordement dans Kex : connexion, outils, gouvernance et compétences.
+    """Diagnostique le raccordement dans Argos Supervisor : connexion, outils, gouvernance et compétences.
 
     `errors` empêche l'intégration de marcher ; `warnings` dit ce qui marche mal ou sans garde-fou ;
     `next_steps` donne les gestes à faire, dans l'ordre.
@@ -163,7 +163,7 @@ def probe_kex_integration(
     def fetch(path: str) -> Any:
         status, raw = getter(f"{base}{path}", headers, timeout_sec)
         if status in (401, 403):
-            raise PermissionError(f"GET {path} a répondu HTTP {status} : clé API Kex absente, fausse ou sans droit.")
+            raise PermissionError(f"GET {path} a répondu HTTP {status} : clé API Argos Supervisor absente, fausse ou sans droit.")
         if status != 200:
             raise ValueError(f"GET {path} a répondu HTTP {status}.")
         return json.loads(raw)
@@ -185,14 +185,14 @@ def probe_kex_integration(
         )
         if server is None:
             errors.append(f"Connexion MCP '{connection_name}' absente de /api/agent/mcp/servers.")
-            next_steps.append("Déclarer la connexion : docker-compose.kex-anharness.yml, ou Intégrations > Ajouter dans Kex.")
+            next_steps.append("Déclarer la connexion : docker-compose.kex-anharness.yml, ou Intégrations > Ajouter dans Argos Supervisor.")
     except PermissionError as exc:
         errors.append(str(exc))
-        next_steps.append("Passer la clé de Kex : --api-key ou KEX_AGENT_API_KEY.")
+        next_steps.append("Passer la clé d'Argos Supervisor : --api-key ou KEX_AGENT_API_KEY.")
     except ValueError as exc:
         errors.append(str(exc))
     except OSError as exc:
-        errors.append(f"Impossible de joindre Kex-anHarness ({base}): {exc}")
+        errors.append(f"Impossible de joindre Argos Supervisor ({base}): {exc}")
         next_steps.append("Démarrer la pile : docker compose -f docker-compose.kex-anharness.yml up.")
 
     initialized = bool(server and server.get("initialized"))
@@ -215,8 +215,8 @@ def probe_kex_integration(
             resources = optional(f"{connection_path}/resources")
             resources_count = len(_items(resources)) if isinstance(resources, list) else None
         if not initialized:
-            errors.append(f"La connexion '{connection_name}' est déclarée mais MyArchitec ne répond pas à Kex.")
-            next_steps.append("Vérifier que MyArchitec tourne (/health) et que MYARCHITEC_MCP_AUTH_TOKEN est le même des deux côtés.")
+            errors.append(f"La connexion '{connection_name}' est déclarée mais Argos Architect ne répond pas à Argos Supervisor.")
+            next_steps.append("Vérifier qu'Argos Architect tourne (/health) et que MYARCHITEC_MCP_AUTH_TOKEN est le même des deux côtés.")
         elif not tools:
             errors.append(f"La connexion '{connection_name}' est ouverte mais n'offre aucun outil.")
 
@@ -242,15 +242,15 @@ def probe_kex_integration(
     if approved is not None and "software-architecture-audit" not in approved:
         warnings.append("L'encart « Audit d'architecture » de /app est masqué : la compétence d'audit n'est pas approuvée.")
         next_steps.append(
-            f"Approuver les compétences dans Kex ({base}/ > Compétences)."
+            f"Approuver les compétences dans Argos Supervisor ({base}/ > Compétences)."
             if pending
-            else "Proposer les compétences à Kex (--import-skills), puis les approuver."
+            else "Proposer les compétences à Argos Supervisor (--import-skills), puis les approuver."
         )
 
     token_budget = _token_budget(optional("/api/agent/budgets")) if server is not None else None
     if token_budget and not token_budget["daily_limit"]:
         warnings.append("Aucun plafond de jetons par jour : une boucle ou un gros dépôt peut dépenser sans limite.")
-        next_steps.append("Fixer KEX_DAILY_TOKEN_LIMIT (Docker Compose de MyArchitec) ou kex.agent.token-budget.tenant-daily-limit.")
+        next_steps.append("Fixer KEX_DAILY_TOKEN_LIMIT (Docker Compose d'Argos Architect) ou kex.agent.token-budget.tenant-daily-limit.")
 
     return {
         "ok": initialized and bool(tools) and not errors,
@@ -368,7 +368,7 @@ def build_kex_skills_catalog(
     for name, markdown in raw_skills:
         frontmatter = _parse_flat_frontmatter(markdown)
         if frontmatter.get("name") != name or not frontmatter.get("description"):
-            raise ValueError(f"Frontmatter YAML invalide pour la compétence MyArchitec `{name}`.")
+            raise ValueError(f"Frontmatter YAML invalide pour la compétence Argos Architect `{name}`.")
         raw_bytes = markdown.encode("utf-8")
         digest = f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
         uri = f"skill://{name}/SKILL.md"
@@ -408,7 +408,7 @@ def import_kex_skills(
     timeout_sec: int = 15,
     post_fn: Callable[[str, dict[str, str], int], tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
-    """Déclenche l'import serveur des compétences MCP MyArchitec dans Kex-anHarness."""
+    """Déclenche l'import serveur des compétences MCP Argos Architect dans Argos Supervisor."""
     base = kex_url.rstrip("/")
     poster = post_fn or _default_http_post
     headers: dict[str, str] = {"Accept": "application/json"}
@@ -459,5 +459,5 @@ def import_kex_skills(
             "connection_name": connection_name,
             "outcomes": [],
             "proposed_count": 0,
-            "error": f"Impossible de joindre Kex-anHarness ({base}): {exc}",
+            "error": f"Impossible de joindre Argos Supervisor ({base}): {exc}",
         }

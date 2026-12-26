@@ -1,4 +1,4 @@
-"""Modèles de connaissance d'architecture (AKM) pour le moteur MyArchitec Auto-DAT."""
+"""Modèles de connaissance d'architecture (AKM) pour le moteur Argos Architect Auto-DAT."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 DAT_SCHEMA_VERSION = "1.4.0"
 DAT_TEMPLATE_VERSION = "1.4.0"
-DAT_GENERATOR_NAME = "MyArchitec Auto-DAT Engine"
+DAT_GENERATOR_NAME = "Argos Architect Auto-DAT Engine"
 
 
 class FactQualification(StrEnum):

@@ -270,7 +270,7 @@ def compare_dossiers(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]
         "notes": [], "verdict": None, "requirements": [], "new_findings": [], "gone_findings": [], "reviews": [], "support": _support(old, new),
         "interfaces": [], "tables": [], "mismatches": (0, 0), "workloads": [], "alerts": [], "answered": [], "asked": [], "closed": []}
     if old["tool"] != new["tool"]:
-        out["notes"].append(f"MyArchitec est passé de {old['tool'] or 'une version antérieure'} à {new['tool']} : une partie des écarts peut venir de l'outil, pas du code.")
+        out["notes"].append(f"Argos Architect est passé de {old['tool'] or 'une version antérieure'} à {new['tool']} : une partie des écarts peut venir de l'outil, pas du code.")
     if old["branch"] and new["branch"] and old["branch"] != new["branch"]:
         out["notes"].append(f"La branche analysée a changé : `{old['branch']}`, puis `{new['branch']}`.")
     a, b = old["audit"], new["audit"]

@@ -61,7 +61,7 @@ jobs:
         if: matrix.python-version == '3.12'
         run: ruff check src tests
 
-      - name: Run MyArchitec Doctor
+      - name: Run Argos Architect Doctor
         run: myarchitec doctor
 
       - name: Verify standalone entrypoint imports
@@ -153,7 +153,7 @@ jobs:
       - name: Lint with ruff
         run: ruff check src tests
 
-      - name: Run MyArchitec Doctor
+      - name: Run Argos Architect Doctor
         run: myarchitec doctor
 
       - name: Verify standalone entrypoint imports
@@ -366,7 +366,7 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ steps.version.outputs.publish_latest == 'true' }}
           labels: |
-            org.opencontainers.image.title=MyArchitec
+            org.opencontainers.image.title=Argos Architect
             org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.description=Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -450,7 +450,7 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ steps.version.outputs.publish_latest == 'true' }}
           labels: |
-            org.opencontainers.image.title=MyArchitec
+            org.opencontainers.image.title=Argos Architect
             org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.description=Orchestrateur d'audit d'architecture logicielle et serveurs MCP associés
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

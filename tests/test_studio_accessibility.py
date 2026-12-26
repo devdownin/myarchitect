@@ -1,9 +1,12 @@
-"""Contrastes du Studio et port par défaut de `myarchitec ui`."""
+"""Contrastes du Studio, syntaxe de son script et port par défaut de `myarchitec ui`."""
 
 from __future__ import annotations
 
 import inspect
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -51,3 +54,15 @@ def test_studio_default_port_leaves_the_argos_manifest_repository_alone(monkeypa
     cli.main(["ui"])
     assert received["port"] == 8096
     assert inspect.signature(run_studio_server).parameters["port"].default == 8096
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node absent")
+def test_studio_script_parses(tmp_path: Path) -> None:
+    """Une apostrophe droite dans un libellé entre apostrophes coupe tout le script, sans qu'aucune route n'échoue."""
+    scripts = re.findall(r"<script(?![^>]*json)[^>]*>(.*?)</script>", _STUDIO_HTML_TEMPLATE, re.S)
+    assert scripts
+    for index, script in enumerate(scripts):
+        path = tmp_path / f"studio-{index}.js"
+        path.write_text(script, encoding="utf-8")
+        result = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr

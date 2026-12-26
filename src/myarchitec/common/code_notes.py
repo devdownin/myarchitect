@@ -1,6 +1,6 @@
 """Ce qu'un LLM a compris en lisant le code (``code-notes.json``), repris dans tous les documents.
 
-MyArchitec n'appelle aucun LLM : c'est l'agent client qui lit et rédige. Ce module contrôle ce qui se contrôle. Le
+Argos Architect n'appelle aucun LLM : c'est l'agent client qui lit et rédige. Ce module contrôle ce qui se contrôle. Le
 fichier et les lignes cités existent, et la citation s'y trouve mot pour mot. Le sens, lui, reste à valider par une
 personne : une citation exacte ne prouve pas que l'interprétation est juste.
 """

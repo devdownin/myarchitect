@@ -62,7 +62,7 @@ def _start_studio_server(app: object) -> tuple[uvicorn.Server, threading.Thread,
             time.sleep(0.1)
     server.should_exit = True
     thread.join(timeout=5)
-    raise RuntimeError("Le serveur MyArchitec Studio de test n'a pas démarré.")
+    raise RuntimeError("Le serveur Argos Architect Studio de test n'a pas démarré.")
 
 
 def _http_json(url: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict]:
@@ -253,7 +253,7 @@ def test_studio_gallery_api_wizard_jobs_compare_and_path_security(tmp_path: Path
         with urllib.request.urlopen(f"{base_url}/", timeout=5) as resp:
             assert resp.status == 200
             html_body = resp.read().decode("utf-8")
-        assert "MyArchitec Studio" in html_body
+        assert "Argos Architect Studio" in html_body
         assert 'id="panelWizard"' in html_body
         assert 'id="panelGallery"' in html_body
         for expected_ui in (

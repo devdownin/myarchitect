@@ -6,7 +6,7 @@ description: Audite la cohérence croisée inter-livrables Code, C4, OpenAPI, FI
 # Skill : Validation croisée inter-livrables (`cross-deliverable-validation`)
 
 ## Entrées attendues
-- `output_dir` : dossier consolidé contenant les livrables MyArchitec (`audit-results.json`, `myarchitec-graph.json`, `specs/`, `dat/`, `.docx`, `.html`).
+- `output_dir` : dossier consolidé contenant les livrables Argos Architect (`audit-results.json`, `myarchitec-graph.json`, `specs/`, `dat/`, `.docx`, `.html`).
 - `source_path` (recommandé) : dépôt source pour vérifier les ancres `fichier:lignes` et les endpoints.
 - `baseline_dir` (optionnel) : dossier précédent pour vérifier la reproductibilité du diff.
 

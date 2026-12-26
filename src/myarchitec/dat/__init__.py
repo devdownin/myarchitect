@@ -1,4 +1,4 @@
-"""MyArchitect Auto-DAT Engine — Vue documentaire arc42 générée depuis l'Architecture Knowledge Model."""
+"""Argos Architect Auto-DAT Engine — Vue documentaire arc42 générée depuis l'Architecture Knowledge Model."""
 
 from .c4_builder import build_c4_diagrams, render_c4_mermaid, validate_mermaid_diagram
 from .generator import default_dat_template_path, generate_dat, regenerate_dat_from_snapshot, render_dat_outputs

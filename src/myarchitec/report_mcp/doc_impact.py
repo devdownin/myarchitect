@@ -681,7 +681,7 @@ def render_pr_impact_markdown(impact: dict[str, Any]) -> str:
 
     lines = [
         "<!-- myarchitec-pr-impact -->",
-        f"## MyArchitec — Impact architectural & documentaire (`{base_short}..{head_short}`)",
+        f"## Argos Architect — Impact architectural & documentaire (`{base_short}..{head_short}`)",
         "",
         f"> **Verdict :** {verdict}",
         "",

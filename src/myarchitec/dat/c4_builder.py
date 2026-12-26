@@ -1,4 +1,4 @@
-"""Constructeur et validateur de diagrammes C4 Mermaid pour le DAT MyArchitect.
+"""Constructeur et validateur de diagrammes C4 Mermaid pour le DAT Argos Architect.
 
 Règles de modélisation (Section 3.3) :
 - Niveaux supportés : Context, Container, et Component (uniquement si la décomposition est fiable).

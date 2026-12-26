@@ -1,4 +1,4 @@
-"""Index compact de contexte composant AKM v2 pour les portails HTML offline et MyArchitec Studio."""
+"""Index compact de contexte composant AKM v2 pour les portails HTML offline et Argos Architect Studio."""
 
 from __future__ import annotations
 

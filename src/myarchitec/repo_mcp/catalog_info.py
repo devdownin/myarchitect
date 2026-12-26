@@ -15,7 +15,7 @@ Correspondance avec le format Backstage (``kind: Component``) :
   Backstage n'ayant pas de champ pour les anciens noms d'un composant.
 
 Rien d'autre n'est exigé : un ``catalog-info.yaml`` que Backstage accepte suffit, sans champ
-propre à MyArchitec, et l'annotation est facultative.
+propre à Argos Architect, et l'annotation est facultative.
 """
 
 from __future__ import annotations

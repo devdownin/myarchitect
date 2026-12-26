@@ -114,7 +114,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
         "myarchitec://schemas/supervision-manifest",
         name="supervision_manifest_schema",
         title="JSON Schema supervision-manifest v1.0 (ARGOS)",
-        description="Schéma JSON du manifeste de supervision exporté vers Kex-anHarness / ARGOS.",
+        description="Schéma JSON du manifeste de supervision exporté vers Argos Supervisor / ARGOS.",
         mime_type="application/json",
     )
     def supervision_schema_resource() -> str:
@@ -143,7 +143,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "myarchitec://templates/dat-arc42",
         name="dat_arc42_template",
-        title="Template Handlebars arc42 v1 (MyArchitect Auto-DAT)",
+        title="Template Handlebars arc42 v1 (Argos Architect Auto-DAT)",
         description="Template versionné arc42 13 sections utilisé par `generate_dat`.",
         mime_type="text/markdown",
     )
@@ -166,10 +166,10 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "kex://skills",
         name="kex_skills_catalogue",
-        title="Catalogue Agent Skills MyArchitec (Kex-anHarness)",
+        title="Catalogue Agent Skills Argos Architect (Argos Supervisor)",
         description=(
-            "Manifeste JSON des 14 compétences MyArchitec (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
-            "pour import natif dans Kex-anHarness."
+            "Manifeste JSON des 14 compétences Argos Architect (URI, frontmatter YAML, SHA-256 et taille UTF-8) "
+            "pour import natif dans Argos Supervisor."
         ),
         mime_type="application/json",
     )
@@ -180,14 +180,14 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.resource(
         "skill://{name}/SKILL.md",
         name="kex_skill_markdown",
-        title="Contenu SKILL.md d'une compétence MyArchitec",
+        title="Contenu SKILL.md d'une compétence Argos Architect",
         description="Retourne le texte UTF-8 exact d'une compétence référencée dans kex://skills.",
         mime_type="text/markdown",
     )
     def kex_skill_markdown_resource(name: str) -> str:
         _, contents = build_kex_skills_catalog(_repo_root())
         if name not in contents:
-            raise ValueError(f"Compétence MyArchitec introuvable : {name}")
+            raise ValueError(f"Compétence Argos Architect introuvable : {name}")
         return contents[name]
 
     @server.resource(
@@ -435,7 +435,7 @@ def register_resources_and_prompts(server: MCPServer) -> None:
     @server.prompt(
         name="kafka-crosscheck-audit",
         title="Croisement code × cluster Kafka versé à l'audit",
-        description="Enchaîne kafka_topology_crosscheck (Kex), import_kafka_crosscheck et la fiche de revue humaine.",
+        description="Enchaîne kafka_topology_crosscheck (Argos Supervisor), import_kafka_crosscheck et la fiche de revue humaine.",
     )
     def prompt_kafka_crosscheck_audit(
         source_path: str,
@@ -448,9 +448,9 @@ def register_resources_and_prompts(server: MCPServer) -> None:
             f"1. Si `{output_dir}/audit-results.json` n'existe pas, appelle `bootstrap_audit(source_path="
             f"{source_path!r}, output_dir={output_dir!r}, run_tools=False)`.\n"
             f"2. Appelle l'outil `kafka_topology_crosscheck(source_path={source_path!r}, "
-            f"audit_output_dir={output_dir!r})` de Kex : il croise le code et le cluster, puis importe "
+            f"audit_output_dir={output_dir!r})` d'Argos Supervisor : il croise le code et le cluster, puis importe "
             "lui-même son résultat et exporte la fiche de revue. Ne recopie jamais le croisement à la main : "
-            "sans Kex, son résultat se donne à `import_kafka_crosscheck(crosscheck=..., export_sheet=True)` "
+            "sans Argos Supervisor, son résultat se donne à `import_kafka_crosscheck(crosscheck=..., export_sheet=True)` "
             "tel qu'il a été rendu.\n"
             "3. Présente les constats candidats (`human_review: pending`) et le chemin de `human-review.yml`. "
             "Ce que `skipped` liste vient d'un relevé partiel : n'en conclus aucune absence."

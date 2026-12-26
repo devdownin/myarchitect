@@ -1599,7 +1599,7 @@
     "GeneratorMetadata": {
       "properties": {
         "name": {
-          "default": "MyArchitec Auto-DAT Engine",
+          "default": "Argos Architect Auto-DAT Engine",
           "title": "Name",
           "type": "string"
         },

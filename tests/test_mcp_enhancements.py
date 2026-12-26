@@ -1,4 +1,4 @@
-"""Tests des 5 axes d'amélioration MCP (run_pre_audit, --toolsets, read_source_slice, summary_only, Resources/Prompts, report_urls, Kex)."""
+"""Tests des 5 axes d'amélioration MCP (run_pre_audit, --toolsets, read_source_slice, summary_only, Resources/Prompts, report_urls, Argos Supervisor)."""
 
 from __future__ import annotations
 
@@ -204,7 +204,7 @@ def test_run_pre_audit_review_queue_dat_decision_issues_and_report_urls(tmp_path
     assert dec["adrs_proposed_count"] == 0 and dec["adrs_validated_count"] == 1
     assert dec["report_urls"]["html"].endswith("/dat.html")
 
-    # Gouvernance Kex-anHarness mise à jour
+    # Gouvernance Argos Supervisor mise à jour
     kex_cfg = yaml.safe_load((Path(__file__).resolve().parents[1] / "compose" / "kex-myarchitec.yml").read_text(encoding="utf-8"))
     rules = kex_cfg["kex"]["agent"]["tools"]["rules"]
     ttl = kex_cfg["kex"]["agent"]["tools"]["read-cache"]["ttl"]

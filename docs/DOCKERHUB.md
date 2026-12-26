@@ -1,10 +1,10 @@
-# MyArchitec — De votre code source à une architecture gouvernée, prouvée et vivante
+# Argos Architect — De votre code source à une architecture gouvernée, prouvée et vivante
 
 **Site web :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Code source :** [github.com/devdownin/myarchitect](https://github.com/devdownin/myarchitect) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Miroir GHCR :** `ghcr.io/devdownin/myarchitect` · **Licence :** AGPL v3
 
-**MyArchitec** transforme n'importe quel dépôt de code en **spécifications fonctionnelles & techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source (**Java / Spring Boot**, **.NET / ASP.NET Core**, **Python**, **TypeScript**).
+**Argos Architect** transforme n'importe quel dépôt de code en **spécifications fonctionnelles & techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source (**Java / Spring Boot**, **.NET / ASP.NET Core**, **Python**, **TypeScript**).
 
-| Sans MyArchitec | Avec MyArchitec |
+| Sans Argos Architect | Avec Argos Architect |
 |---|---|
 | Documentation et DAT obsolètes dès le sprint suivant | **Documentation vivante** : détection automatique des dérives (`STALE`) sur chaque PR |
 | Audits longs, subjectifs ou difficiles à opposer en comité | **Preuves vérifiées verbatim (`fichier:lignes`)** et verdict objectif **Go/No-Go CAT** |
@@ -13,12 +13,12 @@
 
 ---
 
-## Pourquoi utiliser l'image officielle MyArchitec ?
+## Pourquoi utiliser l'image officielle Argos Architect ?
 
 - **Prête à l'emploi & isolée (*air-gapped*)** — Tourne sans accès Internet (`--network none`), avec votre dépôt cible monté en lecture seule (`:ro`) et sous un utilisateur non-root (`auditor`).
 - **Zéro hallucination, 100 % traçable** — Chaque constat, cas d'usage (`UC-*`) ou règle métier (`RG-*`) cite un chemin et des lignes vérifiés ; les secrets potentiels sont masqués automatiquement et bloqués par la QA (`SECRET_EXPOSURE_BLOCKED`).
 - **Conformité modulaire & sectorielle** — **35 exigences** par défaut extensibles à **60 exigences** via **10 packs YAML** (`DORA`, `HDS`, `NIS2`, `RGAA`, `FinOps / GreenIT`, `AI / MCP`, `Souveraineté`, `Release Ops`).
-- **IA-natif (MCP) ET autonome en CI/CD sans LLM** — Expose **70 outils MCP**, **12 Resources**, **12 Prompts** et **14 Agent Skills** pour Gemini, Claude, ChatGPT, Codex et [Kex-anHarness](https://github.com/devdownin/Kex-anHarness), tout en fonctionnant de façon 100 % déterministe en pipeline CI/CD.
+- **IA-natif (MCP) ET autonome en CI/CD sans LLM** — Expose **70 outils MCP**, **12 Resources**, **12 Prompts** et **14 Agent Skills** pour Gemini, Claude, ChatGPT, Codex et [Argos Supervisor](https://github.com/devdownin/Kex-anHarness), tout en fonctionnant de façon 100 % déterministe en pipeline CI/CD.
 - **Chaîne d'approvisionnement signée** — Image publiée avec **SBOM**, provenance **SLSA** et signature **Cosign (keyless)**.
 
 ---
@@ -47,7 +47,7 @@ Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-ins
 
 | Catégorie | Outils inclus |
 |---|---|
-| **Cœur MyArchitec** | CLI `myarchitec`, serveur MCP unifié (`myarchitec-mcp`, 70 outils), moteurs DAA, DAT et DEX, graphe AKM v2, MyArchitec Studio |
+| **Cœur Argos Architect** | CLI `myarchitec`, serveur MCP unifié (`myarchitec-mcp`, 70 outils), moteurs DAA, DAT et DEX, graphe AKM v2, Argos Architect Studio |
 | **Sécurité & Secrets** | `gitleaks`, `trufflehog`, `semgrep` *(venv isolé)*, `hadolint` |
 | **Supply Chain & CVE** | `trivy`, `osv-scanner`, `syft` *(SBOM CycloneDX)* |
 | **Restitution & Git** | `libreoffice-writer` *(conversion PDF)*, `git`, graphiques haute résolution & portails HTML 100 % offline |
@@ -61,7 +61,7 @@ Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-ins
 | **1. Découvrir & Spécifier** | Domaines métier (`FEAT-*`), cas d'usage (`UC-*`), règles (`RG-*`) et contrats SI | `01/02/03-*.md`, OpenAPI 3.1, Structurizr C4, FINOS CALM, TechDocs |
 | **2. Documenter** | Architecture applicative (DAA), technique (DAT **arc42**) et exploitation (DEX) | `daa.docx`, `dat.docx`, `dex.docx`, leurs portails HTML, ADR MADR |
 | **3. Auditer & Prioriser** | Évaluation 13 axes (AST, Tarjan, hotspots, EOL), verdict **Go/No-Go CAT** | Rapport Word 13 sections (ou exécutif), `audit-dashboard.html`, `human-review.yml` |
-| **4. Unifier & Valider** | Contrôle des contradictions entre l'audit, le DAA, le DAT et le DEX | `synthese.docx`, `quoi-de-neuf.docx`, `questions.docx`, `dossier-index.md`, MyArchitec Studio |
+| **4. Unifier & Valider** | Contrôle des contradictions entre l'audit, le DAA, le DAT et le DEX | `synthese.docx`, `quoi-de-neuf.docx`, `questions.docx`, `dossier-index.md`, Argos Architect Studio |
 | **5. Gouverner les PR** | Détection déterministe **sans LLM** des dérives documentaires (`STALE`) | Rapport d'impact PR, tendances multi-audits |
 | **6. Piloter le SI & ARGOS** | Topologie multi-dépôts (Kafka SVG interactif, trace par méthode, fusion cluster, Avro/Protobuf, REST, BDD partagées) & supervision | `system-landscape`, `kafka-landscape` (HTML SVG/DOT), manifeste ARGOS signé RFC 8785 |
 
@@ -117,7 +117,7 @@ docker run --rm -p 8090:8090 \
 
 - **Site web & explorateur des 70 outils MCP :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/)
 - **Guide de parcours en 6 étapes :** [docs/parcours-utilisation.md](https://github.com/devdownin/myarchitect/blob/main/docs/parcours-utilisation.md)
-- **Intégration Clients IA (Gemini, Claude, ChatGPT, Codex, Kex-anHarness) & Docker :** [docs/integration-clients.md](https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md)
+- **Intégration Clients IA (Gemini, Claude, ChatGPT, Codex, Argos Supervisor) & Docker :** [docs/integration-clients.md](https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md)
 - **Réglages, réponses aux questions et « quoi de neuf » :** [reglages-et-reponses.md](https://github.com/devdownin/myarchitect/blob/main/docs/reglages-et-reponses.md)
 - **Guides par document :** [architecture-applicative.md](https://github.com/devdownin/myarchitect/blob/main/docs/architecture-applicative.md) · [dossier-exploitation.md](https://github.com/devdownin/myarchitect/blob/main/docs/dossier-exploitation.md) · [specification-discovery.md](https://github.com/devdownin/myarchitect/blob/main/docs/specification-discovery.md) · [dat-engine.md](https://github.com/devdownin/myarchitect/blob/main/docs/dat-engine.md) · [audit.md](https://github.com/devdownin/myarchitect/blob/main/docs/audit.md)
 - **Supervision ARGOS :** [docs/supervision-manifest.md](https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md)

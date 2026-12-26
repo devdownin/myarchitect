@@ -1,4 +1,4 @@
-"""Pagination homogène par curseur opaque (`cursor` / `limit`) pour les outils MCP MyArchitec."""
+"""Pagination homogène par curseur opaque (`cursor` / `limit`) pour les outils MCP Argos Architect."""
 
 from __future__ import annotations
 

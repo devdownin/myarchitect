@@ -65,4 +65,4 @@ myarchitec dossier ./docs/architecture/baseline
 
 ## 4. Combiner avec le gate CAT en pré-release
 
-En complément du contrôle léger `impact-pr` sur chaque PR, il est recommandé de lancer un pré-audit complet (`myarchitec pre-audit`) sur la branche de release ou en nuitée afin de rafraîchir la baseline, vérifier le verdict **Go/No-Go CAT** et alimenter l'onglet **Portefeuille SI** de **MyArchitec Studio** (`myarchitec ui`).
+En complément du contrôle léger `impact-pr` sur chaque PR, il est recommandé de lancer un pré-audit complet (`myarchitec pre-audit`) sur la branche de release ou en nuitée afin de rafraîchir la baseline, vérifier le verdict **Go/No-Go CAT** et alimenter l'onglet **Portefeuille SI** d'**Argos Architect Studio** (`myarchitec ui`).

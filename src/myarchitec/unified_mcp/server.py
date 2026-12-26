@@ -313,7 +313,7 @@ def create_unified_server(
         name="myarchitec-mcp",
         version=__version__,
         instructions=(
-            "Serveur MCP unifié MyArchitec (inventaire, graphes, cartographie, "
+            "Serveur MCP unifié Argos Architect (inventaire, graphes, cartographie, "
             "heuristiques, preuves, QA Phase 8, génération DOCX/MD/DAT et outils isolés). " + READ_FIRST
         ),
     )
@@ -347,7 +347,7 @@ def create_unified_server(
 
 def main(argv: list[str] | None = None) -> None:
     """Parse `--profile` / `--allow-exec` / `--toolsets` et démarre le serveur MCP unifié."""
-    parser = argparse.ArgumentParser(description="Serveur MCP unifié MyArchitec")
+    parser = argparse.ArgumentParser(description="Serveur MCP unifié Argos Architect")
     parser.add_argument(
         "--profile",
         choices=["read-only", "full"],

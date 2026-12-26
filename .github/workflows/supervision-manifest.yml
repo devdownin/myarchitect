@@ -47,7 +47,7 @@ on:
         required: false
         default: "argos.manifests.published"
       myarchitec_ref:
-        description: "Version de MyArchitec à installer"
+        description: "Version d'Argos Architect à installer"
         type: string
         required: false
         default: "main"
@@ -78,9 +78,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Appelé depuis un autre dépôt, le checkout est celui du dépôt décrit : MyArchitec s'installe
+      # Appelé depuis un autre dépôt, le checkout est celui du dépôt décrit : Argos Architect s'installe
       # alors depuis son propre dépôt, à la version demandée.
-      - name: Install MyArchitec
+      - name: Install Argos Architect
         env:
           MYARCHITEC_REF: ${{ inputs.myarchitec_ref || 'main' }}
         run: |

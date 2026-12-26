@@ -1,7 +1,7 @@
 """Empreinte `content_hash` du manifeste de supervision (ARGOS, A1.4).
 
 `content_hash = "sha256:" + hex(SHA-256(JCS(projection)))`. Les règles de la projection sont dans
-`docs/supervision-manifest.md` ; chacune est un test de `tests/test_manifest_hash.py`. Kex
+`docs/supervision-manifest.md` ; chacune est un test de `tests/test_manifest_hash.py`. Argos Supervisor
 recalcule cette empreinte : les deux côtés doivent donc la calculer exactement pareil, d'où une
 canonicalisation normée (RFC 8785) plutôt qu'un `json.dumps(sort_keys=True)` dont la forme des
 nombres et l'ordre des clés non ASCII diffèrent de celle d'un lecteur Java.

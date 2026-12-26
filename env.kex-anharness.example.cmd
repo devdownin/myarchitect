@@ -1,5 +1,5 @@
 @echo off
-rem Configuration exemple Windows CMD pour lancer MyArchitec MCP + Kex-anHarness via Docker Compose
+rem Configuration exemple Windows CMD pour lancer Argos Architect MCP + Argos Supervisor via Docker Compose
 rem Aligne sur https://github.com/devdownin/Kex-anHarness
 rem 1) Copier vers `env.kex-anharness.cmd` (ignore par Git, jamais commite) :
 rem      copy env.kex-anharness.example.cmd env.kex-anharness.cmd
@@ -14,33 +14,33 @@ set "MYARCHITEC_MCP_PORT=8090"
 
 rem Images Docker (publiees automatiquement sur GHCR)
 set "MYARCHITEC_IMAGE=ghcr.io/devdownin/myarchitect:latest"
-rem Miroir Docker Hub possible pour Kex-anHarness : compagnonsdudev/kex-agent-ai:latest
+rem Miroir Docker Hub possible pour Argos Supervisor : compagnonsdudev/kex-agent-ai:latest
 set "KEX_ANHARNESS_IMAGE=ghcr.io/devdownin/kex-agent-ai:latest"
 
-rem Profil MyArchitec MCP : read-only (defaut) ou full (active --allow-exec)
+rem Profil Argos Architect MCP : read-only (defaut) ou full (active --allow-exec)
 set "MYARCHITEC_PROFILE=read-only"
 
 rem Jeton Bearer optionnel pour proteger /mcp et /reports/ sur myarchitec-mcp (recommande hors 127.0.0.1)
 set "MYARCHITEC_MCP_AUTH_TOKEN="
 
-rem Gouvernance Kex-anHarness (true = approbation humaine requise, cache lecture active)
+rem Gouvernance Argos Supervisor (true = approbation humaine requise, cache lecture active)
 set "KEX_GOVERN_MYARCHITEC_EXEC=true"
 set "KEX_GOVERN_MYARCHITEC_REVIEW=true"
 set "KEX_AGENT_TOOLS_READ_CACHE_ENABLED=true"
 
-rem Vues des resultats d'audit sous les reponses de Kex, avec liens vers les livrables
+rem Vues des resultats d'audit sous les reponses d'Argos Supervisor, avec liens vers les livrables
 set "KEX_UI_A2UI_ENABLED=true"
-rem Cle des liens vers les livrables. Vide : les liens cessent de marcher au redemarrage de Kex
+rem Cle des liens vers les livrables. Vide : les liens cessent de marcher au redemarrage d'Argos Supervisor
 set "KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY="
 
-rem Outils MyArchitec exposes a Kex : essential (parcours courant), all, ou une liste parmi essential,audit,specs,dat,kafka,argos,exec
+rem Outils Argos Architect exposes an Argos Supervisor : essential (parcours courant), all, ou une liste parmi essential,audit,specs,dat,kafka,argos,exec
 set "MYARCHITEC_TOOLSETS=essential"
 
 rem Depot / dossier cible monte en lecture seule dans /target et dossier de livrables /audit-output
 set "AUDIT_TARGET=."
 set "AUDIT_OUTPUT_DIR=./audit-output"
 
-rem Bearer exige par Kex-anHarness sur /api/** et l'espace utilisateur /app (a remplacer en production)
+rem Bearer exige par Argos Supervisor sur /api/** et l'espace utilisateur /app (a remplacer en production)
 set "KEX_AGENT_API_KEY=changeme"
 
 rem --- Fournisseur LLM (choisir l'un des 3 modes ci-dessous) ---
@@ -70,7 +70,7 @@ rem set "REPOWISE_MCP_PORT=7338"
 rem set "REPOWISE_MCP_TOOLS=standard,+get_dependency_path,+get_execution_flows"
 rem set "REPOWISE_API_KEY="
 
-rem --- Options avancees Kex-anHarness et MCP ---
+rem --- Options avancees Argos Supervisor et MCP ---
 rem Cle AES-GCM pour persister des serveurs MCP ajoutes depuis la console Web
 set "KEX_MCP_STORAGE_KEY="
 set "KEX_MCP_REQUEST_TIMEOUT=120s"
@@ -81,4 +81,4 @@ set "KEX_TASK_TOKEN_LIMIT=1500000"
 rem Budget de lecture du code : quick, standard ou full
 set "MYARCHITEC_READING_DEPTH=standard"
 
-echo [MyArchitec] Variables chargees (KEX_AGENT_PORT=%KEX_AGENT_PORT%, MYARCHITEC_MCP_PORT=%MYARCHITEC_MCP_PORT%, MYARCHITEC_IMAGE=%MYARCHITEC_IMAGE%).
+echo [Argos Architect] Variables chargees (KEX_AGENT_PORT=%KEX_AGENT_PORT%, MYARCHITEC_MCP_PORT=%MYARCHITEC_MCP_PORT%, MYARCHITEC_IMAGE=%MYARCHITEC_IMAGE%).

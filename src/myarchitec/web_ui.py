@@ -1,4 +1,4 @@
-"""Portail Web local « MyArchitec Studio » (Wizard d'audit, suivi temps réel, galerie multi-projets & comparaison)."""
+"""Portail Web local « Argos Architect Studio » (Wizard d'audit, suivi temps réel, galerie multi-projets & comparaison)."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MyArchitec Studio — Portail d'Audit & Spécifications</title>
+<title>Argos Architect Studio — Portail d'Audit & Spécifications</title>
 <style>
 """ + font_face_css() + dark_figures_css() + """
   :root {
@@ -297,7 +297,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <body>
 <header>
   <div>
-    <h1>MyArchitec Studio</h1>
+    <h1>Argos Architect Studio</h1>
     <div class="sub">Lanceur guidé d'audit, Auto-DAT arc42 &amp; spécifications · Galerie multi-projets · Gouvernance CAT</div>
   </div>
   <div class="row-inline">
@@ -591,7 +591,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div id="panelIntegrations" class="panel" role="tabpanel">
     <section>
-      <h2>Connecter Gemini, Claude, ChatGPT, Codex &amp; Kex-anHarness</h2>
+      <h2>Connecter Gemini, Claude, ChatGPT, Codex &amp; Argos Supervisor</h2>
       <div class="row-inline" style="margin-bottom:12px;">
         <div style="min-width:180px;">
           <label class="fld" for="intProfile">Profil d’autorisation</label>
@@ -615,25 +615,25 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
         <button type="button" class="chip-btn" data-int-client="claude" onclick="setIntClientTab('claude')">Claude Code / Desktop</button>
         <button type="button" class="chip-btn" data-int-client="chatgpt" onclick="setIntClientTab('chatgpt')">ChatGPT (HTTP)</button>
         <button type="button" class="chip-btn" data-int-client="codex" onclick="setIntClientTab('codex')">Codex CLI</button>
-        <button type="button" class="chip-btn" data-int-client="kex-anharness" onclick="setIntClientTab('kex-anharness')">Kex-anHarness</button>
+        <button type="button" class="chip-btn" data-int-client="kex-anharness" onclick="setIntClientTab('kex-anharness')">Argos Supervisor</button>
       </div>
       <div id="intAllInOne" class="step-box" style="margin-bottom:16px;"></div>
       <div id="intGrid" class="grid"></div>
       <div id="kexProbeBox" class="step-box" style="margin-top:16px;display:none;">
-        <h3>Vérifier le raccordement à Kex-anHarness</h3>
+        <h3>Vérifier le raccordement à Argos Supervisor</h3>
         <div class="row-inline">
           <div style="flex:2;min-width:220px;">
-            <label class="fld" for="kexUrl">Adresse de Kex</label>
+            <label class="fld" for="kexUrl">Adresse d'Argos Supervisor</label>
             <input type="text" id="kexUrl" value="http://127.0.0.1:8081" />
           </div>
           <div style="flex:2;min-width:220px;">
-            <label class="fld" for="kexKey">Clé API de Kex (<code>KEX_AGENT_API_KEY</code>, non enregistrée)</label>
+            <label class="fld" for="kexKey">Clé API d'Argos Supervisor (<code>KEX_AGENT_API_KEY</code>, non enregistrée)</label>
             <input type="password" id="kexKey" autocomplete="off" />
           </div>
         </div>
         <div class="row-inline" style="margin-top:10px;">
           <button type="button" class="btn btn-primary" id="kexProbeBtn" onclick="probeKex(false)">Vérifier</button>
-          <button type="button" class="btn" id="kexImportBtn" onclick="probeKex(true)">Proposer les compétences à Kex</button>
+          <button type="button" class="btn" id="kexImportBtn" onclick="probeKex(true)">Proposer les compétences à Argos Supervisor</button>
         </div>
         <div id="kexProbeResult" role="status" aria-live="polite" style="margin-top:10px;"></div>
       </div>
@@ -2044,7 +2044,7 @@ async function probeKex(importSkills) {
   const box = document.getElementById('kexProbeResult');
   const buttons = [document.getElementById('kexProbeBtn'), document.getElementById('kexImportBtn')];
   buttons.forEach(b => { b.disabled = true; });
-  box.innerHTML = '<p class="muted">Lecture de Kex…</p>';
+  box.innerHTML = '<p class="muted">Lecture d’Argos Supervisor…</p>';
   try {
     const resp = await fetch('/api/kex/probe', {
       method: 'POST',
@@ -2067,7 +2067,7 @@ async function probeKex(importSkills) {
 function renderKexProbe(d) {
   const line = (state, label, text) => '<li><span class="pill ' + ({ ok: 'pill-ok', warn: 'pill-warn', ko: 'pill-bad' }[state] || 'pill-muted') + '">'
     + ({ ok: 'OK', warn: 'À revoir', ko: 'En échec' }[state] || 'Inconnu') + '</span> <strong>' + escHtml(label) + '</strong> : ' + escHtml(text) + '</li>';
-  const rows = [line(d.initialized ? 'ok' : 'ko', 'Connexion', d.initialized ? 'MyArchitec ' + (d.server_version || '') + ' répond à Kex' : (d.errors[0] || 'non établie'))];
+  const rows = [line(d.initialized ? 'ok' : 'ko', 'Connexion', d.initialized ? 'Argos Architect ' + (d.server_version || '') + ' répond à Argos Supervisor' : (d.errors[0] || 'non établie'))];
   if (d.initialized) {
     rows.push(line(d.tools_count ? 'ok' : 'ko', 'Outils', d.tools_count + ' offerts au modèle sur ' + d.tools_reported));
     rows.push(line(d.ungoverned_tools.length ? 'warn' : 'ok', 'Approbations', d.ungoverned_tools.length
@@ -2081,7 +2081,7 @@ function renderKexProbe(d) {
         + (d.skills_pending && d.skills_pending.length ? ', ' + d.skills_pending.length + ' en attente' : '')));
   }
   const imp = d.skills_import;
-  const impTxt = !imp ? '' : '<p>' + escHtml(imp.error || (imp.proposed_count + ' compétence(s) proposée(s) à Kex, à approuver par un humain.')) + '</p>';
+  const impTxt = !imp ? '' : '<p>' + escHtml(imp.error || (imp.proposed_count + ' compétence(s) proposée(s) à Argos Supervisor, à approuver par un humain.')) + '</p>';
   const steps = d.next_steps.length ? '<div class="rv-label">À faire</div><ol>' + d.next_steps.map(s => '<li>' + escHtml(s) + '</li>').join('') + '</ol>' : '';
   return '<ul style="list-style:none;padding:0;display:grid;gap:8px;">' + rows.join('') + '</ul>' + impTxt + steps;
 }
@@ -2558,7 +2558,7 @@ def create_studio_app(
     *,
     allow_exec: bool = False,
 ) -> Starlette:
-    """Construit l'application ASGI Starlette pour MyArchitec Studio (`myarchitec ui`)."""
+    """Construit l'application ASGI Starlette pour Argos Architect Studio (`myarchitec ui`)."""
     root = Path(reports_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
 
@@ -3153,7 +3153,7 @@ def create_studio_app(
             return _audit_error_response(exc)
 
     async def api_kex_probe(request: Request) -> Response:
-        """Sonde Kex depuis le Studio. La clé sert à cet appel et n'est ni gardée ni renvoyée."""
+        """Sonde Argos Supervisor depuis le Studio. La clé sert à cet appel et n'est ni gardée ni renvoyée."""
         from myarchitec.common.kex_integration import import_kex_skills, probe_kex_integration
 
         if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
@@ -3165,7 +3165,7 @@ def create_studio_app(
         parts = urlsplit(kex_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             return JSONResponse(
-                {"error": "invalid_input", "message": "Adresse de Kex attendue, par exemple http://127.0.0.1:8081."},
+                {"error": "invalid_input", "message": "Adresse d'Argos Supervisor attendue, par exemple http://127.0.0.1:8081."},
                 status_code=400,
             )
         api_key = str(data.get("api_key") or "").strip()
@@ -3605,7 +3605,7 @@ def run_studio_server(
     allow_exec: bool = False,
     open_browser: bool = False,
 ) -> None:
-    """Démarre le serveur HTTP local MyArchitec Studio via Uvicorn."""
+    """Démarre le serveur HTTP local Argos Architect Studio via Uvicorn."""
     app = create_studio_app(reports_dir=reports_dir, allow_exec=allow_exec)
     if open_browser:
         url_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host

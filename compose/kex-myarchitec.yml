@@ -1,5 +1,5 @@
-# Surcouche Spring Boot pour Kex-anHarness (importée via SPRING_CONFIG_IMPORT)
-# Configure le Bearer token MyArchitec, les règles governed-only et le cache lecture seule.
+# Surcouche Spring Boot pour Argos Supervisor (importée via SPRING_CONFIG_IMPORT)
+# Configure le Bearer token Argos Architect, les règles governed-only et le cache lecture seule.
 kex:
   mcp:
     bearer-tokens:

@@ -49,7 +49,7 @@
     { name: "generate_audit_report", server: "report", toolsets: ["audit"], desc: "Génération Word (.docx 13 sections ou executive), audit-dashboard.html offline et Markdown." },
     { name: "compare_audits", server: "report", toolsets: ["audit"], desc: "Comparaison historique entre deux audits (constats résolus, nouveaux, persistants)." },
     { name: "import_sarif", server: "report", toolsets: ["audit"], desc: "Ingestion SARIF 2.1.0 (CodeQL, Roslyn, Semgrep, Trivy, Checkov) avec masquage des secrets." },
-    { name: "import_kafka_crosscheck", server: "report", toolsets: ["kafka"], desc: "Import du croisement Kafka code × cluster (Kex) en preuves et constats candidats." },
+    { name: "import_kafka_crosscheck", server: "report", toolsets: ["kafka"], desc: "Import du croisement Kafka code × cluster (Argos Supervisor) en preuves et constats candidats." },
     { name: "validate_and_render_specs", server: "report", toolsets: ["specs"], desc: "Validation QA des specs 01/02/03, traçabilité fichier:lignes et rendu Word/figures." },
     { name: "generate_spec_report", server: "report", toolsets: ["specs"], desc: "Génération du dossier Word de spécifications, figures PNG et specs-dashboard.html." },
     { name: "build_project_dossier", server: "report", toolsets: ["audit", "specs"], desc: "Consolidation unifiée Audit + Spécifications (.docx, HTML à onglets, dossier-index.md)." },
@@ -91,11 +91,11 @@
     { uri: "myarchitec://schemas/myarchitec-graph", desc: "JSON Schema canonique AKM v2 (myarchitec-graph.schema.json)." },
     { uri: "myarchitec://schemas/spec-registry", desc: "JSON Schema du registre typé des spécifications (spec-registry.schema.json)." },
     { uri: "myarchitec://templates/dat-arc42", desc: "Gabarit Handlebars arc42 utilisé par generate_dat." },
-    { uri: "kex://skills", desc: "Catalogue natif Kex Agent Skills (14 compétences ≤ 3 000 car. + templates dynamiques)." }
+    { uri: "kex://skills", desc: "Catalogue natif Argos Supervisor Skills (14 compétences ≤ 3 000 car. + templates dynamiques)." }
   ];
 
   const MCP_RESOURCE_TEMPLATES = [
-    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 14 Agent Skills condensés Kex (≤ 3 000 car., SHA-256)." },
+    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 14 Agent Skills condensés Argos Supervisor (≤ 3 000 car., SHA-256)." },
     { uri: "myarchitec://audits/{audit_id}", desc: "Lecture directe d'un audit-results.json par identifiant ou slug." },
     { uri: "myarchitec://dossiers/{dossier_id}/graph", desc: "Lecture directe du graphe canonique AKM v2 (myarchitec-graph.json)." },
     { uri: "myarchitec://dossiers/{dossier_id}/spec-registry", desc: "Lecture directe du registre typé des spécifications (spec-registry.json)." },
@@ -110,7 +110,7 @@
     { name: "dat-generate", desc: "Workflow guidé de génération et vérification d'un DAT arc42." },
     { name: "dat-review-divergences", desc: "Workflow guidé d'arbitrage des divergences et ADR proposées." },
     { name: "kafka-and-argos-review", desc: "Revue transverse Kafka multi-dépôts et manifeste de supervision Argos." },
-    { name: "kafka-crosscheck-audit", desc: "Croisement code × cluster de Kex versé à l'audit : constats candidats et fiche de revue." },
+    { name: "kafka-crosscheck-audit", desc: "Croisement code × cluster d'Argos Supervisor versé à l'audit : constats candidats et fiche de revue." },
     { name: "explain-audit", desc: "Explication pédagogique d'un audit selon l'audience (technique ou CODIR)." },
     { name: "prepare-architecture-review", desc: "Préparation d'une synthèse décisionnelle pour comité d'architecture (CAT)." },
     { name: "architecture-impact-review", desc: "Analyse d'impact architectural et documentaire (STALE) d'une PR/release." },
@@ -273,7 +273,7 @@
   const paletteBtn = document.getElementById("palette-trigger");
 
   const PALETTE_ITEMS = [
-    { label: "Pourquoi MyArchitec ? (Avant / Avec & 6 forces)", meta: "#forces", action: () => { location.hash = "#forces"; } },
+    { label: "Pourquoi Argos Architect ? (Avant / Avec & 6 forces)", meta: "#forces", action: () => { location.hash = "#forces"; } },
     { label: "Les documents produits (Synthèse, DAA, DAT, DEX, Audit)", meta: "#documents", action: () => { location.hash = "#documents"; } },
     { label: "Parcours unifié : 6 étapes logiques", meta: "#parcours", action: () => { location.hash = "#parcours"; } },
     { label: "Étape 1 : Découvrir & Spécifier (Specs, OpenAPI, CALM)", meta: "#etape-1", action: () => { location.hash = "#etape-1"; } },

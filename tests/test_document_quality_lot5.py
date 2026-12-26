@@ -118,7 +118,7 @@ def test_dat_parity_stacks_c4_l3_rbac_and_no_double_punct(tmp_path: Path) -> Non
     repo = _create_dotnet_solution_repo(tmp_path / "conformite-main")
     akm = build_architecture_knowledge(repo)
 
-    assert DAT_GENERATOR_NAME == "MyArchitec Auto-DAT Engine"
+    assert DAT_GENERATOR_NAME == "Argos Architect Auto-DAT Engine"
     fact_stacks = next(f for f in akm.facts if f.fact_id == "FACT-STACKS")
     assert fact_stacks.value != "Non identifiée"
     assert "ASP.NET Core" in fact_stacks.value or "C#" in fact_stacks.value
@@ -147,7 +147,7 @@ def test_dat_parity_stacks_c4_l3_rbac_and_no_double_punct(tmp_path: Path) -> Non
     out_dir = tmp_path / "dat-out"
     res = generate_dat(repo, output_dir=out_dir)
     dat_md = Path(res["generated_files"]["md"]).read_text(encoding="utf-8")
-    assert "MyArchitec Auto-DAT Engine" in dat_md
+    assert "Argos Architect Auto-DAT Engine" in dat_md
     assert "FACT-STACKS` | Stacks technologiques détectées | Non identifiée" not in dat_md
 
 

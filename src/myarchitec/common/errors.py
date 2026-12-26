@@ -1,4 +1,4 @@
-"""Codes d'erreur standardisés et exception métier pour les serveurs MCP MyArchitec."""
+"""Codes d'erreur standardisés et exception métier pour les serveurs MCP Argos Architect."""
 
 from __future__ import annotations
 

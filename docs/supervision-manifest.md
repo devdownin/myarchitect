@@ -1,9 +1,9 @@
 # Manifeste de supervision — règles de version et d'empreinte
 
 > **En bref — Étape 6 / 6 du parcours recommandé ([`parcours-utilisation.md`](./parcours-utilisation.md)) :**  
-> Le manifeste de supervision transforme ce que l'équipe **déclare** (`catalog-info.yaml` + `argos-supervision.yaml`) en un contrat JSON immuable et signé (`content_hash` RFC 8785) transmis à **ARGOS / Kex-anHarness** pour vérifier que la production Kafka correspond bien à l'architecture prévue. Rien n'y est deviné depuis le code : les seuils lus dans la configuration restent des *ENF candidates* (`propose_nfr_candidates`) tant qu'un humain ne les a pas validés.
+> Le manifeste de supervision transforme ce que l'équipe **déclare** (`catalog-info.yaml` + `argos-supervision.yaml`) en un contrat JSON immuable et signé (`content_hash` RFC 8785) transmis à **ARGOS / Argos Supervisor** pour vérifier que la production Kafka correspond bien à l'architecture prévue. Rien n'y est deviné depuis le code : les seuils lus dans la configuration restent des *ENF candidates* (`propose_nfr_candidates`) tant qu'un humain ne les a pas validés.
 
-Ce document fixe les règles du `supervision-manifest` que MyArchitec produit pour Kex-anHarness
+Ce document fixe les règles du `supervision-manifest` qu'Argos Architect produit pour Argos Supervisor
 (projet ARGOS, action A0.6). Le modèle Pydantic est
 `src/myarchitec/common/supervision_manifest.py` et le schéma généré
 [`schemas/supervision-manifest.schema.json`](../schemas/supervision-manifest.schema.json) (A1.1) ;
@@ -18,16 +18,16 @@ manifeste est exporté par `export_supervision_manifest` (A1.4).
 | `content_hash` | Le contrat de supervision | Calculée, jamais saisie |
 | Version du composant | Ce que l'équipe publie | Le dépôt audité |
 | `commit` | Le code analysé | Git (ou l'empreinte du dossier hors Git) |
-| Version approuvée | Ce qu'un humain a validé dans Kex | Kex, à la validation |
+| Version approuvée | Ce qu'un humain a validé dans Argos Supervisor | Argos Supervisor, à la validation |
 
-Seuls `schema_version` et `content_hash` relèvent de MyArchitec.
+Seuls `schema_version` et `content_hash` relèvent d'Argos Architect.
 
 ## Compatibilité du schéma
 
 - **Mineure** : un champ optionnel ajouté, une valeur ajoutée à une énumération ouverte. Un lecteur
   de la version `N` lit un fichier `N+0.1` en ignorant ce qu'il ne connaît pas.
 - **Majeure** : un champ retiré, renommé, rendu obligatoire, ou dont le type ou le sens change.
-  Elle vient avec un script de migration du fichier `N-1` vers `N`, et Kex accepte `N` et `N-1`.
+  Elle vient avec un script de migration du fichier `N-1` vers `N`, et Argos Supervisor accepte `N` et `N-1`.
 - **Correctif** : une description ou une contrainte de format resserrée qu'aucun fichier valide
   n'enfreint.
 - Le schéma se régénère et se contrôle comme les autres (`export_schemas --check`) ; un test
@@ -83,7 +83,7 @@ Implémentation : `src/myarchitec/common/manifest_hash.py` (`content_hash`, `wit
 recalcule toujours l'empreinte au lieu de croire celle fournie). La projection part du modèle
 validé : une valeur par défaut (`scope: component`) et son absence donnent donc la même empreinte.
 Une empreinte de référence est figée dans `tests/test_manifest_hash.py` ; la changer est un
-changement majeur, puisque Kex recalcule l'empreinte des manifestes déjà publiés.
+changement majeur, puisqu'Argos Supervisor recalcule l'empreinte des manifestes déjà publiés.
 
 `previous_ids` n'entre pas dans l'empreinte : il dit d'où vient un composant, pas ce qu'il doit
 respecter. `component_id` y entre, donc un renommage produit une nouvelle empreinte.
@@ -117,7 +117,7 @@ Conséquences pour l'étape 1 :
 
 Décision D1 (9 décembre 2026) : le modèle de référence vit dans un `catalog-info.yaml` au format
 Backstage, dans chaque dépôt, sans outil Backstage. La compatibilité reste simple : un fichier que
-Backstage accepte suffit, et rien de propre à MyArchitec n'y est exigé.
+Backstage accepte suffit, et rien de propre à Argos Architect n'y est exigé.
 
 | Champ Backstage (`kind: Component`) | Champ lu |
 |---|---|
@@ -197,7 +197,7 @@ dépôt ou dans l'outil de déploiement.
 
 Le DAA recommande quoi surveiller (disponibilité, erreurs, temps de réponse, appels sortants…). Ces
 recommandations ne mesurent rien tant qu'elles restent dans le document. La commande suivante les
-rend sous la forme que Kex sait mesurer :
+rend sous la forme qu'Argos Supervisor sait mesurer :
 
 ```bash
 myarchitec supervision-candidates ./mon-projet --out ./candidates
@@ -205,14 +205,14 @@ myarchitec supervision-candidates ./mon-projet --out ./candidates
 
 Elle écrit un brouillon `<composant>.nfr-candidates.yaml` par composant, **entièrement en commentaire** :
 posé tel quel dans un dépôt, il ne déclare rien. L'équipe décommente dans `argos-supervision.yaml` les
-exigences qui comptent, puis fixe le seuil, la fenêtre et la criticité. MyArchitec ne les propose pas :
+exigences qui comptent, puis fixe le seuil, la fenêtre et la criticité. Argos Architect ne les propose pas :
 le code ne les donne pas. L'export refuse une exigence laissée incomplète.
 
 Chaque candidate dit aussi ce qu'il faut faire **avant** : créer la métrique, la faire collecter,
 activer les histogrammes. Une métrique déjà déclarée n'est pas reproposée. Le même résultat s'obtient
 par `propose_nfr_candidates(supervision=true)`, sous la clé `supervision`.
 
-Le vocabulaire est fermé. Avec `data_source: prometheus`, Kex-anHarness ne lit que ces métriques, si
+Le vocabulaire est fermé. Avec `data_source: prometheus`, Argos Supervisor ne lit que ces métriques, si
 `kex.agent.argos.prometheus.enabled` est allumé chez lui :
 
 | `metric` | `unit` | `aggregation` |
@@ -229,13 +229,13 @@ topic et le groupe soient déclarés dans `kafka.consumes`.
 
 Trois limites :
 
-- Kex lit les noms de **Micrometer**, et ceux d'**OpenTelemetry** pour HTTP seulement. Une application
+- Argos Supervisor lit les noms de **Micrometer**, et ceux d'**OpenTelemetry** pour HTTP seulement. Une application
   qui mesure autrement (Python, Node.js, Go, `prometheus-net`) voit ces métriques listées comme non
   proposées, avec la raison ;
 - les **métriques métier** du DAA ne sont pas couvertes ; leur nombre est rendu dans
   `business_metrics_not_covered` ;
-- le label `job` de Prometheus doit valoir le `component_id`, ou être déclaré dans la configuration de
-  Kex.
+- le label `job` de Prometheus doit valoir le `component_id`, ou être déclaré dans la configuration
+  d'Argos Supervisor.
 
 `tests/fixtures/prometheus-vocabulary.json` est le même fichier dans les deux dépôts, et chaque côté se
 teste contre lui : un ajout se fait des deux côtés.
@@ -320,7 +320,7 @@ Trois règles tiennent la publication honnête :
   manifeste en place est alors relu : à empreinte égale, c'est un rejeu (`already_published`, aucun
   événement) ; à empreinte différente, c'est un refus, puisqu'un commit n'a qu'un contrat.
 - **L'événement suit le dépôt.** Il n'est produit que pour un manifeste effectivement déposé, et il
-  ne porte que l'adresse et l'empreinte : Kex lit toujours le fichier dans le dépôt.
+  ne porte que l'adresse et l'empreinte : Argos Supervisor lit toujours le fichier dans le dépôt.
 
 Le workflow réutilisable `.github/workflows/supervision-manifest.yml` enchaîne ces étapes. Le dépôt
 décrit l'appelle sur un merge de sa branche principale (`permissions: id-token: write` pour la
@@ -338,10 +338,10 @@ docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
   --property parse.key=true --property key.separator=$'\t' < manifests-out/events.txt
 ```
 
-## Ce que Kex-anHarness en fait
+## Ce qu'Argos Supervisor en fait
 
-La réception est le côté Kex de cette chaîne (paquets `manifest/`, `architecture/`, `proposal/`,
-`metricsync/` et `requirement/`, tous éteints par défaut, voir `docs/CONFIGURATION.md` de Kex-anHarness) :
+La réception est le côté Argos Supervisor de cette chaîne (paquets `manifest/`, `architecture/`, `proposal/`,
+`metricsync/` et `requirement/`, tous éteints par défaut, voir `docs/CONFIGURATION.md` d'Argos Supervisor) :
 
 - **réception** par `POST /api/agent/supervision/manifests`, par l'événement et par un rattrapage
   du dépôt au démarrage. L'empreinte est recalculée en Java ; les vecteurs de `manifest_hash.py`
@@ -352,7 +352,7 @@ La réception est le côté Kex de cette chaîne (paquets `manifest/`, `architec
 - **proposition** par couple (composant, commit), approuvée ou refusée par un ADMIN ou par un
   principal déclaré pour le `spec.owner` du `catalog-info.yaml` (décision D2), jamais appliquée par
   celui qui l'a approuvée ;
-- **application** à Kafka Explorer des ENF `data_source: kafka_explorer` qui correspondent à un
+- **application** à Argos Explorer des ENF `data_source: kafka_explorer` qui correspondent à un
   modèle de métrique, vérifiée par relecture, reprise sans doublon, puis contrôle de dérive ;
 - **mesure** des ENF `data_source: prometheus` du dernier contrat approuvé (paquet `requirement/`), en
   lecture seule. Une exigence sans mesure exploitable n'est jamais dite tenue.

@@ -1,4 +1,4 @@
-"""Moteur de template Handlebars-compatible strict pour MyArchitect Auto-DAT Engine.
+"""Moteur de template Handlebars-compatible strict pour Argos Architect Auto-DAT Engine.
 
 Grammaire unique supportée :
 - `{{path}}` (échappé si mode HTML, nettoyé en Markdown)

@@ -150,7 +150,7 @@ def run_doctor() -> dict[str, Any]:
 
 
 def _print_doctor_human(report: dict[str, Any]) -> None:
-    print(f"MyArchitec Doctor v{report['version']}")
+    print(f"Argos Architect Doctor v{report['version']}")
     print(f"- Python : {report['python']['version']} ({report['python']['executable']})")
     deps_missing = [k for k, ok in report["dependencies"].items() if not ok]
     print(
@@ -750,7 +750,7 @@ def _analyze(
     out.mkdir(parents=True, exist_ok=True)
 
     if previous is not None and not remember_dossier(out, previous):
-        raise AuditError(ErrorCode.INVALID_INPUT, f"Aucun dossier MyArchitec lisible dans `{previous}`.")
+        raise AuditError(ErrorCode.INVALID_INPUT, f"Aucun dossier Argos Architect lisible dans `{previous}`.")
     if previous is None and effective_profile != "portfolio":
         remember_dossier(out)
 
@@ -982,7 +982,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="myarchitec",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="MyArchitec — Spécifications, Auto-DAT arc42, Audit Go/No-Go CAT & Portefeuille SI.",
+        description="Argos Architect — Spécifications, Auto-DAT arc42, Audit Go/No-Go CAT & Portefeuille SI.",
         epilog=(
             "Parcours recommandés :\n"
             "  Démarrer       : myarchitec analyze <repo_ou_dossier> --open  |  myarchitec ui --open  |  myarchitec doctor\n"
@@ -1188,22 +1188,22 @@ def main(argv: list[str] | None = None) -> int:
 
     p_kex = sub.add_parser(
         "kex-probe",
-        help="Vérifie la connexion MCP dans Kex-anHarness et exporte la compétence condensée (<= 3000 car.).",
+        help="Vérifie la connexion MCP dans Argos Supervisor et exporte la compétence condensée (<= 3000 car.).",
     )
     p_kex.add_argument(
         "--kex-url",
         default=os.getenv("KEX_AGENT_URL", "http://127.0.0.1:8081"),
-        help="URL de base de Kex-anHarness (défaut : http://127.0.0.1:8081).",
+        help="URL de base d'Argos Supervisor (défaut : http://127.0.0.1:8081).",
     )
     p_kex.add_argument(
         "--api-key",
         default=os.getenv("KEX_AGENT_API_KEY", ""),
-        help="Clé API Bearer Kex-anHarness (défaut : $KEX_AGENT_API_KEY).",
+        help="Clé API Bearer Argos Supervisor (défaut : $KEX_AGENT_API_KEY).",
     )
     p_kex.add_argument(
         "--connection",
         default="myarchitec",
-        help="Nom de la connexion MCP côté Kex-anHarness (défaut : myarchitec).",
+        help="Nom de la connexion MCP côté Argos Supervisor (défaut : myarchitec).",
     )
     p_kex.add_argument(
         "--export-skill",
@@ -1220,13 +1220,13 @@ def main(argv: list[str] | None = None) -> int:
         "--skill-only",
         action="store_true",
         default=False,
-        help="Exporte/affiche uniquement la compétence condensée sans interroger Kex-anHarness.",
+        help="Exporte/affiche uniquement la compétence condensée sans interroger Argos Supervisor.",
     )
     p_kex.add_argument(
         "--import-skills",
         action="store_true",
         default=False,
-        help="Déclenche aussi POST /api/agent/skills/import/{connection} dans Kex-anHarness (revue PENDING).",
+        help="Déclenche aussi POST /api/agent/skills/import/{connection} dans Argos Supervisor (revue PENDING).",
     )
     p_kex.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -1423,7 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ui = sub.add_parser(
         "ui",
-        help="Lance le portail Web local « MyArchitec Studio » (wizard 3 étapes, galerie multi-projets & comparaison).",
+        help="Lance le portail Web local « Argos Architect Studio » (wizard 3 étapes, galerie multi-projets & comparaison).",
     )
     p_ui.add_argument("--reports-dir", default="./audit-output", help="Répertoire racine des livrables (défaut : ./audit-output).")
     p_ui.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute HTTP (défaut : 127.0.0.1).")
@@ -1465,7 +1465,7 @@ def main(argv: list[str] | None = None) -> int:
     p_dat_map = dat_sub.add_parser("mapping", help="Gère le registre validé de mappings Git ↔ Fournisseur de déploiement.")
     p_dat_map.add_argument("action", choices=["list", "propose", "validate", "reject"], help="Action sur le mapping.")
     p_dat_map.add_argument("--file", required=True, help="Chemin vers le registre YAML des mappings.")
-    p_dat_map.add_argument("--component", default=None, help="Component ID MyArchitect.")
+    p_dat_map.add_argument("--component", default=None, help="Component ID Argos Architect.")
     p_dat_map.add_argument("--provider", default="octopus", help="Fournisseur de déploiement (défaut : octopus).")
     p_dat_map.add_argument("--instance-url", default=None, help="URL de l'instance de déploiement.")
     p_dat_map.add_argument("--space-id", default=None, help="Space ID Octopus.")
@@ -1511,9 +1511,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p_val_dos = sub.add_parser(
         "validate-dossier",
-        help="Exécute les 6 contrôles de validation croisée inter-livrables sur un dossier MyArchitec.",
+        help="Exécute les 6 contrôles de validation croisée inter-livrables sur un dossier Argos Architect.",
     )
-    p_val_dos.add_argument("output_dir", help="Dossier contenant les livrables MyArchitec.")
+    p_val_dos.add_argument("output_dir", help="Dossier contenant les livrables Argos Architect.")
     p_val_dos.add_argument("--source", default=None, help="Chemin vers le dépôt source pour vérifier API/preuves.")
     p_val_dos.add_argument("--baseline", default=None, help="Dossier baseline pour vérifier la reproductibilité du diff.")
     p_val_dos.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -2054,7 +2054,7 @@ def main(argv: list[str] | None = None) -> int:
         elif proposed["count"]:
             print("\n".join(render_draft(c) for c in proposed["components"] if c["candidates"]))
         else:
-            print("Aucune exigence candidate : rien de ce que Kex sait mesurer n'a été lu dans ce code.")
+            print("Aucune exigence candidate : rien de ce qu'Argos Supervisor sait mesurer n'a été lu dans ce code.")
         return 0
 
     if args.command == "supervision-manifest":
@@ -2359,7 +2359,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(payload, indent=2, ensure_ascii=False))
             else:
                 print(
-                    f"Compétence Kex-anHarness : {payload['skill']['char_count']}/{payload['skill']['max_chars']} car."
+                    f"Compétence Argos Supervisor : {payload['skill']['char_count']}/{payload['skill']['max_chars']} car."
                     + (f" -> {exported['exported_path']}" if exported else "")
                 )
             return 0
@@ -2383,7 +2383,7 @@ def main(argv: list[str] | None = None) -> int:
                 res_probe["errors"].append(imp_res["error"])
             elif imp_res["proposed_count"]:
                 res_probe["next_steps"] = [s for s in res_probe["next_steps"] if "--import-skills" not in s]
-                res_probe["next_steps"].append("Approuver les compétences proposées dans Kex (Compétences).")
+                res_probe["next_steps"].append("Approuver les compétences proposées dans Argos Supervisor (Compétences).")
         if args.json:
             print(json.dumps(res_probe, indent=2, ensure_ascii=False))
         else:
@@ -2392,7 +2392,7 @@ def main(argv: list[str] | None = None) -> int:
                 imp = res_probe["skills_import"]
                 skills_msg = f", skills_proposées={imp['proposed_count']}/{len(imp['outcomes'])}"
             print(
-                f"Kex-anHarness ({res_probe['kex_url']}) -> connexion '{res_probe['connection_name']}': "
+                f"Argos Supervisor ({res_probe['kex_url']}) -> connexion '{res_probe['connection_name']}': "
                 f"trouvée={res_probe['server_found']}, initialisée={res_probe['initialized']}, "
                 f"outils={res_probe['tools_count']}/{res_probe['tools_reported']}{skills_msg}"
             )
