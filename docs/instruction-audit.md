@@ -1,5 +1,7 @@
 # Instruction de l'audit par un LLM
 
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+
 L'analyse statique propose des constats à partir de règles générales. Elle ne sait pas si le problème est réel dans ce code, ni quel effet il a ici. L'agent connecté (Claude, Codex, Argos Supervisor…) relit chaque constat pour le dire. Argos Architect n'appelle lui-même aucun LLM : `myarchitec analyze` seul produit un rapport sans relecture.
 
 ## Déroulement
