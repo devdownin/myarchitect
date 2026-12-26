@@ -191,6 +191,18 @@
           "default": null,
           "title": "Resolved Root"
         },
+        "git_root": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Root"
+        },
         "branch": {
           "anyOf": [
             {

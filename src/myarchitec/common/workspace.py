@@ -85,9 +85,9 @@ def _is_git_repo(path: Path) -> bool:
 def _git_root(path: Path) -> Path | None:
     """Racine du dépôt Git qui suit `path`, ou None s'il n'est pas dans un dépôt.
 
-    Un dossier situé sous un dépôt qui ne le suit pas (ignoré, exclu ou jamais ajouté) rend None. Sans
-    ce test, la racine Git englobante serait analysée à sa place : un dossier de dépôts déposé dans un
-    clone (et exclu par .git/info/exclude) devenait l'audit du clone entier.
+    Un dossier situé sous un dépôt qui ne le suit pas (ignoré, exclu ou jamais ajouté) rend None : son
+    contenu n'est dans aucun commit, il se lit comme un dossier sans Git. Un sous-dossier suivi garde le
+    dépôt pour son commit, mais l'analyse reste bornée à lui (``SourceDescriptor.git_root``).
     """
     proc = _run_git(path, ["rev-parse", "--is-inside-work-tree", "--show-toplevel"])
     inside, _, top = proc.stdout.strip().partition("\n")
@@ -261,10 +261,13 @@ def resolve_source(
             if tag_check.returncode == 0:
                 tag_name = ref
 
+        # Le dossier demandé reste celui qu'on analyse ; la racine du dépôt ne sert qu'à git. La remplacer
+        # par la racine faisait d'un audit de `services/billing` celui du monorepo entier.
         descriptor = SourceDescriptor(
             kind=SourceKind.GIT_LOCAL,
             location=str(target),
-            resolved_root=str(git_root),
+            resolved_root=str(resolved_root),
+            git_root=str(git_root) if git_root != resolved_root else None,
             branch=branch_name,
             tag=tag_name,
             commit=commit_sha,
@@ -375,16 +378,18 @@ class IsolatedWorkspace:
                 "SourceDescriptor.resolved_root est manquant pour créer le workspace isolé.",
             )
         source_root = Path(self.source.resolved_root).resolve()
+        repo_root = Path(self.source.git_root).resolve() if self.source.git_root else source_root
 
         if self.source.kind == SourceKind.GIT_LOCAL and self.source.commit:
             proc = _run_git(
-                source_root,
+                repo_root,
                 ["worktree", "add", "--detach", str(target_dir), self.source.commit],
             )
             if proc.returncode == 0:
                 self._used_worktree = True
                 self.workdir = target_dir
-                return target_dir
+                # Le worktree porte tout le dépôt : on rend le sous-dossier demandé, au commit demandé.
+                return target_dir / source_root.relative_to(repo_root)
 
         self._copy_filtered(source_root, target_dir)
         self.workdir = target_dir
@@ -414,7 +419,7 @@ class IsolatedWorkspace:
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         try:
             if self._used_worktree and self.workdir and self.source.resolved_root:
-                source_root = Path(self.source.resolved_root)
+                source_root = Path(self.source.git_root or self.source.resolved_root)
                 _run_git(source_root, ["worktree", "remove", "--force", str(self.workdir)])
                 _run_git(source_root, ["worktree", "prune"])
         finally:

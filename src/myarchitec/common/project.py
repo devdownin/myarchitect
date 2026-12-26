@@ -170,7 +170,8 @@ def _reader(root: Path, base: Path, ref: str | None) -> Any:
         for folder in dict.fromkeys((base, root)):
             if ref:
                 rel = (folder / name).relative_to(root).as_posix()
-                got = subprocess.run(["git", "show", f"{ref}:{rel}"], cwd=root, capture_output=True, timeout=30, check=False)
+                # « ./ » : relatif au dossier analysé, qui peut être un sous-dossier du dépôt.
+                got = subprocess.run(["git", "show", f"{ref}:./{rel}"], cwd=root, capture_output=True, timeout=30, check=False)
                 if got.returncode == 0:
                     return got.stdout
                 continue

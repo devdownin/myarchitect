@@ -7,7 +7,6 @@ Les zéros documentent des faux positifs corrigés (ils ne doivent pas réappara
 from __future__ import annotations
 
 from pathlib import Path
-import shutil
 
 import pytest
 
@@ -29,10 +28,8 @@ EXPECTED: dict[str, dict[str, int]] = {
 
 
 def _scan(case: str, tmp_path: Path) -> dict:
-    # Copie hors du dépôt myarchitec : sinon la racine Git englobante serait analysée.
-    target = tmp_path / case
-    shutil.copytree(CORPUS / case, target)
-    return run_heuristics_scan(source_path=target)
+    # Lu en place : un sous-dossier suivi du dépôt myarchitec est analysé seul, sans le reste du dépôt.
+    return run_heuristics_scan(source_path=CORPUS / case)
 
 
 @pytest.mark.parametrize("case", sorted(EXPECTED))

@@ -112,7 +112,7 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
     assert info["tools_count"] == len(dat_tools)
     assert info["graph_schema_version"] == "2.1"
 
-    # Serveur complet : 12 Resources (+ 5 templates) & 11 Prompts
+    # Serveur complet : 12 Resources (+ 5 templates) & 12 Prompts
     full_srv = create_unified_server(profile="full")
     res_uris = {str(r.uri) for r in asyncio.run(full_srv.list_resources())}
     assert len(res_uris) == 12
@@ -128,11 +128,12 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
     assert "myarchitec://dossiers/{dossier_id}/spec-registry" in tpl_uris
 
     prompt_names = {p.name for p in asyncio.run(full_srv.list_prompts())}
-    assert len(prompt_names) == 11
+    assert len(prompt_names) == 12
     assert {
         "dat-generate",
         "dat-review-divergences",
         "kafka-and-argos-review",
+        "kafka-crosscheck-audit",
         "explain-audit",
         "prepare-architecture-review",
         "architecture-impact-review",

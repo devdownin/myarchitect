@@ -227,10 +227,11 @@ def test_resolve_source_untracked_subdirectory_is_a_plain_directory(tmp_path: Pa
     assert Path(descriptor.resolved_root) == (repo / "business").resolve()
     assert descriptor.directory_sha256
 
-    # Un sous-dossier suivi garde le comportement Git (racine du dépôt, commit lu).
+    # Un sous-dossier suivi garde le commit du dépôt, mais l'analyse reste bornée à lui.
     tracked = resolve_source(repo / "tracked-sub")
     assert tracked.kind == SourceKind.GIT_LOCAL
-    assert Path(tracked.resolved_root) == repo.resolve()
+    assert Path(tracked.resolved_root) == (repo / "tracked-sub").resolve()
+    assert Path(tracked.git_root) == repo.resolve()
 
 
 def _depot(root: Path) -> str:
@@ -251,9 +252,10 @@ def test_racine_git_selon_le_dossier_vise(tmp_path: Path) -> None:
     (repo / "clones").mkdir()
     (repo / "clones" / "b.py").write_text("b = 1\n", encoding="utf-8")
 
-    for target in (repo, repo / "src"):
+    for target, git_root in ((repo, None), (repo / "src", str(repo.resolve()))):
         source = resolve_source(target)
-        assert (source.kind, source.resolved_root, source.commit, source.branch) == (SourceKind.GIT_LOCAL, str(repo.resolve()), head, "main")
+        assert (source.kind, source.resolved_root, source.git_root, source.commit, source.branch) == (
+            SourceKind.GIT_LOCAL, str(target.resolve()), git_root, head, "main")
     assert resolve_source(repo / "clones").kind == SourceKind.LOCAL_DIR  # non suivi : pas le dépôt englobant
     assert resolve_source(repo / ".git").kind == SourceKind.LOCAL_DIR
 
@@ -287,3 +289,48 @@ def test_un_depot_n_est_resolu_qu_une_fois_par_analyse(tmp_path: Path, monkeypat
         assert (again.commit, again.submodules, len(calls)) == (first, [], spawned)
         assert resolve_source(repo, ref="main").commit != first  # une autre référence est une autre question
     assert resolve_source(repo).commit != first  # hors analyse, toujours l'état du moment
+
+
+def test_un_sous_dossier_suivi_est_audite_seul_au_commit_demande(tmp_path: Path) -> None:
+    """Un audit demandé sur `services/billing` d'un monorepo ne lit ni ne copie le reste du dépôt."""
+    from myarchitec.common.evidence_links import build_linker
+    from myarchitec.common.workspace import IsolatedWorkspace
+    from myarchitec.repo_mcp.commit_impact import analyze_commit_impact
+
+    repo = tmp_path / "mono"
+    head = _depot(repo)
+    billing = repo / "services" / "billing" / "src"
+    billing.mkdir(parents=True)
+    (billing / "Invoice.java").write_text(
+        "package bill;\npublic class Invoice {\n  public int total() { return 1; }\n}\n", encoding="utf-8")
+    (billing / "Caller.java").write_text(
+        "package bill;\npublic class Caller {\n  int run(Invoice i) { return i.total(); }\n}\n", encoding="utf-8")
+    (repo / "services" / "orders").mkdir()
+    (repo / "services" / "orders" / "Order.java").write_text("class Order {}\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "services")
+    first = _git(repo, "rev-parse", "HEAD")
+    (billing / "Invoice.java").write_text(
+        "package bill;\npublic class Invoice {\n  public int total() { return 2; }\n}\n", encoding="utf-8")
+    (repo / "services" / "orders" / "Order.java").write_text("class Order { int x; }\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "change")
+    assert head != first
+
+    target = repo / "services" / "billing"
+    source = resolve_source(target, ref=first)
+    assert (source.resolved_root, source.git_root, source.commit) == (str(target.resolve()), str(repo.resolve()), first)
+
+    with IsolatedWorkspace(source) as work:
+        files = sorted(p.relative_to(work).as_posix() for p in Path(work).rglob("*") if p.is_file())
+        assert files == ["src/Caller.java", "src/Invoice.java"]  # ni orders, ni src/a.py de la racine
+        assert "return 1" in (Path(work) / "src" / "Invoice.java").read_text(encoding="utf-8")  # au commit demandé
+
+    impact = analyze_commit_impact(target)
+    assert [c["path"] for c in impact["changed_files"]] == ["src/Invoice.java"]  # orders a changé aussi : hors du dossier
+    assert any("Invoice#total" in str(s) for s in impact["changed_symbols"])
+
+    _git(repo, "remote", "add", "origin", "https://github.com/acme/mono.git")
+    linker = build_linker(target, first, require_published=False)
+    assert linker is not None
+    assert linker.url("src/Invoice.java:3") == f"https://github.com/acme/mono/blob/{first}/services/billing/src/Invoice.java#L3"
+    assert linker.url("services/orders/Order.java") is None

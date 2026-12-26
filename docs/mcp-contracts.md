@@ -2,7 +2,7 @@
 
 **Version :** 1.2  
 **Transports :** `stdio` (JSON-RPC MCP), `streamable-http`, `sse`  
-**Langage :** Python 3.11+ (`mcp>=2.0` / `MCPServer`, Pydantic v2)
+**Langage :** Python 3.11+ (`mcp>=2.4` / `MCPServer`, Pydantic v2)
 
 L'architecture MCP est découpée en **trois serveurs spécialisés** afin d'isoler strictement les opérations de lecture du code, l'exécution d'outils tiers et la production des livrables dans `audit-output/`.
 
@@ -41,6 +41,10 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 
 - **Permission :** `read_only` (aucune écriture dans le dépôt ou dossier audité, aucune exécution de build/code du projet).
 - **Entrypoint :** `myarchitec-repo-mcp` (`python -m myarchitec.repo_mcp`).
+
+### Source analysée : `SourceDescriptor`
+
+`resolved_root` est le dossier analysé, toujours celui que désigne `source_path`. Pour un sous-dossier suivi d'un dépôt Git, `git_root` donne la racine du dépôt (absente sinon) : le commit, la branche et l'historique sont ceux du dépôt, mais l'inventaire, les copies isolées, les hotspots, la co-évolution, l'impact de commit et les liens de preuve restent bornés au sous-dossier. Les chemins cités sont relatifs à `resolved_root` ; un lien de preuve vers la forge y ajoute le chemin du sous-dossier dans le dépôt.
 
 ### Outils exposés
 
@@ -106,7 +110,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | `generate_audit_report` | Implémenté | `audit_results_path`, `output_dir`, `formats[]` (`docx`, `md`, `html`), `baseline_results_path?`, `audience?` (`full`\|`executive`) | Graphiques analytiques PNG (`evidence/charts/`), `.docx` (13 sections ou synthèse exécutive CODIR/CAT), `architecture-overview.md` et `audit-dashboard.html` offline | Refuse de livrer si `validate_audit_results` échoue |
 | `compare_audits` | Implémenté | `baseline_results_path`, `current_results_path` | Différence exigence par exigence, constats résolus/nouveaux/persistants | Distingue évolution réelle vs changement de référentiel/périmètre |
 | `import_sarif` | Implémenté | `sarif_path`, `output_dir`, `audit_id?` | Normalisation SARIF 2.1.0 (CodeQL, Roslyn, SpotBugs, Semgrep, Trivy, Checkov), masquage secrets + preuve `EV-SARIF-*` | Consigne les alertes CI existantes sans build local |
-| `import_kafka_crosscheck` | Implémenté | `crosscheck_path`, `output_dir`, `source_path?`, `audit_id?` | Résultat `kafka_topology_crosscheck` de Kex → preuve `EV-KAFKA-CROSSCHECK` et constats candidats (groupe jamais vu, topic produit vide, topic absent, groupe non déclaré), preuves relues dans le code ; verdicts partiels ignorés | Un relevé partiel ne prouve pas une absence : rien n'est conclu hors d'un relevé complet |
+| `import_kafka_crosscheck` | Implémenté | `output_dir`, `crosscheck_path` ou `crosscheck` (l'un des deux), `source_path?`, `audit_id?`, `export_sheet?` | Résultat `kafka_topology_crosscheck` de Kex → preuve `EV-KAFKA-CROSSCHECK` et constats candidats (groupe jamais vu, topic produit vide, topic absent, groupe non déclaré), preuves relues dans le code ; verdicts partiels ignorés | Un relevé partiel ne prouve pas une absence : rien n'est conclu hors d'un relevé complet |
 | `bootstrap_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `referential_path?`, `profiles?`, `tags?`, `gate?`, `arch_doc_paths?`, `run_tools?`, `keep_previous?` (`true` : reprend les saisies de l'audit présent) | Pré-collecte Phases 1–3 + heuristiques + VAP/DAT, `audit-manifest.json`, `audit-results.json` initialisé (avec notifications de progression MCP) | `profiles="auto"` active les packs thématiques adaptés au dépôt |
 | `run_pre_audit` | Implémenté | `source_path`, `output_dir`, `ref?`, `profiles?`, `formats?`, `audience?`, `include_dat?`, `run_tools?` | Enchaîne en 1 appel `bootstrap_audit`, `export_review_sheet`, `generate_audit_report` (`.docx`/`.html`/`.md`) et optionnellement `generate_dat` + `report_urls` si `--serve-reports` est actif | Point d'entrée clé en main avec notifications de progression MCP |
 | `upsert_finding` | Implémenté | `audit_results_path`, `finding`, `source_path?` | Constat validé/masqué + `summary` recalculé | Vérifie les preuves verbatim si `source_path` fourni |
@@ -190,6 +194,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 | **Prompt** | `dat-generate` | Guide pas-à-pas pour générer et vérifier un DAT arc42 (`generate_dat`) |
 | **Prompt** | `dat-review-divergences` | Guide d'instruction des divergences et ADR proposées (`review_dat_decision`) |
 | **Prompt** | `kafka-and-argos-review` | Guide de revue transverse Kafka (`kafka_landscape`) et supervision Argos (`export_supervision_manifest`) |
+| **Prompt** | `kafka-crosscheck-audit` | Croisement code × cluster de Kex (`kafka_topology_crosscheck`) versé à l'audit sans fichier : constats candidats et fiche `human-review.yml` |
 | **Prompt** | `explain-audit` | Explication pédagogique des résultats et écarts d'un audit selon l'audience (technique / CODIR) |
 | **Prompt** | `prepare-architecture-review` | Préparation d'une synthèse décisionnelle prête pour comité d'architecture (CAT) |
 | **Prompt** | `architecture-impact-review` | Analyse d'impact architectural et documentaire (`STALE`) d'une PR ou release |

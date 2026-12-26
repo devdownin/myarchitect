@@ -104,6 +104,29 @@ jobs:
         run: |
           myarchitec pre-audit . --out "${{ runner.temp }}/myarchitec-self-audit" --fail-on-cycles --fail-on-secrets --json
 
+  # Les bornes basses de pyproject.toml, installées telles quelles. Les autres jobs prennent les
+  # dernières versions : sous mcp 2.3, tree-sitter-c-sharp 0.24 ou tree-sitter 0.24, des tests
+  # échouaient alors que pyproject annonçait ces versions compatibles — un appelant C# par `?.` perdu
+  # sans erreur, ou une grammaire refusée au chargement.
+  test-lowest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the lowest declared versions
+        run: |
+          python -m pip install --upgrade pip uv
+          uv venv .lowest
+          VIRTUAL_ENV=.lowest uv pip install --resolution lowest-direct -e ".[dev]"
+
+      - name: Run tests
+        run: .lowest/bin/python -m pytest -n auto --dist worksteal
+
   test-windows:
     runs-on: windows-latest
     env:

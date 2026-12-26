@@ -725,19 +725,28 @@ def register_tools(
         description=(
             "Importe le croisement « code × cluster » de Kex (kafka_topology_crosscheck) : archive la preuve "
             "et ajoute ses écarts en constats candidats (human_review=pending). Les verdicts d'un relevé "
-            "partiel ne donnent aucun constat ; chaque preuve est une ligne du code relue dans la source."
+            "partiel ne donnent aucun constat ; chaque preuve est une ligne du code relue dans la source. "
+            "Le croisement se donne par fichier (crosscheck_path) ou tel quel (crosscheck), l'un des deux ; "
+            "export_sheet=true exporte aussi la fiche de revue humaine."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
     def import_kafka_crosscheck_tool(
-        crosscheck_path: str,
         output_dir: str,
+        crosscheck_path: str | None = None,
+        crosscheck: dict[str, Any] | None = None,
         source_path: str | None = None,
         audit_id: str | None = None,
+        export_sheet: bool = False,
     ) -> dict[str, Any]:
+        # Les deux à la fois : lequel croire ? Ni l'un ni l'autre : rien à importer. Refusé avant d'écrire.
+        if (crosscheck_path is None) == (crosscheck is None):
+            return AuditError(ErrorCode.INVALID_INPUT,
+                              "Donner le croisement par crosscheck_path ou par crosscheck, l'un des deux.").to_dict()
         try:
             return import_kafka_crosscheck(
-                crosscheck=crosscheck_path, output_dir=output_dir, source_path=source_path, audit_id=audit_id
+                crosscheck=crosscheck if crosscheck is not None else crosscheck_path, output_dir=output_dir,
+                source_path=source_path, audit_id=audit_id, export_sheet=export_sheet,
             )
         except AuditError as exc:
             return exc.to_dict()

@@ -905,3 +905,40 @@ def test_sources_avec_bom_utf8(tmp_path: Path) -> None:
     )
     graph = extract_kafka_flow(repo)
     assert _service(graph, "Billing")["consumes"] == ["billing.audit", "orders.created"]
+
+
+def test_import_du_croisement_en_ligne_par_l_outil_mcp_avec_la_fiche(tmp_path: Path) -> None:
+    """Kex transmet le croisement tel quel : pas de fichier, et la fiche de revue sort du même appel."""
+    import asyncio
+    import json
+
+    from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+    from myarchitec.unified_mcp.server import create_unified_server
+
+    shop = make_shop(tmp_path / "shop")
+    out = tmp_path / "out"
+    bootstrap_audit_workspace(shop, out, project_name="Shop")
+    crosscheck = json.loads(
+        (Path(__file__).parent / "fixtures" / "kafka_topology_crosscheck_shop.json").read_text(encoding="utf-8"))
+    server = create_unified_server(profile="read-only")
+
+    def call(**args):
+        return asyncio.run(server.call_tool("import_kafka_crosscheck", {"output_dir": str(out), **args}))
+
+    done = call(crosscheck=crosscheck, source_path=str(shop), export_sheet=True)
+    assert done.is_error is False
+    report = done.structured_content
+    assert len(report["findings"]) == 4
+    sheet = Path(report["review_sheet"]["review_sheet_path"])
+    assert sheet.is_file() and "legacy-reporting" in sheet.read_text(encoding="utf-8")
+
+    # L'un des deux, jamais les deux ni aucun ; un croisement échoué n'archive rien.
+    both = call(crosscheck=crosscheck, crosscheck_path="x.json").structured_content
+    neither = call().structured_content
+    failed = call(crosscheck={"error": "MyArchitec n'a pas pu lire le dépôt"}).structured_content
+    assert both["error"]["code"] == neither["error"]["code"] == "INVALID_INPUT"
+    assert "pas abouti" in failed["error"]["message"]
+    # Un fichier illisible est une erreur d'entrée, pas une exception : le code nommé n'existait pas.
+    unreadable = tmp_path / "bad.json"
+    unreadable.write_text("{ pas du json", encoding="utf-8")
+    assert call(crosscheck_path=str(unreadable)).structured_content["error"]["code"] == "INVALID_INPUT"

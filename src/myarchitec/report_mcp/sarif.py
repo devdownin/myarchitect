@@ -78,7 +78,7 @@ def parse_sarif_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Valide et normalise un document SARIF 2.1.0 en constats et métriques."""
     if not isinstance(payload, dict) or not isinstance(payload.get("runs"), list):
         raise AuditError(
-            ErrorCode.SCHEMA_VALIDATION_FAILED,
+            ErrorCode.INVALID_INPUT,
             "Document SARIF invalide : le champ racine `runs` doit être une liste.",
         )
 
@@ -88,7 +88,7 @@ def parse_sarif_payload(payload: dict[str, Any]) -> dict[str, Any]:
     for run in payload["runs"]:
         if not isinstance(run, dict):
             raise AuditError(
-                ErrorCode.SCHEMA_VALIDATION_FAILED,
+                ErrorCode.INVALID_INPUT,
                 "Entrée SARIF invalide : chaque élément de `runs` doit être un objet.",
             )
         tool_obj = run.get("tool") or {}
@@ -202,7 +202,7 @@ def import_sarif_report(
         raw_payload = json.loads(src.read_text(encoding="utf-8", errors="replace"))
     except json.JSONDecodeError as exc:
         raise AuditError(
-            ErrorCode.SCHEMA_VALIDATION_FAILED,
+            ErrorCode.INVALID_INPUT,
             f"Fichier SARIF JSON invalide '{src.name}': {exc}",
         ) from exc
 

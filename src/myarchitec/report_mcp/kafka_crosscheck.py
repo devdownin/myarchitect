@@ -25,6 +25,7 @@ from myarchitec.common.redaction import redact_structure
 from myarchitec.common.workspace import prepare_output_dir
 
 from .evidence import record_evidence
+from .review import export_human_review_sheet
 from .state import upsert_finding_entry
 
 EVIDENCE_ID = "EV-KAFKA-CROSSCHECK"
@@ -45,14 +46,19 @@ PARTIAL_VERDICTS = {
 
 def _load(crosscheck: str | Path | dict[str, Any]) -> dict[str, Any]:
     if isinstance(crosscheck, dict):
-        return crosscheck
-    path = Path(crosscheck)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise AuditError(ErrorCode.SCHEMA_VALIDATION_FAILED, f"Croisement illisible '{crosscheck}': {exc}") from exc
+        data: Any = crosscheck
+    else:
+        path = Path(crosscheck)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise AuditError(ErrorCode.INVALID_INPUT, f"Croisement illisible '{crosscheck}': {exc}") from exc
+    # Un croisement échoué arrive avec « error » et rien d'autre : l'importer archiverait une preuve vide.
+    if isinstance(data, dict) and "error" in data and "declared" not in data:
+        raise AuditError(ErrorCode.INVALID_INPUT,
+                         f"Le croisement n'a pas abouti, rien à importer : {data['error']}")
     if not isinstance(data, dict) or "declared" not in data:
-        raise AuditError(ErrorCode.SCHEMA_VALIDATION_FAILED,
+        raise AuditError(ErrorCode.INVALID_INPUT,
                          "Ce n'est pas un résultat de kafka_topology_crosscheck (pas de « declared »).")
     return data
 
@@ -158,8 +164,13 @@ def import_kafka_crosscheck(
     output_dir: str | Path,
     source_path: str | Path | None = None,
     audit_id: str | None = None,
+    export_sheet: bool = False,
 ) -> dict[str, Any]:
-    """Archive le croisement comme preuve d'outil et ajoute ses écarts en constats candidats."""
+    """Archive le croisement comme preuve d'outil et ajoute ses écarts en constats candidats.
+
+    ``export_sheet`` enchaîne la fiche de revue humaine : le croisement n'a de suite qu'une fois relu,
+    et l'appelant qui l'importe d'un trait (Kex) n'a pas à refaire un tour pour la demander.
+    """
     data = _load(crosscheck)
     out = prepare_output_dir(Path(output_dir))
     results_path = out / "audit-results.json"
@@ -192,14 +203,16 @@ def import_kafka_crosscheck(
 
     findings, skipped = kafka_crosscheck_findings(safe, source_root, requirement)
     existing = {f["title"]: f["finding_id"] for f in results.get("findings", [])}
-    written = []
+    written: list[str] = []
+    written_ids: list[str] = []
     for finding in findings:
         # Réimporter le même croisement met à jour ses constats au lieu de les doubler.
         if finding["title"] in existing:
             finding["finding_id"] = existing[finding["title"]]
-        upsert_finding_entry(results_path, finding, source_path=source_root, verify_proofs=source_root is not None)
+        saved = upsert_finding_entry(results_path, finding, source_path=source_root, verify_proofs=source_root is not None)
         written.append(finding["title"])
-    return {
+        written_ids.append(saved["finding"]["finding_id"])
+    report: dict[str, Any] = {
         "evidence_id": EVIDENCE_ID,
         "artifact_path": str(out / ARTIFACT),
         "findings": written,
@@ -209,3 +222,6 @@ def import_kafka_crosscheck(
         "note": "Constats candidats (origin=tool, human_review=pending) : à confirmer par un humain. "
                 "Un relevé partiel ne prouve pas une absence : ses verdicts sont dans « skipped ».",
     }
+    if export_sheet:
+        report["review_sheet"] = export_human_review_sheet(audit_results_path=results_path, finding_ids=written_ids)
+    return report

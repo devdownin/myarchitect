@@ -26,7 +26,7 @@ CS_NAMESPACE_RE = re.compile(r"^\s*namespace\s+([A-Za-z0-9_.]+)\s*(?:\{|;)", re.
 
 def _git_churn_by_file(git_root: Path, extra_excludes: Sequence[str]) -> Counter[str]:
     proc = subprocess.run(
-        ["git", "log", "--format=", "--name-only", "-n", "500"],
+        ["git", "log", "--relative", "--format=", "--name-only", "-n", "500"],
         cwd=git_root,
         capture_output=True,
         text=True,
@@ -56,7 +56,7 @@ def _git_cochange_couplings(
     max_files_per_commit: int = 30,
 ) -> list[dict[str, Any]]:
     proc = subprocess.run(
-        ["git", "log", "--format=COMMIT:%H", "--name-only", "-n", "300"],
+        ["git", "log", "--relative", "--format=COMMIT:%H", "--name-only", "-n", "300"],
         cwd=git_root,
         capture_output=True,
         text=True,

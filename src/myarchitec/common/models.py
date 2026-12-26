@@ -95,7 +95,10 @@ class StrictModel(BaseModel):
 class SourceDescriptor(StrictModel):
     kind: SourceKind
     location: str = Field(min_length=1)
+    # Le dossier analysé. Pour un sous-dossier d'un dépôt Git, c'est ce sous-dossier, et `git_root` la
+    # racine du dépôt : un audit demandé sur `services/billing` ne lit pas le monorepo entier.
     resolved_root: str | None = None
+    git_root: str | None = None
     branch: str | None = None
     tag: str | None = None
     commit: str | None = None

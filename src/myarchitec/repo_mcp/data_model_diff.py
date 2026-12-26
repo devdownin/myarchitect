@@ -37,7 +37,8 @@ def _git(root: Path, args: Sequence[str], stdin: bytes | None = None) -> bytes:
 def _blobs(root: Path, sha: str) -> dict[str, str]:
     """``{chemin: identifiant du contenu}`` des fichiers utiles à la lecture du modèle."""
     out: dict[str, str] = {}
-    for entry in _git(root, ["ls-tree", "-r", "-z", "-l", "--full-tree", sha]).split(b"\0"):
+    # Sans --full-tree : les fichiers du dossier analysé, relatifs à lui, qui peut être un sous-dossier du dépôt.
+    for entry in _git(root, ["ls-tree", "-r", "-z", "-l", sha]).split(b"\0"):
         if not entry:
             continue
         meta, _, raw = entry.partition(b"\t")

@@ -21,7 +21,7 @@ Le modèle lance `myarchitec analyze` sur la branche principale et publie le dos
 
 - **Réglages** : `myarchitec init` crée `myarchitec.yml`. La CI n'a pas d'autre option à porter.
 - **Scanners sécurité & supply-chain (`MYARCHITEC_ALLOW_EXEC`)** : l'image `ghcr.io/devdownin/myarchitect:latest` embarque `gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint` et `soffice`. Activés par défaut (`MYARCHITEC_ALLOW_EXEC="true"`) via `--allow-exec`, ils peuvent être désactivés (`"false"`) sur un runner totalement air-gapped.
-- **Réponses humaines** : versionnez `myarchitec.answers.yml` à la racine du dépôt. Une saisie faite dans un dossier généré, elle, ne survit pas à un artefact de CI.
+- **Réponses humaines** : versionnez `myarchitec.answers.yml` à la racine du dossier analysé (le dépôt, ou le service visé dans un monorepo). Une saisie faite dans un dossier généré, elle, ne survit pas à un artefact de CI.
 - **Référence des PR (GitHub)** : le dossier est gardé en cache. Dans `github-actions-impact-pr.yml`, mettez `MYARCHITEC_BASELINE_DIR` à `audit-output/dossier` pour vous passer d'une baseline versionnée.
 
 ---
