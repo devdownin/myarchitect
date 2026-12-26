@@ -1,0 +1,53 @@
+"""Contrastes du Studio et port par défaut de `myarchitec ui`."""
+
+from __future__ import annotations
+
+import inspect
+import re
+
+import pytest
+
+from myarchitec import cli
+from myarchitec.web_ui import _STUDIO_HTML_TEMPLATE, run_studio_server
+
+
+def _variables(selector: str) -> dict[str, str]:
+    blocks = re.findall(rf"^  {re.escape(selector)} \{{([^}}]*)\}}", _STUDIO_HTML_TEMPLATE, re.M)
+    block = next(b for b in blocks if "--bg:" in b)
+    return dict(re.findall(r"--([a-z]+): (#[0-9A-Fa-f]{6})", block))
+
+
+def _luminance(color: str) -> float:
+    channels = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(first: str, second: str) -> float:
+    dark, light = sorted((_luminance(first), _luminance(second)))
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.parametrize("selector", [":root", "body.dark-mode"])
+def test_studio_text_and_control_contrast(selector: str) -> None:
+    theme = _variables(selector)
+    for background in ("bg", "card", "even"):
+        assert _contrast(theme["muted"], theme[background]) >= 4.5, background
+    # Les champs et boutons sont posés sur une carte ou sur le fond de page.
+    for background in ("bg", "card"):
+        assert _contrast(theme["control"], theme[background]) >= 3, background
+
+
+@pytest.mark.parametrize("selector", [".btn", "input[type=text], select, textarea", ".dec"])
+def test_studio_controls_use_the_contrasted_border(selector: str) -> None:
+    assert re.search(
+        rf"^  {re.escape(selector)} \{{[^}}]*border: 1px solid var\(--control\)", _STUDIO_HTML_TEMPLATE, re.M
+    )
+
+
+def test_studio_default_port_leaves_the_argos_manifest_repository_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    received: dict[str, object] = {}
+    monkeypatch.setattr("myarchitec.web_ui.run_studio_server", lambda *_, **kwargs: received.update(kwargs))
+    cli.main(["ui"])
+    assert received["port"] == 8096
+    assert inspect.signature(run_studio_server).parameters["port"].default == 8096

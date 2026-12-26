@@ -41,6 +41,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Pile Kex : vues des résultats et relais des livrables activés par défaut, `MYARCHITEC_TOOLSETS` pour restreindre les outils.
 
 ### Modifié
+- **`myarchitec ui` écoute par défaut sur 8096.** 8095 est le port du dépôt de manifestes d'ARGOS : les deux ne pouvaient pas tourner ensemble. `--port 8095` rend l'ancien comportement.
 - **Figures d'audit redessinées**, avec un titre qui dit le résultat. La conformité montre une case par exigence et remplace la jauge, le radar et les barres. La feuille de route donne l'action, puis une fourchette d'effort sur une échelle commune. La matrice des risques porte des noms courts. Les points chauds sont classés par score de risque de dette, avec le détail de chaque fichier. L'état se lit aussi sans la couleur.
 - **Tableau de bord d'audit : figures en HTML** à la place des images, adaptées au téléphone et au mode sombre. Toucher une action, un risque, un fichier ou un domaine en donne le détail.
 - `maturity-gauge.png` et `domain-maturity-radar.png` ne sont plus produits ; les clés `maturity_gauge` et `domain_radar` disparaissent de `charts` dans le résultat de `generate_report`.
@@ -56,6 +57,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - États vert, ambre et rouge remplacés par un trio distinguable par les personnes daltoniennes.
 
 ### Corrigé
+- **Studio : textes et contrôles plus lisibles.** Le texte secondaire tombait à 4,34:1 sur les fonds alternés et le contour des champs et des boutons à 1,48:1. Ils passent à 4,5:1 et 3:1 au moins, en clair comme en sombre.
 - **Un sous-dossier suivi d'un dépôt Git est audité seul.** `resolve_source` remplaçait le dossier demandé par la racine du dépôt : viser `monorepo/services/billing` auditait le monorepo entier, historique compris. `resolved_root` reste le dossier demandé et le nouveau champ `git_root` porte la racine. Les copies isolées extraient le sous-dossier au commit demandé ; hotspots, co-évolution et impact de commit lisent l'historique en `--relative` ; les liens de preuve gardent le chemin du sous-dossier dans le dépôt. Les fichiers `myarchitec.answers.yml` et `myarchitec.dex.yml` se lisent à la racine du dossier analysé.
 - **Bornes basses des dépendances relevées : `mcp>=2.4.0`, `tree-sitter>=0.25.0`, `tree-sitter-c-sharp>=0.25.0`.** Sous les anciennes bornes, une installation passait et les résultats étaient faux sans erreur : un appelant C# par `?.` disparaissait de l'impact d'un commit, une grammaire était refusée au chargement. Un job de CI (`test-lowest`) installe désormais ces planchers.
 - **Un fichier SARIF ou de croisement illisible est une erreur d'entrée.** Le code d'erreur nommé n'existait pas : l'import levait une `AttributeError` au lieu de rendre `INVALID_INPUT`.

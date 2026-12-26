@@ -1427,7 +1427,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_ui.add_argument("--reports-dir", default="./audit-output", help="Répertoire racine des livrables (défaut : ./audit-output).")
     p_ui.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute HTTP (défaut : 127.0.0.1).")
-    p_ui.add_argument("--port", type=int, default=8095, help="Port HTTP local (défaut : 8095).")
+    p_ui.add_argument("--port", type=int, default=8096, help="Port HTTP local (défaut : 8096 ; 8095 est le dépôt de manifestes d'ARGOS).")
     p_ui.add_argument("--allow-exec", action="store_true", default=False, help="Autorise l'option outils externes depuis l'UI.")
     p_ui.add_argument("--open", action="store_true", help="Ouvre automatiquement l'interface Studio dans le navigateur.")
 
