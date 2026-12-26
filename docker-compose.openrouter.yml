@@ -9,6 +9,11 @@
 # Confidentialité : les demandes et les résultats d'outils, extraits de code compris, partent chez OpenRouter
 # puis chez le fournisseur du modèle. Pour un code qui ne doit pas sortir : Ollama, dans l'autre fichier.
 services:
+  myarchitec-output:
+    extends:
+      file: docker-compose.kex-anharness.yml
+      service: myarchitec-output
+
   myarchitec-mcp:
     extends:
       file: docker-compose.kex-anharness.yml

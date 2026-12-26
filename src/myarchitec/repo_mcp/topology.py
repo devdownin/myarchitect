@@ -702,8 +702,12 @@ def discover_project_topology(
     source_path: str | Path,
     ref: str | None = None,
     extra_excludes: Sequence[str] = (),
+    single_repository: bool = False,
 ) -> dict[str, Any]:
-    """Identifie la topologie (repo distant/local, dossier, monorepo, microservices) en lecture seule."""
+    """Identifie la topologie (repo distant/local, dossier, monorepo, microservices) en lecture seule.
+
+    ``single_repository`` : la source est connue pour être un seul dépôt, même si sa copie a perdu son ``.git``.
+    """
     raw_str = str(source_path).strip()
     if not is_git_remote_url(raw_str):
         local_candidate = Path(raw_str).expanduser()
@@ -719,7 +723,7 @@ def discover_project_topology(
                 if mf.is_file():
                     return _discover_from_manifest(mf, extra_excludes=extra_excludes)
 
-            multi_res = _discover_multi_repo_parent_dir(local_candidate.resolve(), extra_excludes=extra_excludes)
+            multi_res = None if single_repository else _discover_multi_repo_parent_dir(local_candidate.resolve(), extra_excludes=extra_excludes)
             if multi_res is not None:
                 return multi_res
 

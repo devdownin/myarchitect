@@ -16,9 +16,9 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.report_mcp.spec_charts import (
     extract_mermaid_blocks,
     parse_markdown_tables,
-    render_mermaid_diagram_png,
 )
 from myarchitec.report_mcp.spec_docx_generator import generate_spec_docx
+from myarchitec.report_mcp.spec_figures import render_mermaid_figures
 from myarchitec.report_mcp.spec_renderer import validate_and_render_spec_bundle
 from myarchitec.unified_mcp.server import create_unified_server
 
@@ -62,10 +62,11 @@ def test_render_all_mermaid_diagram_types_to_png(tmp_path: Path) -> None:
     }
     for name, src in diagrams.items():
         out_png = tmp_path / f"{name}.png"
-        render_mermaid_diagram_png(src, out_png, title=f"Test {name}")
-        assert out_png.is_file()
-        w, h = _png_dimensions(out_png)
-        assert w > 300 and h > 200
+        figures = render_mermaid_figures(src, out_png)
+        assert figures, name
+        for figure in figures:
+            w, h = _png_dimensions(figure.path)
+            assert w > 300 and h > 100
 
 
 def test_validate_and_render_specs_creates_docx_and_figures(tmp_path: Path, capsys) -> None:

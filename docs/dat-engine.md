@@ -35,7 +35,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
    - Inventaire, topologie, dépendances, surfaces API/événements, flux Kafka, paramétrage des clients Kafka (§ 8.1 et 8.2 du DAT), signaux de contexte et ADR du dépôt (`IsolatedWorkspace`, zéro modification de la cible).
    - **Déploiement déclaré** (`runtime_topology.py`) : manifestes Kubernetes, surcouches Kustomize, valeurs Helm et fichiers Docker Compose (voir § 2.1).
    - Collecteur optionnel **Octopus Deploy** (`octopus.py`) strictement lecture seule (`GET` uniquement) pour relever les environnements, cibles, variables non sensibles et releases.
-   - **Lecture du code par un LLM** (`code_reading.py`, facultative) : rôle des blocs, systèmes externes, stratégie, scénarios, ADR proposées, gabarits Helm, réponses proposées et contradictions, repris de `code-notes.json` et marqués `INFERRED`. Voir [`lecture-du-code.md`](lecture-du-code.md).
+   - **Lecture du code par un LLM** (`code_reading.py`, facultative) : objet, contraintes, rôle des blocs, échanges, données, règles communes, scénarios de qualité, systèmes externes, stratégie, scénarios, ADR proposées, gabarits Helm, réponses proposées et contradictions, repris de `code-notes.json` et marqués `INFERRED`. Voir [`lecture-du-code.md`](lecture-du-code.md).
 2. **Registre de mappings validés** (`manage_dat_mapping` / `myarchitec dat mapping`) :
    - Associe de façon explicite un `component_id` Git à un espace/projet externe (ex. Octopus Deploy) avec traçabilité de l'acteur et des notes.
 3. **Réconciliation & détection de divergences** (`reconcile_knowledge`) :

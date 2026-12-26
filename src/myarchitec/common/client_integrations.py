@@ -15,6 +15,7 @@ ClientName = Literal[
     "claude",
     "claude-desktop",
     "gemini",
+    "antigravity",
     "codex",
     "chatgpt",
     "kex-anharness",
@@ -57,6 +58,8 @@ def resolve_user_config_path(
         return base / "Claude" / "claude_desktop_config.json"
     if client == "gemini":
         return user_home / ".gemini" / "settings.json"
+    if client == "antigravity":
+        return user_home / ".gemini" / "config" / "mcp_config.json"
     if client == "codex":
         return user_home / ".codex" / "config.toml"
     if client == "chatgpt":
@@ -83,6 +86,8 @@ def build_mcp_servers_config(
                     "headers": headers,
                 }
             }
+        if client == "antigravity":
+            return {"myarchitec": {"serverUrl": http_url, "headers": headers}}
         if client in ("claude", "claude-desktop"):
             return {
                 "myarchitec": {
@@ -195,6 +200,7 @@ def build_agent_instructions_markdown(
     """Génère les instructions agent prêtes pour Gemini, Claude, Codex et ChatGPT (<= 8 000 car.)."""
     label_map = {
         "gemini": "Gemini (Gemini CLI / Antigravity)",
+        "antigravity": "Gemini (Gemini CLI / Antigravity)",
         "claude": "Claude (Claude Code / Claude Desktop / Claude Projects)",
         "claude-desktop": "Claude Desktop / Claude Projects",
         "codex": "OpenAI Codex CLI",
@@ -239,12 +245,28 @@ def build_agent_instructions_markdown(
             ]
         )
 
+    if skills == "all":
+        sections.extend(
+            [
+                "",
+                "## Parcours 3 — Dossiers d'architecture et d'exploitation (DAA, DAT, DEX)",
+                "Générer un dossier sans avoir lu le code ne donne qu'un inventaire. Dans cet ordre :",
+                "1. `get_reading_plan(source_path, output_dir=\"./audit-output\")` : les passages à lire, et dans `what_to_explain` ce qu'il faut en dire.",
+                "2. `read_source_slice` pour chaque entrée de `read_once` ; `search_code` pour suivre un appel.",
+                "3. `record_code_notes(source_path, output_dir=\"./audit-output\", notes=[...], reader=\"<modèle>\")` : `quote` copié mot pour mot, `to_cover` reporté dans `covers`. Corriger chaque refus.",
+                "4. Reprendre au point 1 tant que `remaining` n'est pas à 0. Ne pas s'arrêter à la première page du plan.",
+                "5. `get_story_brief`, puis `record_application_story`.",
+                "6. `generate_dat(source_path, output_dir=\"./audit-output/dat\")`, de même `generate_daa` et `generate_dex`. Si la réponse porte `next_step`, le suivre avant de rendre le dossier.",
+            ]
+        )
+
     sections.extend(
         [
             "",
             "## Exemples de prompts prêts à l'emploi",
             '- *"Lance un audit d\'architecture complet en lecture seule sur `.` avec MyArchitec et génère le dossier dans `./audit-output/`."*',
             '- *"Découvre la topologie et génère les spécifications fonctionnelles et techniques `01`/`02`/`03` de `.` dans `./audit-output/specs/`."*',
+            '- *"Lis tout le code de `.` avec le plan de lecture de MyArchitec, enregistre tes lectures, puis génère le DAT dans `./audit-output/dat`."*',
             '- *"Consolide le dossier Word unifié + portail HTML avec `build_project_dossier`."*',
         ]
     )
@@ -376,7 +398,7 @@ def build_all_client_snippets(
         "http_url": http_url,
         "all_in_one_command": f"myarchitec setup --client all --profile {profile} --mode {mode} --write-instructions --target-dir .",
         "gemini": {
-            "title": "Gemini CLI & Antigravity",
+            "title": "Gemini CLI",
             "config_file": ".gemini/settings.json",
             "user_config_file": str(resolve_user_config_path("gemini")),
             "skills_dir": ".gemini/skills/",
@@ -386,6 +408,20 @@ def build_all_client_snippets(
             "config_json": json.dumps(gemini_stdio, indent=2, ensure_ascii=False),
             "http_json": json.dumps(gemini_http, indent=2, ensure_ascii=False),
             "instructions_markdown": build_agent_instructions_markdown("gemini", skills="all"),
+        },
+        "antigravity": {
+            "title": "Antigravity (Gemini)",
+            "config_file": ".agents/mcp_config.json",
+            "user_config_file": str(resolve_user_config_path("antigravity")),
+            "skills_dir": ".agents/skills/",
+            "instructions_file": "GEMINI.md",
+            "hint": "Antigravity ne lit pas le dossier .gemini/ du projet. En HTTP, remplacer ${MYARCHITEC_MCP_AUTH_TOKEN} par le jeton : sa documentation ne prévoit pas de variable à cet endroit.",
+            "cli_command": f"myarchitec setup --client antigravity --profile {profile} --mode {mode} --write-instructions --target-dir .",
+            "cli_user_command": f"myarchitec setup --client antigravity --scope user --profile {profile} --mode {mode}",
+            "config_json": json.dumps(gemini_stdio, indent=2, ensure_ascii=False),
+            "http_json": json.dumps({"mcpServers": build_mcp_servers_config(mode="unified", profile=profile, python_executable=python_executable, transport="http", http_url=http_url, client="antigravity")},
+                                    indent=2, ensure_ascii=False),
+            "instructions_markdown": build_agent_instructions_markdown("antigravity", skills="all"),
         },
         "claude": {
             "title": "Claude Code, Claude Desktop & Claude Projects",

@@ -20,7 +20,7 @@ from starlette.routing import Route
 import uvicorn
 
 from myarchitec import __version__
-from myarchitec.common.visual_theme import font_face_css
+from myarchitec.common.visual_theme import dark_figures_css, font_face_css
 from myarchitec.common.client_integrations import build_all_client_snippets
 from myarchitec.common.errors import AuditError
 from myarchitec.common.exclusions import ensure_within_root
@@ -44,6 +44,7 @@ from myarchitec.report_mcp.answer_desk import dossier_root, list_answers, save_a
 from myarchitec.report_mcp.whats_new import remember_dossier
 from myarchitec.report_mcp.review_queue import apply_review_decision, build_review_queue
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
+from myarchitec.report_mcp.project_views import VIEWS_CSS, VIEWS_JS, views_toolbar
 from myarchitec.report_mcp.studio_gallery import (
     build_project_history,
     render_reports_gallery_html,
@@ -104,7 +105,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MyArchitec Studio — Portail d'Audit & Spécifications</title>
 <style>
-""" + font_face_css() + """
+""" + font_face_css() + dark_figures_css() + """
   :root {
     --primary: #1B365D; --secondary: #2B4C7E; --bg: #F8FAFC; --card: #FFFFFF;
     --border: #E2E8F0; --text: #1E293B; --muted: #64748B; --even: #F1F5F9;
@@ -188,8 +189,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   body.dark-mode .btn { background: #0F172A; border-color: #475569; color: #E2E8F0; }
   .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
   body.dark-mode .btn-primary { background: #2563EB; border-color: #2563EB; color: #fff; }
-  .btn-warn { background: #FEF3C7; border-color: #F59E0B; color: #92400E; }
-  body.dark-mode .btn-warn { background: #78350F; border-color: #F59E0B; color: #FEF3C7; }
+  .btn-warn { background: #FEF3C7; border-color: #F2A600; color: #92400E; }
+  body.dark-mode .btn-warn { background: #78350F; border-color: #F2A600; color: #FEF3C7; }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .kpi-card { background: var(--even); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
@@ -227,7 +228,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .pack-chip { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; }
   .progress-wrap { width: 100%; height: 12px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin: 10px 0; }
   body.dark-mode .progress-wrap { background: #334155; }
-  .progress-bar { height: 100%; background: linear-gradient(90deg, #1B365D, #16A34A); width: 0%; transition: width 0.3s ease; }
+  .progress-bar { height: 100%; background: var(--fig-bar, #2F6DB5); width: 0%; transition: width 0.3s ease; }
   pre.logbox { background: #0F172A; color: #E2E8F0; padding: 12px; border-radius: 8px; font-size: 0.8rem; max-height: 240px; overflow-y: auto; white-space: pre-wrap; }
   table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
   th { background: var(--primary); color: #fff; text-align: left; padding: 8px 10px; }
@@ -240,15 +241,19 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .rv-head { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: center; }
   .cov-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: #E2E8F0; margin: 8px 0 6px 0; }
   .cov-bar span { display: block; height: 100%; }
-  .seg-c { background: #16A34A; } .seg-p { background: #F59E0B; } .seg-n { background: #DC2626; } .seg-a { background: #94A3B8; }
-  .seg-v { background: repeating-linear-gradient(45deg, #E2E8F0 0 4px, #CBD5E1 4px 8px); }
+  /* Même signe que dans les figures d'audit : plein, à moitié plein, barré, vide. L'état se lit sans la couleur. */
+  .seg-c { background: #0E9F7E; } .seg-p { background: linear-gradient(#FDEFD3 50%, #F2A600 50%); } .seg-a { background: #94A3B8; }
+  .seg-n { background: repeating-linear-gradient(45deg, #C2263B 0 5px, #E58E99 5px 7px); } .seg-v { background: var(--card); }
+  .cov-bar { border: 1px solid #94A3B8; } .cov-bar span + span { border-left: 1px solid var(--card); }
+  .cov-key { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 0.78rem; color: var(--muted); }
+  .cov-key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; border: 1px solid #94A3B8; margin-right: 5px; vertical-align: -1px; }
   .rv-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
   .q-list { border: 1px solid var(--border); border-radius: 8px; max-height: 560px; overflow-y: auto; background: var(--card); }
   .q-item { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid var(--border); padding: 8px 10px; cursor: pointer; font: inherit; font-size: 0.82rem; color: var(--text); }
   .q-item.cur { background: #EEF2FF; font-weight: 600; }
   body.dark-mode .q-item.cur { background: #1E3A8A; color: #fff; }
   .q-item .mk { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid #CBD5E1; font-size: 0.7rem; display: flex; align-items: center; justify-content: center; }
-  .q-item.done .mk { background: #16A34A; border-color: #16A34A; color: #fff; }
+  .q-item.done .mk { background: #0B7F65; border-color: #0B7F65; color: #fff; }
   .q-sep { padding: 6px 10px; font-size: 0.72rem; font-weight: 700; color: var(--muted); background: var(--even); border-bottom: 1px solid var(--border); }
   .rv-card { border: 1px solid var(--border); border-radius: 8px; padding: 16px; background: var(--card); }
   .rv-card h3 { margin: 0 0 4px 0; color: var(--primary); font-size: 1.02rem; }
@@ -265,17 +270,17 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .fid-list { display: flex; flex-wrap: wrap; gap: 6px; }
   .fid-list label { border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; background: var(--card); }
   .cmp-table { margin-top: 10px; }
+  .kf-figure { overflow-x: auto; margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--fig-paper, #FFFFFF); }
   .cmp-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 8px; }
   .cmp-bar-wrap { height: 10px; background: #CBD5E1; border-radius: 999px; overflow: hidden; margin-top: 4px; }
   body.dark-mode .cmp-bar-wrap { background: #334155; }
-  .cmp-bar-fill { height: 100%; background: var(--primary); }
-  body.dark-mode .cmp-bar-fill { background: #38BDF8; }
+  .cmp-bar-fill { height: 100%; background: var(--fig-bar, #2F6DB5); }
   .snippet-det { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-top: 8px; background: var(--even); }
   .snippet-det summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 700; color: var(--muted); }
   .stepper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
   .stepper-item { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--even); font-size: 0.82rem; font-weight: 600; display: flex; align-items: center; gap: 8px; color: var(--muted); }
-  .stepper-item.ready { border-color: #16A34A; color: #166534; background: #DCFCE7; }
-  body.dark-mode .stepper-item.ready { background: #14532D; color: #BBF7D0; border-color: #22C55E; }
+  .stepper-item.ready { border-color: #0E9F7E; color: #166534; background: #DCFCE7; }
+  body.dark-mode .stepper-item.ready { background: #14532D; color: #BBF7D0; border-color: #0E9F7E; }
   .art-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
   .art-chip { font-size: 0.7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--even); border: 1px solid var(--border); color: var(--muted); }
   .cmd-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none; align-items: flex-start; justify-content: center; padding-top: 10vh; z-index: 2000; }
@@ -284,6 +289,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   .cmd-list { max-height: 320px; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
   .cmd-item { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 7px; padding: 8px 10px; cursor: pointer; color: var(--text); font: inherit; font-size: 0.86rem; display: flex; justify-content: space-between; align-items: center; }
   .cmd-item:hover, .cmd-item:focus-visible { background: var(--even); border-color: var(--border); }
+""" + VIEWS_CSS + """
   @media (max-width: 820px) { .rv-head, .rv-grid, .stepper { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .progress-bar { transition: none; } }
 </style>
@@ -317,7 +323,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       <h2><span>Projets audités &amp; spécifications</span> <button type="button" class="btn" onclick="refreshGallery()">Actualiser</button></h2>
       <div id="portfolioKpi" class="kpi-row"></div>
       <div class="toolbar" style="margin-bottom:14px;">
-        <input type="text" id="galSearch" placeholder="Rechercher un projet, ID d'audit ou verdict..." oninput="applyGalleryFilters()" style="flex:1;min-width:220px;" />
+        <input type="text" id="galSearch" placeholder="Rechercher un projet, un dossier, un langage, un verdict..." aria-label="Rechercher un projet" oninput="applyGalleryFilters()" style="flex:1;min-width:220px;" />
         <div id="galFilterChips" class="chip-group" role="group" aria-label="Filtrer par verdict CAT">
           <button type="button" class="chip-btn active" data-gal-filter="all" onclick="setGalleryFilter('all')">Tous</button>
           <button type="button" class="chip-btn" data-gal-filter="GO" onclick="setGalleryFilter('GO')">GO CAT</button>
@@ -325,6 +331,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <button type="button" class="chip-btn" data-gal-filter="NOGO" onclick="setGalleryFilter('NOGO')">NO-GO / Non statuable</button>
           <button type="button" class="chip-btn" data-gal-filter="OPEN" onclick="setGalleryFilter('OPEN')">À instruire</button>
         </div>
+        <select id="galLang" onchange="applyGalleryFilters()" style="width:auto;min-width:150px;display:none;" aria-label="Filtrer par langage"></select>
         <select id="galSort" onchange="applyGalleryFilters()" style="width:auto;min-width:190px;" aria-label="Trier la galerie">
           <option value="date-desc">Plus récents d'abord</option>
           <option value="score-asc">Score croissant</option>
@@ -333,7 +340,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <option value="name-asc">Nom A → Z</option>
         </select>
       </div>
-      <div id="galleryGrid" class="grid"></div>
+      """ + views_toolbar("gal", cards=True) + """
+      <div id="galleryGrid"></div>
     </section>
     <section id="secCompare">
       <h2>Comparer deux audits</h2>
@@ -603,6 +611,7 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
       <div id="intClientTabs" class="chip-group" style="margin-bottom:14px;" role="group" aria-label="Choisir un assistant IA">
         <button type="button" class="chip-btn active" data-int-client="all" onclick="setIntClientTab('all')">Tous &amp; Tout-en-un</button>
         <button type="button" class="chip-btn" data-int-client="gemini" onclick="setIntClientTab('gemini')">Gemini CLI</button>
+        <button type="button" class="chip-btn" data-int-client="antigravity" onclick="setIntClientTab('antigravity')">Antigravity</button>
         <button type="button" class="chip-btn" data-int-client="claude" onclick="setIntClientTab('claude')">Claude Code / Desktop</button>
         <button type="button" class="chip-btn" data-int-client="chatgpt" onclick="setIntClientTab('chatgpt')">ChatGPT (HTTP)</button>
         <button type="button" class="chip-btn" data-int-client="codex" onclick="setIntClientTab('codex')">Codex CLI</button>
@@ -634,8 +643,9 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
           <div style="min-width:170px;">
             <label class="fld" for="intClientApply">Client cible</label>
             <select id="intClientApply">
-              <option value="all">Tous (Gemini + Claude + Codex + ChatGPT)</option>
+              <option value="all">Tous (Gemini + Antigravity + Claude + Codex + ChatGPT)</option>
               <option value="gemini">Gemini CLI</option>
+              <option value="antigravity">Antigravity</option>
               <option value="claude">Claude Code</option>
               <option value="codex">Codex CLI</option>
               <option value="chatgpt">ChatGPT bundle</option>
@@ -668,7 +678,8 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
     <section>
       <h2><span>Vue consolidée Portefeuille SI</span> <button type="button" class="btn" onclick="refreshPortfolio()">Actualiser</button></h2>
       <div id="siPortfolioKpi" class="kpi-row"></div>
-      <div id="siPortfolioMatrix" style="margin-top:12px;overflow-x:auto;"></div>
+      """ + views_toolbar("si") + """
+      <div id="siPortfolioMatrix"></div>
     </section>
     <section>
       <h2>
@@ -717,9 +728,10 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 
 <script>
 const STUDIO_BOOT = __STUDIO_BOOT_JSON__;
+""" + VIEWS_JS + """
 
 function escHtml(s) {
-  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 const TAB_HASH = {
   panelGallery: 'gallery', panelPortfolio: 'portfolio', panelWizard: 'wizard', panelReview: 'review',
@@ -732,6 +744,7 @@ const HASH_TAB = {
 function syncUrlHash(panelId) {
   const slug = TAB_HASH[panelId] || 'gallery';
   let h = '#' + slug;
+  if (panelId === 'panelGallery' && GAL_VIEW && (GAL_VIEW.mode || GAL_VIEW.shape)) { const now = GAL_VIEW.resolved(); h += '&vue=' + now.mode + '&affichage=' + now.shape; }
   if (panelId === 'panelReview' && RV.path) h += '&audit=' + encodeURIComponent(RV.path);
   if (location.hash !== h) history.replaceState(null, '', h);
 }
@@ -801,6 +814,9 @@ function badgeForCat(v) {
 
 let GALLERY_PROJECTS = [];
 let GAL_FILTER = 'all';
+let GAL_LIST = [];
+let GAL_VIEW = null;
+let SI_VIEW = null;
 
 function renderPortfolioKpi(projects) {
   const wrap = document.getElementById('portfolioKpi');
@@ -847,6 +863,7 @@ function applyGalleryFilters() {
   if (secCmp) secCmp.style.display = GALLERY_PROJECTS.length ? '' : 'none';
   if (secKf) secKf.style.display = GALLERY_PROJECTS.length ? '' : 'none';
   if (!GALLERY_PROJECTS.length) {
+    document.getElementById('galBar').style.display = 'none';
     grid.innerHTML = '<div class="empty-guide">'
       + '<div class="step-box"><h3>1. Analyser un dépôt</h3><p class="muted">Lancez un dossier complet (Audit CAT + DAA + Auto-DAT + DEX + Kafka) en 1 clic depuis un chemin local ou une URL Git.</p><button type="button" class="btn btn-primary" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'all-in-one\\')">Analyser un dépôt</button></div>'
       + '<div class="step-box"><h3>2. Cartographier un portefeuille SI</h3><p class="muted">Pointez un dossier contenant plusieurs dépôts pour générer Kafka Transverse et System Landscape (bases partagées).</p><button type="button" class="btn" onclick="showTab(\\'panelWizard\\');selectWizardIntent(\\'portfolio\\')">Cartographier le SI</button></div>'
@@ -856,13 +873,15 @@ function applyGalleryFilters() {
   }
   const q = (document.getElementById('galSearch')?.value || '').trim().toLowerCase();
   const sortKey = document.getElementById('galSort')?.value || 'date-desc';
+  const lang = document.getElementById('galLang')?.value || '';
   let list = GALLERY_PROJECTS.filter(p => {
     if (GAL_FILTER === 'GO' && p.cat_verdict !== 'GO CAT') return false;
     if (GAL_FILTER === 'RESERVE' && p.cat_verdict !== 'GO SOUS RÉSERVE CAT') return false;
     if (GAL_FILTER === 'NOGO' && p.cat_verdict !== 'NO-GO CAT' && p.cat_verdict !== 'NON STATUABLE CAT') return false;
     if (GAL_FILTER === 'OPEN' && !(Number(p.review_open_count || 0) > 0)) return false;
+    if (lang && !(p.languages || []).some(x => x.name === lang)) return false;
     if (!q) return true;
-    const hay = [p.project, p.audit_id, p.cat_verdict, p.rel_dir, p.audit_date].filter(Boolean).join(' ').toLowerCase();
+    const hay = [p.project, p.audit_id, p.cat_verdict, p.rel_dir, p.audit_date, (p.source_segments || []).join('/'), p.application, p.stack].concat((p.languages || []).map(x => x.name), p.frameworks || []).filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
   });
   list.sort((a, b) => {
@@ -872,11 +891,28 @@ function applyGalleryFilters() {
     if (sortKey === 'name-asc') return String(a.project || '').localeCompare(String(b.project || ''));
     return String(b.audit_date || '').localeCompare(String(a.audit_date || ''));
   });
-  if (!list.length) {
-    grid.innerHTML = '<p class="muted">Aucun dossier ne correspond aux filtres sélectionnés.</p>';
-    return;
-  }
-  grid.innerHTML = list.map(p => {
+  GAL_LIST = list.map(pvItem);
+  GAL_VIEW.render();
+}
+function galleryRow(item, mode) {
+  const p = item.p;
+  const key = p.results_rel_path || p.dat_json_rel || p.rel_dir;
+  const openN = Number(p.review_open_count || 0);
+  const review = p.results_rel_path ? '<button type="button" class="btn" data-review="' + escHtml(p.results_rel_path) + '">Instruire</button>'
+    : (p.dat_json_rel ? '<button type="button" class="btn" data-dat-review="' + escHtml(p.dat_json_rel) + '">Instruire DAT</button>' : '');
+  const where = mode === 'repertoires' ? '' : item.path.slice(0, -1).join('/');
+  return [
+    '<strong>' + escHtml(p.project) + '</strong>' + (p.audit_date ? ' <span class="muted">' + escHtml(p.audit_date) + '</span>' : '') + (where ? '<div class="muted">' + escHtml(where) + '</div>' : ''),
+    pvLanguages(p) + (p.stack ? '<div class="muted">' + escHtml(p.stack) + '</div>' : ''),
+    escHtml(p.score_display || (typeof p.maturity_score === 'number' ? p.maturity_score.toFixed(1) + '/100' : '—')),
+    badgeForCat(p.cat_verdict),
+    p.kind === 'audit' ? escHtml(p.findings_critical) + ' / ' + escHtml(p.findings_high) : '—',
+    openN || '—',
+    '<div class="row-inline" style="gap:4px;"><button type="button" class="btn btn-primary" data-open-hub="' + escHtml(key) + '">Ouvrir</button>' + review + '</div>'
+  ];
+}
+function galleryCard(item, mode) {
+    const p = item.p;
     const projKey = p.results_rel_path || p.dat_json_rel || p.rel_dir;
     const primary = [
       '<button type="button" class="btn btn-primary" data-open-hub="' + escHtml(projKey) + '">Ouvrir le dossier</button>'
@@ -927,13 +963,23 @@ function applyGalleryFilters() {
       + artHtml
       + nextAction
       + '<div class="muted">' + escHtml(meta) + '</div>'
+      + ((p.languages || []).length ? '<div class="muted">' + pvLanguages(p) + (p.stack ? ' · ' + escHtml(p.stack) : '') + '</div>' : '')
+      + (mode !== 'repertoires' && item.path.length > 1 ? '<div class="muted" style="overflow-wrap:anywhere;">' + escHtml(item.path.join('/')) + '</div>' : '')
       + '<div class="row-inline" style="margin-top:6px;">' + primary.join('')
       + '<details class="menu-more"><summary class="btn">Plus ▾</summary><div class="menu-more-panel">' + secondary.join('') + '</div></details>'
       + '</div></article>';
-  }).join('');
+}
+function fillLanguageFilter() {
+  const sel = document.getElementById('galLang');
+  const names = [...new Set(GALLERY_PROJECTS.flatMap(p => (p.languages || []).map(x => x.name)))].sort(pvName);
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Tous les langages</option>' + names.map(n => '<option value="' + escHtml(n) + '">Contient ' + escHtml(n) + '</option>').join('');
+  sel.value = names.includes(prev) ? prev : '';
+  sel.style.display = names.length > 1 ? '' : 'none';
 }
 function renderGallery(projects) {
   GALLERY_PROJECTS = projects || [];
+  fillLanguageFilter();
   const baseSel = document.getElementById('cmpBase');
   const currSel = document.getElementById('cmpCurr');
   renderPortfolioKpi(GALLERY_PROJECTS);
@@ -995,6 +1041,37 @@ async function refreshGallery() {
 let PORTFOLIO_DATA = STUDIO_BOOT.portfolio || null;
 let PORTFOLIO_KAFKA_IDX = 0;
 
+function portfolioRow(item, mode) {
+  const p = item.p;
+  const scoreTxt = p.kind === 'audit' && typeof p.maturity_score === 'number'
+    ? (p.score_display || (p.maturity_score.toFixed(1) + '/100'))
+    : (p.score_display || p.maturity_level_fr || p.kind);
+  const nvTxt = p.kind === 'audit' ? (Number(p.not_verifiable_rate || 0).toFixed(1) + ' %') : '—';
+  const datTxt = p.dat_html_rel
+    ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.dat_html_rel) + '">' + escHtml(p.dat_completeness || 'DAT') + '</a>'
+    : (p.dat_completeness ? '<span class="pill pill-muted">' + escHtml(p.dat_completeness) + '</span>' : '<span class="muted">—</span>');
+  const kfTxt = p.kafka_html_rel
+    ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.kafka_html_rel) + '">Flux HTML</a>'
+    : (p.kafka_present ? '<span class="pill pill-ok">Oui</span>' : '<span class="muted">—</span>');
+  const links = [];
+  if (p.html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.html_rel) + '">Audit</a>');
+  if (p.exec_docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.exec_docx_rel) + '">CODIR</a>');
+  else if (p.docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.docx_rel) + '">Word</a>');
+  if (p.specs_html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.specs_html_rel) + '">Specs</a>');
+  return [
+    '<strong>' + escHtml(p.project) + '</strong><div class="muted">' + escHtml(mode === 'repertoires' ? (p.audit_date || '') : item.path.slice(0, -1).join('/') || p.audit_date || p.rel_dir) + '</div>',
+    pvLanguages(p),
+    escHtml(scoreTxt),
+    badgeForCat(p.cat_verdict),
+    (p.kind === 'audit' ? (escHtml(p.findings_critical) + ' / ' + escHtml(p.findings_high)) : '—'),
+    (p.kind === 'audit' ? escHtml(p.actions_p0 || 0) : '—'),
+    escHtml(nvTxt),
+    datTxt,
+    kfTxt,
+    '<div class="row-inline" style="gap:4px;">' + (links.join('') || '<span class="muted">—</span>') + '</div>'
+  ];
+}
+
 function renderPortfolio(data) {
   PORTFOLIO_DATA = data || { kpis: {}, projects: [], kafka_landscapes: [], system_landscapes: [] };
   const k = PORTFOLIO_DATA.kpis || {};
@@ -1016,43 +1093,16 @@ function renderPortfolio(data) {
       { v: k.p0_actions_total || 0, l: 'Actions P0' },
       { v: nvTxt, l: 'Hors code moyen' },
       { v: landscapesTotal, l: 'Cartographies SI' },
-    ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('');
+    ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('');
   }
 
   const matWrap = document.getElementById('siPortfolioMatrix');
   if (matWrap) {
     if (!projects.length) {
+      document.getElementById('siBar').style.display = 'none';
       matWrap.innerHTML = '<p class="muted">Aucun livrable projet détecté dans ce dossier de rapports. Lancez un audit ou un dossier depuis l’onglet <strong>Nouvel Audit</strong>.</p>';
     } else {
-      const rows = projects.map(p => {
-        const scoreTxt = p.kind === 'audit' && typeof p.maturity_score === 'number'
-          ? (p.score_display || (p.maturity_score.toFixed(1) + '/100'))
-          : (p.score_display || p.maturity_level_fr || p.kind);
-        const nvTxt = p.kind === 'audit' ? (Number(p.not_verifiable_rate || 0).toFixed(1) + ' %') : '—';
-        const datTxt = p.dat_html_rel
-          ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.dat_html_rel) + '">' + escHtml(p.dat_completeness || 'DAT') + '</a>'
-          : (p.dat_completeness ? '<span class="pill pill-muted">' + escHtml(p.dat_completeness) + '</span>' : '<span class="muted">—</span>');
-        const kfTxt = p.kafka_html_rel
-          ? '<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.kafka_html_rel) + '">Flux HTML</a>'
-          : (p.kafka_present ? '<span class="pill pill-ok">Oui</span>' : '<span class="muted">—</span>');
-        const links = [];
-        if (p.html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.html_rel) + '">Audit</a>');
-        if (p.exec_docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.exec_docx_rel) + '">CODIR</a>');
-        else if (p.docx_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" href="/reports/' + escHtml(p.docx_rel) + '">Word</a>');
-        if (p.specs_html_rel) links.push('<a class="btn" style="padding:3px 7px;font-size:0.76rem;" target="_blank" href="/reports/' + escHtml(p.specs_html_rel) + '">Specs</a>');
-        return '<tr>'
-          + '<td><strong>' + escHtml(p.project) + '</strong><div class="muted">' + escHtml(p.audit_date || p.rel_dir) + '</div></td>'
-          + '<td>' + escHtml(scoreTxt) + '</td>'
-          + '<td>' + badgeForCat(p.cat_verdict) + '</td>'
-          + '<td>' + (p.kind === 'audit' ? (escHtml(p.findings_critical) + ' / ' + escHtml(p.findings_high)) : '—') + '</td>'
-          + '<td>' + (p.kind === 'audit' ? escHtml(p.actions_p0 || 0) : '—') + '</td>'
-          + '<td>' + escHtml(nvTxt) + '</td>'
-          + '<td>' + datTxt + '</td>'
-          + '<td>' + kfTxt + '</td>'
-          + '<td><div class="row-inline" style="gap:4px;">' + (links.join('') || '<span class="muted">—</span>') + '</div></td>'
-          + '</tr>';
-      }).join('');
-      matWrap.innerHTML = '<table><thead><tr><th>Projet</th><th>Maturité</th><th>Verdict CAT</th><th>Crit. / Élev.</th><th>P0</th><th>Hors code</th><th>Auto-DAT</th><th>Kafka</th><th>Livrables</th></tr></thead><tbody>' + rows + '</tbody></table>';
+      SI_VIEW.render();
     }
   }
 
@@ -1095,7 +1145,7 @@ function renderPortfolioKafka(kl) {
     { v: s.unresolved ?? 0, l: 'Non résolus' },
     { v: s.orphans ?? 0, l: 'Orphelins' },
     { v: kl.findings_count ?? 0, l: 'Constats' },
-  ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+  ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
 
   const links = [];
   if (kl.rel_html) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + escHtml(kl.rel_html) + '">Ouvrir Topologie HTML</a>');
@@ -1135,7 +1185,7 @@ function renderPortfolioSystem(sls) {
       { v: s.edges_count ?? 0, l: 'Dépendances' },
       { v: s.shared_datastores_count ?? (sl.shared_datastores || []).length, l: 'BDD partagées' },
       { v: s.findings_count ?? (sl.findings || []).length, l: 'Constats' },
-    ].map(x => '<div class="kpi"><div class="val">' + escHtml(x.v) + '</div><div class="lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+    ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
     const links = [];
     if (sl.rel_html) links.push('<a class="btn btn-primary" target="_blank" href="/reports/' + escHtml(sl.rel_html) + '">Vue système (HTML)</a>');
     if (sl.rel_docx) links.push('<a class="btn" href="/reports/' + escHtml(sl.rel_docx) + '">Vue système (.docx)</a>');
@@ -1209,10 +1259,11 @@ async function runKafkaFlow() {
     + (v.of_topics ? ' sur ' + v.of_topics : '') + ' · <strong>' + (data.services || []).length + '</strong> service(s) · '
     + '<strong>' + (data.unresolved || []).length + '</strong> appel(s) non résolu(s)'
     + (v.note ? '<div class="muted">' + escHtml(v.note) + '</div>' : '') + '</div>'
-    + '<table class="cmp-table"><thead><tr><th>Service</th><th>Sens</th><th>Topic</th><th>Groupes</th></tr></thead><tbody>'
-    + rows.map(r => '<tr>' + r.map(c => '<td>' + escHtml(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
+    + (data.figure ? '<div class="kf-figure">' + data.figure + '</div>' : '')
+    + '<div style="overflow-x:auto;"><table class="cmp-table"><thead><tr><th>Service</th><th>Sens</th><th>Topic</th><th>Groupes</th></tr></thead><tbody>'
+    + rows.map(r => '<tr>' + r.map(c => '<td>' + escHtml(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'
     + '<p><button type="button" class="btn" onclick="copyTextSafe(KF_MERMAID, &quot;Mermaid copié.&quot;)">Copier le Mermaid</button></p>'
-    + '<pre style="max-height:320px;overflow:auto;">' + escHtml(KF_MERMAID) + '</pre>';
+    + '<details><summary>Source Mermaid</summary><pre style="max-height:320px;overflow:auto;">' + escHtml(KF_MERMAID) + '</pre></details>';
 }
 let KF_MERMAID = '';
 function compareTable(title, rows, cols) {
@@ -1758,8 +1809,11 @@ function renderReviewHead() {
   const st = s.stats || {};
   const tot = st.total || 1;
   const seg = (cls, n) => n ? '<span class="' + cls + '" style="width:' + (100 * n / tot).toFixed(2) + '%"></span>' : '';
-  head.innerHTML = '<div><div class="muted">Couverture de l’évaluation</div><strong style="font-size:1.3rem;color:var(--primary);">' + Number(s.coverage_pct).toFixed(0) + ' %</strong> <span class="muted">· ' + escHtml(s.score_label) + '</span>'
-    + '<div class="cov-bar">' + seg('seg-c', st.compliant) + seg('seg-p', st.partially_compliant) + seg('seg-n', st.non_compliant) + seg('seg-a', st.not_applicable) + seg('seg-v', st.not_verifiable) + '</div>'
+  const parts = [['seg-c', st.compliant, 'conformes'], ['seg-p', st.partially_compliant, 'partielles'], ['seg-n', st.non_compliant, 'non conformes'],
+    ['seg-a', st.not_applicable, 'sans objet'], ['seg-v', st.not_verifiable, 'à instruire']].filter(p => p[1]);
+  head.innerHTML = '<div><div class="muted">Couverture de l’évaluation</div><strong style="font-size:1.3rem;">' + Number(s.coverage_pct).toFixed(0) + ' %</strong> <span class="muted">· ' + escHtml(s.score_label) + '</span>'
+    + '<div class="cov-bar">' + parts.map(p => seg(p[0], p[1])).join('') + '</div>'
+    + '<div class="cov-key">' + parts.map(p => '<span><i class="' + p[0] + '"></i>' + p[1] + ' ' + p[2] + '</span>').join('') + '</div>'
     + '<div class="muted">' + (st.not_verifiable || 0) + ' exigence(s) encore à instruire sur ' + (st.total || 0) + '</div></div>'
     + '<div><div class="muted">Porte CAT</div>' + badgeForCat(s.cat_verdict) + (s.cat_not_verifiable ? ' <span class="muted">' + s.cat_not_verifiable + ' CAT non vérifiable(s)</span>' : '')
     + '<div class="progress-wrap" aria-label="Avancement de la file"><div class="progress-bar" style="width:' + (s.queue_total ? (100 * s.queue_done / s.queue_total) : 0).toFixed(1) + '%"></div></div>'
@@ -1951,13 +2005,13 @@ function renderIntegrationsView() {
   const allBox = document.getElementById('intAllInOne');
   if (INT_CLIENT_TAB === 'all') {
     allBox.style.display = 'block';
-    allBox.innerHTML = '<strong>Installation multi-clients en 1 commande (Claude + Gemini + Codex + ChatGPT) :</strong>'
+    allBox.innerHTML = '<strong>Installation multi-clients en 1 commande (Claude + Gemini + Antigravity + Codex + ChatGPT) :</strong>'
       + makeCopyBlock('Commande CLI tout-en-un', data.all_in_one_command || '', false);
   } else {
     allBox.style.display = 'none';
     allBox.innerHTML = '';
   }
-  const order = INT_CLIENT_TAB === 'all' ? ['gemini', 'claude', 'chatgpt', 'codex', 'kex-anharness'] : [INT_CLIENT_TAB];
+  const order = INT_CLIENT_TAB === 'all' ? ['gemini', 'antigravity', 'claude', 'chatgpt', 'codex', 'kex-anharness'] : [INT_CLIENT_TAB];
   document.getElementById('kexProbeBox').style.display = INT_CLIENT_TAB === 'kex-anharness' ? 'block' : 'none';
   document.getElementById('intApplyBox').style.display = INT_CLIENT_TAB === 'kex-anharness' ? 'none' : 'block';
   document.getElementById('intGrid').innerHTML = order.map(key => {
@@ -2258,6 +2312,10 @@ function applyHashNavigation() {
   const panelId = HASH_TAB[slug];
   if (!panelId) return;
   showTab(panelId, null, true);
+  if (panelId === 'panelGallery') {
+    const arg = k => (parts.find(x => x.startsWith(k + '=')) || '').slice(k.length + 1);
+    if (arg('vue') || arg('affichage')) GAL_VIEW.set(arg('vue'), arg('affichage'));
+  }
   if (panelId === 'panelReview') {
     const auditPair = parts.find(x => x.startsWith('audit='));
     if (auditPair) {
@@ -2289,6 +2347,15 @@ window.addEventListener('DOMContentLoaded', () => {
     const totalReq = STUDIO_BOOT.packs.reduce((a, p) => a + Number(p.count || 0), 0);
     allPackOpt.textContent = 'Tous les packs (' + totalReq + ' exigences)';
   }
+  GAL_VIEW = pvSetup({
+    name: 'projets', bar: document.getElementById('galBar'), el: document.getElementById('galleryGrid'), items: () => GAL_LIST, all: () => GALLERY_PROJECTS.map(pvItem),
+    head: ['Projet', 'Langages', 'Score', 'Verdict CAT', 'Crit. / Élev.', 'À instruire', 'Actions'], row: galleryRow, card: galleryCard,
+    empty: 'Aucun dossier ne correspond aux filtres sélectionnés.', onChange: () => syncUrlHash('panelGallery')
+  });
+  SI_VIEW = pvSetup({
+    name: 'portefeuille', bar: document.getElementById('siBar'), el: document.getElementById('siPortfolioMatrix'), items: () => ((PORTFOLIO_DATA && PORTFOLIO_DATA.projects) || []).map(pvItem),
+    head: ['Projet', 'Langages', 'Maturité', 'Verdict CAT', 'Crit. / Élev.', 'P0', 'Hors code', 'Auto-DAT', 'Kafka', 'Livrables'], row: portfolioRow
+  });
   renderGallery(STUDIO_BOOT.projects || []);
   renderPortfolio(STUDIO_BOOT.portfolio || null);
   loadIntegrations();
@@ -2376,7 +2443,7 @@ async function loadPortfolioTrends() {
       const latestStale = (s.points && s.points.length) ? (s.points[s.points.length - 1].stale_count || 0) : 0;
       const stalePill = latestStale > 0 ? ' <span class="pill pill-warn">STALE : ' + latestStale + '</span>' : '';
       const p01Txt = ' · P0/P1 ' + (dP01 > 0 ? '+' + dP01 : dP01);
-      return '<div class="card" style="flex:1;min-width:300px;"><div class="card-head"><h3>' + escHtml(s.project) + '</h3><div><span class="pill ' + cls + '">' + escHtml(label) + ' (' + (dScore >= 0 ? '+' : '') + dScore + escHtml(p01Txt) + ')</span>' + stalePill + '</div></div><div>' + (s.trend_svg || '') + '</div></div>';
+      return '<div class="card" style="flex:1;min-width:min(300px,100%);"><div class="card-head" style="flex-wrap:wrap;gap:4px 10px;"><h3>' + escHtml(s.project) + '</h3><div><span class="pill ' + cls + '">' + escHtml(label) + ' (' + (dScore >= 0 ? '+' : '') + dScore + escHtml(p01Txt) + ' depuis le précédent)</span>' + stalePill + '</div></div><div>' + (s.trend_svg || '') + '</div></div>';
     }).join('');
     if (sec && box) { sec.style.display = 'block'; box.innerHTML = htmlCards; }
     if (siSec && siBox) { siSec.style.display = 'block'; siBox.innerHTML = htmlCards; }
@@ -2928,7 +2995,7 @@ def create_studio_app(
             return _audit_error_response(exc)
 
     async def api_kafka_flow(request: Request) -> Response:
-        from myarchitec.repo_mcp.kafka_flow import filter_kafka_flow, load_kafka_flow
+        from myarchitec.repo_mcp.kafka_flow import filter_kafka_flow, flow_svg, load_kafka_flow
 
         rel_dir = str(request.query_params.get("rel_dir") or "").strip()
         try:
@@ -2950,7 +3017,9 @@ def create_studio_app(
             request.query_params.get("topic_prefix") or None,
             group,
         )
-        return JSONResponse({k: view.get(k) for k in ("services", "topics", "edges", "unresolved", "view", "mermaid")})
+        payload = {k: view.get(k) for k in ("services", "topics", "edges", "unresolved", "view", "mermaid")}
+        payload["figure"] = flow_svg(view) if view.get("edges") else ""
+        return JSONResponse(payload)
 
     def _results_file_from(raw_rel: str) -> Path:
         target = _safe_file_within_root(root, raw_rel)
@@ -3114,7 +3183,7 @@ def create_studio_app(
 
         data = await request.json()
         client = str(data.get("client") or "").strip()
-        allowed_clients = {"generic", "claude", "claude-desktop", "gemini", "codex", "chatgpt", "kex-anharness", "all"}
+        allowed_clients = {"generic", "claude", "claude-desktop", "gemini", "antigravity", "codex", "chatgpt", "kex-anharness", "all"}
         if client not in allowed_clients:
             return JSONResponse(
                 {"error": "invalid_input", "message": f"Client inconnu : {client!r}."},

@@ -10,12 +10,14 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
+from myarchitec.common.code_notes import READ_FIRST
 from myarchitec.common.graph_models import GRAPH_SCHEMA_VERSION
 from myarchitec.common.mcp_transport import (
     add_transport_args,
     register_health_route,
     run_mcp_server,
 )
+from myarchitec.common.tool_errors import explain_tool_failures
 from myarchitec.repo_mcp.server import (
     IMPLEMENTED_TOOLS as REPO_TOOLS,
     register_tools as register_repo_tools,
@@ -236,7 +238,8 @@ def _slim(schema: Any) -> Any:
         return [_slim(x) for x in schema]
     if not isinstance(schema, dict):
         return schema
-    out = {k: _slim(v) for k, v in schema.items()}
+    # Le titre répète le nom du paramètre (« Output Dir » pour `output_dir`) ; un paramètre nommé `title` est un objet, il reste.
+    out = {k: v if k in ("default", "enum", "const", "examples") else _slim(v) for k, v in schema.items() if not (k == "title" and isinstance(v, str))}
     options = out.get("anyOf")
     if isinstance(options, list) and {"type": "null"} in options and "default" in out and out["default"] is None:
         del out["default"]
@@ -311,7 +314,7 @@ def create_unified_server(
         version=__version__,
         instructions=(
             "Serveur MCP unifié MyArchitec (inventaire, graphes, cartographie, "
-            "heuristiques, preuves, QA Phase 8, génération DOCX/MD/DAT et outils isolés)."
+            "heuristiques, preuves, QA Phase 8, génération DOCX/MD/DAT et outils isolés). " + READ_FIRST
         ),
     )
 
@@ -336,6 +339,7 @@ def create_unified_server(
                     del tools_dict[name]
 
     _slim_schemas(server)
+    explain_tool_failures(server)
     register_resources_and_prompts(server)
     register_health_route(server, lambda: get_unified_server_info(profile=profile, toolsets=toolsets, server=server))
     return server

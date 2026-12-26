@@ -10,24 +10,28 @@ from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.redaction import html_secret_error
+from myarchitec.common.visual_theme import PRIMARY, page_svg
 
-from .kafka_landscape import HTML_STYLE, SEVERITY_ORDER
+from .kafka_landscape import SEVERITY_ORDER
+from .landscape_page import DARK_BUTTON, DARK_JS, HTML_STYLE
 
 TITLE = "Vue transverse système — applications, flux et bases partagées"
 NOTE = ("Lecture statique du code et de la configuration : un lien absent ici n'est pas une preuve d'absence. Une application "
         "correspond à un dépôt ; le détail des services et des groupes de consommateurs est dans la vue transverse Kafka.")
-LEGEND = ("En bleu les applications, en ambre les topics Kafka, en vert les bases partagées, en gris les appels HTTP et les "
+LEGEND = ("En bleu les applications, en ambre les topics Kafka et les files RabbitMQ, en vert les bases partagées, en gris les appels HTTP et les "
           "dépendances déclarées. Une flèche va de l'émetteur ou de l'appelant vers le destinataire.")
-KIND_FR = {"kafka": "Kafka", "http": "HTTP/REST", "shared_db": "Base partagée", "backstage_depends_on": "Dépendance déclarée"}
+KIND_FR = {"kafka": "Kafka", "rabbitmq": "RabbitMQ", "http": "HTTP/REST", "shared_db": "Base partagée", "backstage_depends_on": "Dépendance déclarée"}
 FILTER_JS = """document.querySelectorAll('input.filter').forEach(function(i){i.addEventListener('input',function(){
 var q=i.value.toLowerCase();document.querySelectorAll('#'+i.dataset.table+' tbody tr').forEach(function(r){
 r.style.display=r.textContent.toLowerCase().indexOf(q)>=0?'':'none';});});});"""
+
+_MESSAGES = {"kafka": "topic Kafka", "rabbitmq": "file RabbitMQ"}
 
 Section = tuple[str, list[str], list[list[str]], str]
 
 
 def _detail(edge: dict[str, Any]) -> str:
-    return str(edge["detail"]).removeprefix("topic:")
+    return str(edge["detail"]).removeprefix("topic:").removeprefix("queue:")
 
 
 def system_sections(landscape: dict[str, Any]) -> list[Section]:
@@ -65,7 +69,7 @@ def _figures(landscape: dict[str, Any], folder: Path, suffix: str) -> list[Any]:
 
     nodes: dict[str, DiagramNode] = {}
     links: dict[DiagramEdge, None] = {}
-    for e in sorted(landscape["edges"], key=lambda e: (e["kind"] != "kafka", e["kind"], e["detail"], e["target"])):
+    for e in sorted(landscape["edges"], key=lambda e: (e["kind"] not in _MESSAGES, e["kind"], e["detail"], e["target"])):
         src, dst, kind = e["source"], e["target"], e["kind"]
         left = f"s:{src}"
         nodes[left] = DiagramNode(left, src)
@@ -73,8 +77,8 @@ def _figures(landscape: dict[str, Any], folder: Path, suffix: str) -> list[Any]:
             mid = f"m:{dst}"
             nodes[mid] = DiagramNode(mid, dst.removeprefix("db:"), "base partagée", "database")
         else:
-            mid = f"m:kafka:{_detail(e)}" if kind == "kafka" else f"m:{kind}:{dst}"
-            nodes[mid] = DiagramNode(mid, _detail(e), "topic Kafka", "topic") if kind == "kafka" else \
+            mid = f"m:{kind}:{_detail(e)}" if kind in _MESSAGES else f"m:{kind}:{dst}"
+            nodes[mid] = DiagramNode(mid, _detail(e), _MESSAGES[kind], "topic") if kind in _MESSAGES else \
                 DiagramNode(mid, KIND_FR.get(kind, kind), "" if kind == "http" else "catalog-info.yaml", "link")
             right = f"t:{dst}"
             nodes[right] = DiagramNode(right, dst)
@@ -91,12 +95,11 @@ def render_system_html(landscape: dict[str, Any]) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         figures = [f.path.read_text(encoding="utf-8") for f in _figures(landscape, Path(tmp), ".svg")]
     parts = ['<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-             f"<title>Vue transverse système</title><style>{HTML_STYLE}.figure{{overflow-x:auto;margin:1rem 0;border:1px solid #cbd5e1;border-radius:8px;"
-             "padding:.8rem}.figure svg{max-width:100%;height:auto}</style></head><body>",
-             f'<h1>{esc(TITLE)}</h1><div class="note">{esc(NOTE)}</div><div class="kpis">',
+             f"<title>Vue transverse système</title><style>{HTML_STYLE}</style></head><body>",
+             f'{DARK_BUTTON}<h1>{esc(TITLE)}</h1><div class="note">{esc(NOTE)}</div><div class="kpis">',
              *(f'<div class="kpi"><b>{esc(v)}</b>{esc(label)}</div>' for v, label in _kpis(landscape)), "</div>"]
     if figures:
-        parts += ["<h2>Graphe des liens</h2>", f"<p>{esc(LEGEND)}</p>", *(f'<div class="figure">{svg}</div>' for svg in figures)]
+        parts += ["<h2>Graphe des liens</h2>", f"<p>{esc(LEGEND)}</p>", *(f'<div class="figure">{page_svg(svg, "Liens entre applications")}</div>' for svg in figures)]
     for n, (title, head, rows, empty) in enumerate(system_sections(landscape)):
         parts.append(f"<h2>{esc(title)}</h2>")
         if not rows:
@@ -109,7 +112,7 @@ def render_system_html(landscape: dict[str, Any]) -> str:
             parts.append("<tr>" + "".join(f'<td class="sev-{esc(c)}">{esc(c)}</td>' if head[i] == "Gravité" else f"<td>{esc(c)}</td>"
                                           for i, c in enumerate(r)) + "</tr>")
         parts.append("</tbody></table>")
-    parts.append(f"<script>{FILTER_JS}</script></body></html>")
+    parts.append(f"<script>{DARK_JS}{FILTER_JS}</script></body></html>")
     return "\n".join(parts)
 
 
@@ -126,8 +129,7 @@ def render_system_docx(landscape: dict[str, Any], path: Path) -> Path:
     doc.sections[0].left_margin = doc.sections[0].right_margin = Cm(1.8)
     doc.add_heading(TITLE, level=0)
     add_callout_box(doc, "Lecture statique", NOTE)
-    add_kpi_cards(doc, [(v, label.capitalize(), color) for (v, label), color in
-                        zip(_kpis(landscape), ("2563EB", "0EA5E9", "10B981", "8B5CF6", "DC2626"), strict=True)])
+    add_kpi_cards(doc, [(v, label.capitalize(), PRIMARY.lstrip("#")) for v, label in _kpis(landscape)])
     if figures := _figures(landscape, path.parent / "figures", ".png"):
         doc.add_heading("Graphe des liens", level=1)
         add_figures(doc, figures, "Liens entre applications", LEGEND)

@@ -15,7 +15,7 @@ from myarchitec.common.errors import AuditError
 from myarchitec.common.kex_integration import KEX_DECISION_TOOLS, build_kex_skills_catalog, probe_kex_integration
 from myarchitec.common.llm_usage import DEPTH_LINES, load_usage, record_usage, usage_report
 from myarchitec.repo_mcp.reading_plan import _by_file, _read_once, _spans, _within, build_reading_plan, record_source_notes
-from myarchitec.unified_mcp.server import TOOLSET_GROUPS, create_unified_server
+from myarchitec.unified_mcp.server import TOOLSET_GROUPS, _slim, create_unified_server
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROLLER = """package shop;
@@ -171,6 +171,7 @@ def test_contrats_alleges_et_null_toujours_accepte(big: Path) -> None:
     server = create_unified_server(toolsets="essential")
     tool = next(t for t in asyncio.run(server.list_tools()) if t.name == "get_reading_plan")
     schema = tool.model_dump(mode="json", by_alias=True)["inputSchema"]
+    assert "title" not in schema and _slim({"properties": {"title": {"title": "Title", "type": "string"}}}) == {"properties": {"title": {"type": "string"}}}
     assert schema["properties"]["ref"] == {"type": "string"} and schema["properties"]["limit"]["default"] == 10
     result = asyncio.run(server.call_tool("get_reading_plan", {"source_path": str(big), "ref": None, "depth": None}))
     assert "next_step" in str(result)

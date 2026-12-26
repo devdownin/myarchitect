@@ -12,7 +12,7 @@ from myarchitec.common.llm_usage import record_usage
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
-from .application_map import KIND_FR, application_view, map_root, source_label
+from .application_map import KIND_FR, application_view, map_root, outages, repositories_of, source_label
 from .reading_plan import source_reader
 
 _TELLING = ("purpose", "exchange", "flow", "rule", "decision", "risk", "error", "security", "data", "component", "operation", "term", "usecase", "strategy", "external", "scenario")
@@ -35,7 +35,7 @@ def story_brief(source_path: str | Path, output_dir: str | Path, *, application:
     folder = Path(output_dir).expanduser()
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         read = source_reader(Path(root))
-        amap = map_root(Path(root), label=source_label(source_path), folders=[folder])
+        amap = map_root(Path(root), label=source_label(source_path), folders=[folder], repositories=repositories_of(source_path))
         name = _pick(amap, application)
         view = application_view(amap, name) if name else {"parts": amap["parts"], "links": amap["links"]}
         notes, _stale = current_notes(load_notes(folder), read)
@@ -50,9 +50,12 @@ def story_brief(source_path: str | Path, output_dir: str | Path, *, application:
     missing = story.missing() if story else list(CHAPTERS)
     return {
         "application": name or source_label(source_path),
-        "parts": [{"name": p["name"], "path": p["path"], "stack": p["stack"], "datastores": p["datastores"]} for p in view["parts"]],
+        "parts": [{"name": p["name"], "path": p["path"], "stack": p["stack"], "datastores": p["datastores"],
+                   **({"declared_but_unused": p["declared_datastores"]} if p.get("declared_datastores") else {})} for p in view["parts"]],
         "exchanges": [{"from": x["source"], "to": x["target"], "what": f"{KIND_FR[x['kind']]} : {x['label']}", "sends": x["sends"], "receives": x["receives"]}
                       for x in view["links"]],
+        "if_stopped": [{"part": o["part"], "direct": sorted({x["name"] for x in (*o["failing"], *o["starved"])}), "indirect": o["indirect"]}
+                       for o in outages(view["parts"], view["links"]) if o["failing"] or o["starved"]],
         "notes": [{"id": n.id, "kind": n.kind, "subject": n.subject, "statement": n.statement, **({"errors": n.errors} if n.errors else {})} for n in page["items"]],
         "notes_total": page["total"], "next_cursor": page["next_cursor"],
         "chapters_to_write": {c: CHAPTERS[c][1] for c in missing},
@@ -70,7 +73,7 @@ def record_application_story(source_path: str | Path, output_dir: str | Path, ch
     folder = prepare_output_dir(Path(output_dir), local if local.is_dir() else None, create_evidence=False, create_work=False)
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         read = source_reader(Path(root))
-        amap = map_root(Path(root), label=source_label(source_path), folders=[folder])
+        amap = map_root(Path(root), label=source_label(source_path), folders=[folder], repositories=repositories_of(source_path))
         name = _pick(amap, application)
         notes, _stale = current_notes(load_notes(folder), read)
         result = record_story(folder, chapters, read, notes=notes, parts=[p["name"] for p in amap["parts"]],

@@ -368,6 +368,64 @@
       "title": "C4Relation",
       "type": "object"
     },
+    "ChapterReading": {
+      "description": "Lecture du code par un LLM, écrite dans son chapitre.",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "covers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Covers",
+          "type": "array"
+        },
+        "before": {
+          "default": "",
+          "title": "Before",
+          "type": "string"
+        },
+        "after": {
+          "default": "",
+          "title": "After",
+          "type": "string"
+        },
+        "limits": {
+          "default": "",
+          "title": "Limits",
+          "type": "string"
+        },
+        "trust": {
+          "default": "",
+          "title": "Trust",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "text"
+      ],
+      "title": "ChapterReading",
+      "type": "object"
+    },
     "CompletenessAssessment": {
       "properties": {
         "status": {
@@ -1516,7 +1574,7 @@
           "type": "string"
         },
         "template_version": {
-          "default": "1.3.0",
+          "default": "1.4.0",
           "title": "Template Version",
           "type": "string"
         },
@@ -1546,7 +1604,7 @@
           "type": "string"
         },
         "version": {
-          "default": "1.3.0",
+          "default": "1.4.0",
           "title": "Version",
           "type": "string"
         }
@@ -2045,6 +2103,42 @@
         }
       },
       "title": "QualityDexPosture",
+      "type": "object"
+    },
+    "ReadingState": {
+      "description": "Ce que la lecture du code a apporté au dossier, et ce qui lui manque encore.",
+      "properties": {
+        "state": {
+          "default": "none",
+          "enum": [
+            "none",
+            "partial",
+            "complete"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "chapters_without_reading": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Chapters Without Reading",
+          "type": "array"
+        },
+        "blocks_without_role": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocks Without Role",
+          "type": "array"
+        },
+        "readers": {
+          "default": "",
+          "title": "Readers",
+          "type": "string"
+        }
+      },
+      "title": "ReadingState",
       "type": "object"
     },
     "RiskItemDat": {
@@ -2719,12 +2813,12 @@
   "description": "Modèle de connaissance centralisé dont le DAT est une vue documentaire.",
   "properties": {
     "schema_version": {
-      "default": "1.3.0",
+      "default": "1.4.0",
       "title": "Schema Version",
       "type": "string"
     },
     "template_version": {
-      "default": "1.3.0",
+      "default": "1.4.0",
       "title": "Template Version",
       "type": "string"
     },
@@ -2864,6 +2958,24 @@
       },
       "title": "Contradictions",
       "type": "array"
+    },
+    "chapter_readings": {
+      "items": {
+        "$ref": "#/$defs/ChapterReading"
+      },
+      "title": "Chapter Readings",
+      "type": "array"
+    },
+    "reading": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReadingState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "facts": {
       "items": {

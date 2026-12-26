@@ -39,19 +39,20 @@ Vérifiez d'abord votre environnement puis générez la configuration MCP, les s
 | Client (`--client`) | Fichier de config généré (`--scope project` / `--scope user`) | Emplacement des skills | Transport défaut | Instructions (`--write-instructions`) |
 |---|---|---|---|---|
 | `gemini` | `.gemini/settings.json` / `~/.gemini/settings.json` | `.gemini/skills/` | `stdio` (`http` via `httpUrl`) | `GEMINI.md` |
+| `antigravity` | `.agents/mcp_config.json` / `~/.gemini/config/mcp_config.json` | `.agents/skills/` | `stdio` (`http` via `serverUrl`) | `GEMINI.md` |
 | `claude` | `.mcp.json` / `~/.claude.json` | `.claude/skills/` | `stdio` (`http` via `type: "http"`) | `CLAUDE.md` |
 | `claude-desktop` | `claude_desktop_config.json` / OS app data (`APPDATA`/`Library`/`~/.config`) | `.claude/skills/` | `stdio` | `.claude/claude-project-instructions.md` |
 | `chatgpt` | `.chatgpt/chatgpt-mcp.json` | `.agents/skills/` | `http` (Streamable HTTP) | `.chatgpt/chatgpt-instructions.md` (`<= 8 000` car.) |
 | `codex` | `.codex/config.toml` / `~/.codex/config.toml` | `.agents/skills/` | `stdio` (`[mcp_servers.*]`) | `AGENTS.md` |
 | `kex-anharness` | `mcp_config.json` (ou `docker-compose.yml` natif) | `.agents/skills/` + `kex://skills` | `stdio` / `streamable-http` | `AGENTS.md` |
-| `all` | Configure `claude`, `gemini`, `codex` et `chatgpt` en une passe | Les dossiers ci-dessus | Adapté par client | Tous les fichiers ci-dessus |
+| `all` | Configure `claude`, `gemini`, `antigravity`, `codex` et `chatgpt` en une passe | Les dossiers ci-dessus | Adapté par client | Tous les fichiers ci-dessus |
 
 Options utiles :
 - `--mode unified|split` : serveur MCP unifié `myarchitec` (défaut) ou 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`).
 - `--profile read-only|full` : lecture seule par défaut ou exécution isolée (`--allow-exec`).
 - `--scope project|user` : configuration locale au projet (défaut) ou profil utilisateur global.
 - `--transport stdio|http` et `--http-url http://127.0.0.1:8090/mcp`.
-- `--skills all|audit|specs` : filtrer les skills copiés.
+- `--skills all|audit|specs` : `all` (défaut) copie les 14 compétences ; `audit` et `specs` se limitent à leur domaine.
 
 ---
 
@@ -73,7 +74,7 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
 
 ## 4. Guides dédiés : Gemini, Claude, ChatGPT & Codex
 
-### 4.1 Gemini (Gemini CLI & Antigravity)
+### 4.1 Gemini CLI
 - **Installation projet (avec `GEMINI.md` + `.gemini/settings.json` + `.gemini/skills/`) :**
   ```powershell
   .\.venv\Scripts\myarchitec.exe setup --client gemini --write-instructions --target-dir C:\mon\projet
@@ -83,6 +84,15 @@ Si le package est installé globalement ou via `pipx`, vous pouvez remplacer `co
   .\.venv\Scripts\myarchitec.exe setup --client gemini --scope user
   ```
 - **Mode HTTP distant (`httpUrl`) :** ajouter `--transport http --http-url http://127.0.0.1:8090/mcp`. Les autres paramètres déjà présents dans `.gemini/settings.json` sont préservés.
+
+### 4.1 bis Antigravity
+Antigravity ne lit pas `.gemini/settings.json` ni `.gemini/skills/` : il cherche dans `.agents/` ([documentation](https://antigravity.google/docs/customization-discovery.md)). Une installation faite avec `--client gemini` est donc à refaire :
+```powershell
+.\.venv\Scripts\myarchitec.exe setup --client antigravity --write-instructions --target-dir C:\mon\projet
+```
+- `--scope user` installe dans `~/.gemini/config/`, pour tous les projets.
+- En HTTP, écrire le jeton lui-même dans `.agents/mcp_config.json`, puis exclure ce fichier de Git : la documentation d'Antigravity ne prévoit pas de variable d'environnement à cet endroit.
+- **Obtenir un DAT complet :** demander « Lis tout le code avec le plan de lecture de MyArchitec, enregistre tes lectures, puis génère le DAT ». Si le DAT s'ouvre sur « Code non lu » ou « Lecture incomplète », demander de reprendre `get_reading_plan`.
 
 ### 4.2 Claude (Claude Code, Claude Desktop & Claude Projects)
 - **Claude Code (projet : `.mcp.json` + `.claude/skills/` + `CLAUDE.md`) :**

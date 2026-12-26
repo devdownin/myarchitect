@@ -208,6 +208,9 @@ def _resolve_skill_dirs(skills_mode: Literal["audit", "specs", "all"]) -> list[P
         for sub in sorted(skills_root.glob("spec-*")):
             if sub.is_dir():
                 selected.append(sub)
+    if skills_mode == "all":
+        # Dossiers, ADR, multi-dépôts : sans elles, l'agent ne sait pas qu'un DAT demande de lire le code.
+        selected += [p.parent for p in sorted(skills_root.glob("*/SKILL.md")) if p.parent not in selected]
     return selected
 
 
@@ -225,6 +228,7 @@ def _resolve_setup_config_path(
         "claude": target_root / ".mcp.json",
         "claude-desktop": target_root / "claude_desktop_config.json",
         "gemini": target_root / ".gemini" / "settings.json",
+        "antigravity": target_root / ".agents" / "mcp_config.json",
         "codex": target_root / ".codex" / "config.toml",
         "chatgpt": target_root / ".chatgpt" / "chatgpt-mcp.json",
     }
@@ -237,6 +241,8 @@ def _resolve_setup_skills_dir(client: str, scope: ScopeName, target_root: Path) 
         return (base_root / ".claude" / "skills").resolve()
     if client == "gemini":
         return (base_root / ".gemini" / "skills").resolve()
+    if client == "antigravity" and scope == "user":
+        return (base_root / ".gemini" / "config" / "skills").resolve()
     return (base_root / ".agents" / "skills").resolve()
 
 
@@ -245,7 +251,7 @@ def _resolve_setup_instructions_path(client: str, target_root: Path) -> Path:
         return (target_root / "CLAUDE.md").resolve()
     if client == "claude-desktop":
         return (target_root / ".claude" / "claude-project-instructions.md").resolve()
-    if client == "gemini":
+    if client in ("gemini", "antigravity"):
         return (target_root / "GEMINI.md").resolve()
     if client == "chatgpt":
         return (target_root / ".chatgpt" / "chatgpt-instructions.md").resolve()
@@ -269,7 +275,7 @@ def run_setup(
 ) -> dict[str, Any]:
     """Génère la config MCP fusionnée et installe les skills demandés pour le client."""
     if client == "all":
-        multi_clients: tuple[ClientName, ...] = ("claude", "gemini", "codex", "chatgpt")
+        multi_clients: tuple[ClientName, ...] = ("claude", "gemini", "antigravity", "codex", "chatgpt")
         results = [
             run_setup(
                 client=sub_client,
@@ -982,7 +988,7 @@ def main(argv: list[str] | None = None) -> int:
             "  Démarrer       : myarchitec analyze <repo_ou_dossier> --open  |  myarchitec ui --open  |  myarchitec doctor\n"
             "  Analyser       : pre-audit, spec-discover, dat, kafka-flow, dossier, validate-dossier\n"
             "  Portefeuille   : kafka-landscape, system-landscape, graph\n"
-            "  CI/CD & IA     : impact-pr, setup, mcp, packs, export-issues, supervision-manifest"
+            "  CI/CD & IA     : impact-pr, setup, mcp, packs, export-issues, supervision-candidates, supervision-manifest"
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1022,7 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
     p_set = sub.add_parser("setup", help="Génère la config MCP et installe le skill.")
     p_set.add_argument(
         "--client",
-        choices=["generic", "claude", "claude-desktop", "gemini", "codex", "chatgpt", "kex-anharness", "all"],
+        choices=["generic", "claude", "claude-desktop", "gemini", "antigravity", "codex", "chatgpt", "kex-anharness", "all"],
         default="generic",
         help="Client cible (défaut: generic).",
     )
@@ -1310,6 +1316,15 @@ def main(argv: list[str] | None = None) -> int:
     p_kland.add_argument("--no-discover", action="store_true", help="Chaque source est un dépôt, sans découverte.")
     p_kland.add_argument("--exclude", action="append", default=[], help="Motif d'exclusion supplémentaire (répétable).")
     p_kland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_scand = sub.add_parser(
+        "supervision-candidates",
+        help="Propose, sans seuil, les exigences de supervision que l'équipe peut déclarer dans argos-supervision.yaml.",
+    )
+    p_scand.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_scand.add_argument("--out", default=None, help="Dossier où écrire un brouillon commenté par composant.")
+    p_scand.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_scand.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_smf = sub.add_parser(
         "supervision-manifest",
@@ -1951,6 +1966,9 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Dossier consolidé ({res_dos['project_slug']}) -> {res_dos['index_path']}"
             )
+            for part in ("specs", "audit"):
+                for note in (res_dos.get(part) or {}).get("limitations") or []:
+                    print(f"- Attention : {note}")
         return 0
 
     if args.command == "spec-docx":
@@ -2013,6 +2031,30 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Spec Export ({res_exp['project_name']}) -> {', '.join(res_exp['formats'])} dans {res_exp['output_dir']}"
             )
+        return 0
+
+    if args.command == "supervision-candidates":
+        from myarchitec.daa.nfr_candidates import propose_supervision_candidates, render_draft, write_drafts
+
+        try:
+            proposed = propose_supervision_candidates(args.source, ref=args.ref)
+            files = write_drafts(proposed, args.out) if args.out else []
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps({**proposed, "files": files}, indent=2, ensure_ascii=False))
+        elif files:
+            print(f"{proposed['count']} exigence(s) candidate(s), à trier et à chiffrer par l'équipe :")
+            for path in files:
+                print(f"- {path}")
+        elif proposed["count"]:
+            print("\n".join(render_draft(c) for c in proposed["components"] if c["candidates"]))
+        else:
+            print("Aucune exigence candidate : rien de ce que Kex sait mesurer n'a été lu dans ce code.")
         return 0
 
     if args.command == "supervision-manifest":
@@ -2432,6 +2474,8 @@ def main(argv: list[str] | None = None) -> int:
                 deliverable_lines += f"\n- Markdown : {files_out['md']}"
             if files_out.get("pdf"):
                 deliverable_lines += f"\n- PDF : {files_out['pdf']}"
+            for note in (summary.get("report") or {}).get("limitations") or []:
+                deliverable_lines += f"\n- Attention : {note}"
             print(
                 f"Pre-audit {summary['audit_id']} -> {summary['output_dir']}\n"
                 f"- Packs : {', '.join(m.get('active_packs') or ['custom'])} ({m.get('requirements_count', 0)} exigences, {m.get('cat_blocking_count', 0)} bloquantes CAT)\n"

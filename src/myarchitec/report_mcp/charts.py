@@ -16,15 +16,18 @@ import numpy as np  # noqa: E402
 from myarchitec.common.models import AuditResults, ComplianceStatus  # noqa: E402
 from myarchitec.common.visual_theme import (  # noqa: E402
     AMBER,
+    BAR,
     BORDER_GRAY,
     DARK_RED,
     GRAY,
     GREEN,
+    INK,
     LIGHT_GRAY,
     PRIMARY,
     RED,
     SECONDARY,
     SLATE,
+    TRACK,
     configure_matplotlib,
     save_figure,
 )
@@ -46,10 +49,7 @@ configure_matplotlib()
 
 WIDTH = 440.0  # points : tient dans une page Word sans réduction
 MARGIN = 3.0
-INK = "#0F172A"
 TITLE, BODY, SMALL = 10.5, 9.0, 8.4
-TRACK = "#E9EEF5"
-BLUE = "#2F6DB5"
 SEVERITY_COLORS = {"critical": DARK_RED, "high": RED, "medium": AMBER, "low": "#60A5FA", "info": GRAY}
 RISK_TINTS = ("#F5F7FA", "#F5F7FA", "#FCEFEF", "#F9DFE1", "#F5CCD1", "#EFB4BC", "#EFB4BC")  # par probabilité + impact
 
@@ -96,9 +96,10 @@ class _Sheet:
         self.y += 15
 
     def save(self, path: Path) -> Path:
-        from myarchitec.daa.figures import Canvas, set_print_width
+        """PNG à taille d'impression, ou SVG pour une page, selon le suffixe."""
+        from myarchitec.daa.figures import _canvas, set_print_width
 
-        canvas = Canvas(WIDTH + 2 * MARGIN, self.y + 4)
+        canvas = _canvas(path, WIDTH + 2 * MARGIN, self.y + 4)
         for name, args, kwargs in self.calls:
             getattr(canvas, name)(*args, **kwargs)
         canvas.save(path)
@@ -191,7 +192,7 @@ def render_remediation_roadmap(results: AuditResults, output_path: Path, *, prio
                 sheet.text(0, line, dy=6 + 12 * k)
             sheet.rect(left, room, 6, TRACK, dy=3, r=3)
             start = min(room * low / view.scale, room - 6) if low < high else 0
-            sheet.rect(left + start, max(6, room * high / view.scale - start), 6, BLUE, dy=3, r=3)
+            sheet.rect(left + start, max(6, room * high / view.scale - start), 6, BAR, dy=3, r=3)
             sheet.text(WIDTH, days(low, high), bold=True, ha="right", dy=6)
             sheet.y += 12 * len(names) + 5
     if view.hidden:
@@ -249,7 +250,7 @@ def render_debt_hotspots_chart(hotspots_items: list[dict[str, Any]], output_path
         for k, line in enumerate(names):
             sheet.text(0, line, bold=True, dy=6 + 12 * k)
         sheet.rect(left, room, 6, TRACK, dy=3, r=3)
-        sheet.rect(left, max(6, room * min(row.score, 100) / 100), 6, BLUE, dy=3, r=3)
+        sheet.rect(left, max(6, room * min(row.score, 100) / 100), 6, BAR, dy=3, r=3)
         sheet.text(WIDTH, f"{row.score:.0f}", bold=True, ha="right", dy=6)
         sheet.y += 12 * len(names)
         sheet.text(0, row.detail, SMALL, color=SLATE, dy=5)

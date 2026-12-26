@@ -22,7 +22,7 @@ from myarchitec.repo_mcp.support_table import support_notes, support_rows
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
-from .code_reading import carry_read_adrs, placed_notes, proof
+from .code_reading import carry_read_adrs, chapter_markdown, placed_notes, proof, reading_notice
 from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
 from .models import ArchitectureKnowledgeModel
 from .template_engine import render_dat_template
@@ -128,6 +128,8 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["contradictions"] = _sanitize_md_table_cells([{**x, "proof": proof(x["trust"], x["evidence_refs"])} for x in data["contradictions"]])
     data["adr_details"] = [{**a, "options": " ; ".join(a["considered_options"])} for a in (*data["adrs_validated"], *data["adrs_proposed"]) if a["trust"]]
     data["runtime_view"] = _runtime_view(model)
+    data["read"] = chapter_markdown(model.chapter_readings)
+    data["reading_notice"] = reading_notice(model.reading)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
     data["suggestions"] = [q for q in data["open_questions"] if q["suggestion"]]
     keys = ("component", "version", "lts", "end", "extended", "source")
@@ -416,6 +418,8 @@ def _render_offline_html(
   main a {{ color:#1D4ED8; }} body.dark-mode main a {{ color:#93C5FD; }}
   td {{ padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }}
   blockquote {{ margin:12px 0; padding:10px 14px; border-left:4px solid var(--primary); background:rgba(27,54,93,0.06); border-radius:6px; }}
+  main code {{ overflow-wrap:anywhere; }}
+  @media screen {{ main {{ overflow-x:auto; }} }}
   @media screen and (max-width: 800px) {{ table {{ display:block; overflow-x:auto; }} }}
   pre {{ background:#0F172A; color:#E2E8F0; padding:12px; border-radius:8px; overflow-x:auto; font-size:0.8rem; }}
   .c4-card {{ border:1px solid var(--border); border-radius:10px; padding:12px; margin:14px 0; background:var(--even); }}
@@ -656,6 +660,7 @@ def render_dat_outputs(
         "template_version": model.template_version,
         "completeness": model.completeness.model_dump(mode="json") if model.completeness else None,
         "divergences_count": len(model.divergences),
+        "reading": model.reading.model_dump(mode="json") if model.reading else None,
         "warnings": warnings,
         "generated_files": generated,
         "output_dir": str(out),

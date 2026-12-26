@@ -52,6 +52,9 @@ EXT_INK = "#334155"
 PLATFORM_BG = "#E3E9F2"
 PLATFORM_BORDER = "#8493AB"
 CYCLE_RED = RED
+INK = "#0F172A"
+BAR = "#2F6DB5"  # longueur d'une barre qui ne dit pas un état
+TRACK = "#E9EEF5"
 
 # Rôle d'un élément de schéma -> (fond, bord, texte). Une couleur dit toujours la même chose, d'un document à l'autre ;
 # la provenance (déclaré, déduit) se lit dans le trait et dans le texte.
@@ -70,7 +73,9 @@ ROLES_FR = {"app": "Application ou service", "component": "Composant", "platform
 # Couleur claire -> (variable CSS, couleur en mode sombre), pour les schémas SVG des pages HTML.
 DARK_COLORS: dict[str, tuple[str, str]] = {
     "#FFFFFF": ("fig-paper", "#16243A"),
-    "#0F172A": ("fig-ink", "#E9EEF6"),
+    INK: ("fig-ink", "#E9EEF6"),
+    BAR: ("fig-bar", "#6FA8EE"),
+    TRACK: ("fig-track", "#22344F"),
     PRIMARY: ("fig-navy", "#A9C5EE"),
     SECONDARY: ("fig-line", "#8FB0DC"),
     SLATE: ("fig-muted", "#A5B2C8"),

@@ -9,6 +9,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 
 from myarchitec import __version__
+from myarchitec.common.code_notes import READ_FIRST
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.mcp_transport import (
@@ -19,6 +20,7 @@ from myarchitec.common.mcp_transport import (
     run_mcp_server,
 )
 from myarchitec.common.redaction import redact_text
+from myarchitec.common.tool_errors import explain_tool_failures
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
 from .architecture import build_architecture_map
@@ -553,7 +555,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             "configuration (classes de délai, tolérances, rétentions, volumétries, limites Kafka, reprises, "
             "disjoncteurs), avec type, métrique, unité, seuil proposé et source fichier:ligne. Les valeurs "
             "posées au déploiement (#{…}, ${…}) sont signalées. Des candidates, pas des ENF : ni data_source "
-            "ni criticité, un responsable les valide."
+            "ni criticité, un responsable les valide. Avec supervision=true, ajoute les recommandations de "
+            "supervision que Kex saurait mesurer, sans seuil : l'équipe les trie et les chiffre."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
     )
@@ -562,14 +565,21 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         ref: str | None = None,
         extra_excludes: list[str] | None = None,
         max_items: int = 200,
+        supervision: bool = False,
     ) -> dict[str, Any]:
         try:
-            return propose_nfr_candidates(
+            result = propose_nfr_candidates(
                 source_path=source_path,
                 ref=ref,
                 extra_excludes=extra_excludes or (),
                 max_items=max_items,
             )
+            if supervision:
+                # Import tardif : le DAA lit déjà ce paquet, et l'analyse complète ne sert qu'ici.
+                from myarchitec.daa.nfr_candidates import propose_supervision_candidates
+
+                result["supervision"] = propose_supervision_candidates(source_path, ref=ref, extra_excludes=extra_excludes or ())
+            return result
         except AuditError as exc:
             return exc.to_dict()
 
@@ -791,10 +801,11 @@ def create_server() -> MCPServer:
         version=__version__,
         instructions=(
             "Serveur MCP strictement lecture seule pour l'inventaire, l'extraction de "
-            "graphes de dépendances, la cartographie et les heuristiques statiques."
+            "graphes de dépendances, la cartographie et les heuristiques statiques. " + READ_FIRST
         ),
     )
     register_tools(server, include_server_info=True)
+    explain_tool_failures(server)
     register_health_route(server, get_server_info)
     return server
 

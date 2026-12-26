@@ -240,11 +240,17 @@ def _build_specs_panel_html(specs_dir: Path | None) -> dict[str, Any] | None:
     c_tot = metrics["citations_total"]
     ver_pct = f"{(100.0 * c_ver / c_tot):.0f} %" if c_tot else "N/A"
 
-    # Galerie figures specs (`figures/*.png`)
+    # Galerie des figures : le SVG s'il existe ; un PNG seul vient d'un dossier généré par une version antérieure.
     fig_cards: list[str] = []
     figures_dir = specs_dir / "figures"
     if figures_dir.is_dir():
+        drawn = sorted(figures_dir.glob("*.svg"))
+        for svg in drawn:
+            fig_title = _spec_figure_title(svg.stem)
+            fig_cards.append(f'<div class="vis-card"><h4>{_esc(fig_title)}</h4>{page_svg(svg.read_text(encoding="utf-8"), fig_title)}</div>')
         for png in sorted(figures_dir.glob("*.png")):
+            if any(png.stem == s.stem or png.stem.startswith(f"{s.stem}-") for s in drawn):
+                continue
             uri = _img_data_uri(png)
             if uri:
                 fig_title = _spec_figure_title(png.stem)

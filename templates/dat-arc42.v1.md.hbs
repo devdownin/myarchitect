@@ -5,11 +5,21 @@
 # Dossier d'Architecture Technique (DAT) — {{component_name}}
 
 > **État de complétude :** `{{completeness.status}}` · **Identité :** `{{component_id}}` (`{{identity_qualification}}`) · **Instantané AKM :** `{{snapshot_hash}}`
+{{#if reading_notice}}
+
+> {{{reading_notice}}}
+{{/if}}
 
 ---
 
 ## 1. Introduction et objectifs
 
+{{#if read.goals}}
+{{{read.goals}}}
+
+### Fiche d'identité
+
+{{/if}}
 | Propriété | Valeur | Qualification |
 |---|---|---|
 | Composant | `{{component_id}}` | `{{identity_qualification}}` |
@@ -48,6 +58,10 @@ _Rien d'établi par le dépôt : voir les questions ouvertes (§ 11.3)._
 
 {{#each support_notes}}- {{this}}
 {{/each}}
+{{/if}}
+{{#if read.constraints}}
+
+{{{read.constraints}}}
 {{/if}}
 
 ---
@@ -128,6 +142,10 @@ Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; le
 {{{c4_component.mermaid_code}}}
 ```
 {{/if}}
+{{/if}}
+{{#if read.blocks}}
+
+{{{read.blocks}}}
 {{/if}}
 
 ---
@@ -304,6 +322,10 @@ _Aucune donnée de déploiement observée : voir les questions ouvertes (§ 11.3
 
 Les axes absents ne sont pas établis par le dépôt : ils figurent dans les questions ouvertes (§ 11.3).
 
+{{#if read.concepts}}
+{{{read.concepts}}}
+
+{{/if}}
 {{#if kafka_clients}}
 ### 8.1 Paramétrage des clients Kafka
 
@@ -387,6 +409,10 @@ Propositions écrites par un LLM à partir du code. Le code montre le choix, pas
 {{#each quality_dex.observed_metrics}}- **{{metric}}** (`{{qualification}}`) : {{value}}
 {{else}}- Aucune source de supervision raccordée.
 {{/each}}
+{{#if read.quality}}
+
+{{{read.quality}}}
+{{/if}}
 
 ---
 
@@ -418,6 +444,10 @@ Relevées par un LLM qui a relu les dossiers contre le code. Une ligne disparaî
 {{else}}| — | Aucun risque critique ou élevé consolidé | — | — | — | — |
 {{/each}}
 
+{{#if read.risks}}
+{{{read.risks}}}
+
+{{/if}}
 ### 11.3 Questions ouvertes
 
 Le dépôt ne répond pas à ces questions. Chacune a un destinataire.
@@ -454,6 +484,12 @@ Ces réponses sont déclarées par une personne, pas lues dans le dépôt.
 
 ## 12. Glossaire
 
+{{#if read.terms}}
+{{{read.terms}}}
+
+### Termes du dossier
+
+{{/if}}
 | Terme | Définition |
 |---|---|
 {{#each glossary}}| **{{term}}** | {{definition}} |

@@ -9,8 +9,36 @@ from pathlib import Path
 from typing import Any
 
 from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score
+from myarchitec.common.project import PLACES_FILENAME, PROJECTS_DIR
 from myarchitec.common.visual_theme import font_face_css
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
+from myarchitec.report_mcp.project_views import project_profile, source_segments
+
+# Un portefeuille garde l'arborescence des dépôts, jusqu'à quatre dossiers, sous `projets/` ; leurs livrables sont un cran plus bas.
+_PORTFOLIO_DEPTH = 5
+
+
+def _too_deep(folders: Sequence[str], max_depth: int = 3) -> bool:
+    """Vrai pour une copie enfouie (sauvegarde), faux pour un projet rangé dans un portefeuille."""
+    if PROJECTS_DIR in folders:
+        return len(folders) - folders.index(PROJECTS_DIR) - 1 > _PORTFOLIO_DEPTH
+    return len(folders) > max_depth
+
+
+def _application_of(root: Path, rel_dir: str, cache: dict[Path, dict[str, Any]]) -> str | None:
+    """L'application à laquelle l'analyse du portefeuille a rattaché ce projet."""
+    base, found, name = f"/{rel_dir}".partition(f"/{PROJECTS_DIR}/")
+    if not found:
+        return None
+    path = root / base.strip("/") / PLACES_FILENAME
+    if path not in cache:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        cache[path] = raw if isinstance(raw, dict) else {}
+    place = cache[path].get(name)
+    return str(place["application"]) if isinstance(place, dict) and place.get("application") else None
 
 
 def _rel_posix(path: Path, root: Path) -> str | None:
@@ -79,7 +107,7 @@ def _iter_results_files(root: Path, max_depth: int = 3) -> list[Path]:
         except ValueError:
             continue
         # Ignorer work/ ou backup profonds (> max_depth sous-dossiers)
-        if len(rel_parts) - 1 > max_depth or "work" in rel_parts:
+        if _too_deep(rel_parts[:-1], max_depth) or "work" in rel_parts:
             continue
         found.append(path)
     return sorted(found, key=lambda p: p.as_posix().lower())
@@ -200,6 +228,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "kafka_html_rel": kafka_html_rel,
                 "kafka_md_rel": kafka_md_rel,
                 "argos_present": argos_present,
+                **project_profile(data, rel_dir, str(meta.get("project") or proj_dir.name)),
             }
         )
 
@@ -212,7 +241,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
             rel_parts = spec_dir.relative_to(root).parts
         except ValueError:
             continue
-        if len(rel_parts) > 3:
+        if _too_deep(rel_parts):
             continue
         rel_dir = "." if spec_dir == root else spec_dir.relative_to(root).as_posix()
         projects.append(
@@ -267,7 +296,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
             rel_parts = d_dir.relative_to(root).parts
         except ValueError:
             continue
-        if len(rel_parts) > 3:
+        if _too_deep(rel_parts):
             continue
         try:
             d_data = json.loads(dat_json.read_text(encoding="utf-8"))
@@ -321,6 +350,11 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
             }
         )
 
+    places: dict[Path, dict[str, Any]] = {}
+    for p in projects:
+        p["application"] = _application_of(root, p["rel_dir"], places)
+        # Sans audit, l'emplacement des livrables tient lieu d'emplacement du code.
+        p.setdefault("source_segments", source_segments("", p["rel_dir"], p["project"]))
     projects.sort(key=lambda p: (p["audit_date"] or "", p["project"].lower()), reverse=True)
     return projects
 
@@ -482,6 +516,21 @@ def _count_stale_nodes_in_dir(proj_dir: Path) -> int:
         return 0
 
 
+def _split_homonyms(by_slug: dict[str, list[dict[str, Any]]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Dans un portefeuille, `a/api` et `b/api` sont deux projets : leurs scores ne forment pas une tendance."""
+    out: list[tuple[str, list[dict[str, Any]]]] = []
+    for slug, points in sorted(by_slug.items()):
+        named: dict[str, list[dict[str, Any]]] = {}
+        for p in points:
+            named.setdefault(f"/{p['rel_dir']}".partition(f"/{PROJECTS_DIR}/")[2], []).append(p)
+        if len(named.keys() - {""}) < 2:
+            out.append((slug, points))
+            continue
+        for name, mine in sorted(named.items()):
+            out.append((slug, [{**p, "project": f"{p['project']} ({name})"} for p in mine] if name else mine))
+    return out
+
+
 def build_project_history(
     reports_root: str | Path,
     *,
@@ -530,7 +579,7 @@ def build_project_history(
         )
 
     series: list[dict[str, Any]] = []
-    for slug, points in sorted(by_slug.items()):
+    for slug, points in _split_homonyms(by_slug):
         points.sort(key=lambda p: (p["audit_date"], p["audit_id"], p["rel_dir"]))
         latest = points[-1]
         first = points[0]
@@ -572,59 +621,54 @@ def render_history_trend_svg(
     *,
     title: str = "Évolution de la maturité",
 ) -> str:
-    """Rend une courbe de tendance SVG autonome 100 % offline (maturité 0–100 + constats P0/P1)."""
+    """Courbe du score de maturité (0 à 100) d'un audit à l'autre, avec les constats P0/P1 ouverts sous chaque date.
+
+    Le titre visible dit le résultat ; ``title`` nomme la figure pour un lecteur d'écran.
+    """
     pts = list(points)
     if not pts:
         return ""
-    w, h = 560, 190
-    pad_l, pad_r, pad_t, pad_b = 42, 24, 34, 42
-    plot_w = w - pad_l - pad_r
-    plot_h = h - pad_t - pad_b
+    scores = [max(0.0, min(100.0, float(p.get("maturity_score") or 0.0))) for p in pts]
+    first, last = f"{scores[0]:.0f}", f"{scores[-1]:.0f}"
+    heading = (f"Score : {last} sur 100" if len(pts) == 1 else f"Score stable à {last} sur {len(pts)} audits" if first == last
+               else f"Score de {first} à {last} en {len(pts)} audits")
+    w, h, left, right, top, bottom = 560, 214, 40, 34, 46, 152
+    text, muted, line = "var(--text,#1E293B)", "var(--muted,#475569)", "var(--fig-bar,#2F6DB5)"
+    xs = [left + (w - left - right) * (i / (len(pts) - 1) if len(pts) > 1 else 0.5) for i in range(len(pts))]
+    ys = [top + (bottom - top) * (1 - s / 100) for s in scores]
+    # Au-delà de sept audits, les textes se toucheraient : une partie des dates suffit, le détail est au survol.
+    step = -(-len(pts) // 7)
+    labelled = {i for i in range(len(pts)) if (len(pts) - 1 - i) % step == 0}
 
-    def _x(i: int) -> float:
-        if len(pts) == 1:
-            return pad_l + plot_w / 2.0
-        return pad_l + (i * plot_w) / (len(pts) - 1)
-
-    def _y_score(val: float) -> float:
-        clamped = max(0.0, min(100.0, float(val)))
-        return pad_t + plot_h * (1.0 - clamped / 100.0)
+    def label(x: float, y: float, s: str, *, size: float = 11, fill: str = muted, anchor: str = "middle", bold: bool = False) -> str:
+        return (f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" font-size="{size:g}" fill="{fill}"'
+                + (' font-weight="700"' if bold else "") + f">{html.escape(s)}</text>")
 
     parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" '
-        f'aria-label="{html.escape(title, quote=True)}" '
-        'style="width:100%;height:auto;max-width:560px;background:var(--card,#FFFFFF);border:1px solid var(--border,#E2E8F0);border-radius:8px;">',
-        f'<text x="{pad_l}" y="20" font-family="Segoe UI,system-ui,sans-serif" font-size="12" font-weight="700" fill="var(--text,#1B365D)">{html.escape(title)}</text>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" font-family="Inter, Segoe UI, system-ui, sans-serif" '
+        f'aria-label="{html.escape(f"{title}. {heading}", quote=True)}" '
+        'style="width:100%;height:auto;max-width:560px;background:var(--card,#FFFFFF);">',
+        label(4, 17, heading, size=14, fill=text, anchor="start", bold=True),
     ]
     for tick in (0, 50, 100):
-        yt = _y_score(tick)
-        parts.append(f'<line x1="{pad_l}" y1="{yt:.1f}" x2="{w - pad_r}" y2="{yt:.1f}" stroke="var(--border,#E2E8F0)" stroke-dasharray="4 3" />')
-        parts.append(f'<text x="{pad_l - 6}" y="{yt + 3:.1f}" text-anchor="end" font-family="Segoe UI,sans-serif" font-size="9" fill="var(--muted,#64748B)">{tick}</text>')
-
-    coords = [(_x(i), _y_score(float(p.get("maturity_score") or 0.0))) for i, p in enumerate(pts)]
-    if len(coords) >= 2:
-        poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
-        base_y = _y_score(0)
-        area_pts = f"{coords[0][0]:.1f},{base_y:.1f} {poly} {coords[-1][0]:.1f},{base_y:.1f}"
-        parts.append(f'<polygon fill="var(--primary,#2563EB)" fill-opacity="0.09" points="{area_pts}" />')
-        parts.append(f'<polyline fill="none" stroke="var(--primary,#2563EB)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="{poly}" />')
-
-    for i, (p, (x, y)) in enumerate(zip(pts, coords)):
-        score = float(p.get("maturity_score") or 0.0)
+        y = top + (bottom - top) * (1 - tick / 100)
+        parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{w - right}" y2="{y:.1f}" stroke="var(--border,#E2E8F0)" />')
+        parts.append(label(left - 8, y + 4, str(tick), anchor="end"))
+    if len(pts) > 1:
+        path = " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys, strict=True))
+        parts.append(f'<polyline fill="none" stroke="{line}" stroke-width="2.2" stroke-linejoin="round" points="{path}" />')
+    for i, (p, x, y, score) in enumerate(zip(pts, xs, ys, scores, strict=True)):
         p01 = int(p.get("open_p0_p1_findings") or 0)
         stale = int(p.get("stale_count") or 0)
-        commit_short = str(p.get("commit") or "")[:8]
-        lbl = str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}")[-10:]
-        tip = f"{lbl} · Score {score:.1f}/100 · P0/P1: {p01}" + (f" · STALE: {stale}" if stale else "") + (f" · {commit_short}" if commit_short else "")
-        parts.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="var(--primary,#2563EB)" stroke="var(--card,#FFFFFF)" stroke-width="1.5">'
-            f"<title>{html.escape(tip)}</title></circle>"
-        )
-        parts.append(f'<text x="{x:.1f}" y="{max(pad_t + 10, y - 9):.1f}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="9" font-weight="700" fill="var(--text,#1B365D)">{score:.0f}</text>')
-        parts.append(f'<text x="{x:.1f}" y="{h - 22}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8.5" fill="var(--muted,#475569)">{html.escape(lbl)}</text>')
-        sub_meta = f"P0/P1:{p01}" + (f" · ST:{stale}" if stale else "")
-        parts.append(f'<text x="{x:.1f}" y="{h - 10}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="8" fill="#DC2626">{html.escape(sub_meta)}</text>')
-
+        commit = str(p.get("commit") or "")[:8]
+        day = str(p.get("audit_date") or p.get("audit_id") or f"v{i + 1}")[-10:]
+        tip = f"{day} · Score {score:.1f}/100 · P0/P1 : {p01}" + (f" · à relire : {stale}" if stale else "") + (f" · {commit}" if commit else "")
+        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{line}" stroke="var(--card,#FFFFFF)" stroke-width="1.5"><title>{html.escape(tip)}</title></circle>')
+        if i in labelled:
+            parts.append(label(x, y - 9, f"{score:.0f}", size=12, fill=text, bold=True))
+            parts.append(label(x, bottom + 19, day))
+            parts.append(label(x, bottom + 35, f"{p01} P0/P1", fill=text if p01 else muted, bold=p01 > 0))
+    parts.append(label(4, h - 6, "Sous chaque date : constats prioritaires (P0 et P1) encore ouverts.", anchor="start"))
     parts.append("</svg>")
     return "\n".join(parts)
 

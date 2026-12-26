@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
-from myarchitec.common.code_notes import CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
+from myarchitec.common.code_notes import QUALITIES, CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
 from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
@@ -21,9 +21,10 @@ from myarchitec.common.llm_usage import DEPTH_FR, DEPTH_LINES, record_usage, res
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.project import load_project
 from myarchitec.common.redaction import redact_text
+from myarchitec.common.table_takeaways import KIND as TAKEAWAY, folder_tables, sort_notes
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
-from .application_map import INFRA_RE, map_root, source_label
+from .application_map import INFRA_RE, map_root, repositories_of, source_label
 from .architecture_reading import answer_targets, architecture_targets, claims_to_check, unknown_blocks
 from .db_access import is_test_path
 from .spec_surfaces import extract_specification_surfaces
@@ -56,17 +57,27 @@ _ASK = {
                  "`postconditions` (contrôle de réussite), `errors` (conduite en cas d'échec). Ce que le dépôt ne dit pas s'écrit `<à préciser>`.",
     "incident": "Un brouillon de fiche par scénario (`covers`) : `statement` dit ce qu'on voit et pourquoi dans cette application, `steps` le diagnostic puis la remédiation, "
                 "en lecture seule d'abord, `postconditions` le retour à la normale.",
-    "component": "Ce dont ce bloc est responsable, et ce qui s'arrête sans lui. `subject` est son nom exact.",
+    "component": "Ce dont ce bloc est responsable. `subject` est son nom exact, `errors` ce qui s'arrête sans lui.",
     "external": "Une lecture par système que l'équipe ne maîtrise pas (API, fournisseur, messagerie, annuaire). `covers` : les blocs qui l'appellent, `preconditions` : ce qui lui est envoyé et ce "
                 "qu'il rend, `errors` : ce qui ne marche plus s'il tombe. Une base ou un outil déployé avec l'application n'en est pas un.",
     "strategy": "Une lecture par grand principe (découpage, persistance, configuration, résilience, exposition) : ce qui est fait, et le problème que cela règle ici. Quatre au plus, en phrases.",
     "decision": "De trois à six choix qui engagent l'architecture. `subject` : le choix, `preconditions` : le contexte, `statement` : la décision telle que le code l'applique, `postconditions` : ses "
                 "conséquences, bonnes et mauvaises, `covers` : les autres voies possibles. Avec contexte et conséquences, elle devient une ADR proposée. Ne pas prêter d'intention à l'équipe : `certainty` vaut `deduction`.",
     "scenario": "Deux ou trois parcours techniques entre blocs : démarrage, appel de bout en bout, panne d'un service. `covers` : les blocs traversés dans l'ordre, `steps`, `errors` : ce qui se passe quand un maillon manque.",
+    "constraint": "Ce que le code impose à toute évolution : version de plateforme, cadre logiciel, ordre de démarrage, format d'échange, hébergement. De deux à six lectures. `statement` : la contrainte, "
+                  "`postconditions` : ce qu'elle interdit ou oblige à faire.",
+    "data": "Quelles données ce bloc détient, dans quel stockage, qui d'autre les lit ou les écrit. `subject` : le nom du bloc, `errors` : ce qui peut les perdre ou les rendre fausses.",
+    "concept": "Comment l'application traite ce sujet, de façon commune ou différente selon les blocs. Une lecture par thème (`covers` : `to_cover`). `statement` : la règle suivie et où elle s'applique, "
+               "`errors` : ce qu'elle ne couvre pas, `postconditions` : ce qu'un nouveau bloc doit respecter.",
+    "quality": "De trois à huit scénarios. `covers` : un attribut parmi " + ", ".join(QUALITIES) + ". `preconditions` : la situation (panne, charge, attaque, évolution), `statement` : ce que fait l'application, "
+               "`postconditions` : la mesure écrite dans le code (délai, seuil, taille), ou « aucune mesure dans le code ». Ne jamais inventer un objectif.",
+    "risk": "Les faiblesses visibles en lisant, propres à cette application. `statement` : le constat, `postconditions` : la conséquence concrète.",
     "deployment": "Ce que la charte Helm déploie réellement avec ses valeurs par défaut : charges, instances, exposition, secrets, stockage, conditions qui activent ou coupent un composant. "
                   "Trois lectures au plus, `covers` : les charges ou clés nommées dans les lignes citées, `errors` : ce qui diffère de Docker Compose.",
     "answer": "Une réponse proposée à cette question ouverte, telle que le code la laisse deviner. `covers` : son identifiant (`to_cover`), `statement` : la réponse, "
               "`preconditions` : ce que son destinataire doit encore confirmer. Si les lignes ne disent rien, passer la question.",
+    "takeaway": "Une seule phrase qui dit ce que ce tableau du DAA montre et pourquoi cela compte, pour qui ne lira pas ses lignes : une concentration, une exception, un manque. `covers` : `to_cover`. "
+                "Ne pas décrire le tableau ni répéter son titre ; recompter tout nombre dans `daa.md`. `quote` vient d'une des lignes de code que le tableau cite.",
 }
 _CROSS_CHECK = ("Relire ces phrases des dossiers contre le code cité, comme un contradicteur. N'enregistrer que les écarts, par une note `contradiction` : `preconditions` recopie la phrase du dossier, "
                 "`statement` dit ce que fait le code, `postconditions` la correction. Rien à enregistrer si tout est juste.")
@@ -250,7 +261,7 @@ def reading_targets(source_path: str | Path, root: Path, ref: str | None = None)
     def kept(name: str) -> list[dict[str, Any]]:
         return [x for x in surfaces.get(name) or [] if x.get("path") and not is_test_path(x["path"])]
 
-    amap = map_root(root, label=source_label(source_path))
+    amap = map_root(root, label=source_label(source_path), repositories=repositories_of(source_path))
     parts = amap["parts"]
     targets = [_target("purpose", *_purpose(root, p["path"], p["name"] if len(parts) > 1 else "application", kept("endpoints"))) for p in parts or [{"path": ".", "name": ""}]
                if len(parts) < 2 or not INFRA_RE.search(p["name"])]
@@ -323,6 +334,12 @@ def _done(target: dict[str, Any], notes: Sequence[CodeNote]) -> bool:
         return sum(n.kind == target["kind"] for n in notes) >= enough
     if target["subject"] == "application":
         return any(n.kind == "purpose" for n in notes)
+    if target["kind"] in ("purpose", "component", "data"):
+        from myarchitec.dat.code_reading import block_named
+
+        # `customers-service` désigne bien `petclinic-customers-service`.
+        if any(n.kind == target["kind"] and block_named(n.subject, [target["subject"]]) for n in notes):
+            return True
     return find_note(notes, target["kind"], names=target["_names"], ref=target["read"][0] if target["read"] and target["kind"] not in ("purpose", "exchange", "component") else "") is not None
 
 
@@ -360,6 +377,21 @@ def _within(targets: Sequence[dict[str, Any]], limit: int | None) -> list[dict[s
             kept.add(id(t))
             seen |= new
     return [t for t in targets if id(t) in kept]
+
+
+def _takeaway_targets(folder: Path, root: Path) -> list[dict[str, Any]]:
+    """Une phrase par tableau du DAA déjà généré. Hors budget : la matière est le tableau, pas le code."""
+    read, out = source_reader(root), []
+    for t in folder_tables(folder):
+        spans = []
+        for span in t["read"]:
+            path, start, end = parse_ref(span)
+            if (data := read(path)) is not None and start <= (total := len(data.decode("utf-8", "replace").splitlines())):
+                spans.append(f"{path}:{start}-{min(end, total)}")
+        if spans:
+            out.append({"kind": TAKEAWAY, "subject": t["title"], "read": spans, "to_cover": [t["key"]], "table": {"rows": t["rows"], "excerpt": t["excerpt"]},
+                        "_names": [], "_weight": 0})
+    return out
 
 
 def _volume(root: Path, targets: Sequence[dict[str, Any]]) -> dict[str, int]:
@@ -447,7 +479,12 @@ def build_reading_plan(source_path: str | Path, output_dir: str | Path | None = 
     with IsolatedWorkspace(resolve_source(source_path, ref=ref)) as root:
         everything = reading_targets(source_path, root, ref) + (answer_targets(root, folder) if folder else [])
         targets = _within(everything, DEPTH_LINES[chosen])
+        targets += _takeaway_targets(folder, root) if folder else []
         notes, stale = current_notes(load_notes(folder), source_reader(root)) if folder else ([], [])
+        if folder:
+            # Une phrase dont le tableau a changé est à refaire, même si le code qu'elle cite n'a pas bougé.
+            fresh = {n.id for n in sort_notes(notes, folder_tables(folder))[0].values()}
+            notes = [n for n in notes if n.kind != TAKEAWAY or n.id in fresh]
         for t in targets:
             t["done"] = _done(t, notes)
         again, gone = _changed_targets(root, stale) if changed_only else ([], [])
@@ -511,13 +548,14 @@ def record_source_notes(source_path: str | Path, output_dir: str | Path, notes: 
         known = reading_targets(source_path, root, ref) if any(isinstance(n, dict) and n.get("kind") == "usecase" for n in notes) else []
         blocked = {i: why for i, n in enumerate(notes) if isinstance(n, dict) and (why := _checked_covers(n, known))}
         if any(isinstance(n, dict) and n.get("kind") in ("external", "scenario") for n in notes):
-            blocks = [p["name"] for p in map_root(root, label=source_label(source_path))["parts"]]
+            blocks = [p["name"] for p in map_root(root, label=source_label(source_path), repositories=repositories_of(source_path))["parts"]]
             blocked |= {i: why for i, n in enumerate(notes) if isinstance(n, dict) and n.get("kind") in ("external", "scenario")
                         and (why := unknown_blocks(n, blocks, _cited(n, source_reader(root))))}
         for i, n in enumerate(notes):
             if isinstance(n, dict) and n.get("kind") == "contradiction" and not still_written(str(n.get("preconditions") or ""), list(dossier_texts(folder).values())):
                 blocked[i] = "`preconditions` ne se trouve ni dans `dat.md` ni dans `daa.md` : recopier la phrase exacte du dossier"
-        result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked)
+        result = record_notes(folder, notes, source_reader(root), reader=reader, blocked=blocked,
+                              tables={t["key"]: t["print"] for t in folder_tables(folder)})
     refused = {r["index"] for r in result["refused"]}
     record_usage(folder, "reading", model=reader, accepted=len(result["accepted"]), refused=len(result["refused"]), depth=depth,
                  refs=[str(e) for i, n in enumerate(notes) if i not in refused for e in n["evidence"]])
