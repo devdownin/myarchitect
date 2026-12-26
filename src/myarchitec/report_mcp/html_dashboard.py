@@ -933,7 +933,7 @@ function exportReviewYaml() {{
   }}
 
   const out = [
-    '# Fiche de revue contradictoire humaine — MyArchitec (export portail HTML)',
+    '# Fiche de revue contradictoire humaine — Argos Architect (export portail HTML)',
     'audit_id: ' + yamlQuote(meta.audit_id),
     'project: ' + yamlQuote(meta.project),
     'instructions: "Importer via myarchitec-report:apply_human_review"',

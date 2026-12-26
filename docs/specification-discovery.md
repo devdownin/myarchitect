@@ -217,8 +217,8 @@ au `.avsc` dont un enregistrement porte ce nom. Le rapport Word/Markdown ajoute 
 Chaque base lue dans une URL de connexion porte désormais `database.targets[]` (`target`, `path`, `line`,
 `default_only`).
 
-**Écarts avec le cluster réel.** Kex croise ce graphe avec le cluster (`kafka_topology_crosscheck`, via le
-serveur MCP de Kafka SQL Explorer). L'outil `import_kafka_crosscheck` du serveur de rapport range ce
+**Écarts avec le cluster réel.** Argos Supervisor croise ce graphe avec le cluster (`kafka_topology_crosscheck`, via le
+serveur MCP d'Argos Explorer). L'outil `import_kafka_crosscheck` du serveur de rapport range ce
 résultat en preuve `EV-KAFKA-CROSSCHECK` (`evidence/tools/kafka-topology-crosscheck.json`) et en tire des
 constats candidats (`origin: tool`, `human_review: pending`), rattachés à la première exigence présente
 parmi STD-013, STD-014, STD-002 :

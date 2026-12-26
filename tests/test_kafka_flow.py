@@ -908,7 +908,7 @@ def test_sources_avec_bom_utf8(tmp_path: Path) -> None:
 
 
 def test_import_du_croisement_en_ligne_par_l_outil_mcp_avec_la_fiche(tmp_path: Path) -> None:
-    """Kex transmet le croisement tel quel : pas de fichier, et la fiche de revue sort du même appel."""
+    """Argos Supervisor transmet le croisement tel quel : pas de fichier, et la fiche de revue sort du même appel."""
     import asyncio
     import json
 
@@ -935,7 +935,7 @@ def test_import_du_croisement_en_ligne_par_l_outil_mcp_avec_la_fiche(tmp_path: P
     # L'un des deux, jamais les deux ni aucun ; un croisement échoué n'archive rien.
     both = call(crosscheck=crosscheck, crosscheck_path="x.json").structured_content
     neither = call().structured_content
-    failed = call(crosscheck={"error": "MyArchitec n'a pas pu lire le dépôt"}).structured_content
+    failed = call(crosscheck={"error": "Argos Architect n'a pas pu lire le dépôt"}).structured_content
     assert both["error"]["code"] == neither["error"]["code"] == "INVALID_INPUT"
     assert "pas abouti" in failed["error"]["message"]
     # Un fichier illisible est une erreur d'entrée, pas une exception : le code nommé n'existait pas.

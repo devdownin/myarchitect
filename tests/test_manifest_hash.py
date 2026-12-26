@@ -137,7 +137,7 @@ def test_l_empreinte_fournie_est_recalculee_jamais_crue() -> None:
 
 
 def test_une_empreinte_de_reference_reste_stable() -> None:
-    # Valeur figée : si elle change, Kex et MyArchitec ne s'accordent plus sur les manifestes déjà
+    # Valeur figée : si elle change, Argos Supervisor et Argos Architect ne s'accordent plus sur les manifestes déjà
     # publiés. Une modification volontaire des règles est un changement majeur du schéma.
     assert _hash(copy.deepcopy(_v1())) == EXPECTED_V1_HASH
 

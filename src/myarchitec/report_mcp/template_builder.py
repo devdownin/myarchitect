@@ -79,7 +79,7 @@ def build_default_template(output_path: Path | None = None) -> Path:
         footer = section.footer
         fp = footer.paragraphs[0]
         fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        fr1 = fp.add_run("MyArchitec · Page ")
+        fr1 = fp.add_run("Argos Architect · Page ")
         fr1.font.name = "Segoe UI"
         fr1.font.size = Pt(8.5)
         fr1.font.color.rgb = RGBColor(0x55, 0x60, 0x70)
@@ -150,7 +150,7 @@ def build_default_template(output_path: Path | None = None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Génère le template Word MyArchitec.")
+    parser = argparse.ArgumentParser(description="Génère le template Word Argos Architect.")
     parser.add_argument("--output", type=Path, default=None, help="Chemin du fichier .docx cible.")
     args = parser.parse_args(argv)
     out = build_default_template(args.output)

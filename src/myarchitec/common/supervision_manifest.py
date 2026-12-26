@@ -1,4 +1,4 @@
-"""Modèle du manifeste de supervision exporté vers Kex-anHarness (ARGOS, action A1.1).
+"""Modèle du manifeste de supervision exporté vers Argos Supervisor (ARGOS, action A1.1).
 
 Les règles de version et d'empreinte sont dans `docs/supervision-manifest.md` ; ce module n'en
 porte que la forme. Le calcul de `content_hash` viendra avec l'outil d'export (A1.4).
@@ -52,7 +52,7 @@ class NfrScope(StrEnum):
 
 
 class DataSource(StrEnum):
-    """Source capable de mesurer une ENF. Absente, l'ENF est NON_SUPERVISED côté Kex."""
+    """Source capable de mesurer une ENF. Absente, l'ENF est NON_SUPERVISED côté Argos Supervisor."""
 
     PROMETHEUS = "prometheus"
     KAFKA_EXPLORER = "kafka_explorer"
@@ -155,7 +155,7 @@ class KafkaContract(ManifestModel):
 
 
 class FlowLink(ManifestModel):
-    """Place du composant dans un processus métier ; Kex assemble les liens en instantané."""
+    """Place du composant dans un processus métier ; Argos Supervisor assemble les liens en instantané."""
 
     process_id: str = Field(min_length=1)
     step_name: str = Field(min_length=1)

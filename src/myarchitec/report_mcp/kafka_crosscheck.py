@@ -1,7 +1,6 @@
-"""Importe le croisement « code × cluster » de Kex (``kafka_topology_crosscheck``) en constats candidats.
+"""Importe le croisement « code × cluster » d'Argos Supervisor (``kafka_topology_crosscheck``) en constats candidats.
 
-Le croisement compare les flux Kafka du code, lus par ``kafka_flow_graph``, avec ce que Kafka SQL
-Explorer observe dans un cluster réel. Ses écarts deviennent des constats ``origin="tool"``,
+Le croisement compare les flux Kafka du code, lus par ``kafka_flow_graph``, avec ce qu'Argos Explorer observe dans un cluster réel. Ses écarts deviennent des constats ``origin="tool"``,
 ``human_review=pending`` — des propositions, jamais des verdicts. Ce que l'import s'interdit :
 
 - conclure d'un relevé partiel — un verdict « non retrouvé dans un relevé partiel », un groupe que le
@@ -169,7 +168,7 @@ def import_kafka_crosscheck(
     """Archive le croisement comme preuve d'outil et ajoute ses écarts en constats candidats.
 
     ``export_sheet`` enchaîne la fiche de revue humaine : le croisement n'a de suite qu'une fois relu,
-    et l'appelant qui l'importe d'un trait (Kex) n'a pas à refaire un tour pour la demander.
+    et l'appelant qui l'importe d'un trait (Argos Supervisor) n'a pas à refaire un tour pour la demander.
     """
     data = _load(crosscheck)
     out = prepare_output_dir(Path(output_dir))
@@ -197,7 +196,7 @@ def import_kafka_crosscheck(
             "type": EvidenceType.TOOL_RESULT.value,
             "tool_name": "kafka_topology_crosscheck",
             "artifact_path": ARTIFACT.as_posix(),
-            "excerpt": "Croisement des flux Kafka du code avec le cluster observé (Kex, Kafka SQL Explorer).",
+            "excerpt": "Croisement des flux Kafka du code avec le cluster observé (Argos Supervisor, Argos Explorer).",
         },
     )
 

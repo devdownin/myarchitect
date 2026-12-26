@@ -1,7 +1,7 @@
 """Suivi de l'usage d'un LLM (``llm-usage.json``, ``usage-llm.md``) et profondeur de lecture demandée.
 
-MyArchitec n'appelle aucun modèle : il voit ce que l'agent lui rend, pas ce que l'agent consomme. Le suivi compte donc les
-lectures, les refus et les lignes citées. Les jetons viennent de l'agent (Kex les mesure) et ne sont jamais estimés ici.
+Argos Architect n'appelle aucun modèle : il voit ce que l'agent lui rend, pas ce que l'agent consomme. Le suivi compte donc les
+lectures, les refus et les lignes citées. Les jetons viennent de l'agent (Argos Supervisor les mesure) et ne sont jamais estimés ici.
 """
 
 from __future__ import annotations
@@ -126,7 +126,7 @@ def usage_report(folder: str | Path, stale: Sequence[CodeNote] | None = None) ->
 
 def render_usage(report: dict[str, Any]) -> str:
     out = ["# Usage du LLM", "",
-           "_MyArchitec compte ce que l'agent lui a rendu. Il ne voit ni ses jetons ni ce qu'il a lu sans le citer : ces chiffres viennent de l'agent ou du fournisseur du modèle._", ""]
+           "_Argos Architect compte ce que l'agent lui a rendu. Il ne voit ni ses jetons ni ce qu'il a lu sans le citer : ces chiffres viennent de l'agent ou du fournisseur du modèle._", ""]
     if report["depth"]:
         out += [f"Profondeur de lecture demandée : **{DEPTH_FR[report['depth']]}**.", ""]
 

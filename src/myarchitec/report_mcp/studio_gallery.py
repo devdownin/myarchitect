@@ -447,7 +447,7 @@ def render_reports_gallery_html(
     )
 
     studio_btn = (
-        '<a class="btn btn-studio" href="/">Ouvrir MyArchitec Studio</a>'
+        '<a class="btn btn-studio" href="/">Ouvrir Argos Architect Studio</a>'
         if studio_link
         else ""
     )
@@ -457,7 +457,7 @@ def render_reports_gallery_html(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MyArchitec — Galerie des livrables</title>
+<title>Argos Architect — Galerie des livrables</title>
 <style>
   {font_face_css()}
   body {{ margin: 0; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #F8FAFC; color: #1E293B; }}
@@ -487,7 +487,7 @@ def render_reports_gallery_html(
 <body>
 <header>
   <div>
-    <h1>Livrables d'audit MyArchitec</h1>
+    <h1>Livrables d'audit Argos Architect</h1>
     <div style="font-size:0.85rem;opacity:0.9;">Répertoire : {html.escape(str(root))} · {len(projects)} projet(s)</div>
   </div>
   {studio_btn}

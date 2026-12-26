@@ -1,7 +1,7 @@
 """Générateur du dossier d'architecture applicative (DAA).
 
 Le DAA ne contient que ce que le dépôt permet d'établir. Une rubrique sans matière n'est pas imprimée :
-l'inconnue devient une question, avec la personne à qui la poser. MyArchitec n'appelle aucun LLM : une lecture du code rédigée
+l'inconnue devient une question, avec la personne à qui la poser. Argos Architect n'appelle aucun LLM : une lecture du code rédigée
 par l'agent (``code-notes.json``) est reprise si ses citations sont exactes, et signalée comme telle.
 """
 
@@ -729,7 +729,7 @@ def _render_supervision_advice(k: dict[str, Any], caps: Caps = PAPER) -> list[st
         return [_app_names(names, len(apps), 3 if caps.names else None)] if many else []
 
     out = ["### Recommandations de supervision", "",
-           "**Ce qui suit est une recommandation de MyArchitec, pas un état des lieux.** Elle est déduite de ce que fait le code et de ce qui n'y a pas été lu. "
+           "**Ce qui suit est une recommandation d'Argos Architect, pas un état des lieux.** Elle est déduite de ce que fait le code et de ce qui n'y a pas été lu. "
            "L'équipe et l'exploitation la valident ; les seuils viennent de leurs objectifs de service et de leurs mesures.", "", advice["summary"], ""]
     if advice["actions"]:
         out += ["### Recommandation : mise en place, dans l'ordre", ""]

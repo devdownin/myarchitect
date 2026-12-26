@@ -1,4 +1,4 @@
-# Guide pédagogique — Parcours d'utilisation MyArchitec en 6 étapes
+# Guide pédagogique — Parcours d'utilisation Argos Architect en 6 étapes
 
 > **Objectif de ce guide :** vous donner un ordre clair, logique et reproductible pour enchaîner la découverte de spécifications, la documentation d'architecture (Auto-DAT arc42), l'audit de conformité, la validation croisée, le contrôle continu sur Pull Request et la cartographie multi-dépôts.
 
@@ -16,7 +16,7 @@ myarchitec analyze ./mon-projet --out ./audit-output --open
 
 ## Pourquoi cet ordre logique ?
 
-En pratique, auditer une application avant d'avoir compris ce qu'elle fait mène souvent à des constats hors contexte ou des malentendus métier. **MyArchitec** suit donc une progression naturelle en **6 étapes** — des **spécifications métier** jusqu'à la **supervision SI** :
+En pratique, auditer une application avant d'avoir compris ce qu'elle fait mène souvent à des constats hors contexte ou des malentendus métier. **Argos Architect** suit donc une progression naturelle en **6 étapes** — des **spécifications métier** jusqu'à la **supervision SI** :
 
 ```mermaid
 flowchart TD
@@ -119,7 +119,8 @@ flowchart TD
   myarchitec dossier ./audit-output --audience full --open
   myarchitec dossier ./audit-output --audience executive
 
-  # 4. Explorer le tout dans le portail Web local MyArchitec Studio (Ctrl+K, tiroir C4, revue par lot)
+  # 4. Explorer le tout dans le portail Web local Argos Architect Studio (Ctrl+K, tiroir C4, revue par lot)
+  # Adresse : http://127.0.0.1:8096, ou --port pour en changer (8095 est le dépôt de manifestes d'ARGOS)
   myarchitec ui --reports-dir ./audit-output --open
   ```
 - **Outils MCP équivalents (`--toolsets audit,specs,dat`) :** `build_architecture_graph`, `validate_dossier_consistency`, `build_project_dossier`, `get_component_context`.
@@ -130,7 +131,7 @@ flowchart TD
 
 ### Étape 5 — Gouverner en continu sur chaque Pull Request (*« Qu'est-ce qui dérive ? »*)
 
-- **Pourquoi ensuite ?** Votre dossier consolidé devient la **baseline**. À chaque Pull Request, **sans aucun LLM**, MyArchitec calcule quels composants, règles métier `RG-*`, exigences `STD-*` et sections arc42 sont potentiellement devenus **`STALE`** (obsolètes) et suit l'évolution de la maturité dans le temps.
+- **Pourquoi ensuite ?** Votre dossier consolidé devient la **baseline**. À chaque Pull Request, **sans aucun LLM**, Argos Architect calcule quels composants, règles métier `RG-*`, exigences `STD-*` et sections arc42 sont potentiellement devenus **`STALE`** (obsolètes) et suit l'évolution de la maturité dans le temps.
 - **Commandes CLI clés :**
   ```powershell
   # Impact architectural & documentaire déterministe sur une PR (sans LLM)

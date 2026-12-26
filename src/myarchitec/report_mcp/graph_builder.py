@@ -235,7 +235,7 @@ def build_unified_graph(
     if not any([audit_file, dat_file, spec_reg_file, spec_trace_file, evidence_file, daa_file]):
         raise AuditError(
             ErrorCode.VALIDATION_FAILED,
-            f"Aucun artefact MyArchitec trouvé dans '{root}' (audit-results.json, dat-knowledge.json, spec-registry.json ou spec-traceability.json).",
+            f"Aucun artefact Argos Architect trouvé dans '{root}' (audit-results.json, dat-knowledge.json, spec-registry.json ou spec-traceability.json).",
             {"output_dir": str(root)},
         )
 

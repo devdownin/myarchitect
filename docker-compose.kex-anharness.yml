@@ -1,5 +1,5 @@
 services:
-  # Sous Linux, Docker crée au nom de root le dossier de sortie qui n'existe pas : MyArchitec (utilisateur
+  # Sous Linux, Docker crée au nom de root le dossier de sortie qui n'existe pas : Argos Architect (utilisateur
   # `auditor`) ne pouvait rien y écrire. Cette étape le lui donne, puis s'arrête. Un dossier qui appartient
   # déjà à quelqu'un d'autre n'est pas touché : elle dit seulement ce qu'il faut corriger.
   myarchitec-output:
@@ -77,16 +77,16 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       KEX_AGENT_API_KEY: ${KEX_AGENT_API_KEY:-changeme}
       KEX_MCP_STORAGE_KEY: ${KEX_MCP_STORAGE_KEY:-}
-      # L'espace utilisateur (/app) écrit ici ; les images Kex publiées avant fin décembre 2026 l'oublient et répondent 500
+      # L'espace utilisateur (/app) écrit ici ; les images Argos Supervisor publiées avant fin décembre 2026 l'oublient et répondent 500
       KEX_AGENT_WORKSPACE_STORAGE_DIRECTORY: /var/lib/kex/workspace
-      # Vue Kafka désactivée proprement tant qu'aucun Kafka SQL Explorer n'est raccordé
+      # Vue Kafka désactivée proprement tant qu'aucun Argos Explorer n'est raccordé
       KEX_AGENT_KAFKA_CONNECTION: ${KEX_AGENT_KAFKA_CONNECTION:-}
       SPRING_CONFIG_IMPORT: optional:file:/app/config/kex-myarchitec.yml
       MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
       KEX_GOVERN_MYARCHITEC_EXEC: ${KEX_GOVERN_MYARCHITEC_EXEC:-true}
       KEX_GOVERN_MYARCHITEC_REVIEW: ${KEX_GOVERN_MYARCHITEC_REVIEW:-true}
-      # Résultats d'audit mis en forme sous la réponse ; livrables ouverts d'un clic par le relais de Kex,
-      # qui garde le jeton de MyArchitec (le navigateur n'a pas à joindre :8090)
+      # Résultats d'audit mis en forme sous la réponse ; livrables ouverts d'un clic par le relais d'Argos Supervisor,
+      # qui garde le jeton d'Argos Architect (le navigateur n'a pas à joindre :8090)
       KEX_UI_A2UI_ENABLED: ${KEX_UI_A2UI_ENABLED:-true}
       KEX_UI_A2UI_AUDIT_REPORTS_UPSTREAM_URL: http://myarchitec-mcp:8090/reports/
       KEX_UI_A2UI_AUDIT_REPORTS_OUTPUT_ROOT: /audit-output
@@ -110,7 +110,7 @@ services:
       - ./skills:/app/skills:ro
       - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output:ro
     healthcheck:
-      # L'image JRE Kex-anHarness purge curl : sonde TCP native /dev/tcp
+      # L'image JRE Argos Supervisor purge curl : sonde TCP native /dev/tcp
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8081'"]
       interval: 30s
       timeout: 5s

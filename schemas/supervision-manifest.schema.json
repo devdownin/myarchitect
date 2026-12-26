@@ -173,7 +173,7 @@
       "type": "string"
     },
     "DataSource": {
-      "description": "Source capable de mesurer une ENF. Absente, l'ENF est NON_SUPERVISED côté Kex.",
+      "description": "Source capable de mesurer une ENF. Absente, l'ENF est NON_SUPERVISED côté Argos Supervisor.",
       "enum": [
         "prometheus",
         "kafka_explorer",
@@ -212,7 +212,7 @@
       "type": "object"
     },
     "FlowLink": {
-      "description": "Place du composant dans un processus métier ; Kex assemble les liens en instantané.",
+      "description": "Place du composant dans un processus métier ; Argos Supervisor assemble les liens en instantané.",
       "properties": {
         "process_id": {
           "minLength": 1,

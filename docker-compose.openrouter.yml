@@ -1,4 +1,4 @@
-# MyArchitec + agent Kex-anHarness préréglé sur OpenRouter : une seule valeur à fournir, la clé.
+# Argos Architect + agent Argos Supervisor préréglé sur OpenRouter : une seule valeur à fournir, la clé.
 #
 #   OPENROUTER_API_KEY=sk-or-v1-... AUDIT_TARGET=/chemin/du/depot \
 #     docker compose -f docker-compose.openrouter.yml up -d

@@ -59,7 +59,7 @@ def drafts_yaml(procedures: dict[str, CodeNote], incidents: dict[str, CodeNote])
                               "escalation": ""} for i, (key, n) in enumerate(sorted(incidents.items()), 1)]
     head = ("# Brouillons écrits par un LLM à partir du dépôt. Aucun n'a été relu ni joué.\n"
             "# Pour en adopter un : le recopier dans myarchitec.dex.yml, le corriger, nommer le rôle ou l'escalade, puis le tester.\n"
-            "# Ce fichier n'est pas lu par MyArchitec et il est réécrit à chaque génération.\n")
+            "# Ce fichier n'est pas lu par Argos Architect et il est réécrit à chaque génération.\n")
     return head + yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=140)
 
 

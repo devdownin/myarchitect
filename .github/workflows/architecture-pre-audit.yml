@@ -23,7 +23,7 @@ on:
         required: false
         default: true
       docker_image:
-        description: "Image Docker MyArchitec embarquant les scanners (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
+        description: "Image Docker Argos Architect embarquant les scanners (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
         type: string
         required: false
         default: "ghcr.io/devdownin/myarchitect:latest"
@@ -50,7 +50,7 @@ on:
         required: false
         default: true
       docker_image:
-        description: "Image Docker MyArchitec embarquant les scanners (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
+        description: "Image Docker Argos Architect embarquant les scanners (gitleaks, trufflehog, semgrep, trivy, osv-scanner, syft, hadolint)"
         type: string
         required: false
         default: "ghcr.io/devdownin/myarchitect:latest"

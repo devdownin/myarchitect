@@ -13,7 +13,7 @@ Trois règles :
   commit ; le manifeste déjà publié est alors relu. Même empreinte : c'est un rejeu, rien ne change.
   Autre empreinte : c'est une erreur, puisqu'un commit n'a qu'un contrat.
 - **L'événement suit le dépôt, jamais l'inverse.** Un événement n'est rendu que pour un manifeste
-  effectivement présent dans le dépôt ; Kex, qui le reçoit, y lit toujours le fichier.
+  effectivement présent dans le dépôt ; Argos Supervisor, qui le reçoit, y lit toujours le fichier.
 """
 
 from __future__ import annotations

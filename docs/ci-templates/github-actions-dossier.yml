@@ -2,7 +2,7 @@
 # Copiez ce fichier dans `.github/workflows/myarchitec-dossier.yml`.
 # Réglages : `myarchitec.yml` et `myarchitec.answers.yml` à la racine du dépôt (facultatifs). Sans LLM.
 
-name: MyArchitec Dossier
+name: Argos Architect Dossier
 
 on:
   push:

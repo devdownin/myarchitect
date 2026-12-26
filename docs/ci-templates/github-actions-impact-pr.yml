@@ -2,7 +2,7 @@
 # Copiez ce fichier dans `.github/workflows/myarchitec-impact-pr.yml`.
 # Prérequis : dossier baseline contenant `myarchitec-graph.json` (par défaut `docs/architecture/baseline`).
 
-name: MyArchitec PR Governance (impact-pr)
+name: Argos Architect PR Governance (impact-pr)
 
 on:
   pull_request:

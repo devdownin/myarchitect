@@ -1,6 +1,6 @@
 # Instruction de l'audit par un LLM
 
-L'analyse statique propose des constats à partir de règles générales. Elle ne sait pas si le problème est réel dans ce code, ni quel effet il a ici. L'agent connecté (Claude, Codex, Kex…) relit chaque constat pour le dire. MyArchitec n'appelle lui-même aucun LLM : `myarchitec analyze` seul produit un rapport sans relecture.
+L'analyse statique propose des constats à partir de règles générales. Elle ne sait pas si le problème est réel dans ce code, ni quel effet il a ici. L'agent connecté (Claude, Codex, Argos Supervisor…) relit chaque constat pour le dire. Argos Architect n'appelle lui-même aucun LLM : `myarchitec analyze` seul produit un rapport sans relecture.
 
 ## Déroulement
 
@@ -22,7 +22,7 @@ Une preuve trouvée pour une exigence s'enregistre par `set_compliance_status`.
 
 ## La contre-lecture
 
-Pour un constat élevé ou critique, et pour tout avis qui atténue ou écarte, l'agent donne au moins deux textes qui contrediraient le constat. MyArchitec les cherche lui-même dans le code et publie le nombre de résultats. L'agent ne peut donc pas annoncer une recherche qu'il n'a pas faite.
+Pour un constat élevé ou critique, et pour tout avis qui atténue ou écarte, l'agent donne au moins deux textes qui contrediraient le constat. Argos Architect les cherche lui-même dans le code et publie le nombre de résultats. L'agent ne peut donc pas annoncer une recherche qu'il n'a pas faite.
 
 L'outil refuse aussi un extrait absent des lignes citées, un secret, et une explication recopiée du catalogue des règles.
 

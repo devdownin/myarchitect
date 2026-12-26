@@ -1,5 +1,5 @@
 # Surcouche SpectraLLM (0.10.0+) pour docker-compose.kex-anharness.yml :
-# Permet à Kex-anHarness de croiser l'audit de code MyArchitec avec les normes et
+# Permet à Argos Supervisor de croiser l'audit de code Argos Architect avec les normes et
 # dossiers d'architecture indexés dans SpectraLLM (`spectra_search`).
 #
 # Usage :

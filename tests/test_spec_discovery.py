@@ -27,7 +27,7 @@ def _git(cwd: Path, *args: str) -> None:
 def _init_git_repo(repo_dir: Path) -> None:
     _git(repo_dir, "init")
     _git(repo_dir, "config", "user.email", "test@myarchitec.local")
-    _git(repo_dir, "config", "user.name", "MyArchitec Test")
+    _git(repo_dir, "config", "user.name", "Argos Architect Test")
     _git(repo_dir, "add", ".")
     _git(repo_dir, "commit", "-m", "initial")
 

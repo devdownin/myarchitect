@@ -3,7 +3,7 @@
 Exclusive du jeton statique : en mode ``oidc``, ``--auth-token`` est refusé au démarrage plutôt
 qu'accepté en repli, sinon le secret statique resterait la porte la plus facile.
 
-MyArchitect n'est ici que serveur de ressources : il ne délivre pas de jeton. Un client (Kex) en
+Argos Architect n'est ici que serveur de ressources : il ne délivre pas de jeton. Un client (Argos Supervisor) en
 obtient un auprès du fournisseur, par ``client_credentials``, et le présente en ``Bearer``.
 """
 

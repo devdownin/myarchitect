@@ -1,4 +1,4 @@
-# MyArchitect Auto-DAT Engine (arc42)
+# Argos Architect Auto-DAT Engine (arc42)
 
 Le moteur **Auto-DAT** (`myarchitec.dat`) génère, réconcilie et maintient un **Dossier d'Architecture Technique (DAT)** structuré selon **arc42** à partir des faits observables du dépôt, des déclarations du projet et, en option, des métadonnées de déploiement **Octopus Deploy** (en lecture seule).
 
@@ -94,8 +94,8 @@ myarchitec graph migrate .\audit-output
 |---|---|---|
 | **Outil MCP** | `generate_dat` | Génère `dat-knowledge.json`, `dat.md`, `dat.docx` et `dat.html` (avec notifications de progression et `report_urls` si `--serve-reports` est actif). |
 | **Outil MCP** | `compare_dat` | Compare deux fichiers `dat-knowledge.json` (nouveaux composants, écarts résolus, dérives). |
-| **Outil MCP** | `manage_dat_mapping` | Gère le registre validé des mappings composant ↔ fournisseur (protégé en `governed-only` dans Kex-anHarness). |
-| **Outil MCP** | `review_dat_decision` | Valide ou rejette une ADR proposée (`kind="adr"`) ou acquitte une divergence (`kind="divergence"`), puis régénère `dat.md`, `dat.docx` et `dat.html` (`governed-only` dans Kex-anHarness). |
+| **Outil MCP** | `manage_dat_mapping` | Gère le registre validé des mappings composant ↔ fournisseur (protégé en `governed-only` dans Argos Supervisor). |
+| **Outil MCP** | `review_dat_decision` | Valide ou rejette une ADR proposée (`kind="adr"`) ou acquitte une divergence (`kind="divergence"`), puis régénère `dat.md`, `dat.docx` et `dat.html` (`governed-only` dans Argos Supervisor). |
 | **Outil MCP** | `run_pre_audit(..., include_dat=True)` | Enchaîne le pré-audit complet et la génération du DAT en un seul appel MCP. |
 | **Resource MCP** | `myarchitec://schemas/dat-knowledge` | JSON Schema officiel de `dat-knowledge.json`. |
 | **Resource MCP** | `myarchitec://templates/dat-arc42` | Gabarit Handlebars arc42 utilisé pour le rendu. |
@@ -116,7 +116,7 @@ myarchitec mcp --toolsets dat
 - **Graphe canonique AKM v2 (`myarchitec-graph.json`) :** conforme à [`schemas/myarchitec-graph.schema.json`](../schemas/myarchitec-graph.schema.json), il agrège `audit-results.json`, `dat-knowledge.json`, `spec-registry.json` et `evidence-index.json` pour relier chaque composant à ses exigences `STD-*`, règles métier `RG-*`, constats `F-*`, ADR MADR et preuves (`myarchitec graph build|migrate`).
 - **Cycle de vie ADR bidirectionnel (MADR) :** chaque `AdrEntry` relie ses `component_id`, `finding_id` et `req_id`, s'exporte en fichiers MADR (`.md`) ainsi que dans la section `decisions` de `workspace.dsl`, et s'orchestre via le skill [`skills/adr-lifecycle/SKILL.md`](../skills/adr-lifecycle/SKILL.md).
 - **`dat.html` (100 % offline, budget embarqué `<= 1,5 Mo`) :** consultation autonome des 12 sections arc42, diagrammes C4 SVG (`data-component-id`) avec zoom/pan et **tiroir contextuel au clic sur un composant (`#c4ContextDrawer`)** affichant `STD-*`, `RG-*`, `ADR-*`, preuves et statut `STALE`, filtres par qualification (`OBSERVED`, `DECLARED`, `PROPOSED`, `DIVERGENT`, `STALE`), vue des divergences ouvertes et des ADR à arbitrer.
-- **MyArchitec Studio (`myarchitec ui`) :**
+- **Argos Architect Studio (`myarchitec ui`) :**
   - Onglet **Auto-DAT** intégré pour lancer une génération, inspecter les divergences, gérer les mappings et comparer deux instantanés `dat-knowledge.json`.
   - **Revue humaine par lot (`POST /api/review/batch`)**, inspection du contexte composant AKM v2 (`GET /api/graph/context`) et **tendances multi-audits (`GET /api/history`)**.
   - Palette de commande **`Ctrl+K`** pour naviguer instantanément entre projets, rapports d'audit, spécifications, règles `RG-*`, ADR et DAT.

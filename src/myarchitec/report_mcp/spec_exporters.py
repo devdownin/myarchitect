@@ -128,7 +128,7 @@ def export_inferred_openapi(
         "info": {
             "title": f"{project_name} (OpenAPI inféré)",
             "version": version,
-            "description": "Contrat OpenAPI 3.1.0 inféré statiquement depuis le code source par MyArchitec.",
+            "description": "Contrat OpenAPI 3.1.0 inféré statiquement depuis le code source par Argos Architect.",
         },
         "tags": [{"name": t} for t in sorted(tags_seen)],
         "paths": dict(sorted(paths.items())),
@@ -170,7 +170,7 @@ def export_structurizr_dsl(
     brokers = sorted({br for a in apps for br in a.get("brokers", [])} | set(inter.get("shared_brokers", [])))
 
     lines: list[str] = [
-        f'workspace "{_dsl_quote(proj)}" "Cartographie C4 générée statiquement par MyArchitec" {{',
+        f'workspace "{_dsl_quote(proj)}" "Cartographie C4 générée statiquement par Argos Architect" {{',
         "",
         "    model {",
         '        user = person "Utilisateur / Client API" "Consomme les interfaces exposées."',
@@ -328,7 +328,7 @@ def export_madr_files(
             f"{rationale}\n\n"
             "## Conséquences\n\n"
             f"{consequences}\n\n"
-            "## Traçabilité MyArchitec\n\n"
+            "## Traçabilité Argos Architect\n\n"
             f"- **Statut interne :** `{status}`\n"
             f"- **Qualification :** `{qualification}`\n"
             f"- **Composants liés :** {comps}\n"
@@ -353,7 +353,7 @@ def export_backstage_techdocs(
     *,
     project_name: str = "Application",
 ) -> dict[str, Any]:
-    """Génère un bundle Backstage TechDocs (`mkdocs.yml` + `docs/`) depuis un dossier MyArchitec."""
+    """Génère un bundle Backstage TechDocs (`mkdocs.yml` + `docs/`) depuis un dossier Argos Architect."""
     src_root = Path(output_dir).expanduser().resolve()
     target_root = Path(techdocs_dir).expanduser().resolve() if techdocs_dir else src_root / "techdocs"
     docs_dir = target_root / "docs"
@@ -398,7 +398,7 @@ def export_backstage_techdocs(
 
     # Page d'accueil docs/index.md
     index_lines = [
-        f"# {project_name} — Documentation d'architecture (MyArchitec)",
+        f"# {project_name} — Documentation d'architecture (Argos Architect)",
         "",
         "Documentation générée automatiquement pour **Backstage TechDocs**.",
         "",
@@ -427,7 +427,7 @@ def export_backstage_techdocs(
     (docs_dir / "index.md").write_text(index_txt, encoding="utf-8")
 
     mkdocs_cfg = {
-        "site_name": f"{project_name} — MyArchitec",
+        "site_name": f"{project_name} — Argos Architect",
         "plugins": ["techdocs-core"],
         "markdown_extensions": [
             {

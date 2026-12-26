@@ -1,4 +1,4 @@
-"""Aides d'intégration multi-clients IA (Gemini, Claude, ChatGPT, Codex, Kex-anHarness)."""
+"""Aides d'intégration multi-clients IA (Gemini, Claude, ChatGPT, Codex, Argos Supervisor)."""
 
 from __future__ import annotations
 
@@ -175,7 +175,7 @@ def merge_codex_toml(
     *,
     transport: TransportName = "stdio",
 ) -> str:
-    """Fusionne de manière idempotente le bloc MyArchitec dans un `config.toml` Codex."""
+    """Fusionne de manière idempotente le bloc Argos Architect dans un `config.toml` Codex."""
     block = render_codex_toml_block(servers_block, transport=transport).rstrip()
     pattern = re.compile(
         re.escape(TOML_BEGIN_MARKER) + r".*?" + re.escape(TOML_END_MARKER),
@@ -205,13 +205,13 @@ def build_agent_instructions_markdown(
         "claude-desktop": "Claude Desktop / Claude Projects",
         "codex": "OpenAI Codex CLI",
         "chatgpt": "ChatGPT (Streamable HTTP / Custom GPT / Projets ChatGPT)",
-        "kex-anharness": "Kex-anHarness",
-        "generic": "Agent MCP MyArchitec",
+        "kex-anharness": "Argos Supervisor",
+        "generic": "Agent MCP Argos Architect",
     }
-    target_label = label_map.get(client, "Agent MCP MyArchitec")
+    target_label = label_map.get(client, "Agent MCP Argos Architect")
 
     sections: list[str] = [
-        f"# MyArchitec — Instructions d'intégration ({target_label})",
+        f"# Argos Architect — Instructions d'intégration ({target_label})",
         "",
         "## Règles impératives de sécurité et de preuve",
         "- **Lecture seule sur la cible** : ne jamais modifier le dépôt ou dossier analysé ; écrire uniquement dans `./audit-output/`.",
@@ -264,9 +264,9 @@ def build_agent_instructions_markdown(
         [
             "",
             "## Exemples de prompts prêts à l'emploi",
-            '- *"Lance un audit d\'architecture complet en lecture seule sur `.` avec MyArchitec et génère le dossier dans `./audit-output/`."*',
+            '- *"Lance un audit d\'architecture complet en lecture seule sur `.` avec Argos Architect et génère le dossier dans `./audit-output/`."*',
             '- *"Découvre la topologie et génère les spécifications fonctionnelles et techniques `01`/`02`/`03` de `.` dans `./audit-output/specs/`."*',
-            '- *"Lis tout le code de `.` avec le plan de lecture de MyArchitec, enregistre tes lectures, puis génère le DAT dans `./audit-output/dat`."*',
+            '- *"Lis tout le code de `.` avec le plan de lecture d\'Argos Architect, enregistre tes lectures, puis génère le DAT dans `./audit-output/dat`."*',
             '- *"Consolide le dossier Word unifié + portail HTML avec `build_project_dossier`."*',
         ]
     )
@@ -283,7 +283,7 @@ def merge_instructions_file(
     *,
     dry_run: bool = False,
 ) -> str:
-    """Écrit ou met à jour de façon idempotente la section MyArchitec dans un fichier Markdown."""
+    """Écrit ou met à jour de façon idempotente la section Argos Architect dans un fichier Markdown."""
     wrapped = f"{MD_BEGIN_MARKER}\n{markdown_body.strip()}\n{MD_END_MARKER}"
     existed = path.is_file()
     existing = path.read_text(encoding="utf-8") if existed else ""
@@ -339,12 +339,12 @@ def build_chatgpt_bundle_config(
 
 
 def build_kex_snippet(profile: Literal["read-only", "full"] = "read-only") -> dict[str, Any]:
-    """Fiche Kex-anHarness : une pile à démarrer puis à vérifier, pas un fichier de configuration à écrire."""
+    """Fiche Argos Supervisor : une pile à démarrer puis à vérifier, pas un fichier de configuration à écrire."""
     return {
-        "title": "Kex-anHarness (agent gouverné)",
+        "title": "Argos Supervisor (agent gouverné)",
         "config_file": "docker-compose.kex-anharness.yml",
         "hint": (
-            "Kex démarre avec MyArchitec déjà raccordé. Les décisions humaines et l'exécution de code y attendent "
+            "Argos Supervisor démarre avec Argos Architect déjà raccordé. Les décisions humaines et l'exécution de code y attendent "
             "une approbation ; les livrables s'ouvrent depuis ses réponses."
         ),
         "blocks": [

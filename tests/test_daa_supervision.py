@@ -46,7 +46,7 @@ def test_application_nue_tout_est_recommande_et_signale_comme_tel(tmp_path: Path
     assert advice["origin"] == "recommendation"
     # Le constat précède la recommandation, et la recommandation se nomme.
     assert chapter.index("### Santé, journaux, traces et alertes") < chapter.index("### Recommandations de supervision")
-    assert "est une recommandation de MyArchitec, pas un état des lieux" in chapter
+    assert "est une recommandation d'Argos Architect, pas un état des lieux" in chapter
     assert advice["actions"][0]["id"] == "SUP-01" and "exposer des métriques" in advice["actions"][0]["action"]
     assert any("contrôle de santé" in a["action"] for a in advice["actions"])
     assert "**à créer**" in next(i for i in advice["indicators"] if i["subject"] == "Erreurs HTTP")["status"]

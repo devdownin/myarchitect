@@ -54,7 +54,7 @@ DEFAULT_EXCLUDED_FILE_GLOBS: tuple[str, ...] = (
     "Cargo.lock",
     "*.min.js",
     "*.min.css",
-    # Fichiers de MyArchitec : une réponse ou un réglage n'est pas une preuve lue dans le code.
+    # Fichiers d'Argos Architect : une réponse ou un réglage n'est pas une preuve lue dans le code.
     "myarchitec.yml",
     "myarchitec.answers.yml",
 )

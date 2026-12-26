@@ -1,4 +1,4 @@
-"""Tests d'intégration HTTP (Streamable HTTP, Bearer auth, /reports/, /health) et Kex-anHarness."""
+"""Tests d'intégration HTTP (Streamable HTTP, Bearer auth, /reports/, /health) et Argos Supervisor."""
 
 from __future__ import annotations
 
@@ -283,7 +283,7 @@ def test_kex_compact_skill_and_probe_and_cli(tmp_path: Path, capsys) -> None:
 
 
 def _kex_api(tools: list[str], *, reported: int, approved: list[str], pending: list[str], initialized: bool = True):
-    """L'API de Kex telle qu'elle répond : `connection`, pas `name`, et 404 sur /preview d'une connexion déclarée."""
+    """L'API d'Argos Supervisor telle qu'elle répond : `connection`, pas `name`, et 404 sur /preview d'une connexion déclarée."""
     seen: list[str] = []
 
     def fetch(url: str, headers: dict[str, str], timeout: int) -> tuple[int, str]:
@@ -488,7 +488,7 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert "./skills:/app/skills:ro" in kex_svc["volumes"]
     assert "/dev/tcp/127.0.0.1/8081" in " ".join(kex_svc["healthcheck"]["test"])
     env_map = dict(kex_svc["environment"])
-    # Les vues et les liens vers les livrables marchent sans réglage, jeton gardé côté Kex.
+    # Les vues et les liens vers les livrables marchent sans réglage, jeton gardé côté Argos Supervisor.
     assert env_map["KEX_UI_A2UI_ENABLED"] == "${KEX_UI_A2UI_ENABLED:-true}"
     assert env_map["KEX_UI_A2UI_AUDIT_REPORTS_UPSTREAM_URL"] == "http://myarchitec-mcp:8090/reports/"
     assert env_map["KEX_UI_A2UI_AUDIT_REPORTS_OUTPUT_ROOT"] == "/audit-output"

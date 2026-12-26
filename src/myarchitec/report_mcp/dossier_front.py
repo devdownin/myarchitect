@@ -296,7 +296,7 @@ def write_front_docx(md: str, path: Path, project: str) -> str:
     section = doc.sections[0]
     ensure_a4_section(section)
     section.top_margin, section.bottom_margin = Cm(1.7), Cm(1.5)
-    set_header_text(section, f"MyArchitec — {project}")
+    set_header_text(section, f"Argos Architect — {project}")
     first = True
     for kind, body in parse_blocks(md):
         if kind == "table":

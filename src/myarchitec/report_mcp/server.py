@@ -232,7 +232,7 @@ def register_tools(
         description=(
             "Exécute en 1 seul appel MCP le pré-audit déterministe complet + fiche human-review.yml "
             "+ génération des livrables Word (.docx), Portail HTML et Markdown (et optionnellement DAT arc42). "
-            "Idéal pour les agents à budget d'appels contraint (ChatGPT, Kex-anHarness)."
+            "Idéal pour les agents à budget d'appels contraint (ChatGPT, Argos Supervisor)."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -723,7 +723,7 @@ def register_tools(
     @server.tool(
         name="import_kafka_crosscheck",
         description=(
-            "Importe le croisement « code × cluster » de Kex (kafka_topology_crosscheck) : archive la preuve "
+            "Importe le croisement « code × cluster » d'Argos Supervisor (kafka_topology_crosscheck) : archive la preuve "
             "et ajoute ses écarts en constats candidats (human_review=pending). Les verdicts d'un relevé "
             "partiel ne donnent aucun constat ; chaque preuve est une ligne du code relue dans la source. "
             "Le croisement se donne par fichier (crosscheck_path) ou tel quel (crosscheck), l'un des deux ; "

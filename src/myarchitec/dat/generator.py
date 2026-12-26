@@ -453,7 +453,7 @@ def _render_offline_html(
 <header>
   <div>
     {cross_nav_html}
-    <div><strong>MyArchitec Auto-DAT Engine</strong> · {html.escape(model.component_name)} (arc42 v{html.escape(model.template_version)})</div>
+    <div><strong>Argos Architect Auto-DAT Engine</strong> · {html.escape(model.component_name)} (arc42 v{html.escape(model.template_version)})</div>
     {meta_sub_html}
   </div>
   <div class="hdr-actions">

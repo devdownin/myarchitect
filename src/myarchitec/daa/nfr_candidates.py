@@ -1,11 +1,11 @@
 """ENF candidates tirées des recommandations de supervision du DAA.
 
-Le DAA dit quoi surveiller ; Kex ne mesure que ce qu'``argos-supervision.yaml`` déclare. Ce module fait le pont, sans
+Le DAA dit quoi surveiller ; Argos Supervisor ne mesure que ce qu'``argos-supervision.yaml`` déclare. Ce module fait le pont, sans
 franchir la validation humaine :
 
 - une candidate n'a **ni seuil, ni fenêtre, ni criticité** : le code ne les donne pas, l'équipe les fixe ;
-- elle reprend le vocabulaire fermé que Kex sait lire dans Prometheus (``VOCABULARY``), et rien d'autre ;
-- ce que Kex ne saurait pas lire est rendu à part, avec la raison, plutôt que promis ;
+- elle reprend le vocabulaire fermé qu'Argos Supervisor sait lire dans Prometheus (``VOCABULARY``), et rien d'autre ;
+- ce qu'Argos Supervisor ne saurait pas lire est rendu à part, avec la raison, plutôt que promis ;
 - ce qu'il faut d'abord créer ou collecter est écrit sur la candidate.
 """
 
@@ -33,7 +33,7 @@ DRAFT_SUFFIX = ".nfr-candidates.yaml"
 
 @dataclass(frozen=True)
 class Metric:
-    """Une métrique que Kex sait mesurer. ``units`` et ``aggregations`` : tout ce qu'il accepte, la proposition en tête."""
+    """Une métrique qu'Argos Supervisor sait mesurer. ``units`` et ``aggregations`` : tout ce qu'il accepte, la proposition en tête."""
 
     indicator: str
     type: str
@@ -50,7 +50,7 @@ class Metric:
 _RATIO = ("ratio", "%")
 _DURATION = ("s", "ms")
 _QUANTILES = ("p95", "p50", "p90", "p99", "avg")
-# Tenu en double avec ``RequirementQuery`` de Kex-anHarness ; ``tests/fixtures/prometheus-vocabulary.json`` est le même
+# Tenu en double avec ``RequirementQuery`` d'Argos Supervisor ; ``tests/fixtures/prometheus-vocabulary.json`` est le même
 # fichier dans les deux dépôts, et chaque côté se teste contre lui.
 VOCABULARY: dict[str, Metric] = {
     "availability": Metric("availability", "infrastructure", "gte", _RATIO, ("avg", "min"), "Quelle part du temps le composant doit-il répondre à la collecte ?"),
@@ -74,7 +74,7 @@ VOCABULARY: dict[str, Metric] = {
                               r"(?:logback|log4j2)\.events", ("spring", "micronaut")),
     "consumer_time_lag": Metric("consumer_lag", "kafka", "lte", ("ms",), ("max", "avg"), "Quel retard de consommation est acceptable ?", data_source="kafka_explorer"),
 }
-_UNREADABLE = "Kex ne lit cette mesure que sous les noms de Micrometer ou, pour HTTP, d'OpenTelemetry ; rien n'a été lu sous ces noms dans cette application."
+_UNREADABLE = "Argos Supervisor ne lit cette mesure que sous les noms de Micrometer ou, pour HTTP, d'OpenTelemetry ; rien n'a été lu sous ces noms dans cette application."
 _NOTE = ("Des candidates, pas des ENF : aucune n'a de seuil, de fenêtre ni de criticité, et aucune n'entre seule dans le manifeste. Une personne "
          "responsable du composant garde celles qui comptent, les chiffre, et les recopie dans argos-supervision.yaml.")
 
@@ -98,7 +98,7 @@ def _state(name: str, metric: Metric, app: dict[str, Any], families: Sequence[st
 def _prerequisites(name: str, metric: Metric, states: dict[str, str], apps: Sequence[dict[str, Any]]) -> list[str]:
     out: list[str] = []
     if metric.data_source == "kafka_explorer":
-        return ["Déclarer le topic et le groupe dans `kafka.consumes` : Kex Agent les lit là pour créer la métrique dans Kafka Explorer."]
+        return ["Déclarer le topic et le groupe dans `kafka.consumes` : Argos Supervisor les lit là pour créer la métrique dans Argos Explorer."]
     if missing := [n for n, s in states.items() if s == "to_create"]:
         out.append(f"Produire la métrique : rien ne la mesure encore dans {', '.join(missing)}.")
     if idle := [n for n, s in states.items() if s == "not_collected"]:
@@ -111,7 +111,7 @@ def _prerequisites(name: str, metric: Metric, states: dict[str, str], apps: Sequ
 
 
 def _owners(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str], apps: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """L'identité déclarée de chaque application : Kex mesure un composant, pas un module."""
+    """L'identité déclarée de chaque application : Argos Supervisor mesure un composant, pas un module."""
     out: dict[str, dict[str, Any]] = {}
     with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (_topology, roots):
         resolvers = [(prefix, root, IdentityResolver(root)) for root, prefix, _label in roots]
@@ -126,7 +126,7 @@ def _owners(source_path: str | Path, ref: str | None, extra_excludes: Sequence[s
 
 
 def propose_supervision_candidates(source_path: str | Path, ref: str | None = None, extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
-    """Les recommandations du DAA que Kex saurait mesurer, une fois validées et chiffrées par l'équipe."""
+    """Les recommandations du DAA qu'Argos Supervisor saurait mesurer, une fois validées et chiffrées par l'équipe."""
     k = build_daa_knowledge(source_path, ref=ref, extra_excludes=extra_excludes)
     apps = k["metrics"]["applications"]
     by_name = {a["name"]: a for a in apps}

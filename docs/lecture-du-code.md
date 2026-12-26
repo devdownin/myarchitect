@@ -1,8 +1,8 @@
 # Lecture du code par un LLM
 
-L'analyse statique de MyArchitec relève des faits : routes, entités, appels, contraintes, versions. Elle ne dit pas ce que fait un traitement ni pourquoi une règle existe. L'agent connecté (Claude, Codex, Kex…) lit le code pour le dire, et ses lectures entrent dans tous les documents.
+L'analyse statique d'Argos Architect relève des faits : routes, entités, appels, contraintes, versions. Elle ne dit pas ce que fait un traitement ni pourquoi une règle existe. L'agent connecté (Claude, Codex, Argos Supervisor…) lit le code pour le dire, et ses lectures entrent dans tous les documents.
 
-MyArchitec n'appelle lui-même aucun LLM. Sans lecture enregistrée, les documents restent ceux de l'analyse statique, et la CI fonctionne sans modèle.
+Argos Architect n'appelle lui-même aucun LLM. Sans lecture enregistrée, les documents restent ceux de l'analyse statique, et la CI fonctionne sans modèle.
 
 ## Comment ça marche
 
@@ -130,7 +130,7 @@ Le dossier compare aussi les dépôts entre eux : voir [Cohérence entre dépôt
 - Les lectures les plus utiles passent d'abord, à tour de rôle entre les natures. Un passage demandé par deux lectures ne compte qu'une fois.
 - `budget` donne les lignes restantes, une estimation des jetons de ce code, et le nombre de passages laissés de côté. L'estimation ne compte ni les échanges ni les descriptions d'outils.
 - Le choix vient de l'appel, sinon du dernier `depth` passé à `record_code_notes`, sinon de `reading_depth` dans `myarchitec.yml`, sinon de `MYARCHITEC_READING_DEPTH`.
-- C'est un plan, pas une barrière : l'agent peut toujours lire autre chose. Le plafond ferme est celui des jetons, dans Kex.
+- C'est un plan, pas une barrière : l'agent peut toujours lire autre chose. Le plafond ferme est celui des jetons, dans Argos Supervisor.
 
 ## Lire moins pour la même compréhension
 
@@ -150,7 +150,7 @@ Le code neuf n'est pas dans ce mode : le plan normal le propose, et `changed_onl
 myarchitec code-notes ./audit-output --source . --usage
 ```
 
-MyArchitec ne voit pas les jetons : il n'appelle pas le modèle. Avec Kex, la consommation du jour s'affiche dans l'onglet Intégrations du Studio et dans `myarchitec kex-probe`, tous projets confondus.
+Argos Architect ne voit pas les jetons : il n'appelle pas le modèle. Avec Argos Supervisor, la consommation du jour s'affiche dans l'onglet Intégrations du Studio et dans `myarchitec kex-probe`, tous projets confondus.
 
 ## Où vont les lectures
 

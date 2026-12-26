@@ -473,7 +473,7 @@ def test_dat_html_conflict_badge_ul_wrapper_italics_and_pr_impact_overflow() -> 
     assert "<ul><li" in html_out and "</li></ul>" in html_out
     assert "<em>italique</em>" in html_out
     assert '<a href="https://example.org"' in html_out
-    assert "MyArchitec Auto-DAT Engine" in html_out
+    assert "Argos Architect Auto-DAT Engine" in html_out
     assert "Branche : main · Commit : abcdef12" in html_out
     assert "'CONFLICT'" in html_out
     assert "Object.values(comps)[0]" not in html_out

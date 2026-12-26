@@ -91,7 +91,7 @@ def validate_dossier_consistency(
     specs_dir: str | Path | None = None,
     dat_knowledge_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Exécute les 6 contrôles de validation croisée inter-livrables sur un dossier MyArchitec."""
+    """Exécute les 6 contrôles de validation croisée inter-livrables sur un dossier Argos Architect."""
     root = Path(output_dir).expanduser().resolve()
     if not root.is_dir():
         raise AuditError(

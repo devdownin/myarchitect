@@ -10,7 +10,7 @@ Ce guide explique comment brancher les skills [`software-architecture-audit`](..
 > | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 70 outils MCP + 14 skills en lecture seule |
 > | **Contrôler chaque Pull Request automatiquement** | GitHub Actions (`pre-audit`, `impact-pr`) | Zéro coût LLM, détection `STALE` et portes qualité bloquantes |
 > | **Exécuter en environnement isolé / air-gapped** | Docker (`docker-compose.audit.yml`) | Cible montée `:ro`, réseau coupé, image GHCR reproductible |
-> | **Gouverner une équipe avec validation humaine** | Stack `Kex-anHarness` + MCP HTTP (`--serve-reports`) | Politique `governed-only`, Bearer/OIDC, cache lecture et galerie `/reports/` |
+> | **Gouverner une équipe avec validation humaine** | Stack Argos Supervisor + MCP HTTP (`--serve-reports`) | Politique `governed-only`, Bearer/OIDC, cache lecture et galerie `/reports/` |
 
 ---
 
@@ -92,7 +92,7 @@ Antigravity ne lit pas `.gemini/settings.json` ni `.gemini/skills/` : il cherche
 ```
 - `--scope user` installe dans `~/.gemini/config/`, pour tous les projets.
 - En HTTP, écrire le jeton lui-même dans `.agents/mcp_config.json`, puis exclure ce fichier de Git : la documentation d'Antigravity ne prévoit pas de variable d'environnement à cet endroit.
-- **Obtenir un DAT complet :** demander « Lis tout le code avec le plan de lecture de MyArchitec, enregistre tes lectures, puis génère le DAT ». Si le DAT s'ouvre sur « Code non lu » ou « Lecture incomplète », demander de reprendre `get_reading_plan`.
+- **Obtenir un DAT complet :** demander « Lis tout le code avec le plan de lecture d'Argos Architect, enregistre tes lectures, puis génère le DAT ». Si le DAT s'ouvre sur « Code non lu » ou « Lecture incomplète », demander de reprendre `get_reading_plan`.
 
 ### 4.2 Claude (Claude Code, Claude Desktop & Claude Projects)
 - **Claude Code (projet : `.mcp.json` + `.claude/skills/` + `CLAUDE.md`) :**
@@ -132,7 +132,7 @@ Antigravity ne lit pas `.gemini/settings.json` ni `.gemini/skills/` : il cherche
 
 ### Le plus court — l'agent préréglé sur OpenRouter
 
-[`docker-compose.openrouter.yml`](../docker-compose.openrouter.yml) démarre MyArchitec et Kex déjà raccordés, avec OpenRouter comme modèle. Une seule valeur est obligatoire, la [clé OpenRouter](https://openrouter.ai/keys) ; sans elle, Compose refuse de démarrer et le dit.
+[`docker-compose.openrouter.yml`](../docker-compose.openrouter.yml) démarre Argos Architect et Argos Supervisor déjà raccordés, avec OpenRouter comme modèle. Une seule valeur est obligatoire, la [clé OpenRouter](https://openrouter.ai/keys) ; sans elle, Compose refuse de démarrer et le dit.
 
 ```bash
 # Linux / macOS
@@ -150,14 +150,14 @@ docker compose -f docker-compose.openrouter.yml up -d
 Ouvrir ensuite `http://localhost:8081/app` avec la clé `KEX_AGENT_API_KEY` (`changeme` par défaut, à remplacer hors d'un poste local).
 
 - **Modèle :** `openai/gpt-oss-120b:free` par défaut, soumis aux quotas de l'offre gratuite. `OPENROUTER_MODEL` en choisit un autre, qui doit savoir appeler des outils.
-- **Dépense :** Kex s'arrête à 3 millions de jetons par jour et 1,5 million par demande. `KEX_DAILY_TOKEN_LIMIT` et `KEX_TASK_TOKEN_LIMIT` changent ces plafonds ; `0` les lève. Ce sont des points de départ, à ajuster à l'usage. L'onglet Intégrations du Studio et `myarchitec kex-probe` montrent la consommation du jour. Kex réserve une estimation avant chaque appel : ce n'est pas un plafond exact de facture. En fixer un aussi chez le fournisseur.
-- **Outils :** Kex reçoit les outils du parcours courant (`MYARCHITEC_TOOLSETS=essential`), car leur description repart au modèle à chaque tour. Pour les autres, `all` ou par exemple `essential,argos`.
+- **Dépense :** Argos Supervisor s'arrête à 3 millions de jetons par jour et 1,5 million par demande. `KEX_DAILY_TOKEN_LIMIT` et `KEX_TASK_TOKEN_LIMIT` changent ces plafonds ; `0` les lève. Ce sont des points de départ, à ajuster à l'usage. L'onglet Intégrations du Studio et `myarchitec kex-probe` montrent la consommation du jour. Argos Supervisor réserve une estimation avant chaque appel : ce n'est pas un plafond exact de facture. En fixer un aussi chez le fournisseur.
+- **Outils :** Argos Supervisor reçoit les outils du parcours courant (`MYARCHITEC_TOOLSETS=essential`), car leur description repart au modèle à chaque tour. Pour les autres, `all` ou par exemple `essential,argos`.
 - **Lecture du code :** `MYARCHITEC_READING_DEPTH` (`quick`, `standard`, `full`) borne ce que l'agent est invité à lire.
 - **Confidentialité :** les demandes et les résultats d'outils, extraits de code compris, partent chez OpenRouter puis chez le fournisseur du modèle. Pour un code qui ne doit pas sortir, prendre Ollama (option A).
 - Les autres réglages du `.env` et les surcouches `compose/*.yml` s'emploient comme dans l'option A.
 
 ### Option A — Docker Compose, fournisseur de modèle au choix
-1. Copier [`.env.kex-anharness.example`](../.env.kex-anharness.example) vers `.env` (ou [`env.kex-anharness.example.cmd`](../env.kex-anharness.example.cmd) vers `env.kex-anharness.cmd` puis `call env.kex-anharness.cmd` sous Windows `cmd.exe`), puis renseigner `KEX_AGENT_API_KEY`, `AUDIT_TARGET`, optionnellement `MYARCHITEC_MCP_AUTH_TOKEN` (recommandé hors `127.0.0.1`), et l'un des 3 modes LLM natifs de `Kex-anHarness` :
+1. Copier [`.env.kex-anharness.example`](../.env.kex-anharness.example) vers `.env` (ou [`env.kex-anharness.example.cmd`](../env.kex-anharness.example.cmd) vers `env.kex-anharness.cmd` puis `call env.kex-anharness.cmd` sous Windows `cmd.exe`), puis renseigner `KEX_AGENT_API_KEY`, `AUDIT_TARGET`, optionnellement `MYARCHITEC_MCP_AUTH_TOKEN` (recommandé hors `127.0.0.1`), et l'un des 3 modes LLM natifs de Argos Supervisor :
    - **Anthropic (défaut) :** `KEX_AGENT_LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` ;
    - **OpenRouter :** `KEX_AGENT_LLM_PROVIDER=openai` + `OPENROUTER_API_KEY` (+ `OPENROUTER_MODEL`) ;
    - **Ollama local :** `SPRING_PROFILES_ACTIVE=ollama` (+ `OLLAMA_BASE_URL`, `OLLAMA_MODEL`).
@@ -170,7 +170,7 @@ Ouvrir ensuite `http://localhost:8081/app` avec la clé `KEX_AGENT_API_KEY` (`ch
 
 #### Sidecar optionnel Repowise MCP (`compose/repowise-sidecar.yml`, licence `AGPL-3.0-or-later`)
 
-Pour enrichir `Kex-anHarness` et `software-specification-discovery` avec un graphe d'appels inter-symboles, des flux d'exécution (`get_execution_flows`) et la détection de code mort (`get_dead_code`) sur 30 langages (dont Java, Kotlin, C#, VB.NET, TypeScript, Python) :
+Pour enrichir Argos Supervisor et `software-specification-discovery` avec un graphe d'appels inter-symboles, des flux d'exécution (`get_execution_flows`) et la détection de code mort (`get_dead_code`) sur 30 langages (dont Java, Kotlin, C#, VB.NET, TypeScript, Python) :
 
 > **Isolation du sidecar :** le cœur `myarchitec` est distribué sous licence **AGPL-3.0-only**. `repowise==0.63.0` étant distribué sous licence **`AGPL-3.0-or-later`** (copyleft réseau) et épinglant `mcp<2`, il est strictement isolé dans le conteneur opt-in [`compose/Dockerfile.repowise-sidecar`](../compose/Dockerfile.repowise-sidecar) et refuse de démarrer sans `REPOWISE_ACCEPT_AGPL_LICENSE=true`. La cible `${AUDIT_TARGET:-.}` reste montée en lecture seule (`:/target:ro`) et seuls les outils lecture seule (`standard,+get_dependency_path,+get_execution_flows`) sont exposés par défaut.
 
@@ -188,10 +188,10 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
 3. Vérifier la connexion et consulter les interfaces :
    - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur, avec l'ensemble `./skills:/app/skills:ro` monté en lecture seule).
    - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`, `/reports/dat/dat.html`, `/reports/specs/specs-dashboard.html`, `/reports/dossier-index.md`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré ; les outils de rendu renvoient directement les URLs dans `report_urls`, et dès que `specs/` est présent, `audit-dashboard.html` inclut les onglets Spécifications fonctionnelles & techniques.
-   - **Vues et livrables :** Kex met en forme les résultats d'audit sous ses réponses et ouvre les livrables par son propre relais, sans exposer le jeton de MyArchitec (`KEX_UI_A2UI_ENABLED=true` par défaut ici). Fixer `KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY` pour que les liens survivent à un redémarrage.
+   - **Vues et livrables :** Argos Supervisor met en forme les résultats d'audit sous ses réponses et ouvre les livrables par son propre relais, sans exposer le jeton d'Argos Architect (`KEX_UI_A2UI_ENABLED=true` par défaut ici). Fixer `KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY` pour que les liens survivent à un redémarrage.
    - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `set_human_review`, `apply_human_review`, `apply_batch_review`, `manage_dat_mapping`, `review_dat_decision`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, `read_source_slice`, `compare_dat`, `get_review_queue`, outils Repowise) utilisent le `read-cache` (5–15 min). Le filtrage `MYARCHITEC_TOOLSETS` (`--toolsets` : `audit`, `specs`, `dat`, `kafka`, `argos`, `exec`) permet en outre de restreindre le catalogue MCP exposé.
-   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **14 compétences MyArchitec** (`software-architecture-audit`, `software-specification-discovery`, les 6 `spec-*` et les 6 skills transverses `architecture-diff-and-impact`, `cross-deliverable-validation`, `adr-lifecycle`, `architecture-review-brief`, `multi-repository-mapping`, `project-dossiers`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de `Kex-anHarness`, cliquez sur **Découvrir les compétences** puis **Proposer à Kex** (revue humaine `PENDING`), ou lancez l'import depuis le Studio (`myarchitec ui`, Intégrations > Kex) ou la CLI. Après une mise à jour de MyArchitec, relancer l'import et approuver les nouvelles versions.
-   - **Diagnostic :** la sonde (CLI ou Studio) lit la connexion réelle dans Kex et signale les outils de décision laissés au modèle, les compétences en attente ou absentes, et l'étape suivante. La clé saisie dans le Studio n'est ni enregistrée ni renvoyée :
+   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **14 compétences Argos Architect** (`software-architecture-audit`, `software-specification-discovery`, les 6 `spec-*` et les 6 skills transverses `architecture-diff-and-impact`, `cross-deliverable-validation`, `adr-lifecycle`, `architecture-review-brief`, `multi-repository-mapping`, `project-dossiers`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de Argos Supervisor, cliquez sur **Découvrir les compétences** puis **Proposer à Argos Supervisor** (revue humaine `PENDING`), ou lancez l'import depuis le Studio (`myarchitec ui`, Intégrations > Argos Supervisor) ou la CLI. Après une mise à jour d'Argos Architect, relancer l'import et approuver les nouvelles versions.
+   - **Diagnostic :** la sonde (CLI ou Studio) lit la connexion réelle dans Argos Supervisor et signale les outils de décision laissés au modèle, les compétences en attente ou absentes, et l'étape suivante. La clé saisie dans le Studio n'est ni enregistrée ni renvoyée :
    - **Sonde, import & compétences condensées (`<= 3 000` car.) :**
      ```powershell
      myarchitec kex-probe --kex-url http://127.0.0.1:8081 --api-key $env:KEX_AGENT_API_KEY
@@ -237,7 +237,7 @@ myarchitec validate-dossier ./audit-output --source .
 # 1) Pré-audit air-gapped sans LLM (lecture seule sur la cible, réseau coupé)
 docker compose -f docker-compose.audit.yml up
 
-# 2) Stack complète MyArchitec MCP (Streamable HTTP :8090) + Kex-anHarness (:8081)
+# 2) Stack complète Argos Architect MCP (Streamable HTTP :8090) + Argos Supervisor (:8081)
 docker compose -f docker-compose.kex-anharness.yml up
 
 # 3) La même, préréglée sur OpenRouter (OPENROUTER_API_KEY requis)

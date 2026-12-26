@@ -27,7 +27,7 @@ SERVERS = {
     "myarchitec-tools": SRC / "tools_mcp" / "server.py",
     "myarchitec-report": SRC / "report_mcp" / "server.py",
 }
-# Identifiants cités entre backticks qui ne sont pas des outils MyArchitec.
+# Identifiants cités entre backticks qui ne sont pas des outils Argos Architect.
 NON_MYARCHITEC_TOOLS = {
     # Sidecar Repowise (optionnel, lecture seule).
     "get_overview", "get_context", "get_symbol", "search_codebase", "get_execution_flows",

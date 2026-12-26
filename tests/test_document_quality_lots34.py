@@ -66,7 +66,7 @@ def test_dat_arc42_12_sections_real_adr_decision_and_madr_v3(tmp_path: Path) -> 
     assert "## Contexte et problème" in madr_md
     assert "## Options envisagées" in madr_md
     assert "## Décision retenue" in madr_md
-    assert "## Traçabilité MyArchitec" in madr_md
+    assert "## Traçabilité Argos Architect" in madr_md
 
 
 def test_madr_export_wiring_and_techdocs_mermaid_and_assets(tmp_path: Path) -> None:

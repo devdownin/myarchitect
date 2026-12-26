@@ -47,7 +47,7 @@ def list_answers(folder: str | Path) -> dict[str, Any]:
     root = Path(folder).resolve()
     audit, daa, dat = read_documents(root)
     if not (audit or daa or dat):
-        raise AuditError(ErrorCode.INVALID_INPUT, "Aucun dossier MyArchitec dans ce répertoire.")
+        raise AuditError(ErrorCode.INVALID_INPUT, "Aucun dossier Argos Architect dans ce répertoire.")
     path = root / ANSWERS_FILENAME
     rows = _entered(path)
     book = parse_answers(path.read_text(encoding="utf-8-sig", errors="replace")) if path.is_file() else parse_answers("")

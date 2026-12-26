@@ -50,7 +50,7 @@ class ProjectConfig:
     reading_depth: str | None = None
 
 
-CONFIG_TEMPLATE = """# Réglages de MyArchitec pour ce dépôt. Tout est facultatif ; une option de la ligne de commande l'emporte.
+CONFIG_TEMPLATE = """# Réglages d'Argos Architect pour ce dépôt. Tout est facultatif ; une option de la ligne de commande l'emporte.
 version: 1
 
 # project_name: Commandes            # nom affiché dans les documents

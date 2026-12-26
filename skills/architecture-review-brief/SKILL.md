@@ -6,7 +6,7 @@ description: Prépare une synthèse décisionnelle prête pour comité d'archite
 # Skill : Synthèse pour Comité d'Architecture (`architecture-review-brief`)
 
 ## Entrées attendues
-- `output_dir` : dossier consolidé MyArchitec (`audit-results.json`, `myarchitec-graph.json`, `dat/`, `specs/`).
+- `output_dir` : dossier consolidé Argos Architect (`audit-results.json`, `myarchitec-graph.json`, `dat/`, `specs/`).
 - `committee` : audience cible (`CAT` par défaut, ou `CODIR`).
 
 ## Procédure

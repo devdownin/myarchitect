@@ -1,6 +1,6 @@
 # Réglages, réponses humaines et synthèse
 
-Deux fichiers facultatifs, à la racine du dossier analysé (celle du sous-dossier quand on audite un service d'un monorepo), suffisent pour des documents complets et reproductibles. MyArchitec les lit, il ne les modifie jamais.
+Deux fichiers facultatifs, à la racine du dossier analysé (celle du sous-dossier quand on audite un service d'un monorepo), suffisent pour des documents complets et reproductibles. Argos Architect les lit, il ne les modifie jamais.
 
 | Fichier | Rôle |
 |---|---|
@@ -71,7 +71,7 @@ Le fichier du dépôt l'emporte sur celui du dossier de sortie. `--answers` en d
 `quoi-de-neuf.md` et sa version Word comparent les faits de deux dossiers, pas leur texte : verdict et exigences, constats, versions et fins de support, points d'entrée, tables, déploiement, questions. Une rubrique sans changement n'apparaît pas.
 
 - Le point de comparaison est le dernier dossier d'un **autre commit**. Relancer l'analyse du même commit ne le déplace pas.
-- Une nouvelle version de MyArchitec ou un autre référentiel est signalé : une partie des écarts peut venir de là.
+- Une nouvelle version d'Argos Architect ou un autre référentiel est signalé : une partie des écarts peut venir de là.
 - « Ne se déclenche plus » ne veut pas dire « corrigé » : le code concerné a pu être déplacé ou supprimé.
 - Quand le dossier de sortie est vide, en CI par exemple, `myarchitec analyze --previous ancien-dossier/` désigne le précédent.
 

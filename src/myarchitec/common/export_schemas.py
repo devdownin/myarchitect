@@ -64,7 +64,7 @@ def export_all(output_dir: Path | None = None, check: bool = False) -> list[str]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Exporte ou vérifie les JSON Schemas MyArchitec."
+        description="Exporte ou vérifie les JSON Schemas Argos Architect."
     )
     parser.add_argument(
         "--check",

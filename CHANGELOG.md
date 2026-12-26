@@ -41,6 +41,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Pile Kex : vues des résultats et relais des livrables activés par défaut, `MYARCHITEC_TOOLSETS` pour restreindre les outils.
 
 ### Modifié
+- **MyArchitec s'appelle désormais Argos Architect** (code `AS-ARC`) dans le Studio, les documents produits, la documentation et le site. Kafka SQL Explorer devient Argos Explorer et Kex devient Argos Supervisor. Rien à changer dans une installation : le paquet et la commande `myarchitec`, les images, les variables, les fichiers et les noms d'outils MCP restent les mêmes. Le nom du générateur écrit dans `dat-knowledge.json` et les exports CALM suit le nouveau nom.
 - **`myarchitec ui` écoute par défaut sur 8096.** 8095 est le port du dépôt de manifestes d'ARGOS : les deux ne pouvaient pas tourner ensemble. `--port 8095` rend l'ancien comportement.
 - **Figures d'audit redessinées**, avec un titre qui dit le résultat. La conformité montre une case par exigence et remplace la jauge, le radar et les barres. La feuille de route donne l'action, puis une fourchette d'effort sur une échelle commune. La matrice des risques porte des noms courts. Les points chauds sont classés par score de risque de dette, avec le détail de chaque fichier. L'état se lit aussi sans la couleur.
 - **Tableau de bord d'audit : figures en HTML** à la place des images, adaptées au téléphone et au mode sombre. Toucher une action, un risque, un fichier ou un domaine en donne le détail.

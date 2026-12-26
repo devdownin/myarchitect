@@ -1,4 +1,4 @@
-"""Socle visuel et interactif partagé entre les 5 portails HTML offline MyArchitec.
+"""Socle visuel et interactif partagé entre les 5 portails HTML offline Argos Architect.
 
 Centralise :
 - les tokens CSS light/dark conformes au contraste WCAG AA,

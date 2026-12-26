@@ -30,7 +30,7 @@ def describe_os_error(exc: OSError) -> str:
     if isinstance(exc, PermissionError):
         uid = f" (uid {os.getuid()})" if hasattr(os, "getuid") else ""
         return (
-            f"Accès refusé : {path}. Donner à l'utilisateur du serveur MyArchitec{uid} "
+            f"Accès refusé : {path}. Donner à l'utilisateur du serveur Argos Architect{uid} "
             "le droit d'écrire dans le dossier de sortie, ou de lire la source."
         )
     if isinstance(exc, FileNotFoundError):
