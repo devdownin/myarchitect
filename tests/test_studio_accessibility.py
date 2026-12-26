@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from myarchitec import cli
+from myarchitec.common.visual_theme import app_icon_uri
+from myarchitec.report_mcp.studio_gallery import render_reports_gallery_html
 from myarchitec.web_ui import _STUDIO_HTML_TEMPLATE, run_studio_server
 
 
@@ -66,3 +68,13 @@ def test_studio_script_parses(tmp_path: Path) -> None:
         path.write_text(script, encoding="utf-8")
         result = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, check=False)
         assert result.returncode == 0, result.stderr
+
+
+def test_studio_and_gallery_carry_the_embedded_icon(tmp_path: Path) -> None:
+    """L'icône est incluse dans la page : ni appel réseau, ni fichier absent du paquet installé."""
+    icon = app_icon_uri()
+    assert icon.startswith("data:image/svg+xml;base64,")
+    for page in (_STUDIO_HTML_TEMPLATE, render_reports_gallery_html(tmp_path)):
+        assert page.count(icon) == 2, "l'onglet du navigateur et l'en-tête"
+    package_data = (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert "common/brand/*" in package_data

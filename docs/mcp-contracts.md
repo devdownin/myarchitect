@@ -1,5 +1,7 @@
 # Contrats des serveurs MCP — `myarchitec`
 
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+
 **Version :** 1.2  
 **Transports :** `stdio` (JSON-RPC MCP), `streamable-http`, `sse`  
 **Langage :** Python 3.11+ (`mcp>=2.4` / `MCPServer`, Pydantic v2)

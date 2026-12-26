@@ -1,5 +1,7 @@
 # Guide pédagogique — Parcours d'utilisation Argos Architect en 6 étapes
 
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+
 > **Objectif de ce guide :** vous donner un ordre clair, logique et reproductible pour enchaîner la découverte de spécifications, la documentation d'architecture (Auto-DAT arc42), l'audit de conformité, la validation croisée, le contrôle continu sur Pull Request et la cartographie multi-dépôts.
 
 ---

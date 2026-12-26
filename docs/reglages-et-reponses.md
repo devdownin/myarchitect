@@ -1,5 +1,7 @@
 # Réglages, réponses humaines et synthèse
 
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+
 Deux fichiers facultatifs, à la racine du dossier analysé (celle du sous-dossier quand on audite un service d'un monorepo), suffisent pour des documents complets et reproductibles. Argos Architect les lit, il ne les modifie jamais.
 
 | Fichier | Rôle |

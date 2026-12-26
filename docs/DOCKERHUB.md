@@ -1,5 +1,7 @@
 # Argos Architect — De votre code source à une architecture gouvernée, prouvée et vivante
 
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+
 **Site web :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Code source :** [github.com/devdownin/myarchitect](https://github.com/devdownin/myarchitect) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Miroir GHCR :** `ghcr.io/devdownin/myarchitect` · **Licence :** AGPL v3
 
 **Argos Architect** transforme n'importe quel dépôt de code en **spécifications fonctionnelles & techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source (**Java / Spring Boot**, **.NET / ASP.NET Core**, **Python**, **TypeScript**).

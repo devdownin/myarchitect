@@ -1,8 +1,13 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/brand/architect-dark.svg">
+  <img src="site/brand/architect.svg" alt="" width="96">
+</picture>
+
 # Argos Architect — De votre code source à une architecture gouvernée, prouvée et vivante
 
 > **Site web & documentation :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Docker GHCR :** `ghcr.io/devdownin/myarchitect:latest` · **Licence :** [AGPL v3](LICENSE)
 >
-> Argos Architect (code `AS-ARC`) est le nouveau nom de **MyArchitec**. Le dépôt `myarchitect`, la commande `myarchitec` et les images gardent leur nom. Il fait partie d'ARGOS, avec Argos Explorer et Argos Supervisor.
+> Argos Architect (code `AS-ARC`) est le nouveau nom de **MyArchitec**. Le dépôt `myarchitect`, la commande `myarchitec` et les images gardent leur nom. Il fait partie de la [suite Argos](#la-suite-argos).
 
 **Argos Architect** transforme n'importe quel dépôt de code en **spécifications fonctionnelles et techniques traçables**, en **Dossier d'Architecture Technique vivant (arc42)**, en **audit de conformité Go/No-Go CAT** et en **cartographie transverse SI** — avec **zéro hallucination** et **zéro modification** de votre code source.
 
@@ -16,6 +21,17 @@ Conçu pour les équipes d'architecture, les Tech Leads, les responsables confor
 | Rapports bruts inexploitables hors de l'équipe tech | **Livrables exécutifs prêts à diffuser** : Word (`.docx`), portails HTML 100 % offline, OpenAPI, C4, FINOS CALM, TechDocs |
 
 ---
+
+## La suite Argos
+
+Argos Architect est l'une des quatre applications de la [suite Argos](https://devdownin.github.io/Argos/), dont le but est de vérifier que ce qui tourne en production est bien ce que l'architecture prévoyait. Chaque application fonctionne aussi seule. Voir [la présentation du projet](https://github.com/devdownin/Argos/blob/main/argos.md).
+
+| Application | Code | Rôle dans la suite | Liens |
+|---|---|---|---|
+| Argos Portal | `AS-PTL` | **Point d'entrée.** Présente la suite et la démarre en une seule pile | [site](https://devdownin.github.io/Argos/) · [dépôt](https://github.com/devdownin/Argos) |
+| Argos Explorer | `AS-EXP` | **Observation.** Explore Kafka, mesure les flux et les sert aux agents, en lecture seule | [site](https://devdownin.github.io/Kafkaexplorer/) · [dépôt](https://github.com/devdownin/Kafkaexplorer) |
+| Argos Supervisor | `AS-SUP` | **Supervision.** Traduit la conception en supervision à mettre en place, et agit sous validation humaine | [site](https://devdownin.github.io/Kex-anHarness/) · [dépôt](https://github.com/devdownin/Kex-anHarness) |
+| **Argos Architect** *(celle-ci)* | `AS-ARC` | **Conception.** Documente et audite l'architecture à partir du code, et exporte le manifeste de supervision | [site](https://devdownin.github.io/myarchitect/) · [dépôt](https://github.com/devdownin/myarchitect) |
 
 ## Pourquoi choisir Argos Architect ?
 

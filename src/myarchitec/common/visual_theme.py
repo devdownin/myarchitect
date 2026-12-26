@@ -18,6 +18,7 @@ CHART_DPI = 240
 # Inter est livrée avec le paquet (licence OFL, ``fonts/OFL.txt``) : le même dessin sur tous les postes.
 # DejaVu Sans, livrée avec matplotlib, prend le relais pour les caractères absents d'Inter.
 FONTS_DIR = Path(__file__).with_name("fonts")
+BRAND_DIR = Path(__file__).with_name("brand")
 FONT_SANS = ["Inter", "DejaVu Sans"]
 for _file in sorted(FONTS_DIR.glob("*.otf")):
     font_manager.fontManager.addfont(str(_file))
@@ -130,6 +131,11 @@ def font_face_css() -> str:
         f"{base64.b64encode((FONTS_DIR / f'Inter-{name}.woff2').read_bytes()).decode('ascii')}) format('woff2')}}"
         for name, weight in (("Regular", "400 500"), ("Bold", "600 800"))
     )
+
+
+def app_icon_uri() -> str:
+    """Icône d'Argos Architect, incluse dans la page comme la police."""
+    return "data:image/svg+xml;base64," + base64.b64encode((BRAND_DIR / "architect.svg").read_bytes()).decode("ascii")
 
 
 def configure_matplotlib() -> None:

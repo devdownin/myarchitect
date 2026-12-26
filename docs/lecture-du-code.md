@@ -1,5 +1,7 @@
 # Lecture du code par un LLM
 
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+
 L'analyse statique d'Argos Architect relève des faits : routes, entités, appels, contraintes, versions. Elle ne dit pas ce que fait un traitement ni pourquoi une règle existe. L'agent connecté (Claude, Codex, Argos Supervisor…) lit le code pour le dire, et ses lectures entrent dans tous les documents.
 
 Argos Architect n'appelle lui-même aucun LLM. Sans lecture enregistrée, les documents restent ceux de l'analyse statique, et la CI fonctionne sans modèle.

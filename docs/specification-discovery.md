@@ -1,5 +1,7 @@
 # Guide de référence — `Software Specification Discovery`
 
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+
 **Version :** 2.0  
 **Date :** 2026-12-19  
 **Skill maître :** [`skills/software-specification-discovery/SKILL.md`](../skills/software-specification-discovery/SKILL.md)  
