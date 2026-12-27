@@ -143,3 +143,13 @@ def test_une_empreinte_de_reference_reste_stable() -> None:
 
 
 EXPECTED_V1_HASH = "sha256:5f4ac75d2a652467086046f14829b991fe5609af133d24c76b45dc36d56cf8a6"
+
+
+def test_tous_les_vecteurs_canoniques_argos_concordent() -> None:
+    vectors_path = FIXTURE.parent / "manifest-hash-vectors.json"
+    doc = json.loads(vectors_path.read_text(encoding="utf-8"))
+    vectors = doc["vectors"]
+    assert len(vectors) >= 3
+    for entry in vectors:
+        assert content_hash(entry["manifest"]) == entry["expected_content_hash"], entry["id"]
+
