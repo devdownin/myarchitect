@@ -204,6 +204,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "propose_nfr_candidates",
         "extract_nfr_specs",
         "export_supervision_manifest",
+        "export_rag_corpus",
     },
     "exec": {
         "server_info",

@@ -120,6 +120,7 @@ IMPLEMENTED_TOOLS = [
     "generate_application_dossier",
     "generate_daa",
     "generate_dex",
+    "export_rag_corpus",
     "build_project_dossier",
     "bootstrap_spec_workspace",
     "export_spec_artifacts",
@@ -933,6 +934,39 @@ def register_tools(
         try:
             return generate_dex(source_path, output_dir, ref=ref, project_name=project_name, data_path=data_path,
                                 extra_excludes=extra_excludes or (), formats=formats)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="export_rag_corpus",
+        description=(
+            "Exporte les livrables Markdown d'audit-output (DEX, DAT, DAA, specs, ADR) vers "
+            "`<output_dir>/<component_id>/` avec frontmatter YAML canonique `argos-rag-doc/v1` "
+            "prêt pour la synchronisation Argos RAG."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def export_rag_corpus_tool(
+        audit_dir: str,
+        output_dir: str | None = None,
+        source_path: str | None = None,
+        component_id: str | None = None,
+        system: str | None = None,
+        owner: str | None = None,
+        commit: str | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.common.rag_export import export_rag_corpus
+
+        try:
+            return export_rag_corpus(
+                audit_dir,
+                output_dir=output_dir,
+                source_path=source_path,
+                component_id=component_id,
+                system=system,
+                owner=owner,
+                commit=commit,
+            )
         except AuditError as exc:
             return exc.to_dict()
 

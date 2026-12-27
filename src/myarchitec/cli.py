@@ -1347,6 +1347,19 @@ def main(argv: list[str] | None = None) -> int:
                        help="Fichier où écrire les événements, une ligne `component_id<TAB>json` (kafka-console-producer).")
     p_pub.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_rag = sub.add_parser(
+        "rag-export",
+        help="Exporte les livrables Markdown d'audit-output avec frontmatter Argos RAG (`argos-rag-doc/v1`) par component_id.",
+    )
+    p_rag.add_argument("audit_dir", help="Dossier d'audit généré par Argos Architect (contenant dex/, dat/, daa/, specs/…).")
+    p_rag.add_argument("--source", default=None, help="Dépôt source contenant `catalog-info.yaml` (et le commit Git).")
+    p_rag.add_argument("--out", default=None, help="Dossier racine de sortie (défaut : <audit_dir>/rag).")
+    p_rag.add_argument("--component-id", default=None, help="Identifiant du composant (sinon lu depuis catalog-info.yaml ou manifeste).")
+    p_rag.add_argument("--system", default=None, help="Système Backstage/Argos (optionnel).")
+    p_rag.add_argument("--owner", default=None, help="Équipe propriétaire (optionnel).")
+    p_rag.add_argument("--commit", default=None, help="SHA de commit explicite (sinon lu via git rev-parse HEAD).")
+    p_rag.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     p_sexp = sub.add_parser(
         "spec-export",
         help="Exporte OpenAPI 3.1, Structurizr DSL, FINOS CALM (`calm.json`) et/ou Backstage TechDocs (`techdocs/`).",
@@ -2103,6 +2116,34 @@ def main(argv: list[str] | None = None) -> int:
                 detail = entry.get("reason") or f"{entry['location']} (signature : {entry.get('signature')})"
                 print(f"- {entry.get('component_id') or entry['file']} : {entry['status']} — {detail}")
         return 1 if published["refused"] else 0
+
+    if args.command == "rag-export":
+        from myarchitec.common.rag_export import export_rag_corpus
+
+        try:
+            exported = export_rag_corpus(
+                args.audit_dir,
+                output_dir=args.out,
+                source_path=args.source,
+                component_id=args.component_id,
+                system=args.system,
+                owner=args.owner,
+                commit=args.commit,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur : {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(exported, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Export Argos RAG ({exported['component_id']} @ {exported['commit']}) : "
+                f"{exported['exported_count']} document(s) exporté(s), {exported['removed_count']} retiré(s) -> {exported['output_dir']}"
+            )
+        return 0
 
     if args.command == "kafka-landscape":
         from myarchitec.repo_mcp.kafka_landscape import extract_kafka_landscape
