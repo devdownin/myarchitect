@@ -1,6 +1,6 @@
 # Argos Architect — De votre code source à une architecture gouvernée, prouvée et vivante
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
 
 **Site web :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/) · **Code source :** [github.com/devdownin/myarchitect](https://github.com/devdownin/myarchitect) · **Supervision ARGOS :** [devdownin.github.io/Argos](https://devdownin.github.io/Argos/) · **Miroir GHCR :** `ghcr.io/devdownin/myarchitect` · **Licence :** AGPL v3
 

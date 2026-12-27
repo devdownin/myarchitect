@@ -1,6 +1,6 @@
 # Guide d'intégration — Gemini, Claude, ChatGPT, Codex & `kex-anharness`
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect**
+> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
 
 Ce guide explique comment brancher les skills [`software-architecture-audit`](../skills/software-architecture-audit/SKILL.md) et [`software-specification-discovery`](../skills/software-specification-discovery/SKILL.md) (avec les 6 skills `spec-*`) ainsi que les serveurs MCP `myarchitec` dans **Gemini (Gemini CLI & Antigravity)**, **Claude (Claude Code, Claude Desktop & Projects)**, **ChatGPT (Streamable HTTP & Custom GPT)**, **OpenAI Codex CLI** et **`kex-anharness`**.
 
