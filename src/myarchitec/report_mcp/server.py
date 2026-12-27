@@ -120,6 +120,7 @@ IMPLEMENTED_TOOLS = [
     "generate_application_dossier",
     "generate_daa",
     "generate_dex",
+    "export_rag_corpus",
     "build_project_dossier",
     "bootstrap_spec_workspace",
     "export_spec_artifacts",
