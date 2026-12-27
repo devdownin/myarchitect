@@ -164,7 +164,7 @@ def test_le_toolset_essentiel_couvre_les_competences() -> None:
     essential = TOOLSET_GROUPS["essential"]
     assert essential <= names and cited | set(KEX_DECISION_TOOLS) <= essential
     compose = (ROOT / "docker-compose.kex-anharness.yml").read_text(encoding="utf-8")
-    assert "${MYARCHITEC_TOOLSETS:-essential}" in compose
+    assert "${MYARCHITEC_TOOLSETS:-essential,argos,kafka}" in compose
 
 
 def test_contrats_alleges_et_null_toujours_accepte(big: Path) -> None:
