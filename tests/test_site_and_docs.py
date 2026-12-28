@@ -59,6 +59,7 @@ def test_markdown_relative_links_are_valid() -> None:
     link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
     md_files = [
         ROOT / "README.md",
+        ROOT / "README.fr.md",
         *sorted((ROOT / "docs").glob("*.md")),
         *sorted((ROOT / "skills").rglob("*.md")),
     ]
@@ -77,7 +78,7 @@ def test_markdown_relative_links_are_valid() -> None:
 def test_docker_commands_use_a_published_image() -> None:
     """``devdownin/myarchitect`` n'existe pas sur Docker Hub : sans registre, l'image est ``compagnonsdudev/myarchitect``."""
     root = Path(__file__).resolve().parent.parent
-    for rel in ("docs/DOCKERHUB.md", "README.md", "site/index.html", "docs/integration-clients.md"):
+    for rel in ("docs/DOCKERHUB.md", "README.md", "README.fr.md", "site/index.html", "docs/integration-clients.md"):
         text = (root / rel).read_text(encoding="utf-8")
         assert not re.search(r"(?<![\w./-])devdownin/myarchitect:", text), rel
     assert "compagnonsdudev/myarchitect:latest" in (root / "docs" / "DOCKERHUB.md").read_text(encoding="utf-8")
