@@ -21,7 +21,7 @@ from .answers import ANSWERS_FILENAME, DEFAULT_VALIDITY_DAYS, AnswerBook, merge_
 from .application_story import Story, load_story, outdated
 from .code_notes import CodeNote, current_notes, load_notes
 from .errors import AuditError, ErrorCode
-from .evidence_links import EvidenceLinker, build_linker
+from .evidence_links import CompositeEvidenceLinker, EvidenceLinker, build_linker
 from .exclusions import project_excludes
 from .models import SourceKind
 from .workspace import IsolatedWorkspace, is_git_remote_url, resolve_source
@@ -30,6 +30,7 @@ CONFIG_FILENAME = "myarchitec.yml"
 PROJECTS_DIR = "projets"
 PLACES_FILENAME = "application-map.json"
 _MAX_LOGO = 2 * 1024 * 1024
+_OVERRIDE_LINKER: ContextVar[EvidenceLinker | CompositeEvidenceLinker | None] = ContextVar("override_linker", default=None)
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class ProjectConfig:
     """Réglages lus dans ``myarchitec.yml``. Une option de la ligne de commande l'emporte toujours."""
 
     project_name: str | None = None
+    application: str | None = None
     profile: str | None = None
     audience: str | None = None
     packs: tuple[str, ...] = ()
@@ -54,6 +56,7 @@ CONFIG_TEMPLATE = """# Réglages d'Argos Architect pour ce dépôt. Tout est fac
 version: 1
 
 # project_name: Commandes            # nom affiché dans les documents
+# application: facturation           # nom d'application partagé entre plusieurs dépôts (sinon catalog-info.yaml spec.system)
 # profile: full                      # full (audit, DAA, DAT, DEX) | docs (DAA, DAT, DEX) | express (synthèse CODIR)
 # packs: [auto]                      # référentiels d'audit ; `myarchitec packs` les liste
 # audience: full                     # full | executive
@@ -265,7 +268,19 @@ def load_project(source: str | Path, *, ref: str | None = None, output_dirs: Seq
     else:
         root = Path(str(descriptor.resolved_root))
         fill(root, local.resolve() if local else root, ref)
+    if (override := _OVERRIDE_LINKER.get()) is not None:
+        ctx.linker = override
     return ctx
+
+
+@contextmanager
+def use_evidence_linker(linker: EvidenceLinker | CompositeEvidenceLinker | None) -> Iterator[None]:
+    """Remplace le générateur de liens de preuves dans le contexte courant (workspace multi-dépôts)."""
+    token = _OVERRIDE_LINKER.set(linker)
+    try:
+        yield
+    finally:
+        _OVERRIDE_LINKER.reset(token)
 
 
 @contextmanager
@@ -287,4 +302,4 @@ def use_project(source: str | Path, *, ref: str | None = None, output_dirs: Sequ
 
 
 __all__ = ["ANSWERS_FILENAME", "CONFIG_FILENAME", "CONFIG_TEMPLATE", "ProjectConfig", "PLACES_FILENAME", "PROJECTS_DIR", "ProjectContext", "current_project", "load_project", "parse_config",
-           "use_project"]
+           "use_evidence_linker", "use_project"]

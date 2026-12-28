@@ -670,9 +670,61 @@ def inspect_source_target(source_path: str) -> dict[str, Any]:
     }
 
 
+def _is_applications_manifest_file(raw: str | Path | None) -> bool:
+    if raw is None:
+        return False
+    text = str(raw).strip()
+    if not text or is_git_remote_url(text):
+        return False
+    p = Path(text).expanduser()
+    if not (p.is_file() and p.suffix.lower() in (".yml", ".yaml")):
+        return False
+    try:
+        import yaml
+
+        loaded = yaml.safe_load(p.read_text(encoding="utf-8-sig"))
+    except (OSError, Exception):  # noqa: BLE001
+        return p.name == "myarchitec.applications.yml"
+    return isinstance(loaded, dict) and "applications" in loaded
+
+
+def _resolve_single_application_cli(
+    *,
+    source: str | None,
+    applications_file: str | None,
+    sources: list[str] | tuple[str, ...],
+    app_name: str | None,
+    token_env: str | None,
+):
+    from myarchitec.common.application_scope import resolve_applications
+
+    manifest_file = applications_file
+    effective_source = source
+    if manifest_file is None and _is_applications_manifest_file(effective_source):
+        manifest_file = effective_source
+        effective_source = None
+    specs = resolve_applications(
+        source_path=effective_source,
+        applications_file=manifest_file,
+        sources=sources,
+        app_name=app_name,
+        token_env=token_env,
+        include_singletons=True,
+    )
+    if not specs:
+        raise AuditError(ErrorCode.INVALID_INPUT, "Aucune application résolue avec ces paramètres.")
+    if len(specs) > 1:
+        names = ", ".join(s.name for s in specs)
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"Plusieurs applications trouvées ({names}) : précisez `--app <nom>`.",
+        )
+    return specs[0]
+
+
 @resolve_sources_once()
 def run_analyze(
-    source_path: str,
+    source_path: str | None = ".",
     *,
     output_dir: str | Path | None = None,
     profile: Literal["auto", "full", "express", "docs", "portfolio"] | None = None,
@@ -687,6 +739,10 @@ def run_analyze(
     fresh: bool = False,
     previous: str | Path | None = None,
     progress: Callable[[str], None] | None = None,
+    applications_file: str | Path | None = None,
+    app_name: str | None = None,
+    sources: list[str] | tuple[str, ...] = (),
+    token_env: str | None = None,
 ) -> dict[str, Any]:
     """Point d'entrée unique (`analyze`) : détecte la cible et génère le dossier complet adapté.
 
@@ -694,22 +750,103 @@ def run_analyze(
     aussi les documents de spécification (01 à 03). Sans lui, seul le registre ``specs/spec-registry.json`` est tenu à
     jour : le graphe et la détection ``STALE`` en dépendent. ``fresh`` repart de zéro, sans reprendre les saisies.
     """
-    diag = inspect_source_target(source_path)
+    eff_manifest = applications_file
+    eff_source = source_path
+    if eff_manifest is None and _is_applications_manifest_file(eff_source):
+        eff_manifest = eff_source
+        eff_source = None
+
+    # Mode application multi-dépôts direct : 1 DAA + 1 DAT + 1 DEX par application uniquement.
+    if profile != "portfolio" and (eff_manifest is not None or sources or app_name):
+        from myarchitec.application_docs import generate_application_suite
+        from myarchitec.common.application_scope import application_slug, resolve_applications
+
+        specs = resolve_applications(
+            source_path=eff_source,
+            applications_file=eff_manifest,
+            sources=sources,
+            app_name=app_name,
+            token_env=token_env,
+            include_singletons=True,
+        )
+        if not specs:
+            raise AuditError(ErrorCode.INVALID_INPUT, "Aucune application résolue.")
+        if len(specs) == 1:
+            spec = specs[0]
+            out = Path(output_dir).expanduser().resolve() if output_dir is not None else (Path("./audit-output") / application_slug(spec.name)).resolve()
+            suite = generate_application_suite(spec, out, strict_mode=strict)
+            fill_toc_page_numbers(out.rglob("*.docx"))
+            res_single: dict[str, Any] = {
+                "source": str(eff_manifest or eff_source or ", ".join(sources)),
+                "detected": {
+                    "exists": True,
+                    "kind": "application_multi_repo",
+                    "label": f"Application multi-dépôts ({spec.title} · {len(spec.services)} service(s))",
+                },
+                "profile": "application",
+                "output_dir": str(out),
+                "application": suite["application"],
+                "daa": suite["daa"],
+                "dat": suite["dat"],
+                "dex": suite["dex"],
+                "artifacts": suite["artifacts"],
+                "primary_html": suite["primary_html"],
+                "notes": [],
+            }
+            if open_browser and res_single.get("primary_html"):
+                _open_in_browser(Path(res_single["primary_html"]))
+            return res_single
+
+        out = Path(output_dir).expanduser().resolve() if output_dir is not None else (Path("./audit-output") / "_applications").resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        suites: list[dict[str, Any]] = []
+        notes_multi: list[str] = []
+        for idx, spec in enumerate(specs, 1):
+            if progress:
+                progress(f"Application {idx}/{len(specs)} : {spec.title} ({len(spec.services)} service(s))")
+            app_out = out / "applications" / application_slug(spec.name)
+            suites.append(generate_application_suite(spec, app_out, strict_mode=strict))
+        fill_toc_page_numbers(out.rglob("*.docx"))
+        primary = next((s.get("primary_html") for s in suites if s.get("primary_html")), None)
+        res_multi: dict[str, Any] = {
+            "source": str(eff_manifest or eff_source or ""),
+            "detected": {
+                "exists": True,
+                "kind": "applications_manifest",
+                "label": f"{len(suites)} application(s) déclarée(s) (1 DAA · 1 DAT · 1 DEX par application)",
+            },
+            "profile": "applications",
+            "output_dir": str(out),
+            "application_docs": suites,
+            "artifacts": {s["application"]["slug"]: s["artifacts"] for s in suites},
+            "primary_html": primary,
+            "notes": notes_multi,
+        }
+        if open_browser and primary:
+            _open_in_browser(Path(primary))
+        return res_multi
+
+    effective_target = eff_source or "."
+    diag = inspect_source_target(effective_target)
     if not diag["exists"]:
         raise AuditError(ErrorCode.INVALID_INPUT, diag["label"])
     if profile == "portfolio" or profile in (None, "auto") and diag["kind"] == "portfolio_dir":
-        return _analyze(source_path, diag, ProjectConfig(), output_dir=output_dir, profile="portfolio", audience=audience or "full", ref=ref,
-                        packs=packs, allow_exec=allow_exec, strict=strict, open_browser=open_browser, with_specs=bool(with_specs), fresh=fresh,
-                        progress=progress)
+        return _analyze(
+            effective_target, diag, ProjectConfig(), output_dir=output_dir, profile="portfolio", audience=audience or "full", ref=ref,
+            packs=packs, allow_exec=allow_exec, strict=strict, open_browser=open_browser, with_specs=bool(with_specs), fresh=fresh,
+            progress=progress, applications_file=eff_manifest, token_env=token_env,
+        )
     out = Path(output_dir).expanduser() if output_dir is not None else Path("./audit-output") / diag["suggested_subdir"]
-    with use_project(source_path, ref=ref, output_dirs=(out,), answers_path=answers_path) as project:
+    with use_project(effective_target, ref=ref, output_dirs=(out,), answers_path=answers_path) as project:
         cfg = project.config
         return _analyze(
-            source_path, diag, cfg, output_dir=output_dir, ref=ref, allow_exec=allow_exec, strict=strict, open_browser=open_browser, fresh=fresh, previous=previous,
+            effective_target, diag, cfg, output_dir=output_dir, ref=ref, allow_exec=allow_exec, strict=strict, open_browser=open_browser, fresh=fresh, previous=previous,
             profile=profile or cfg.profile or "auto",  # type: ignore[arg-type]
             audience=audience or cfg.audience or "full",  # type: ignore[arg-type]
             packs=packs or ",".join(cfg.packs) or None,
-            with_specs=bool(cfg.with_specs) if with_specs is None else with_specs)
+            with_specs=bool(cfg.with_specs) if with_specs is None else with_specs,
+            applications_file=eff_manifest, token_env=token_env,
+        )
 
 
 def _analyze(
@@ -729,7 +866,10 @@ def _analyze(
     fresh: bool,
     previous: str | Path | None = None,
     progress: Callable[[str], None] | None = None,
+    applications_file: str | Path | None = None,
+    token_env: str | None = None,
 ) -> dict[str, Any]:
+    from myarchitec.application_docs import generate_application_suite
     from myarchitec.daa import generate_daa
     from myarchitec.dat import generate_dat
     from myarchitec.dex import generate_dex
@@ -771,11 +911,36 @@ def _analyze(
             return run_analyze(str(repo), output_dir=folder, profile="full", audience=audience, packs=packs, allow_exec=allow_exec,
                                strict=strict, with_specs=with_specs or None, fresh=fresh)
 
-        port = analyze_portfolio(source_path, out, analyze=analyze_project, progress=progress)
+        def analyze_member_repo(repo: Path, folder: Path) -> dict[str, Any]:
+            # Dépôt rattaché à une application multi-dépôts : audit technique seul (le DAA/DAT/DEX est unique au niveau application).
+            pre = run_pre_audit(
+                source_path=str(repo),
+                output_dir=folder,
+                allow_exec=allow_exec,
+                packs=packs or "auto",
+                render_report=True,
+                audience=audience,
+            )
+            return {"notes": pre.get("limitations") or []}
+
+        def analyze_app(spec: Any, folder: Path) -> dict[str, Any]:
+            return generate_application_suite(spec, folder, strict_mode=strict)
+
+        port = analyze_portfolio(
+            source_path,
+            out,
+            analyze=analyze_project,
+            analyze_application=analyze_app,
+            analyze_member=analyze_member_repo,
+            applications_file=applications_file,
+            token_env=token_env,
+            progress=progress,
+        )
         result["kafka_landscape"] = port["kafka"].get("summary")
         result["system_landscape"] = port["system"].get("summary")
         result["artifacts"] = port["artifacts"]
         result["projects"] = port["projects"]
+        result["application_docs"] = port.get("application_docs") or []
         result["notes"] += port["notes"]
         result["primary_html"] = port["index"]
     elif effective_profile == "express":
@@ -878,9 +1043,9 @@ def _analyze(
     active = current_project()
     if usage := write_usage(out, active.stale_notes if active else None):
         result["artifacts"]["llm_usage"] = str(usage)
-    # Les Word de chaque projet ont déjà leur sommaire paginé.
-    folders = [out / "kafka", out / "system"] if effective_profile == "portfolio" else [out]
-    fill_toc_page_numbers(p for folder in folders for p in folder.rglob("*.docx"))
+    # Les Word de chaque projet autonome ont déjà leur sommaire paginé.
+    folders = [out / "kafka", out / "system", out / "applications"] if effective_profile == "portfolio" else [out]
+    fill_toc_page_numbers(p for folder in folders if folder.exists() for p in folder.rglob("*.docx"))
     if stale_specs and effective_profile in ("full", "docs"):
         result["notes"] += ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
                            "Relancez avec --with-specs pour la mettre à jour."]
@@ -995,18 +1160,22 @@ def main(argv: list[str] | None = None) -> int:
 
     p_an = sub.add_parser(
         "analyze",
-        help="Point d'entrée unique : détecte la cible (dépôt ou portefeuille) et génère le dossier complet.",
+        help="Point d'entrée unique : détecte la cible (dépôt, application multi-dépôts ou portefeuille) et génère le dossier complet.",
     )
-    p_an.add_argument("source", nargs="?", default=".", help="Chemin local (dépôt ou dossier multi-dépôts) ou URL Git (défaut : dossier courant).")
+    p_an.add_argument("source", nargs="?", default=None, help="Chemin local (dépôt, dossier multi-dépôts ou manifeste myarchitec.applications.yml) ou URL Git (défaut : dossier courant).")
     p_an.add_argument("--out", default=None, help="Dossier de sortie (défaut: ./audit-output/<projet>).")
     p_an.add_argument(
         "--profile",
         choices=["auto", "full", "express", "docs", "portfolio"],
         default=None,
-        help="auto (défaut), full (Audit+DAA+DAT+DEX+Dossier), express (CODIR rapide), docs (DAA+DAT+DEX), portfolio (dossier multi-dépôts : tous les documents de chaque projet et vues transverses).",
+        help="auto (défaut), full (Audit+DAA+DAT+DEX+Dossier), express (CODIR rapide), docs (DAA+DAT+DEX), portfolio (dossier multi-dépôts : 1 DAA/DAT/DEX par application et vues transverses).",
     )
     p_an.add_argument("--audience", choices=["full", "executive"], default=None, help="Format du Word d'audit (défaut : full).")
     p_an.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_an.add_argument("--applications", default=None, metavar="FICHIER", help="Manifeste YAML (myarchitec.applications.yml) listant les dépôts d'une ou plusieurs applications.")
+    p_an.add_argument("--app", default=None, metavar="NOM", help="Nom de l'application cible à documenter (1 DAA, 1 DAT et 1 DEX consolidés).")
+    p_an.add_argument("--source", dest="sources", action="append", default=[], metavar="DEPOT", help="Dépôt membre d'une application multi-dépôts (répétable ; accepte `source@ref`).")
+    p_an.add_argument("--token-env", default=None, metavar="VAR", help="Nom de la variable d'environnement portant le jeton Git (HTTPS privé ; jamais la valeur en clair).")
     p_an.add_argument("--packs", default=None, help="Packs YAML (défaut: auto).")
     p_an.add_argument("--allow-exec", action="store_true", help="Active les outils externes isolés.")
     p_an.add_argument("--strict", action="store_true", help="Active le mode strict Auto-DAT.")
@@ -1018,6 +1187,18 @@ def main(argv: list[str] | None = None) -> int:
     p_an.add_argument("--fresh", action="store_true", help="Repart de zéro : ne reprend pas les saisies de l'audit précédent.")
     p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
     p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_apps = sub.add_parser(
+        "apps",
+        help="Liste les applications résolues et leurs dépôts/services (manifeste, --source, métadonnées ou regroupement).",
+    )
+    p_apps.add_argument("source", nargs="?", default=None, help="Dossier portefeuille local ou manifeste myarchitec.applications.yml (défaut : dossier courant).")
+    p_apps.add_argument("--applications", default=None, metavar="FICHIER", help="Manifeste YAML (myarchitec.applications.yml) à lire.")
+    p_apps.add_argument("--app", default=None, metavar="NOM", help="Filtre sur une application précise.")
+    p_apps.add_argument("--source", dest="sources", action="append", default=[], metavar="DEPOT", help="Dépôt membre (répétable ; accepte `source@ref`).")
+    p_apps.add_argument("--token-env", default=None, metavar="VAR", help="Nom de variable d'environnement portant le jeton Git.")
+    p_apps.add_argument("--include-singletons", action="store_true", help="Inclut aussi les dépôts autonomes (applications à 1 seul dépôt).")
+    p_apps.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
     p_init = sub.add_parser("init", help="Crée `myarchitec.yml` (réglages du projet) à la racine d'un dépôt.")
     p_init.add_argument("path", nargs="?", default=".", help="Racine du dépôt (défaut : dossier courant).")
@@ -1278,9 +1459,13 @@ def main(argv: list[str] | None = None) -> int:
         "daa",
         help="Dossier d'architecture applicative : domaines, composants, modèle de données, interfaces, flux et questions.",
     )
-    p_daa.add_argument("source", help="Chemin local, URL Git ou manifeste spec-workspace.yml/.json.")
+    p_daa.add_argument("source", nargs="?", default=None, help="Chemin local, URL Git ou manifeste myarchitec.applications.yml / spec-workspace.yml.")
     p_daa.add_argument("--out", default="./audit-output/daa", help="Dossier de sortie (daa.html, daa.md, daa.docx, daa-knowledge.json).")
     p_daa.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_daa.add_argument("--applications", default=None, metavar="FICHIER", help="Manifeste YAML (myarchitec.applications.yml) listant les dépôts de l'application.")
+    p_daa.add_argument("--app", default=None, metavar="NOM", help="Nom de l'application cible à consolider en un unique DAA.")
+    p_daa.add_argument("--source", dest="sources", action="append", default=[], metavar="DEPOT", help="Dépôt membre de l'application (répétable ; accepte `source@ref`).")
+    p_daa.add_argument("--token-env", default=None, metavar="VAR", help="Nom de la variable d'environnement portant le jeton Git.")
     p_daa.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
     p_daa.add_argument("--formats", default=None, help="Formats à écrire (défaut : md,json,docx,html).")
     p_daa.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
@@ -1289,10 +1474,14 @@ def main(argv: list[str] | None = None) -> int:
         "dex",
         help="Dossier d'exploitation (DEX-STD-001) : faits du dépôt et données de myarchitec.dex.yml, note et points bloquants.",
     )
-    p_dex.add_argument("source", help="Chemin local ou URL Git.")
+    p_dex.add_argument("source", nargs="?", default=None, help="Chemin local, URL Git ou manifeste myarchitec.applications.yml.")
     p_dex.add_argument("--out", default="./audit-output/dex", help="Dossier de sortie (dex.html, dex.docx, dex.md, dex-knowledge.json).")
     p_dex.add_argument("--data", default=None, help="Données d'exploitation (défaut : myarchitec.dex.yml du dépôt, puis du dossier de sortie).")
     p_dex.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_dex.add_argument("--applications", default=None, metavar="FICHIER", help="Manifeste YAML (myarchitec.applications.yml) listant les dépôts de l'application.")
+    p_dex.add_argument("--app", default=None, metavar="NOM", help="Nom de l'application cible à consolider en un unique DEX.")
+    p_dex.add_argument("--source", dest="sources", action="append", default=[], metavar="DEPOT", help="Dépôt membre de l'application (répétable ; accepte `source@ref`).")
+    p_dex.add_argument("--token-env", default=None, metavar="VAR", help="Nom de la variable d'environnement portant le jeton Git.")
     p_dex.add_argument("--project-name", default=None, help="Nom affiché dans le dossier.")
     p_dex.add_argument("--formats", default=None, help="Formats à écrire (défaut : md,json,docx,html).")
     p_dex.add_argument("--fail-on-blocking", action="store_true", help="Code de sortie 2 s'il reste une non-conformité bloquante.")
@@ -1450,10 +1639,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     dat_sub = p_dat.add_subparsers(dest="dat_action", required=True)
 
-    p_dat_gen = dat_sub.add_parser("generate", help="Génère un DAT arc42 qualifié (MD/HTML/Word/JSON) depuis le dépôt ou un instantané.")
-    p_dat_gen.add_argument("source", nargs="?", default=".", help="Chemin local ou URL Git (ignoré si --from-snapshot).")
+    p_dat_gen = dat_sub.add_parser("generate", help="Génère un DAT arc42 qualifié (MD/HTML/Word/JSON) depuis le dépôt, une application multi-dépôts ou un instantané.")
+    p_dat_gen.add_argument("source", nargs="?", default=None, help="Chemin local, URL Git ou manifeste myarchitec.applications.yml (ignoré si --from-snapshot).")
     p_dat_gen.add_argument("--out", default="./audit-output/dat", help="Dossier de sortie.")
     p_dat_gen.add_argument("--ref", default=None, help="Branche, tag ou commit cible.")
+    p_dat_gen.add_argument("--applications", default=None, metavar="FICHIER", help="Manifeste YAML (myarchitec.applications.yml) listant les dépôts de l'application.")
+    p_dat_gen.add_argument("--app", default=None, metavar="NOM", help="Nom de l'application cible à consolider en un unique DAT.")
+    p_dat_gen.add_argument("--source", dest="sources", action="append", default=[], metavar="DEPOT", help="Dépôt membre de l'application (répétable ; accepte `source@ref`).")
+    p_dat_gen.add_argument("--token-env", default=None, metavar="VAR", help="Nom de la variable d'environnement portant le jeton Git.")
     p_dat_gen.add_argument("--component-id", default=None, help="Identifiant composant explicite.")
     p_dat_gen.add_argument("--mapping-file", default=None, help="Registre YAML de mappings Git ↔ Déploiement.")
     p_dat_gen.add_argument("--octopus-url", default=None, help="URL de l'instance Octopus Deploy (lecture seule).")
@@ -1572,6 +1765,58 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Réglages créés -> {target}\n- Lancez ensuite : myarchitec analyze {args.path}")
         return 0
 
+    if args.command == "apps":
+        from myarchitec.common.application_scope import resolve_applications
+
+        try:
+            manifest_file = args.applications
+            effective_source = args.source
+            if manifest_file is None and _is_applications_manifest_file(effective_source):
+                manifest_file = effective_source
+                effective_source = None
+            if effective_source is None and manifest_file is None and not args.sources:
+                effective_source = "."
+            specs = resolve_applications(
+                source_path=effective_source,
+                applications_file=manifest_file,
+                sources=args.sources,
+                app_name=args.app,
+                token_env=args.token_env,
+                include_singletons=args.include_singletons,
+            )
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+
+        payload_apps = {
+            "count": len(specs),
+            "applications": [s.as_dict() for s in specs],
+        }
+        if args.json:
+            print(json.dumps(payload_apps, indent=2, ensure_ascii=False))
+        elif not specs:
+            print("Aucune application multi-dépôts détectée (utilisez --include-singletons pour inclure les dépôts autonomes).")
+        else:
+            print(f"{len(specs)} application(s) résolue(s) :")
+            for spec in specs:
+                meta = ", ".join(
+                    p for p in (spec.origin, f"owner={spec.owner}" if spec.owner else None, f"system={spec.system}" if spec.system else None) if p
+                )
+                print(f"- {spec.title} (`{spec.name}`) [{meta}] : {len(spec.services)} service(s)")
+                for svc in spec.services:
+                    ref_s = f"@{svc.ref}" if svc.ref else ""
+                    path_s = f" (subdir={svc.path})" if svc.path else ""
+                    role_s = f" [{svc.role}]" if svc.role else ""
+                    print(f"    • {svc.name}{role_s} -> {svc.source}{ref_s}{path_s}")
+                if spec.deployment_repo:
+                    d = spec.deployment_repo
+                    ref_s = f"@{d.ref}" if d.ref else ""
+                    print(f"    • {d.name} [déploiement] -> {d.source}{ref_s}")
+        return 0
+
     if args.command == "analyze":
         try:
             res_an = run_analyze(
@@ -1589,13 +1834,18 @@ def main(argv: list[str] | None = None) -> int:
                 fresh=args.fresh,
                 previous=args.previous,
                 progress=None if args.json else lambda step: print(f"… {step}", file=sys.stderr, flush=True),
+                applications_file=args.applications,
+                app_name=args.app,
+                sources=args.sources,
+                token_env=args.token_env,
             )
         except AuditError as exc:
             if args.json:
                 print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
             else:
                 print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
-                print(f"- Cible : {inspect_source_target(args.source)['label']}", file=sys.stderr)
+                if args.source:
+                    print(f"- Cible : {inspect_source_target(args.source)['label']}", file=sys.stderr)
             return 1
 
         if args.json:
@@ -1614,9 +1864,17 @@ def main(argv: list[str] | None = None) -> int:
                     files = res_an["artifacts"][key]
                     if files:
                         print(f"- {label} : " + ", ".join(files[f] for f in ("html", "docx") if f in files))
+                if app_docs := res_an.get("application_docs"):
+                    ok_apps = sum(1 for a in app_docs if not a.get("error"))
+                    print(f"- Documents par application (DAA/DAT/DEX) : {ok_apps}/{len(app_docs)} -> {Path(res_an['output_dir']) / 'applications'}")
                 projects = res_an["projects"]
                 done = sum(1 for p in projects if not p["error"])
                 print(f"- Documents par projet : {done} projet(s) terminé(s) sur {len(projects)} -> {Path(res_an['output_dir']) / 'projets'}")
+            elif res_an["profile"] == "application":
+                app = res_an["application"]
+                print(f"- Application consolidée : {app['title']} ({len(app['services'])} dépôt(s)) -> 1 DAA, 1 DAT, 1 DEX")
+            elif res_an["profile"] == "applications":
+                print(f"- Applications consolidées : {len(res_an.get('application_docs') or [])} -> {Path(res_an['output_dir']) / 'applications'}")
             if synthesis := res_an["artifacts"].get("synthesis_docx"):
                 print(f"- Synthèse d'une page : {synthesis}")
             if answers := res_an["artifacts"].get("answers"):
@@ -1781,9 +2039,34 @@ def main(argv: list[str] | None = None) -> int:
                         template_path=args.template,
                         formats=fmts,  # type: ignore[arg-type]
                     )
+                elif args.applications or args.sources or args.app or _is_applications_manifest_file(args.source):
+                    from myarchitec.application_docs import generate_application_dat
+
+                    spec = _resolve_single_application_cli(
+                        source=args.source,
+                        applications_file=args.applications,
+                        sources=args.sources,
+                        app_name=args.app,
+                        token_env=args.token_env,
+                    )
+                    res = generate_application_dat(
+                        spec,
+                        output_dir=args.out,
+                        component_id=args.component_id,
+                        mapping_file=args.mapping_file,
+                        octopus_url=args.octopus_url,
+                        octopus_space=args.octopus_space,
+                        octopus_project=args.octopus_project,
+                        octopus_api_key_env=args.octopus_api_key_env,
+                        octopus_snapshot_path=args.octopus_snapshot,
+                        template_path=args.template,
+                        stale_after_days=args.stale_days,
+                        strict_mode=args.strict,
+                        formats=fmts,
+                    )
                 else:
                     res = generate_dat(
-                        source_path=args.source,
+                        source_path=args.source or ".",
                         output_dir=args.out,
                         ref=args.ref,
                         component_id=args.component_id,
@@ -2189,11 +2472,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "dex":
+        from myarchitec.application_docs import generate_application_dex
         from myarchitec.dex import generate_dex
 
         try:
-            dex = generate_dex(args.source, args.out, ref=args.ref, project_name=args.project_name, data_path=args.data,
-                               formats=None if args.formats is None else [f.strip() for f in args.formats.split(",") if f.strip()])
+            fmts_dex = None if args.formats is None else [f.strip() for f in args.formats.split(",") if f.strip()]
+            if args.applications or args.sources or args.app or _is_applications_manifest_file(args.source):
+                spec = _resolve_single_application_cli(
+                    source=args.source,
+                    applications_file=args.applications,
+                    sources=args.sources,
+                    app_name=args.app,
+                    token_env=args.token_env,
+                )
+                dex = generate_application_dex(spec, args.out, data_path=args.data, formats=fmts_dex)
+            else:
+                if not args.source:
+                    raise AuditError(ErrorCode.INVALID_INPUT, "Un chemin `<source>`, `--source` ou `--applications` est requis.")
+                dex = generate_dex(args.source, args.out, ref=args.ref, project_name=args.project_name, data_path=args.data,
+                                   formats=fmts_dex)
         except AuditError as exc:
             if args.json:
                 print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
@@ -2217,10 +2514,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("data-model", "daa"):
         try:
             if args.command == "daa":
+                from myarchitec.application_docs import generate_application_daa
                 from myarchitec.daa import generate_daa
 
-                daa = generate_daa(args.source, args.out, ref=args.ref, project_name=args.project_name,
-                                   formats=None if args.formats is None else [f.strip() for f in args.formats.split(",") if f.strip()])
+                fmts_daa = None if args.formats is None else [f.strip() for f in args.formats.split(",") if f.strip()]
+                if args.applications or args.sources or args.app or _is_applications_manifest_file(args.source):
+                    spec = _resolve_single_application_cli(
+                        source=args.source,
+                        applications_file=args.applications,
+                        sources=args.sources,
+                        app_name=args.app,
+                        token_env=args.token_env,
+                    )
+                    daa = generate_application_daa(spec, args.out, formats=fmts_daa)
+                else:
+                    if not args.source:
+                        raise AuditError(ErrorCode.INVALID_INPUT, "Un chemin `<source>`, `--source` ou `--applications` est requis.")
+                    daa = generate_daa(args.source, args.out, ref=args.ref, project_name=args.project_name,
+                                       formats=fmts_daa)
             else:
                 from myarchitec.repo_mcp.data_model import extract_data_model
 

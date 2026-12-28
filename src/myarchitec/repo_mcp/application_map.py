@@ -178,15 +178,47 @@ def _declared_groups(folders: Sequence[Path], parts: Sequence[dict[str, Any]]) -
     if path is None:
         return {}
     try:
-        data = (yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}).get("applications")
+        doc = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
+        data = doc.get("applications")
     except (yaml.YAMLError, AttributeError) as exc:
         raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` : YAML invalide.") from exc
-    if not isinstance(data, dict) or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in data.values()):
+    if not isinstance(data, dict):
         raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` attend `applications:`, puis pour chaque nom la liste de ses dépôts.")
     repos = {p["repository"] for p in parts}
-    if unknown := sorted({r.strip("/") for v in data.values() for r in v} - repos):
+    anchor = path.parent.resolve()
+    parsed: dict[str, list[str]] = {}
+    for app_name, raw_val in data.items():
+        if isinstance(raw_val, list) and all(isinstance(x, str) for x in raw_val):
+            items = [x.strip("/") for x in raw_val]
+        elif isinstance(raw_val, dict):
+            raw_services = raw_val.get("services") if raw_val.get("services") is not None else raw_val.get("repositories")
+            if not isinstance(raw_services, list):
+                raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` ({app_name}) : attend une liste `services:`.")
+            items = []
+            for svc in raw_services:
+                src = svc if isinstance(svc, str) else (svc.get("source") or svc.get("repo") or svc.get("url") if isinstance(svc, dict) else None)
+                if not isinstance(src, str) or not src.strip():
+                    raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` ({app_name}) : chaque service attend `source`.")
+                src_clean = src.strip().split("@")[0] if not src.strip().startswith(("git@", "ssh://")) else src.strip()
+                if src_clean.startswith(("https://", "http://", "ssh://", "git://", "file://")) or re.match(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:", src_clean):
+                    continue  # dépôt distant résolu par `application_scope.py`, absent du dossier local
+                cand = Path(src_clean).expanduser()
+                if cand.is_absolute():
+                    try:
+                        rel = cand.resolve().relative_to(anchor).as_posix()
+                    except ValueError:
+                        continue
+                else:
+                    rel = cand.as_posix().lstrip("./").strip("/")
+                if rel:
+                    items.append(rel)
+        else:
+            raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` attend `applications:`, puis pour chaque nom la liste de ses dépôts.")
+        if items:
+            parsed[str(app_name)] = items
+    if unknown := sorted({r for v in parsed.values() for r in v} - repos):
         raise AuditError(ErrorCode.INVALID_INPUT, f"`{APPLICATIONS_FILENAME}` : dépôt(s) inconnu(s) {', '.join(unknown)}. Dépôts trouvés : {', '.join(sorted(repos))}.")
-    return {str(k): [r.strip("/") for r in v] for k, v in data.items()}
+    return parsed
 
 
 def _groups(root: Path, parts: list[dict[str, Any]], links: list[dict[str, Any]], folders: Sequence[Path], label: str) -> list[dict[str, Any]]:

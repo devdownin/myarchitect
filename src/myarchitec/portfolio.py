@@ -81,7 +81,8 @@ def analyze_projects(source: Path, repos: list[Path], out: Path, analyze: Callab
 
 
 def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: list[tuple[str, dict[str, str]]], out: Path,
-                           applications: Sequence[dict[str, Any]] = (), facts: dict[str, dict[str, Any]] | None = None) -> str:
+                           applications: Sequence[dict[str, Any]] = (), facts: dict[str, dict[str, Any]] | None = None,
+                           application_docs: Sequence[dict[str, Any]] = ()) -> str:
     """``facts`` : la fiche de chaque projet (langages, score, verdict…), par nom. Sans JavaScript, la page reste une liste complète."""
     from myarchitec.repo_mcp.landscape_page import DARK_BUTTON, DARK_JS, HTML_STYLE
     from myarchitec.report_mcp.project_views import VIEWS_CSS, VIEWS_JS, views_toolbar
@@ -121,6 +122,23 @@ def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: 
 
     coherence = "".join(f"<tr><td>{links({a['name']: a['files']['html']})}</td><td>{rate(s['stack'])}</td><td>{rate(s['data'])}</td>"
                         f"<td>{sum(x['gaps'] for x in s.values())}</td><td>{sum(x['accepted'] for x in s.values())}</td></tr>" for a, s in measured)
+
+    def _doc_links(files: dict[str, str] | None) -> str:
+        if not files:
+            return "–"
+        picked = {label: files[key] for key, label in (("html", "HTML"), ("docx", "Word"), ("md", "MD")) if files.get(key)}
+        return links(picked) or "–"
+
+    app_rows = "".join(
+        f"<tr><td>{esc(ad['application']['title'])}</td>"
+        f"<td>{esc(', '.join(s['name'] for s in ad['application']['services']))}</td>"
+        f"<td>{esc(ad['application']['origin'])}</td>"
+        f"<td>{_doc_links(ad.get('daa'))}</td>"
+        f"<td>{_doc_links(ad.get('dat'))}</td>"
+        f"<td>{_doc_links(ad.get('dex'))}</td></tr>"
+        for ad in application_docs if not ad.get("error")
+    )
+
     return "\n".join([
         '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
         f"<title>Portefeuille — {esc(source.name)}</title><style>{HTML_STYLE}{VIEWS_CSS}</style></head><body>",
@@ -128,6 +146,8 @@ def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: 
         f'<div class="kpis"><div class="kpi"><b>{len(projects)}</b>projets</div>'
         f'<div class="kpi"><b>{len(projects) - failed}</b>terminés</div><div class="kpi"><b>{failed}</b>en échec</div></div>',
         "<h2>Documents transverses</h2>", f"<ul>{shared}</ul>" if shared else "<p>Aucune vue produite.</p>",
+        "<h2>Documents par application (DAA · DAT · DEX)</h2><table><thead><tr><th>Application</th><th>Services / Dépôts</th>"
+        f"<th>Source</th><th>DAA</th><th>DAT</th><th>DEX</th></tr></thead><tbody>{app_rows}</tbody></table>" if app_rows else "",
         "<h2>Cohérence des applications</h2><table><thead><tr><th>Application</th><th>Versions alignées</th><th>Composants seuls maîtres de leurs données</th>"
         f"<th>Écarts à examiner</th><th>Écarts acceptés</th></tr></thead><tbody>{coherence}</tbody></table>" if coherence else "",
         "<h2>Documents par projet</h2>",
@@ -139,13 +159,21 @@ def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: 
 
 
 def analyze_portfolio(source_path: str | Path, output_dir: str | Path, *, analyze: Callable[[Path, Path], dict[str, Any]],
+                      analyze_application: Callable[[Any, Path], dict[str, Any]] | None = None,
+                      analyze_member: Callable[[Path, Path], dict[str, Any]] | None = None,
+                      applications_file: str | Path | None = None,
+                      token_env: str | None = None,
                       progress: Progress | None = None) -> dict[str, Any]:
-    """Produit les vues transverses, le dossier de chaque projet et ``index.html``.
+    """Produit les vues transverses, les documents par application (1 DAA/DAT/DEX) et le dossier de chaque projet.
 
-    ``analyze(projet, dossier de sortie)`` produit le dossier d'un projet. La première erreur n'est levée que si rien
-    n'a pu être produit.
+    ``analyze(projet, dossier de sortie)`` produit le dossier d'un projet autonome. Lorsque
+    ``analyze_application`` est fourni, chaque application multi-dépôts reçoit un unique DAA, DAT et
+    DEX sous ``applications/<slug>/`` et ses dépôts membres utilisent ``analyze_member`` (audit seul,
+    sans doublonner DAA/DAT/DEX).
     """
-    from myarchitec.application_dossier import generate_application_dossiers
+    from myarchitec.application_dossier import APPLICATIONS_DIR, generate_application_dossiers
+    from myarchitec.common.application_scope import application_slug, resolve_applications
+    from myarchitec.common.workspace import is_git_remote_url
     from myarchitec.repo_mcp.kafka_landscape import SKIP_DIRS, discover_repositories, extract_kafka_landscape
     from myarchitec.repo_mcp.system_landscape import extract_system_landscape
     from myarchitec.report_mcp.studio_gallery import scan_reports_gallery
@@ -176,9 +204,43 @@ def analyze_portfolio(source_path: str | Path, output_dir: str | Path, *, analyz
     system = view("Vue transverse système", lambda: extract_system_landscape(sources=[str(source)], output_dir=out / "system", discover=True))
     # Avant les projets : chacun y lit sa place dans l'ensemble.
     apps = view("Dossier d'application", lambda: generate_application_dossiers(source, out)).get("applications") or []
-    projects = analyze_projects(source, repos, out, analyze, progress)
+
+    # 1 DAA, 1 DAT et 1 DEX consolidés par application multi-dépôts.
+    application_docs: list[dict[str, Any]] = []
+    grouped_repos: set[Path] = set()
+    if analyze_application is not None:
+        resolved_specs = resolve_applications(
+            source,
+            applications_file=applications_file,
+            token_env=token_env,
+            include_singletons=False,
+        )
+        for spec in resolved_specs:
+            if len(spec.all_sources) < 2 and applications_file is None:
+                continue
+            app_out = out / APPLICATIONS_DIR / application_slug(spec.name)
+            if progress:
+                progress(f"Application {spec.title} ({len(spec.services)} service(s)) : DAA, DAT, DEX")
+            try:
+                app_res = analyze_application(spec, app_out)
+                application_docs.append(app_res)
+                for svc in spec.all_sources:
+                    if not is_git_remote_url(svc.source):
+                        grouped_repos.add(Path(svc.source).expanduser().resolve())
+            except Exception as exc:  # noqa: BLE001
+                err_msg = _reason(exc)
+                errors.append(exc)
+                notes.append(f"Application `{spec.name}` : échec DAA/DAT/DEX ({err_msg})")
+                application_docs.append({"application": spec.as_dict(), "output_dir": str(app_out), "error": err_msg})
+
+    def dispatch_project(repo: Path, folder: Path) -> dict[str, Any]:
+        if analyze_member is not None and repo.resolve() in grouped_repos:
+            return analyze_member(repo, folder)
+        return analyze(repo, folder)
+
+    projects = analyze_projects(source, repos, out, dispatch_project, progress)
     failed = [p for p in projects if p["error"]]
-    if errors and not kafka and not system and len(failed) == len(projects):
+    if errors and not kafka and not system and not application_docs and len(failed) == len(projects):
         raise errors[0]
     for p in projects:
         notes += [f"`{p['name']}` : {note}" for note in p["notes"]]
@@ -192,10 +254,11 @@ def analyze_portfolio(source_path: str | Path, output_dir: str | Path, *, analyz
     views = [(f"Application {a['name']} ({len(a['repositories'])} dépôts)", {"HTML": a["files"]["html"], "Word": a["files"]["docx"]}) for a in apps] + views
     prefix = f"{PROJECTS_DIR}/"
     facts = {p["rel_dir"].removeprefix(prefix): p for p in scan_reports_gallery(out) if p["rel_dir"].startswith(prefix)}
-    page = render_portfolio_index(source, projects, views, out, apps, facts)
+    page = render_portfolio_index(source, projects, views, out, apps, facts, application_docs=application_docs)
     if leak := html_secret_error(page, INDEX_FILENAME):
         raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
     index = out / INDEX_FILENAME
     index.write_text(page, encoding="utf-8")
     return {"index": str(index), "projects": projects, "notes": notes, "kafka": kafka, "system": system, "applications": apps,
+            "application_docs": application_docs,
             "artifacts": {"kafka": kafka_files, "system": system_files}}

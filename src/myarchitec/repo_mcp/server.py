@@ -75,6 +75,7 @@ IMPLEMENTED_TOOLS = [
     "get_reading_plan",
     "get_story_brief",
     "system_landscape",
+    "list_application_repositories",
 ]
 
 
@@ -790,6 +791,42 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 res["report_urls"] = urls
             await emit_mcp_progress(ctx, 2, 2, "Cartographie multi-dépôts terminée.")
             return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="list_application_repositories",
+        description=(
+            "Liste les applications et leurs dépôts/services constitutifs selon la cascade à 4 niveaux "
+            "(`myarchitec.applications.yml` v1/v2 → `sources` explicites → `myarchitec.yml#application` / "
+            "Backstage `catalog-info.yaml#spec.system` → échanges inter-dépôts). Permet de vérifier le "
+            "périmètre avant de générer un unique DAA, DAT et DEX par application."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def list_application_repositories_tool(
+        source_path: str | None = None,
+        applications_file: str | None = None,
+        sources: list[str] | None = None,
+        application_name: str | None = None,
+        token_env: str | None = None,
+        include_singletons: bool = True,
+    ) -> dict[str, Any]:
+        from myarchitec.common.application_scope import resolve_applications
+
+        try:
+            apps = resolve_applications(
+                source_path=source_path,
+                applications_file=applications_file,
+                sources=sources or (),
+                app_name=application_name,
+                token_env=token_env,
+                include_singletons=include_singletons,
+            )
+            return {
+                "applications_count": len(apps),
+                "applications": [a.as_dict() for a in apps],
+            }
         except AuditError as exc:
             return exc.to_dict()
 

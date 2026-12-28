@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -21,6 +22,7 @@ from .models import SourceDescriptor, SourceKind
 REMOTE_URL_PREFIXES = ("https://", "http://", "ssh://", "git://", "file://")
 SCP_GIT_RE = re.compile(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:.+")
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+ENV_VAR_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 
 
 def is_git_remote_url(target: str | Path) -> bool:
@@ -33,15 +35,74 @@ def is_git_remote_url(target: str | Path) -> bool:
     return False
 
 
+def split_source_ref(raw: str) -> tuple[str, str | None]:
+    """Découpe ``source@ref`` sans casser ``git@host:org/repo.git`` ni ``ssh://user@host/repo``."""
+    text = raw.strip()
+    if "@" not in text:
+        return text, None
+    # Ignore l'éventuel `user@` d'une URL (`ssh://user@host/...`, `https://user@host/...`) ou SCP (`git@host:...`).
+    search_from = 0
+    if "://" in text:
+        scheme_end = text.index("://") + 3
+        path_start = text.find("/", scheme_end)
+        if path_start == -1:
+            return text, None
+        search_from = path_start + 1
+    elif SCP_GIT_RE.match(text):
+        colon_idx = text.find(":")
+        search_from = colon_idx + 1 if colon_idx != -1 else 0
+    at_idx = text.rfind("@", search_from)
+    if at_idx <= search_from:
+        return text, None
+    location, ref = text[:at_idx].strip(), text[at_idx + 1 :].strip()
+    return (location, ref) if location and ref else (text, None)
+
+
+def _read_git_token(token_env: str | None, url: str) -> str | None:
+    if not token_env:
+        return None
+    name = token_env.strip()
+    if not ENV_VAR_NAME_RE.match(name):
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"`token_env` doit nommer une variable d'environnement (ex. `GITHUB_TOKEN`), jamais un jeton littéral.",
+        )
+    token = os.environ.get(name, "").strip()
+    if not token:
+        raise AuditError(
+            ErrorCode.REPO_INACCESSIBLE,
+            f"Variable d'environnement `{name}` absente ou vide pour accéder au dépôt '{url}'.",
+            {"token_env": name, "target": url},
+        )
+    return token
+
+
+def _git_http_auth_args(token: str | None, url: str) -> list[str]:
+    """Passe le jeton de manière éphémère via en-tête HTTP Basic, jamais écrit dans `.git/config`."""
+    if not token or not url.strip().startswith(("https://", "http://")):
+        return []
+    encoded = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+    return ["-c", f"http.extraHeader=Authorization: Basic {encoded}"]
+
+
+def _scrub_token(text: str, token: str | None) -> str:
+    if not token or not text:
+        return text
+    encoded = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+    return text.replace(token, "***").replace(encoded, "***")
+
+
 def _run_git(
     repo_root: Path | None,
     args: list[str],
     timeout_sec: int = 30,
+    *,
+    extra_config: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
     return subprocess.run(
-        ["git", *args],
+        ["git", *extra_config, *args],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -131,9 +192,11 @@ def resolve_sources_once() -> Iterator[None]:
         _RESOLVED.reset(token)
 
 
-def _resolve_remote_git(url: str, ref: str | None) -> SourceDescriptor:
+def _resolve_remote_git(url: str, ref: str | None, *, token_env: str | None = None) -> SourceDescriptor:
+    token = _read_git_token(token_env, url)
+    auth_args = _git_http_auth_args(token, url)
     try:
-        proc = _run_git(None, ["ls-remote", url], timeout_sec=30)
+        proc = _run_git(None, ["ls-remote", url], timeout_sec=30, extra_config=auth_args)
     except subprocess.TimeoutExpired as exc:
         raise AuditError(
             ErrorCode.REPO_INACCESSIBLE,
@@ -144,7 +207,7 @@ def _resolve_remote_git(url: str, ref: str | None) -> SourceDescriptor:
     if proc.returncode != 0:
         raise AuditError(
             ErrorCode.REPO_INACCESSIBLE,
-            f"Impossible d'accéder au dépôt Git distant '{url}': {proc.stderr.strip()}",
+            f"Impossible d'accéder au dépôt Git distant '{url}': {_scrub_token(proc.stderr.strip(), token)}",
             {"target": url},
         )
 
@@ -207,10 +270,12 @@ def resolve_source(
     target: str | Path,
     ref: str | None = None,
     extra_excludes: Sequence[str] = (),
+    *,
+    token_env: str | None = None,
 ) -> SourceDescriptor:
     """Résout un dépôt Git (local ou distant) ou un dossier local sans Git avec preuve d'empreinte."""
     if is_git_remote_url(target):
-        return _resolve_remote_git(str(target).strip(), ref=ref)
+        return _resolve_remote_git(str(target).strip(), ref=ref, token_env=token_env)
 
     source_path = Path(target).expanduser()
     if not source_path.exists() or not source_path.is_dir():
@@ -332,9 +397,12 @@ class IsolatedWorkspace:
         self,
         source: SourceDescriptor,
         extra_excludes: Sequence[str] = (),
+        *,
+        token_env: str | None = None,
     ) -> None:
         self.source = source
         self.extra_excludes = tuple(extra_excludes)
+        self.token_env = token_env
         self._temp_parent: Path | None = None
         self.workdir: Path | None = None
         self._used_worktree = False
@@ -344,6 +412,8 @@ class IsolatedWorkspace:
         target_dir = self._temp_parent / "src"
 
         if self.source.kind == SourceKind.GIT_REMOTE:
+            token = _read_git_token(self.token_env, self.source.location)
+            auth_args = _git_http_auth_args(token, self.source.location)
             target_dir.mkdir(parents=True, exist_ok=True)
             _run_git(target_dir, ["init"], timeout_sec=30)
             _run_git(target_dir, ["remote", "add", "origin", self.source.location], timeout_sec=30)
@@ -352,13 +422,14 @@ class IsolatedWorkspace:
                 target_dir,
                 ["fetch", "--depth", "1", "origin", fetch_ref],
                 timeout_sec=120,
+                extra_config=auth_args,
             )
             if proc.returncode != 0 and self.source.commit:
-                proc = _run_git(target_dir, ["fetch", "origin"], timeout_sec=120)
+                proc = _run_git(target_dir, ["fetch", "origin"], timeout_sec=120, extra_config=auth_args)
             if proc.returncode != 0:
                 raise AuditError(
                     ErrorCode.REPO_INACCESSIBLE,
-                    f"Échec du fetch distant '{self.source.location}': {proc.stderr.strip()}",
+                    f"Échec du fetch distant '{self.source.location}': {_scrub_token(proc.stderr.strip(), token)}",
                 )
             checkout_target = self.source.commit or "FETCH_HEAD"
             chk = _run_git(target_dir, ["checkout", "--detach", checkout_target], timeout_sec=30)

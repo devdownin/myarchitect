@@ -896,18 +896,45 @@ def register_tools(
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
     def generate_daa_tool(
-        source_path: str,
-        output_dir: str,
+        source_path: str | None = None,
+        output_dir: str = "./audit-output/daa",
         ref: str | None = None,
         project_name: str | None = None,
         extra_excludes: list[str] | None = None,
         formats: list[Literal["md", "json", "docx", "html"]] | None = None,
+        sources: list[str] | None = None,
+        applications_file: str | None = None,
+        application_name: str | None = None,
+        token_env: str | None = None,
     ) -> dict[str, Any]:
+        from myarchitec.application_docs import generate_application_daa
+        from myarchitec.common.application_scope import resolve_applications
         from myarchitec.daa import generate_daa
 
         try:
-            return _with_reading_hint(generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
-                                                   extra_excludes=extra_excludes or (), formats=formats), output_dir)
+            if applications_file or sources or application_name:
+                specs = resolve_applications(
+                    source_path=source_path,
+                    applications_file=applications_file,
+                    sources=sources or (),
+                    app_name=application_name,
+                    token_env=token_env,
+                    include_singletons=True,
+                )
+                if not specs:
+                    raise AuditError(ErrorCode.INVALID_INPUT, "Aucune application résolue pour générer le DAA.")
+                if len(specs) > 1:
+                    raise AuditError(
+                        ErrorCode.INVALID_INPUT,
+                        f"Plusieurs applications trouvées ({', '.join(s.name for s in specs)}) : préciser `application_name`.",
+                    )
+                res = generate_application_daa(specs[0], output_dir, extra_excludes=extra_excludes or (), formats=formats)
+            else:
+                if not source_path:
+                    raise AuditError(ErrorCode.INVALID_INPUT, "`source_path`, `sources` ou `applications_file` est requis.")
+                res = generate_daa(source_path, output_dir, ref=ref, project_name=project_name,
+                                   extra_excludes=extra_excludes or (), formats=formats)
+            return _with_reading_hint(res, output_dir)
         except AuditError as exc:
             return exc.to_dict()
 
@@ -921,17 +948,44 @@ def register_tools(
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
     def generate_dex_tool(
-        source_path: str,
-        output_dir: str,
+        source_path: str | None = None,
+        output_dir: str = "./audit-output/dex",
         ref: str | None = None,
         project_name: str | None = None,
         data_path: str | None = None,
         extra_excludes: list[str] | None = None,
         formats: list[Literal["md", "json", "docx", "html"]] | None = None,
+        sources: list[str] | None = None,
+        applications_file: str | None = None,
+        application_name: str | None = None,
+        token_env: str | None = None,
     ) -> dict[str, Any]:
+        from myarchitec.application_docs import generate_application_dex
+        from myarchitec.common.application_scope import resolve_applications
         from myarchitec.dex import generate_dex
 
         try:
+            if applications_file or sources or application_name:
+                specs = resolve_applications(
+                    source_path=source_path,
+                    applications_file=applications_file,
+                    sources=sources or (),
+                    app_name=application_name,
+                    token_env=token_env,
+                    include_singletons=True,
+                )
+                if not specs:
+                    raise AuditError(ErrorCode.INVALID_INPUT, "Aucune application résolue pour générer le DEX.")
+                if len(specs) > 1:
+                    raise AuditError(
+                        ErrorCode.INVALID_INPUT,
+                        f"Plusieurs applications trouvées ({', '.join(s.name for s in specs)}) : préciser `application_name`.",
+                    )
+                return generate_application_dex(
+                    specs[0], output_dir, extra_excludes=extra_excludes or (), formats=formats, data_path=data_path
+                )
+            if not source_path:
+                raise AuditError(ErrorCode.INVALID_INPUT, "`source_path`, `sources` ou `applications_file` est requis.")
             return generate_dex(source_path, output_dir, ref=ref, project_name=project_name, data_path=data_path,
                                 extra_excludes=extra_excludes or (), formats=formats)
         except AuditError as exc:
@@ -1096,8 +1150,8 @@ def register_tools(
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
     async def generate_dat_tool(
-        source_path: str,
-        output_dir: str,
+        source_path: str | None = None,
+        output_dir: str = "./audit-output/dat",
         ref: str | None = None,
         component_id: str | None = None,
         mapping_file: str | None = None,
@@ -1108,26 +1162,64 @@ def register_tools(
         stale_after_days: int = 7,
         strict_mode: bool = False,
         formats: list[Literal["md", "html", "json", "docx"]] = ["md", "html", "json", "docx"],
+        sources: list[str] | None = None,
+        applications_file: str | None = None,
+        application_name: str | None = None,
+        token_env: str | None = None,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
+        from myarchitec.application_docs import generate_application_dat
+        from myarchitec.common.application_scope import resolve_applications
         from myarchitec.dat import generate_dat
 
         try:
             await emit_mcp_progress(ctx, 1, 2, "Extraction AKM, réconciliation et rendu DAT arc42...")
-            res = generate_dat(
-                source_path=source_path,
-                output_dir=output_dir,
-                ref=ref,
-                component_id=component_id,
-                mapping_file=mapping_file,
-                octopus_url=octopus_url,
-                octopus_space=octopus_space,
-                octopus_project=octopus_project,
-                octopus_snapshot_path=octopus_snapshot_path,
-                stale_after_days=stale_after_days,
-                strict_mode=strict_mode,
-                formats=formats,
-            )
+            if applications_file or sources or application_name:
+                specs = resolve_applications(
+                    source_path=source_path,
+                    applications_file=applications_file,
+                    sources=sources or (),
+                    app_name=application_name,
+                    token_env=token_env,
+                    include_singletons=True,
+                )
+                if not specs:
+                    raise AuditError(ErrorCode.INVALID_INPUT, "Aucune application résolue pour générer le DAT.")
+                if len(specs) > 1:
+                    raise AuditError(
+                        ErrorCode.INVALID_INPUT,
+                        f"Plusieurs applications trouvées ({', '.join(s.name for s in specs)}) : préciser `application_name`.",
+                    )
+                res = generate_application_dat(
+                    specs[0],
+                    output_dir=output_dir,
+                    component_id=component_id,
+                    mapping_file=mapping_file,
+                    octopus_url=octopus_url,
+                    octopus_space=octopus_space,
+                    octopus_project=octopus_project,
+                    octopus_snapshot_path=octopus_snapshot_path,
+                    stale_after_days=stale_after_days,
+                    strict_mode=strict_mode,
+                    formats=formats,
+                )
+            else:
+                if not source_path:
+                    raise AuditError(ErrorCode.INVALID_INPUT, "`source_path`, `sources` ou `applications_file` est requis.")
+                res = generate_dat(
+                    source_path=source_path,
+                    output_dir=output_dir,
+                    ref=ref,
+                    component_id=component_id,
+                    mapping_file=mapping_file,
+                    octopus_url=octopus_url,
+                    octopus_space=octopus_space,
+                    octopus_project=octopus_project,
+                    octopus_snapshot_path=octopus_snapshot_path,
+                    stale_after_days=stale_after_days,
+                    strict_mode=strict_mode,
+                    formats=formats,
+                )
             urls = build_served_report_urls(server, res.get("generated_files") or {})
             if urls:
                 res["report_urls"] = urls
