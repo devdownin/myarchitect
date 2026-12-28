@@ -119,16 +119,23 @@
     { name: "system-landscape-review", desc: "Cartographie multi-dépôts (Kafka, REST, BDD partagées SL-SHARED-DB et Backstage)." }
   ];
 
-  // Theme management
+  // Theme management (shared across ARGOS suite ports via argos_theme cookie)
   const root = document.documentElement;
   const themeBtn = document.getElementById("theme-toggle");
-  const savedTheme = localStorage.getItem("myarchitec-site-theme");
+  const sharedTheme = window.argosTheme ? window.argosTheme.get() : null;
+  const savedTheme = (sharedTheme === "light" || sharedTheme === "dark")
+    ? sharedTheme
+    : localStorage.getItem("myarchitec-site-theme");
   const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   const initialTheme = savedTheme || (prefersDark ? "dark" : "light");
 
   function applyTheme(theme) {
-    root.setAttribute("data-theme", theme);
-    localStorage.setItem("myarchitec-site-theme", theme);
+    if (window.argosTheme) {
+      window.argosTheme.set(theme);
+    } else {
+      root.setAttribute("data-theme", theme);
+    }
+    try { localStorage.setItem("myarchitec-site-theme", theme); } catch {}
     if (themeBtn) {
       themeBtn.textContent = theme === "dark" ? "Mode clair" : "Mode sombre";
       themeBtn.setAttribute("aria-pressed", String(theme === "dark"));
