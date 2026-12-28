@@ -163,6 +163,32 @@ ARGOS Architect isolates privileges across **3 dedicated MCP servers** unified b
 
 ---
 
+## Screenshots & Demonstrations
+
+All images below are authentic captures produced by running Argos Architect on real ARGOS suite repositories (`Kex-anHarness` and `Kafkaexplorer`).
+
+**Argos Architect Studio (`myarchitec ui`, port `8096`)** — project portfolio, review queue, 10 compliance packs, and multi-audit comparator.
+![Argos Architect Studio](docs/assets/studio.png)
+
+<details>
+<summary><strong>100% Offline HTML Portals — Go/No-Go CAT Audit, Auto-DAT arc42, Application Architecture (DAA) &amp; Kafka Landscape</strong></summary>
+
+**Audit Dashboard (`audit-dashboard.html`)** — Go/No-Go CAT gate, evaluation coverage, items to review, and `human-review.yml` export.
+![Argos Architect Audit Dashboard](docs/assets/audit-dashboard.png)
+
+**Auto-DAT arc42 (`dat.html`)** — living architecture dossier with epistemic qualifiers (`DECLARED`, `OBSERVED`, `INFERRED`, `STALE`, `CONFLICT`) and AKM v2 fingerprint.
+![Argos Architect Auto-DAT arc42](docs/assets/dat-c4.png)
+
+**Application Architecture (`daa.html`)** — domains, HTTP entrypoints, verified `file:line` citations, and supervision recommendations.
+![Argos Architect Application Architecture DAA](docs/assets/daa.png)
+
+**Kafka Landscape (`kafka-landscape.html`)** — multi-repository topology of applications, topics, consumer groups, and findings.
+![Argos Architect Kafka Landscape](docs/assets/kafka-landscape.png)
+
+</details>
+
+---
+
 ## Quick Start
 
 ### Local Install (Python 3.11+)

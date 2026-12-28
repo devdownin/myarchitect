@@ -194,6 +194,32 @@ flowchart LR
 
 ---
 
+## Captures & démonstrations
+
+Toutes les captures ci-dessous proviennent d'une exécution réelle d'Argos Architect sur les dépôts de la suite ARGOS (`Kex-anHarness` et `Kafkaexplorer`).
+
+**Argos Architect Studio (`myarchitec ui`, port `8096`)** — portefeuille de projets, instruction par lot, 10 packs sectoriels et comparateur d'audits.
+![Argos Architect Studio](docs/assets/studio.png)
+
+<details>
+<summary><strong>Portails HTML 100 % offline — Audit Go/No-Go CAT, Auto-DAT arc42, Architecture applicative (DAA) &amp; Vue transverse Kafka</strong></summary>
+
+**Portail d'audit (`audit-dashboard.html`)** — porte Go/No-Go CAT, couverture d'évaluation, constats à instruire et export `human-review.yml`.
+![Portail d'audit Argos Architect](docs/assets/audit-dashboard.png)
+
+**Auto-DAT arc42 (`dat.html`)** — dossier d'architecture vivant avec qualification épistémique (`DECLARED`, `OBSERVED`, `INFERRED`, `STALE`, `CONFLICT`) et empreinte AKM v2.
+![Auto-DAT arc42 Argos Architect](docs/assets/dat-c4.png)
+
+**Architecture applicative (`daa.html`)** — domaines, routes HTTP, preuves `fichier:ligne` vérifiées et recommandations de supervision.
+![Architecture applicative DAA Argos Architect](docs/assets/daa.png)
+
+**Vue transverse Kafka (`kafka-landscape.html`)** — cartographie multi-dépôts des applications, topics, groupes consommateurs et points d'attention.
+![Vue transverse Kafka Argos Architect](docs/assets/kafka-landscape.png)
+
+</details>
+
+---
+
 ## Démarrage rapide
 
 ### Installation locale (Python 3.11+)
@@ -271,7 +297,7 @@ L'image `python:3.12-slim` embarque les scanners en isolation (`gitleaks`, `truf
 | **En cours** | Finalisation de la release `0.9.0` (actuellement sur `main` : rebranding Argos Architect, port Studio `8096`, graphiques accessibles daltonisme, consolidation multi-dépôts DAA/DAT/DEX, `rag-export`, assistant Antigravity) |
 | **À l'étude** | Parseurs d'accès SQL non-ORM (Dapper, JDBC, MyBatis, NHibernate) ; adaptateurs AST sémantiques optionnels (`--allow-exec` Roslyn / JavaParser) ; rendu complet Helm / Kustomize & résolution dynamique de préfixes JAX-RS |
 
-> *Note :* l'historique Liquibase (Lot 7 Evol 4) a été explicitement abandonné faute de besoin constaté. Les captures d'écran de Studio, `dat.html`, `daa.html` et `kafka-landscape.html` ne sont pas encore livrées dans le dépôt et font l'objet d'un chantier dédié.
+> *Note :* l'historique Liquibase (Lot 7 Evol 4) a été explicitement abandonné faute de besoin constaté.
 
 ---
 
