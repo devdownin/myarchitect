@@ -103,31 +103,44 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
 <title>Argos Architect Studio — Portail d'Audit & Spécifications</title>
 <link rel="icon" type="image/svg+xml" href='""" + app_icon_uri() + """'>
 <style>
 """ + font_face_css() + dark_figures_css() + """
   :root {
-    --primary: #1B365D; --secondary: #2B4C7E; --bg: #F8FAFC; --card: #FFFFFF;
-    --border: #E2E8F0; --text: #1E293B; --muted: #4A586A; --even: #F1F5F9; --control: #76869A;
+    color-scheme: light dark;
+    --primary: #0F6F68; --secondary: #0C5D57; --bg: #F3F6FA; --card: #FFFFFF;
+    --border: #D3DBE5; --text: #17212E; --muted: #4A586A; --even: #EAEFF5; --control: #76869A;
   }
   body.dark-mode {
-    --bg: #0F172A; --card: #1E293B; --border: #334155; --text: #F1F5F9;
-    --muted: #94A3B8; --even: #0B1220; --control: #738197;
+    color-scheme: dark;
+    --bg: #0C1117; --card: #141B24; --border: #2B3645; --text: #E7ECF2;
+    --muted: #A5B1C0; --even: #1D2632; --control: #738197;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
-  header { background: linear-gradient(135deg, #1B365D, #2B4C7E); color: #fff; padding: 18px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+  header { background: linear-gradient(135deg, #0C5D57, #143532); color: #fff; padding: 18px 30px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
   header .app-icon { flex: none; }
   header .app-icon + div { flex: 1; min-width: 240px; }
   header h1 { margin: 0; font-size: 1.45rem; }
   header .sub { font-size: 0.88rem; opacity: 0.9; margin-top: 3px; }
+  .suite-switcher { position: relative; }
+  .suite-switcher > summary { list-style: none; }
+  .suite-switcher > summary::-webkit-details-marker { display: none; }
+  .suite-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 264px; padding: 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); color: var(--text); box-shadow: 0 12px 32px rgba(12, 17, 23, 0.28); display: flex; flex-direction: column; gap: 2px; }
+  .suite-popover-head { padding: 4px 10px 6px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .suite-popover a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 0.84rem; font-weight: 500; }
+  .suite-popover a:hover { background: var(--even); }
+  .suite-popover a[aria-current="page"] { background: #DCF0ED; color: #0F6F68; font-weight: 700; }
+  body.dark-mode .suite-popover a[aria-current="page"] { background: #143532; color: #6CC9BD; }
+  .suite-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; color: var(--muted); }
   .nav-tabs { background: var(--card); border-bottom: 1px solid var(--border); padding: 0 26px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   .nav-spacer { flex: 1; min-width: 12px; }
   .tab-btn { background: none; border: none; border-bottom: 3px solid transparent; padding: 11px 12px; font-weight: 600; color: var(--muted); cursor: pointer; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .tab-btn.tab-util { font-size: 0.82rem; padding: 7px 10px; border: 1px solid var(--border); border-radius: 999px; margin: 6px 2px; border-bottom: 1px solid var(--border); }
   .tab-btn.tab-util.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-  body.dark-mode .tab-btn.tab-util.active { background: #2563EB; color: #fff; border-color: #2563EB; }
+  body.dark-mode .tab-btn.tab-util.active { background: #6CC9BD; color: #06231F; border-color: #6CC9BD; }
   .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
   body.dark-mode .tab-btn.active { color: #93C5FD; border-bottom-color: #60A5FA; }
   .empty-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; grid-column: 1 / -1; }
@@ -306,6 +319,18 @@ _STUDIO_HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
   <div class="row-inline">
     <span id="studioModeBadge" class="pill pill-muted">Mode lecture seule</span>
+    <details class="suite-switcher">
+      <summary class="btn" aria-label="Applications Argos">Suite ARGOS ▾</summary>
+      <nav class="suite-popover" aria-label="Applications Argos">
+        <div class="suite-popover-head">Applications Argos</div>
+        <a href="https://devdownin.github.io/Argos/" target="_blank" rel="noopener"><span>Argos Portal</span><span class="suite-code">PTL</span></a>
+        <a href="#" aria-current="page"><span>Argos Architect</span><span class="suite-code">ARC</span></a>
+        <a href="http://localhost:8080/" target="_blank" rel="noopener"><span>Argos Explorer</span><span class="suite-code">EXP</span></a>
+        <a href="http://localhost:8081/" target="_blank" rel="noopener"><span>Argos Supervisor</span><span class="suite-code">SUP</span></a>
+        <a href="http://localhost:8088/" target="_blank" rel="noopener"><span>Argos RAG</span><span class="suite-code">RAG</span></a>
+        <a href="https://devdownin.github.io/kex-pocket/" target="_blank" rel="noopener"><span>Argos Pocket</span><span class="suite-code">PKT</span></a>
+      </nav>
+    </details>
     <button type="button" class="btn" id="btnCmdPalette" onclick="openCmdPalette()" title="Palette de commandes (Ctrl+K)">Ctrl+K</button>
     <button type="button" class="btn" id="btnDarkMode" onclick="toggleDarkMode()" aria-pressed="false">Mode sombre</button>
     <a class="btn" href="/reports/">Index brut /reports/</a>
@@ -761,8 +786,13 @@ function showTab(panelId, btn, skipHash) {
   if (tabBtn) { tabBtn.classList.add('active'); tabBtn.setAttribute('aria-selected', 'true'); }
   if (!skipHash) syncUrlHash(panelId);
 }
+function readSharedArgosTheme() {
+  const match = /(?:^|;\\s*)argos_theme=([^;]*)/.exec(document.cookie || '');
+  return match && (match[1] === 'light' || match[1] === 'dark') ? match[1] : null;
+}
 function applyDarkMode(isDark) {
   document.body.classList.toggle('dark-mode', Boolean(isDark));
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
   const btn = document.getElementById('btnDarkMode');
   if (btn) {
     btn.textContent = isDark ? 'Mode clair' : 'Mode sombre';
@@ -772,6 +802,7 @@ function applyDarkMode(isDark) {
 function toggleDarkMode() {
   const next = !document.body.classList.contains('dark-mode');
   applyDarkMode(next);
+  document.cookie = 'argos_theme=' + (next ? 'dark' : 'light') + '; path=/; max-age=31536000; SameSite=Lax';
   try { localStorage.setItem('myarchitec-dark-mode', next ? '1' : '0'); } catch (e) {}
 }
 function toast(msg, isErr) {
@@ -2286,6 +2317,10 @@ function renderCmdPalette() {
     { label: 'Onglet : Référentiel & Packs', hint: 'Tab', run: () => showTab('panelPacks') },
     { label: 'Onglet : Connecter IA', hint: 'Tab', run: () => showTab('panelIntegrations') },
     { label: 'Action : Basculer Mode Sombre / Clair', hint: 'Thème', run: () => toggleDarkMode() },
+    { label: 'Suite ARGOS : Argos Explorer (Kafka & Flink SQL)', hint: 'EXP', run: () => window.open('http://localhost:8080/', '_blank', 'noopener,noreferrer') },
+    { label: 'Suite ARGOS : Argos Supervisor (Supervision & AMIS)', hint: 'SUP', run: () => window.open('http://localhost:8081/', '_blank', 'noopener,noreferrer') },
+    { label: 'Suite ARGOS : Argos RAG (Base documentaire)', hint: 'RAG', run: () => window.open('http://localhost:8088/', '_blank', 'noopener,noreferrer') },
+    { label: 'Suite ARGOS : Argos Portal', hint: 'PTL', run: () => window.open('https://devdownin.github.io/Argos/', '_blank', 'noopener,noreferrer') },
   ];
   (GALLERY_PROJECTS || []).forEach(p => {
     entries.push({
@@ -2330,9 +2365,14 @@ function applyHashNavigation() {
 }
 window.addEventListener('hashchange', applyHashNavigation);
 window.addEventListener('DOMContentLoaded', () => {
-  try {
-    if (localStorage.getItem('myarchitec-dark-mode') === '1') applyDarkMode(true);
-  } catch (e) {}
+  const sharedTheme = readSharedArgosTheme();
+  if (sharedTheme === 'dark' || sharedTheme === 'light') {
+    applyDarkMode(sharedTheme === 'dark');
+  } else {
+    try {
+      if (localStorage.getItem('myarchitec-dark-mode') === '1') applyDarkMode(true);
+    } catch (e) {}
+  }
   const modeBadge = document.getElementById('studioModeBadge');
   if (modeBadge) {
     if (STUDIO_BOOT.allow_exec) {
