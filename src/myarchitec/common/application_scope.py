@@ -29,7 +29,6 @@ from .workspace import (
     ENV_VAR_NAME_RE,
     IsolatedWorkspace,
     _robust_rmtree,
-    infer_project_name,
     is_git_remote_url,
     resolve_source,
     split_source_ref,

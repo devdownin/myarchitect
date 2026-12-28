@@ -65,7 +65,7 @@ def _read_git_token(token_env: str | None, url: str) -> str | None:
     if not ENV_VAR_NAME_RE.match(name):
         raise AuditError(
             ErrorCode.INVALID_INPUT,
-            f"`token_env` doit nommer une variable d'environnement (ex. `GITHUB_TOKEN`), jamais un jeton littéral.",
+            "`token_env` doit nommer une variable d'environnement (ex. `GITHUB_TOKEN`), jamais un jeton littéral.",
         )
     token = os.environ.get(name, "").strip()
     if not token:

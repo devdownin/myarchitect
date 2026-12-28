@@ -9,12 +9,7 @@ import subprocess
 
 import pytest
 
-from myarchitec.application_docs import (
-    generate_application_daa,
-    generate_application_dat,
-    generate_application_dex,
-    generate_application_suite,
-)
+from myarchitec.application_docs import generate_application_suite
 from myarchitec.cli import main as cli_main
 from myarchitec.common.application_scope import (
     ApplicationSpec,
