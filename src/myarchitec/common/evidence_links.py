@@ -120,3 +120,29 @@ def build_linker(root: Path, commit: str, *, repository_url: str | None = None, 
         files -= set(_run_git(root, ["diff", "--relative", "--name-only", "-z", "HEAD"], timeout_sec=60).stdout.split("\0"))
     prefix = _run_git(root, ["rev-parse", "--show-prefix"], timeout_sec=5).stdout.strip()
     return EvidenceLinker(base, kind, commit, frozenset(files), prefix)
+
+
+@dataclass(frozen=True)
+class CompositeEvidenceLinker:
+    """Relie chaque preuve ``<service>/<chemin>:<ligne>`` au dépôt et au commit de son service."""
+
+    linkers: dict[str, EvidenceLinker]
+
+    def url(self, ref: str) -> str | None:
+        raw = ref.strip().removeprefix("./")
+        service, sep, remainder = raw.partition("/")
+        if not sep or not remainder:
+            return None
+        linker = self.linkers.get(service)
+        return linker.url(remainder) if linker is not None else None
+
+    def html(self, page: str) -> str:
+        def repl(m: re.Match[str]) -> str:
+            if m[3] is None:
+                return m[0]
+            text = html.unescape(re.sub(r"<wbr\s*/?>|\u200b", "", m[3]))
+            target = self.url(text) if "<" not in text else None
+            return f'<a class="evidence" href="{html.escape(target, quote=True)}" target="_blank" rel="noopener noreferrer">{m[0]}</a>' if target else m[0]
+
+        return _CODE_RE.sub(repl, page)
+

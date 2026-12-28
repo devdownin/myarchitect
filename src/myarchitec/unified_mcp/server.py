@@ -59,6 +59,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_reading_plan",
         "get_story_brief",
         "system_landscape",
+        "list_application_repositories",
         "run_static_analysis",
         "run_architecture_rules",
         "bootstrap_audit",
