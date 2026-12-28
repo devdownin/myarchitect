@@ -2317,6 +2317,10 @@ function renderCmdPalette() {
     { label: 'Onglet : Référentiel & Packs', hint: 'Tab', run: () => showTab('panelPacks') },
     { label: 'Onglet : Connecter IA', hint: 'Tab', run: () => showTab('panelIntegrations') },
     { label: 'Action : Basculer Mode Sombre / Clair', hint: 'Thème', run: () => toggleDarkMode() },
+    { label: 'Suite ARGOS : Argos Explorer (Kafka & Flink SQL)', hint: 'EXP', run: () => window.open('http://localhost:8080/', '_blank', 'noopener,noreferrer') },
+    { label: 'Suite ARGOS : Argos Supervisor (Supervision & AMIS)', hint: 'SUP', run: () => window.open('http://localhost:8081/', '_blank', 'noopener,noreferrer') },
+    { label: 'Suite ARGOS : Argos RAG (Base documentaire)', hint: 'RAG', run: () => window.open('http://localhost:8088/', '_blank', 'noopener,noreferrer') },
+    { label: 'Suite ARGOS : Argos Portal', hint: 'PTL', run: () => window.open('https://devdownin.github.io/Argos/', '_blank', 'noopener,noreferrer') },
   ];
   (GALLERY_PROJECTS || []).forEach(p => {
     entries.push({
