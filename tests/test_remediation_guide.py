@@ -52,7 +52,8 @@ def test_risks_and_plan_are_proposed_and_follow_the_review(tmp_path: Path) -> No
     res = _load(out)
     assert res.risks and res.remediation_plan
     assert {i.origin for i in (*res.risks, *res.remediation_plan)} == {"deterministic"}
-    assert {i for a in res.remediation_plan for i in a.related_findings} == {f.finding_id for f in res.findings}
+    assert {i for a in res.remediation_plan for i in a.related_findings} == {
+        f.finding_id for f in res.findings if f.status != "observation"}  # une présence à vérifier n'appelle pas d'action
 
     fid = next(f.finding_id for f in res.findings if f.acceptance_criteria == acceptance("CONTAINER-002"))
     set_human_review_status(out / "audit-results.json", "finding", fid, "contested", reviewer="A", comment="image de test")

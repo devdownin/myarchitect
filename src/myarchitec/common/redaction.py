@@ -19,6 +19,9 @@ PLACEHOLDER_VALUES = frozenset(
         "placeholder",
         "your_secret_here",
         "your-api-key",
+        "your_api_key_here",
+        "changethis",
+        "not-set",
         "null",
         "none",
         "true",
@@ -31,6 +34,9 @@ PLACEHOLDER_VALUES = frozenset(
 )
 
 PLACEHOLDER_PREFIXES = ("${", "{{", "<", "ENC(", "vault:")
+# Consigne laissée au lecteur d'une documentation : `votre-jeton`, `remplacez-moi`, `your_token`. Un séparateur est
+# exigé, et aucun chiffre : `Votre2024!` reste un secret.
+PLACEHOLDER_PHRASE_RE = re.compile(r"(?i)^(?:votre|remplace[rz]?|your|replace)(?:[-_][^\W\d_]+)+$")
 
 PEM_PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
@@ -56,13 +62,21 @@ CONNECTION_URI_SECRET_RE = re.compile(
 SECRET_ASSIGNMENT_RE = re.compile(
     r"(?i)"
     # `\n`, `\r` ou `\t` écrit dans une chaîne de code colle sa lettre au mot-clé : `"\nsecret: …"`.
-    r"((?<!/)(?:\b|(?<=\\[nrt]))(?:password|passwd|pwd|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
-    r"""[ \t]*[:=][ \t]*["']?)"""
+    # Un préfixe est admis : `DB_PASSWORD`, `dbPassword`. La clé peut être entre guillemets (JSON).
+    r"((?<!/)(?:\b|(?<=\\[nrt])|(?<=[a-z0-9]_)|(?-i:(?<=[a-z0-9])(?=[A-Z])))"
+    r"(?:password|passwd|pwd|(?:secret|signing|encryption)[-_]?key|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
+    r"""(?:["'](?=[ \t]*:))?[ \t]*[:=][ \t]*["']?)"""
     # La valeur s'arrête à un `\n` écrit que suit une autre clé, pour que cette clé soit examinée à son tour.
     r"""((?:(?!\\[nrt][\w.-]+[ \t]*[:=])[^\s"',;}{)\]])+)"""
     r"""(["']?)"""
 )
-CODE_CALL_EXPR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*\(")
+# Élément XML : `<password>…</password>` (settings.xml, web.config…).
+XML_SECRET_RE = re.compile(r"(?i)(<(?:[\w.-]*(?:password|passwd|secret|api[-_]?key|token))>)([^<>\s]{4,})(</)")
+# Jetons reconnaissables à leur forme, quel que soit le nom de la variable.
+VENDOR_TOKEN_RE = re.compile(
+    r"\b(sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|xox[abprs]-[A-Za-z0-9-]{20,}|glpat-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{35})(?![A-Za-z0-9_-])"
+)
+CODE_CALL_EXPR_RE = re.compile(r"^!?[A-Za-z_$][A-Za-z0-9_$.?!]*(?:<[\w.<>\[\]?]*>)?\(")
 # Référence à une variable de CI ou de shell : `$Token`, `$(OCTO_KEY)`, `$env:PAT`, `%PWD_VAR%`.
 VARIABLE_REFERENCE_RE = re.compile(
     r"^(?:\$\(?[A-Za-z_][A-Za-z0-9_]*\)?|\$env:[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%)$"
@@ -71,8 +85,10 @@ VARIABLE_REFERENCE_RE = re.compile(
 TYPE_ANNOTATION_VALUES = frozenset({"string", "number", "boolean", "any", "unknown", "object"})
 # Niveaux de permission d'un workflow GitHub (`id-token: write`) : un mot du vocabulaire, pas un secret.
 PERMISSION_VALUES = frozenset({"read", "write", "none"})
+# Lecture indexée dans du code, y compris embarqué dans un YAML de CI : `os.environ["CI_VAR"]`.
+INDEXED_READ_RE = re.compile(r"^[A-Za-z_][\w.]*\[$")
 # Valeur non quotée qui est un identifiant de code : `capteur.password`, `tokens[0`.
-CODE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.]*(?:\[[A-Za-z0-9_$.]*)?$")
+CODE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.?!]*(?:\[[A-Za-z0-9_$.]*)?$")
 
 
 @dataclass(frozen=True)
@@ -114,11 +130,37 @@ def _is_placeholder(candidate: str) -> bool:
     lowered = stripped.lower()
     if lowered in PLACEHOLDER_VALUES:
         return True
-    if stripped.startswith("REDACTED"):
+    if stripped.startswith("REDACTED") or stripped.endswith(("...", "…")):
         return True
-    if VARIABLE_REFERENCE_RE.match(stripped):
+    if VARIABLE_REFERENCE_RE.match(stripped) or PLACEHOLDER_PHRASE_RE.match(stripped):
         return True
     return False
+
+
+def _is_label_or_setting(match: re.Match[str], value: str) -> bool:
+    """Vrai pour une clé composée ou entre guillemets dont la valeur est un libellé ou un réglage, pas un secret.
+
+    Libellé d'interface (« Confirmer » sous une clé `confirmPassword`) ou réglage (4096 sous `max_token`) : écarté.
+    Une valeur sous `POSTGRES_PASSWORD`, ou avec un chiffre sous une clé JSON `Password`, reste un secret.
+    """
+    prefix, line = match.group(1), match.string[match.string.rfind("\n", 0, match.start()) + 1 : match.start()]
+    if re.search(r"\$\{?[\w.-]*$", line):  # nom d'une variable : `${DB_PASSWORD:?absent}`, `"$PWD":/app`
+        return True
+    before = line[-1:]
+    json_key = bool(re.search(r"""["'][ \t]*:""", prefix))
+    camel = before.isalnum()
+    if not (json_key or camel or before == "_"):
+        return False
+    if value.isdigit() and re.match(r"(?i)token", prefix):
+        return True
+    quoted = prefix.endswith(('"', "'"))
+    if not quoted:
+        if value.startswith("(") or camel and "." in value and CODE_IDENTIFIER_RE.match(value):  # `makeToken = (id) =>`
+            return True
+        if value.isalpha() and re.match(r"[ \t]+[A-Za-z]", match.string[match.end() :]):  # une phrase, pas une valeur
+            return True
+    # Un nom sans chiffre ni signe : celui d'un Secret Kubernetes sous `existingSecret`, celui d'un cookie.
+    return (json_key or camel) and re.sub(r"[-_]", "", value).isalpha()
 
 
 def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
@@ -168,10 +210,24 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
         _record("connection_string_password")
         return f"{match.group(1)}{mask_secret(pwd, prefix_len=0)}{match.group(3)}"
 
+    def _replace_vendor(match: re.Match[str]) -> str:
+        _record("vendor_token")
+        return mask_secret(match.group(1), prefix_len=4)
+
+    def _replace_xml(match: re.Match[str]) -> str:
+        if _is_placeholder(match.group(2)):
+            return match.group(0)
+        _record("secret_assignment")
+        return f"{match.group(1)}{mask_secret(match.group(2), prefix_len=4)}{match.group(3)}"
+
     def _replace_assignment(match: re.Match[str]) -> str:
         prefix, value, suffix = match.group(1), match.group(2), match.group(3)
         quoted = prefix.endswith(('"', "'"))
+        if _is_label_or_setting(match, value):
+            return match.group(0)
         if not quoted and CODE_CALL_EXPR_RE.match(value):
+            return match.group(0)
+        if not quoted and suffix and INDEXED_READ_RE.match(value):
             return match.group(0)
         if not quoted and value.lower() in TYPE_ANNOTATION_VALUES:
             return match.group(0)
@@ -190,6 +246,8 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
     result = GITHUB_TOKEN_RE.sub(_replace_github, result)
     result = JWT_RE.sub(_replace_jwt, result)
     result = CONNECTION_URI_SECRET_RE.sub(_replace_uri, result)
+    result = VENDOR_TOKEN_RE.sub(_replace_vendor, result)
+    result = XML_SECRET_RE.sub(_replace_xml, result)
     result = SECRET_ASSIGNMENT_RE.sub(_replace_assignment, result)
 
     return RedactionResult(text=result, redaction_count=count, secret_types=found_types)

@@ -5,6 +5,24 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
+## [0.10.0] — Non publié
+
+### Modifié
+- **Une présence n'est plus un écart.** Un client HTTP, un traitement planifié ou asynchrone, un échange de fichiers, un appel à un LLM ou un `[AllowAnonymous]` (nouvelle règle `DOTNET-005`) donne une observation à vérifier. L'exigence reste « non vérifiable » ; ni le score, ni le verdict, ni le plan ne changent. Le nombre d'exigences évaluées peut donc baisser d'une version à l'autre.
+- **Contester un constat automatique libère son exigence.** Quand tous les constats qui la motivaient sont contestés, elle redevient « non vérifiable », jamais « conforme ». Revenir sur la contestation rétablit l'écart.
+- **Pas de Go sans exigence bloquante.** Un référentiel ou un filtre qui n'en contient aucune donne « NON STATUABLE CAT » au lieu de « GO CAT ».
+- **Plus de secrets détectés** : `--fail-on-secrets` peut échouer sur un dépôt qui passait.
+
+### Corrigé
+- **Audit d'une URL ou d'une branche (`--ref`) : tous les constats étaient perdus sans le dire.** Il ne restait que les points conformes, avec 100/100 dans `audit-results.json`. Les preuves sont maintenant relues dans une copie au bon commit, et un indice sans preuve relisible est signalé dans les limites.
+- **Un lien symbolique cassé ou en boucle arrêtait l'audit.**
+- **Secrets non détectés et non masqués** quand la clé porte un préfixe (`POSTGRES_PASSWORD`, `dbPassword`), est entre guillemets (JSON) ou en XML, et jetons Stripe, Slack, GitLab et Google. Les noms (`existingSecret`), libellés et expressions de code (`input.password?.trim()`) ne sont plus pris pour des secrets.
+- **Règles aveugles** : Actuator ouvert dans un YAML en arbre, CSRF désactivé en écriture lambda, image sans version dans une étape nommée, `USER root`, manifeste Kubernetes incomplet à côté d'un manifeste complet, `runAsNonRoot: false`.
+- **Fausses alertes** : code en commentaire, projets de tests .NET (`Orders.UnitTests`), `permitAll` sur une seule route, `FROM scratch` et étapes précédentes, images non root par défaut, propriété `Result` qui n'est pas une tâche, mot « email » dans un message, `innerHTML` constant, migrations Entity Framework, accesseurs comptés comme des méthodes. `Contest.java` et `latest.ts` ne sont plus pris pour des tests.
+- **Le plafond de maturité suit la revue** : un constat critique contesté ne plafonne plus, une dérogation expirée ne protège plus.
+
+---
+
 ## [0.9.0] — 2026-12-29
 
 ### Ajouté

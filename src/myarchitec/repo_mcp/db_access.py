@@ -76,7 +76,8 @@ URL_ENGINES: list[tuple[str, re.Pattern[str]]] = [
 def is_test_path(rel: str) -> bool:
     low = f"/{rel}".lower()
     return any(seg in low for seg in ("/src/test/", "/tests/", "/test/", "/__tests__/")) or bool(
-        re.search(r"(?:test|tests|spec)\.(?:java|cs|py|ts|tsx)$", low)
+        # `OrderTest.java`, `order.spec.ts`, `a_test.py` ; ni `Contest.java`, ni `latest.ts`
+        re.search(r"(?:(?<=[A-Za-z0-9])(?:Test|Tests|Spec)|(?:^|[/._-])(?i:test|tests|spec))\.(?:java|cs|py|ts|tsx)$", rel)
     )
 
 

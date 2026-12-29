@@ -37,7 +37,10 @@ def test_cat_verdict_four_states() -> None:
     assert compute_cat_verdict([_entry("A", "partially_compliant"), _entry("B", "not_verifiable")]).verdict == CAT_UNDETERMINED
     assert compute_cat_verdict([_entry("A", "not_verifiable"), _entry("B", "non_compliant")]).verdict == CAT_NO_GO
     # Les exigences non bloquantes n'influencent pas la porte CAT
-    assert compute_cat_verdict([_entry("A", "non_compliant", gate="recommended")]).verdict == CAT_GO
+    assert compute_cat_verdict([_entry("A", "compliant"), _entry("B", "non_compliant", gate="recommended")]).verdict == CAT_GO
+    # Sans aucune exigence bloquante, rien ne fonde un Go
+    assert compute_cat_verdict([_entry("A", "compliant", gate="recommended")]).verdict == CAT_UNDETERMINED
+    assert compute_cat_verdict([]).verdict == CAT_UNDETERMINED
 
 
 def test_cat_verdict_accepts_json_dicts() -> None:

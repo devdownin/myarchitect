@@ -189,8 +189,8 @@ def test_reponses_d_audit(repo: Path, tmp_path: Path) -> None:
     bad = _req(data, "STD-011")
     assert bad["status"] == "non_compliant" and bad["finding_ids"] == ["F-DECL-STD-011"]
     assert _req(data, "STD-013")["human_review"]["status"] == "waived"
-    # Le code contredit la déclaration : la preuve reste, la contradiction est dite.
-    assert _req(data, "STD-005")["status"] == "partially_compliant"
+    # Le seul constat est contesté : plus d'écart, mais la déclaration ne vaut pas conformité ; la contradiction est dite.
+    assert _req(data, "STD-005")["status"] == "not_verifiable"
     assert any("STD-005" in n and "override" in n for n in notes)
     rule = next(f for f in data["findings"] if "JAVA-001" in f["acceptance_criteria"])
     assert rule["human_review"]["status"] == "contested"

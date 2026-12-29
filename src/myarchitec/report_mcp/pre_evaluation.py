@@ -7,7 +7,10 @@ Principes :
 - chaque constat candidat porte des preuves `fichier:ligne` **vérifiées** sur la source ;
 - tout ce qui est produit ici est marqué `origin="deterministic"`, reste `human_review=pending`
   et a une confiance plafonnée (`low` pour un indice regex, `medium` pour un fait structurel) ;
-- seules les exigences encore `not_verifiable` sont modifiées.
+- seules les exigences encore `not_verifiable` sont modifiées ;
+- la simple présence d'une technique (client HTTP, traitement planifié…) donne une observation à vérifier : elle ne
+  change ni le statut de l'exigence, ni le score, ni le verdict ;
+- un indice dont la preuve n'a pas pu être vérifiée n'est jamais écarté en silence (`unproven`).
 """
 
 from __future__ import annotations
@@ -23,12 +26,15 @@ from myarchitec.common.models import (
     Confidence,
     Finding,
     FindingProof,
+    FindingStatus,
+    HumanReviewStatus,
     Priority,
     Severity,
 )
 from myarchitec.common.redaction import redact_text
 
 from myarchitec.repo_mcp.db_access import is_test_path
+from myarchitec.repo_mcp.heuristics import LEAD_RULES
 
 from .eol_findings import eol_signals, std034_status
 from .evidence import verify_source_slice
@@ -296,14 +302,20 @@ def pre_evaluate(
     kafka_flow: dict[str, Any] | None = None,
     eol_assessment: dict[str, Any] | None = None,
     static_analysis: dict[str, Any] | None = None,
+    unproven: list[str] | None = None,
 ) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
-    """Retourne (matrice mise à jour, constats candidats, points forts détectés)."""
+    """Retourne (matrice mise à jour, constats candidats, points forts détectés).
+
+    ``unproven`` reçoit les règles déclenchées dont aucune preuve n'a pu être relue dans la source.
+    """
     by_req = {e.req_id: e for e in matrix}
     findings: list[Finding] = []
     strengths: list[str] = []
     linked: dict[str, list[str]] = {}
     rules_for_req: dict[str, list[str]] = {}
     confidence_for_req: dict[str, Confidence] = {}
+    leads: dict[str, list[tuple[str, str]]] = {}
+    lost: dict[str, list[str]] = {}
 
     for sig in (
         _signals(heuristics, ast_analysis)
@@ -317,6 +329,10 @@ def pre_evaluate(
             continue
         proofs = _verified_proofs(source_root, sig["matches"])
         if not proofs:
+            for req in reqs:
+                lost.setdefault(req, []).append(sig["rule_id"])
+            if unproven is not None:
+                unproven.append(sig["rule_id"])
             continue
         structural = sig.get("structural", sig["rule_id"] in STRUCTURAL_RULES)
         confidence = Confidence.MEDIUM if structural else Confidence.LOW
@@ -326,6 +342,10 @@ def pre_evaluate(
         if severity == Severity.CRITICAL and confidence == Confidence.LOW:
             confidence = Confidence.MEDIUM
         flow = bool(sig.get("flow"))
+        # Les règles du graphe Kafka reprennent des numéros des heuristiques : seules ces dernières sont concernées.
+        lead = not flow and sig["rule_id"] in LEAD_RULES
+        if lead:
+            severity = Severity.LOW
         guide = guide_for(sig["rule_id"], flow=flow)
         fid = f"F-AUTO-{len(findings) + 1:03d}"
         findings.append(
@@ -335,10 +355,13 @@ def pre_evaluate(
                 domain=primary.domain,
                 severity=severity,
                 confidence=confidence,
-                status="partially_compliant",
+                status="observation" if lead else "partially_compliant",
                 related_requirements=reqs,
                 info_level="fact" if structural else "deduction",
                 observation=sig.get("observation") or (
+                    f"Règle {sig['rule_id']} : {sig['occurrences']} emplacement(s) à vérifier. "
+                    "Cette présence ne dit pas si l'exigence est respectée ; elle ne change pas son statut."
+                    if lead else
                     f"Règle {sig['rule_id']} déclenchée {sig['occurrences']} fois. "
                     "Indice déterministe à confirmer par lecture du contexte (faux positifs possibles)."
                 ),
@@ -353,6 +376,9 @@ def pre_evaluate(
             )
         )
         for req in reqs:
+            if lead:
+                leads.setdefault(req, []).append((sig["rule_id"], fid))
+                continue
             linked.setdefault(req, []).append(fid)
             rules_for_req.setdefault(req, []).append(sig["rule_id"])
             prev = confidence_for_req.get(req, Confidence.MEDIUM)
@@ -368,13 +394,17 @@ def pre_evaluate(
             data.update(
                 status=ComplianceStatus.PARTIALLY_COMPLIANT.value,
                 confidence=confidence_for_req[entry.req_id].value,
-                finding_ids=linked[entry.req_id],
+                finding_ids=linked[entry.req_id] + [fid for _, fid in leads.get(entry.req_id, [])],
                 justification=(
                     "Pré-évaluation déterministe : indices "
                     f"{', '.join(sorted(set(rules_for_req[entry.req_id])))} à confirmer par l'auditeur."
                 ),
                 origin="deterministic",
             )
+        elif entry.req_id in lost:
+            data.update(justification=(
+                f"Pré-évaluation déterministe : indice(s) {', '.join(sorted(set(lost[entry.req_id])))} relevé(s), "
+                "mais aucune preuve n'a pu être relue dans la source ; à instruire."), origin="deterministic")
         elif entry.req_id == "STD-001" and _no_cycles(dep_graph):
             data.update(
                 status=ComplianceStatus.COMPLIANT.value,
@@ -396,8 +426,46 @@ def pre_evaluate(
             )
             if status == "compliant":
                 strengths.append("Runtimes et frameworks détectés sur des versions supportées (catalogue EOL).")
+        elif entry.req_id in leads:
+            data.update(
+                finding_ids=[fid for _, fid in leads[entry.req_id]],
+                justification=(
+                    f"Pré-évaluation déterministe : point(s) à vérifier {', '.join(sorted({r for r, _ in leads[entry.req_id]}))}. "
+                    "Leur présence ne suffit pas à dire si l'exigence est respectée."
+                ),
+                origin="deterministic",
+            )
         updated.append(ComplianceEntry.model_validate(data))
     return updated, findings, strengths
+
+
+REVIEWED_OUT = "Constat(s) automatique(s) contesté(s) en revue"
+
+
+def apply_review_effects(matrix: list[ComplianceEntry], findings: Sequence[Finding]) -> list[ComplianceEntry]:
+    """Une exigence posée par l'outil ne reste pas en écart quand une personne a contesté tous les constats qui la motivaient.
+
+    Elle redevient non vérifiable, pas conforme : le faux positif est levé, l'exigence reste à instruire. Revenir sur la
+    contestation rétablit l'écart. Un statut posé par un auditeur ou une personne n'est jamais touché.
+    """
+    by_id = {f.finding_id: f for f in findings}
+    out: list[ComplianceEntry] = []
+    for entry in matrix:
+        gaps = [f for i in entry.finding_ids if (f := by_id.get(i)) and f.status != FindingStatus.OBSERVATION]
+        reviewed_out = entry.justification.startswith(REVIEWED_OUT)
+        partial = entry.status == ComplianceStatus.PARTIALLY_COMPLIANT
+        if entry.origin == "deterministic" and gaps and (partial or reviewed_out):
+            contested = all(f.human_review.status == HumanReviewStatus.CONTESTED for f in gaps)
+            if contested and partial:
+                entry = entry.model_copy(update={
+                    "status": ComplianceStatus.NOT_VERIFIABLE, "confidence": Confidence.LOW,
+                    "justification": f"{REVIEWED_OUT} : {', '.join(f.finding_id for f in gaps)}. L'exigence reste à instruire."})
+            elif not contested and reviewed_out:
+                entry = entry.model_copy(update={
+                    "status": ComplianceStatus.PARTIALLY_COMPLIANT,
+                    "justification": "Pré-évaluation déterministe : indices à confirmer par l'auditeur."})
+        out.append(entry)
+    return out
 
 
 def _cycle_signals(dep_graph: dict[str, Any]) -> list[dict[str, Any]]:

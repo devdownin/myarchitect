@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import nullcontext
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
@@ -44,7 +45,7 @@ from myarchitec.repo_mcp.vap_dat import analyze_vap_dat_documents
 
 from .charts import render_debt_hotspots_chart
 from .carry_over import INITIAL_NAME, apply_audit_answers, carry_previous, save_initial_state
-from .pre_evaluation import pre_evaluate as pre_evaluate_matrix
+from .pre_evaluation import apply_review_effects, pre_evaluate as pre_evaluate_matrix
 from .remediation_guide import propose_risks_and_plan
 from .requirements import load_requirements_catalog, recommend_packs_for_inventory
 
@@ -394,21 +395,24 @@ def _bootstrap_audit(
     candidate_findings: list[Finding] = []
     strengths: list[str] = []
     if pre_evaluate:
-        verify_root = (
-            resolved_src
-            if resolved_src is not None and ref is None and descriptor.kind != SourceKind.GIT_REMOTE
-            else None
-        )
-        initial_matrix, candidate_findings, strengths = pre_evaluate_matrix(
-            initial_matrix,
-            source_root=verify_root,
-            heuristics=heuristics,
-            ast_analysis=ast_analysis,
-            dep_graph=dep_graph,
-            kafka_flow=arch_map.get("kafka_flow"),
-            eol_assessment=inventory.get("eol_assessment"),
-            static_analysis=static_results,
-        )
+        # Une URL ou une autre branche se relit dans une copie au bon commit : sans elle, aucun constat n'aurait de preuve
+        # et l'audit ne garderait que ses points conformes.
+        in_place = resolved_src is not None and ref is None and descriptor.kind != SourceKind.GIT_REMOTE
+        unproven: list[str] = []
+        with nullcontext(resolved_src) if in_place else IsolatedWorkspace(descriptor, extra_excludes=extra_excludes) as verify_root:
+            initial_matrix, candidate_findings, strengths = pre_evaluate_matrix(
+                initial_matrix,
+                source_root=verify_root,
+                heuristics=heuristics,
+                ast_analysis=ast_analysis,
+                dep_graph=dep_graph,
+                kafka_flow=arch_map.get("kafka_flow"),
+                eol_assessment=inventory.get("eol_assessment"),
+                static_analysis=static_results,
+                unproven=unproven,
+            )
+        if unproven:
+            limitations.append(f"Indice(s) sans preuve relisible dans la source, donc sans constat : {', '.join(sorted(set(unproven)))}.")
 
     tool_state = (list(initial_matrix), list(candidate_findings))
     risks: list[Any] = []
@@ -419,6 +423,7 @@ def _bootstrap_audit(
             initial_matrix, candidate_findings, risks, plan, human_notes = carry_previous(out, slug, initial_matrix, candidate_findings, Path(root))
     before_answers = (list(initial_matrix), list(candidate_findings))
     initial_matrix, candidate_findings, notes = apply_audit_answers(project.answers, initial_matrix, candidate_findings)
+    initial_matrix = apply_review_effects(initial_matrix, candidate_findings)
     human_notes += [*notes, *project.answers.problems]
     limitations.extend(human_notes)
     risks, plan = propose_risks_and_plan(candidate_findings, risks, plan)
