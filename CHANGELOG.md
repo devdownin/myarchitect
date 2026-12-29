@@ -5,7 +5,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [Non publié]
+## [0.10.0] — Non publié
 
 ### Ajouté
 - **Preuves de conformité lues dans le dépôt.** L'audit sait conclure « conforme » pour 14 exigences de plus : domaine, injection, erreurs, validation et format des API, migrations, chaîne de livraison, sondes et ressources Kubernetes, tests. Chaque critère doit être prouvé par un emplacement cité ; un seul critère non lu, et l'exigence reste « non vérifiable ». La conclusion reste à confirmer en revue ; la contester la retire.
