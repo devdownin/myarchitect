@@ -10,7 +10,7 @@ Quand une application est faite de plusieurs dépôts, son dossier (`application
 |---|---|---|
 | Socle technique | Versions des composants principaux (Java, Spring Boot, .NET, Node.js, bases, brokers…) lues dans chaque dépôt | Une autre branche que la référence. Deux correctifs d'une même branche (3.5.1 et 3.5.4) sont alignés |
 | Frontières et données | Composants seuls à utiliser leurs données | Base partagée, clé étrangère vers la table d'un autre composant |
-| Frontières et données | Appels HTTP sans boucle | Composants qui s'appellent en rond |
+| Frontières et données | Appels HTTP et gRPC sans boucle | Composants qui s'appellent en rond |
 
 Les contrats d'échange, les pratiques transverses, la structure du code et les décisions ne sont pas encore comparés ; le dossier le dit.
 
@@ -44,9 +44,15 @@ Le fichier vaut pour toutes les applications du dossier.
 
 ## D'où viennent les échanges
 
-La vue système et le dossier d'application lisent les liens HTTP et RabbitMQ de la même façon :
+La vue système et le dossier d'application lisent les liens de la même façon :
 
 - Les fichiers de test sont ignorés.
 - Une adresse assemblée (`"http://" + hôte`) est reconnue quand le même fichier écrit le nom exact d'un autre service ; le lien porte la mention « adresse assemblée dans le code ».
 - RabbitMQ : le lien va de celui qui publie à celui qui lit la file, directement ou par un échange et ses liaisons. Un nom de file qui n'est ni une chaîne, ni une constante, ni une propriété du dépôt est ignoré.
 - Deux bases du même nom ne sont partagées que sur le même serveur. Si un serveur n'est pas écrit, ou s'il vaut `localhost`, le partage est signalé « à vérifier ».
+- **Adresse locale** : `http://localhost:5052` est reliée au seul dépôt qui écoute sur ce port (`launchSettings.json`, `UseUrls`, `server.port`…). Les ports 80, 443 et 8080 ne désignent personne.
+- **Passerelles** : les routes Ocelot et YARP écrites en JSON et les routes Spring Cloud Gateway donnent le chemin relayé. Des routes YARP écrites en C# ne sont pas lues.
+- **gRPC** : le lien va du client généré (`X.XClient`, `XGrpc.newBlockingStub`) au serveur qui en dérive (`X.XBase`, `XGrpc.XImplBase`), en C#, Java, Kotlin, Python et Go. Deux serveurs du même service ne donnent aucun lien.
+- **Bus .NET** (MassTransit, NServiceBus, Rebus, EasyNetQ, RawRabbit) : le lien va de `Publish` ou `Send` à `IConsumer<T>`, `IHandleMessages<T>` ou `Subscribe<T>`, par le nom du type. Si le type est seulement construit chez l'émetteur, le dossier le dit. Les messages MediatR ne sortent pas du processus et sont ignorés.
+- **Jetons** : une adresse sous `Authority`, `issuer` ou `jwk` est une vérification de jetons, pas un appel à chaque requête. Une origine CORS ou une redirection n'est pas un lien.
+- Une messagerie configurée dont aucun message n'a pu être relié est signalée dans « Ce qui reste à vérifier ».

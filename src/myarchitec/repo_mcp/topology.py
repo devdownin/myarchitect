@@ -410,6 +410,9 @@ def _discover_monorepo_subapps(
             else:
                 dotnet = sorted(child.glob("*.sln")) or sorted(child.glob("*.csproj"))
                 if dotnet:
+                    # Un dépôt de projets sans solution : le contrat et les tests n'y sont pas des services.
+                    if dotnet[0].suffix == ".csproj" and _classify_dotnet_project_role(dotnet[0]) != "service":
+                        role = _classify_dotnet_project_role(dotnet[0])
                     _add(child.name, child, "dotnet", f"{rel}/{dotnet[0].name}", role)
 
     # 4. Composants déclarés plus bas : un monorepo range ses applications à la profondeur qu'il

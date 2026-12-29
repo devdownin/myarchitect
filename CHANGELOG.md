@@ -8,17 +8,25 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **Documents transverses : les échanges .NET entre dépôts sont lus.** Le dossier d'application et la vue système relient les clients et serveurs gRPC, les messages typés d'un bus (MassTransit, NServiceBus, Rebus, EasyNetQ) et les routes des passerelles Ocelot et YARP. Une adresse `http://localhost:5052` désigne le seul dépôt qui écoute sur ce port. Le gRPC Java, Kotlin, Python et Go et les clients HTTP Micronaut sont lus aussi. Un même message déclaré sous deux espaces de noms est signalé. Voir `docs/coherence-multi-depots.md`.
+- **Dossier d'application : « En bref » et tableaux.** Tant que le récit n'est pas écrit, le dossier s'ouvre sur la taille, l'entrée probable, le point le plus sensible et les écarts graves. Un tableau dit qui s'adresse à qui, un autre ce que touche chaque arrêt. Une messagerie configurée dont aucun message n'a pu être relié est signalée.
 - **Preuves de conformité lues dans le dépôt.** L'audit sait conclure « conforme » pour 14 exigences de plus : domaine, injection, erreurs, validation et format des API, migrations, chaîne de livraison, sondes et ressources Kubernetes, tests. Chaque critère doit être prouvé par un emplacement cité ; un seul critère non lu, et l'exigence reste « non vérifiable ». La conclusion reste à confirmer en revue ; la contester la retire.
 - **Ces preuves se lisent en Java, en C# et en partie en Python, avec GitHub Actions ou GitLab CI.** Dans un dépôt à plusieurs langages, chaque critère doit être prouvé dans chacun. Une inclusion GitLab venue d'un autre projet, une tâche manuelle ou qui peut échouer ne prouvent rien.
 - **Une exigence non vérifiable dit où elle en est** : ce qui est prouvé, ce qui manque et pourquoi. Pour 20 autres exigences, qui demandent un jugement, l'audit cite les éléments favorables sans conclure. Le rapport Word et `get_audit_plan` (`read_so_far`) les reprennent.
 
 ### Modifié
+- **Vue système** : chaque lien porte sa preuve (`evidence` dans le JSON, colonne dans les tableaux), les appels d'une même source se regroupent dans le graphe, et les colonnes toujours vides disparaissent. Le chiffre « liens Kafka » devient « appels » et « liens par message ».
+- **Carte Kafka** : un constat identique sur plusieurs topics tient en une ligne.
 - **Une présence n'est plus un écart.** Un client HTTP, un traitement planifié ou asynchrone, un échange de fichiers, un appel à un LLM ou un `[AllowAnonymous]` (nouvelle règle `DOTNET-005`) donne une observation à vérifier. L'exigence reste « non vérifiable » ; ni le score, ni le verdict, ni le plan ne changent. Le nombre d'exigences évaluées peut donc baisser d'une version à l'autre.
 - **Contester un constat automatique libère son exigence.** Quand tous les constats qui la motivaient sont contestés, elle redevient « non vérifiable », jamais « conforme ». Revenir sur la contestation rétablit l'écart.
 - **Pas de Go sans exigence bloquante.** Un référentiel ou un filtre qui n'en contient aucune donne « NON STATUABLE CAT » au lieu de « GO CAT ».
 - **Plus de secrets détectés** : `--fail-on-secrets` peut échouer sur un dépôt qui passait.
 
 ### Corrigé
+- **Dépôt .NET sans solution** : ses projets de contrat, de domaine et de tests étaient comptés comme des services, et les liens vers le vrai service se perdaient.
+- **Une origine CORS ou une adresse de redirection n'est plus prise pour un appel**, et l'émetteur de jetons n'est plus un service dont chaque appel échoue à l'arrêt.
+- **Kafka Streams** n'est plus signalé « sans groupe » : son `application.id` en tient lieu.
+- **Clé étrangère entre dépôts** : la preuve citée est celle du même moteur de base.
 - **Audit d'une URL ou d'une branche (`--ref`) : tous les constats étaient perdus sans le dire.** Il ne restait que les points conformes, avec 100/100 dans `audit-results.json`. Les preuves sont maintenant relues dans une copie au bon commit, et un indice sans preuve relisible est signalé dans les limites.
 - **Un lien symbolique cassé ou en boucle arrêtait l'audit.**
 - **Secrets non détectés et non masqués** quand la clé porte un préfixe (`POSTGRES_PASSWORD`, `dbPassword`), est entre guillemets (JSON) ou en XML, et jetons Stripe, Slack, GitLab et Google. Les noms (`existingSecret`), libellés et expressions de code (`input.password?.trim()`) ne sont plus pris pour des secrets.
