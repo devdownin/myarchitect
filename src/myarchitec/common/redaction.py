@@ -76,15 +76,15 @@ XML_SECRET_RE = re.compile(r"(?i)(<(?:[\w.-]*(?:password|passwd|secret|api[-_]?k
 VENDOR_TOKEN_RE = re.compile(
     r"\b(sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|xox[abprs]-[A-Za-z0-9-]{20,}|glpat-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{35})(?![A-Za-z0-9_-])"
 )
-# Type rendu pour une valeur de repli : `${DB_PASSWORD:petclinic}`, `getenv("DB_PASSWORD", "petclinic")`.
-DEFAULT_PASSWORD = "default_password"
+# Type rendu pour une valeur de repli, écrite après `:` dans une variable ou en second argument de `getenv`.
+FALLBACK_KIND = "default_password"
 _SENSITIVE_NAME = (r"(?i:(?:[\w.-]*[_.-])?(?:password|passwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|secret[-_]?key)"
                    r"|[\w.-]*[_.-]pwd|[\w.]*[a-z0-9](?-i:Password|Secret|Token|ApiKey|SecretKey|Pwd))")
-DEFAULT_PASSWORD_RE = re.compile(
+FALLBACK_RE = re.compile(
     rf"(\$\{{{_SENSITIVE_NAME}(?::[-=]?|-))([^\s?+}}\"'$=-][^\s}}\"'$]*)(\}})"
 )
 # Même repli écrit en C#, Python ou JavaScript.
-_DEFAULT_IN_CODE_RE = re.compile(
+_FALLBACK_IN_CODE_RE = re.compile(
     rf"""((?:GetEnvironmentVariable|[Cc]onfiguration\s*\[|getenv|environ\.get|getProperty)\s*\(?\s*["'][\w.:-]*?{_SENSITIVE_NAME}["']\s*"""
     rf"""(?:,\s*|[)\]]\s*\?\?\s*)["'])([^"'\s]+)(["'])"""
     rf"""|(process\.env\.{_SENSITIVE_NAME}\s*(?:\|\||\?\?)\s*["'`])([^"'`\s]+)(["'`])"""
@@ -142,6 +142,8 @@ def _is_placeholder(candidate: str) -> bool:
         return True
     lowered = stripped.lower()
     if lowered in PLACEHOLDER_VALUES:
+        return True
+    if re.fullmatch(r"([xX*#.0-])\1{2,}", stripped):  # `XXXXXXX`, `***` : case à remplir
         return True
     if stripped.startswith("REDACTED") or stripped.endswith(("...", "…")):
         return True
@@ -246,7 +248,19 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
             return match.group(0)
         if not quoted and value.rstrip("`").lower() in PERMISSION_VALUES:
             return match.group(0)
-        if code_context and not quoted and CODE_IDENTIFIER_RE.match(value):
+        if code_context and not quoted and (CODE_IDENTIFIER_RE.match(value) or re.match(r"[!+\[(-]|\w+<", value)):
+            return match.group(0)
+        # Des mots liés par `_` ou `.` : un nom technique (code d'erreur, clé). Avec des tirets, cela peut être une phrase secrète.
+        if code_context and quoted and re.fullmatch(r"[A-Za-z]+(?:[_.][A-Za-z]+)+", value):
+            return match.group(0)
+        if not quoted and re.fullmatch(r"await|new|![A-Za-z_][\w.]*", value):  # code cité dans une page ou un gabarit
+            return match.group(0)
+        # « … the token: .npmrc is written by … » : une phrase, pas une valeur.
+        if (not quoted and re.search(r":[ \t]+$", prefix) and re.fullmatch(r"[A-Za-z._-]+", value)
+                and re.match(r"[ \t]+[a-z]{2,}[ \t]+[a-z]", match.string[match.end():])):
+            return match.group(0)
+        # Dans du code, une constante dont la valeur est son propre mot-clé nomme un champ ; dans une configuration, c'est un mot de passe faible.
+        if code_context and quoted and value.lower() in ("password", "passwd", "secret", "token", "apikey", "api_key"):
             return match.group(0)
         if _is_placeholder(value) or len(value) < 4:
             return match.group(0)
@@ -261,7 +275,7 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
             return match.group(0)
         if "****" in value or value.isdigit() and re.search(r"(?i)token|key", head) or value.startswith(("<", "{", "#{")) or value.lower() in ("true", "false", "null", "none", "not-set", "unset"):
             return match.group(0)
-        _record(DEFAULT_PASSWORD)
+        _record(FALLBACK_KIND)
         return f"{head}{mask_secret(value, prefix_len=0)}{tail}"
 
     result = PEM_PRIVATE_KEY_RE.sub(_replace_pem, text)
@@ -272,8 +286,8 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
     result = CONNECTION_URI_SECRET_RE.sub(_replace_uri, result)
     result = VENDOR_TOKEN_RE.sub(_replace_vendor, result)
     result = XML_SECRET_RE.sub(_replace_xml, result)
-    result = DEFAULT_PASSWORD_RE.sub(_replace_default, result)
-    result = _DEFAULT_IN_CODE_RE.sub(_replace_default, result)
+    result = FALLBACK_RE.sub(_replace_default, result)
+    result = _FALLBACK_IN_CODE_RE.sub(_replace_default, result)
     result = SECRET_ASSIGNMENT_RE.sub(_replace_assignment, result)
 
     return RedactionResult(text=result, redaction_count=count, secret_types=found_types)
@@ -313,7 +327,7 @@ def contains_unredacted_secret(text: str) -> list[str]:
     Une valeur de repli est masquée partout où un texte passe par `redact_text`, mais ne bloque pas un document : c'est
     un constat à part (`SEC-002`), pas une fuite.
     """
-    return [t for t in redact_text(text).secret_types if t != DEFAULT_PASSWORD]
+    return [t for t in redact_text(text).secret_types if t != FALLBACK_KIND]
 
 
 def contains_unredacted_secret_in_html(page: str) -> list[str]:

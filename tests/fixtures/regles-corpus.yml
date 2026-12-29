@@ -238,11 +238,21 @@ SEC-001:
     - application.yml: "password: Azerty2024"
     - appsettings.json: "\"Password\": \"Azerty123\""
     - docker-compose.yml: "POSTGRES_PASSWORD: petclinic"
+    - Jwt.cs: "options.ClientSecret = \"my-super-secret\";"
+    - faible.yml: "password: password"
     - web.config: "<add connectionString=\"Server=db;Password=Azerty123\" />"
   faux:
     - application.yml: "password: ${DB_PASSWORD}"
     - fr.json: "\"confirmPassword\": \"Confirmer\""
     - A.ts: "this.password = form.password;"
+    - B.ts: "this.showPassword = !this.showPassword;\nconst token = ++this.last;"
+    - errors.py: "INVALID_PASSWORD = \"invalid_password\""
+    - schema.graphql: "token: UUID @deprecated"
+    - page.html: "<a (click)=\"showPassword = !showPassword\">"
+    - ci.yml: "# Artifacts that carry the token: .npmrc is written by older versions"
+    - assets/i18n/nl.json: "\"PASSWORD\": \"Wachtwoord1\""
+    - sample.yml: "GOOGLE_CLIENT_SECRET: XXXXXXX"
+    - Champs.java: "static final String PASSWORD = \"password\";"
 SEC-002:
   vrai:
     - application.yml: "password: ${DB_PASSWORD:petclinic}"

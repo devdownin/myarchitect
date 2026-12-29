@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
-from myarchitec.common.redaction import DEFAULT_PASSWORD, redact_text
+from myarchitec.common.redaction import FALLBACK_KIND, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 from myarchitec.common.scan_cache import digest, remember, tree_digest
 
@@ -22,7 +22,7 @@ from .python_rules import python_hits
 
 # Fichiers source : affecter `autreVariable` à `password` y est du code, pas un secret.
 SOURCE_CODE_EXTENSIONS = frozenset(
-    {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".java", ".kt", ".scala", ".groovy", ".cs", ".vb", ".py", ".go", ".razor", ".vue", ".php", ".rb", ".rs"}
+    {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".java", ".kt", ".scala", ".groovy", ".cs", ".vb", ".py", ".go", ".razor", ".vue", ".php", ".rb", ".rs", ".graphql"}
 )
 
 
@@ -679,6 +679,9 @@ _TEST_DIR_RE = re.compile(r"(?:^|[._-])(?:unit|integration|functional|acceptance
 _TEST_FILE_RE = re.compile(r"^(?:test_.*|conftest)\.py$|_test\.(?:go|py)$|\.(?:test|spec)\.[cm]?[jt]sx?$", re.I)
 
 
+_TRANSLATION_RE = re.compile(r"(?:^|/)(?:i18n|l10n|locales?|lang|translations?)/.*\.(?:json|ya?ml|properties|ts|js|xlf|xliff|resx)$|/messages(?:_\w+)?\.properties$", re.I)
+
+
 def is_audit_test_path(rel_posix: str) -> bool:
     """Code de test, dans toutes les piles auditées : ses raccourcis ne sont pas des écarts de l'application."""
     *dirs, name = rel_posix.split("/")
@@ -929,9 +932,11 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
             for idx, line in enumerate(lines, start=1):
                 red = redact_text(line, code_context=code_context)
                 if red.redaction_count > 0:
-                    # Une valeur de repli (`${DB_PASSWORD:petclinic}`) n'est pas le secret de production : règle à part.
+                    # Une valeur de repli n'est pas le secret de production : règle à part.
                     # Dans une documentation, elle n'est qu'un exemple.
-                    only_default = red.secret_types == [DEFAULT_PASSWORD]
+                    if red.secret_types == ["secret_assignment"] and _TRANSLATION_RE.search(rel_posix):
+                        continue  # `"PASSWORD": "Mot de passe"` : un libellé traduit
+                    only_default = red.secret_types == [FALLBACK_KIND]
                     if only_default and path.suffix.lower() in (".md", ".adoc", ".rst", ".txt", ".html"):
                         continue
                     rid = "SEC-002" if only_default else "SEC-001"
