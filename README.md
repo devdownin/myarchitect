@@ -5,11 +5,11 @@
   <img src="site/brand/architect.svg" alt="Argos Architect" width="96">
 </picture>
 
-# ARGOS Architect (`AS-ARC`)
+# Argos Architect
 
 ### Understand Your System Architecture
 
-**From source code to a governed, evidence-backed, living architecture — with zero hallucinations and zero repository modifications.**
+**Point it at a repository. Get the architecture dossier, with the line of code behind every fact.**
 
 [![CI](https://github.com/devdownin/myarchitect/actions/workflows/ci.yml/badge.svg)](https://github.com/devdownin/myarchitect/actions/workflows/ci.yml)
 [![Pages](https://github.com/devdownin/myarchitect/actions/workflows/static.yml/badge.svg)](https://devdownin.github.io/myarchitect/)
@@ -18,157 +18,126 @@
 [![MCP](https://img.shields.io/badge/MCP-72_Tools_·_14_Skills-071B3A)](docs/mcp-contracts.md)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-00B4D8.svg)](LICENSE)
 
-[Website](https://devdownin.github.io/myarchitect/) · [Product Overview](#product-overview) · [Key Capabilities](#key-capabilities) · [ARGOS Ecosystem](#argos-ecosystem) · [Architecture](#architecture-overview) · [Screenshots](#screenshots--demonstrations) · [Quick Start](#quick-start) · [Roadmap](#roadmap) · [Documentation](#documentation) · [Français](README.fr.md)
+[Website](https://devdownin.github.io/myarchitect/) · [What you get](#what-you-get) · [Quick start](#quick-start) · [Keep it true](#keep-it-true) · [With an AI assistant](#with-an-ai-assistant) · [Under the hood](#under-the-hood) · [Documentation](#documentation) · [Français](README.fr.md)
 
 </div>
 
 ---
 
-> **Argos Architect** (code `AS-ARC`) is the product name of **MyArchitec** within the [ARGOS suite](#argos-ecosystem). The `myarchitect` repository, `myarchitec` Python package and CLI, `myarchitec://` MCP URIs, and container images (`ghcr.io/devdownin/myarchitect`, `compagnonsdudev/myarchitect`) keep their technical identifiers.
+The architecture document was right the day it was written. Since then, three services were added, a database is shared by two teams, and the committee meets on Thursday.
 
----
+Argos Architect reads the code and writes the dossier: how the application is built, where it runs, how to operate it, and whether it meets your requirements. It never modifies the repository. What the code does not say becomes a question for a named person, not a guess.
 
-## Product Overview
+![Argos Architect Studio: projects, items to review and audit comparison](docs/assets/studio.png)
 
-**ARGOS Architect (`AS-ARC`)** is the architectural intelligence pillar of the **ARGOS** suite. It transforms any source repository, monorepo sub-service, or multi-repository portfolio into **traceable specifications**, a **living Technical Architecture Dossier (Auto-DAT arc42)**, an **Application Architecture Dossier (DAA)**, an **Operations Dossier (DEX)**, a **Go/No-Go architecture compliance audit**, and **ARGOS supervision manifests** — without modifying a single byte of your codebase.
+## What you get
 
-Built for software architects, Tech Leads, compliance officers, and CIOs, it pairs **deterministic static analysis (zero LLM required)** with **AI assistant workflows via MCP and 14 Agent Skills** across **Java / Spring Boot / JAX-RS**, **.NET / ASP.NET Core**, **Python**, and **TypeScript**.
+One command, `myarchitec analyze`, writes the whole set. The documents are in French.
 
-| Without ARGOS Architect | With ARGOS Architect |
-|---|---|
-| Architecture docs, DAT, and DEX go stale by the next sprint | **Living documentation:** deterministic drift (`STALE`) detection on every PR |
-| Slow, subjective reviews that are hard to defend in committee | **Verbatim verified evidence (`file:lines`)** and objective **Go/No-Go CAT** verdicts |
-| Silos between specs, architecture, security, and monitoring | **Unified knowledge graph (AKM v2)** linking components, business rules, findings, ADRs, and ARGOS contracts |
-| Raw technical dumps unusable outside engineering | **Executive-ready deliverables:** Word (`.docx`), 100% offline HTML portals, OpenAPI 3.1, C4, FINOS CALM, Backstage TechDocs |
+| The question | The document | Formats |
+|---|---|---|
+| How is the application built? | **Application architecture** (DAA): components, data model, interfaces, flows | Word, HTML, Markdown, JSON |
+| Where and how does it run? | **Technical architecture** (DAT): arc42 chapters, C4 diagrams, deployment, decisions | Word, HTML, Markdown, JSON |
+| How do we keep it running? | **Operations dossier** (DEX): monitoring, procedures, recovery, blocking gaps | Word, HTML, Markdown, JSON |
+| Does it meet our requirements? | **Audit**: verdict for the committee, findings, risks, remediation plan | Word, HTML, Markdown, JSON |
+| What should management know? | **One-page summary**, and what changed since the last run | Word, Markdown |
+| What is still unknown? | **Open questions**, each with the person to ask | Word, Markdown, YAML |
 
----
+Add `--with-specs` for the functional side: use cases, business rules, permissions and scenarios. Specifications also export to OpenAPI 3.1, Structurizr, FINOS CALM and Backstage TechDocs.
 
-## The Challenge
+<details>
+<summary><strong>See the documents, generated from real repositories</strong></summary>
 
-In distributed, multi-team information systems, architectural knowledge decays faster than teams can document it:
+**Audit** — the verdict, how much could be evaluated, and what to review first. Here the tool declines to give a verdict because too little is verified.
+![Architecture audit dashboard](docs/assets/audit-dashboard.png)
 
-- **Architecture dossiers drift away from production code.** C4 diagrams, Kafka event flows, data models, and business rules fall out of sync within weeks.
-- **Cross-system dependencies stay hidden.** Orphan Kafka topics, shared databases, EOL runtimes, and ORM-to-SQL migration mismatches surface only during incidents or committee reviews.
-- **Monitoring is disconnected from design.** Non-functional requirements (NFRs) and messaging contracts declared in repositories rarely translate reproducibly into runtime supervision.
+**Technical architecture** — each fact is marked as declared, observed, inferred or in conflict.
+![Technical architecture dossier in arc42 form](docs/assets/dat-c4.png)
 
----
+**Application architecture** — domains and entry points, with their source lines.
+![Application architecture dossier](docs/assets/daa.png)
 
-## Product Vision
+**Kafka landscape** — applications, topics and consumer groups across repositories.
+![Kafka landscape across repositories](docs/assets/kafka-landscape.png)
 
-**ARGOS Philosophy: Understand systems. Anticipate incidents. Master complexity.**
+</details>
 
-ARGOS Architect turns source code and declarative contracts (`catalog-info.yaml`, `argos-supervision.yaml`) into a **verifiable source of architectural truth**:
+## Why you can defend it in a review
 
-- **Understand before judging:** map topology, domains, API/event contracts, and data models before raising findings.
-- **Prove every claim:** every finding, use case (`UC-*`), or business rule (`RG-*`) carries an automatically verified `file:lines` citation and epistemic qualifier (`DECLARED`, `OBSERVED`, `INFERRED`, `STALE`, `CONFLICT`). Missing evidence is never treated as `CONFORM`.
-- **Bridge design and operations:** export signed RFC 8785 supervision manifests to **ARGOS Supervisor** and clean `argos-rag-doc/v1` Markdown dossiers to **ARGOS RAG** so operations always work from verified design facts.
+- **Every fact cites its file and lines**, and the citation is checked against the code.
+- **Facts and deductions are kept apart**: `DECLARED`, `OBSERVED`, `INFERRED`, `STALE`, `CONFLICT`.
+- **Missing evidence is never a pass.** The requirement stays "not verifiable" until a person settles it.
+- **People have the last word.** Reviewers confirm, qualify or dismiss each finding, and their answers survive the next run.
+- **It works without any AI model**, offline if you wish. A model can enrich the text; it is not needed for the facts.
 
----
+The audit starts from 35 requirements and grows to 60 with ten optional packs, including DORA, HDS, NIS2, RGAA and FinOps.
 
-## Key Capabilities
+## Quick start
 
-### 1. Specification Discovery & Enterprise Standards
-Extracts embedded domain knowledge (`--with-specs`): functional domains (`FEAT-*`), use cases (`UC-*`), roles & permissions, business rules (`RG-*`), state machines, `Given/When/Then` scenarios, and technical contracts. Every artifact gets a stable ID in `spec-registry.json` and exports to **OpenAPI 3.1**, **Structurizr C4 DSL**, **FINOS CALM**, **MADR ADRs**, and **Backstage TechDocs**, with verified traceability (`spec-traceability.json`).
+With Docker, without network access and with your repository mounted read-only:
 
-### 2. Living Dossiers: Auto-DAT (arc42), DAA & DEX
-- **Auto-DAT (`dat.{html,docx,md}`, `dat-knowledge.json`):** arc42 dossier reconciled with Kubernetes/Kustomize/Helm/Compose and read-only Octopus Deploy metadata, interactive C4 SVG diagrams (zoom/pan + component drawer), and ADR review.
-- **DAA (`daa.{html,docx,md}`):** application internals, JPA / EF Core data model compared against SQL migrations, embedded EOL support matrix, service-to-service calls, and supervision recommendations.
-- **DEX (`dex.{html,docx,md}`):** operations dossier (`DEX-STD-001`) scored out of 100 with `--fail-on-blocking`. Information absent from code is surfaced as open questions, never invented.
-- **Multi-repository consolidation:** generates a unified application dossier (1 DAA + 1 DAT + 1 DEX) spanning multiple repos, plus a one-page synthesis (`synthese.docx`), change digest (`quoi-de-neuf.docx`), and question sheet (`questions.docx` / `myarchitec.answers.yml`).
-
-### 3. Architecture Audit & Go/No-Go CAT Decision
-Evaluates systems across **13 axes** (inventory & EOL, Tarjan dependency cycles, polyglot Java/C#/Python/TS AST, debt hotspots, critical sequences, Kafka/RabbitMQ flows, security, VAP/DAT alignment) with **35 default requirements** extendable to **60 requirements** via **10 YAML compliance packs** (`DORA`, `HDS`, `NIS2 / Supply Chain`, `RGAA`, `FinOps / GreenIT`, `AI / MCP`, `Multi-tenant Sovereignty`, `Release & SRE`). Supports human contradictory review (`human-review.yml`, HTML, or Studio) and Jira/GitHub Issues export.
-
-### 4. AKM v2 Graph, PR Drift Governance (`STALE`) & Argos Architect Studio
-- **AKM v2 (`myarchitec-graph.json`, schema v2.1):** unifies every deliverable and checks cross-document consistency (`validate-dossier`).
-- **Deterministic CI/CD PR governance (`impact-pr`, zero LLM cost):** maps changed files, symbols, and SQL tables to `STALE` `RG-*` rules, `STD-*` requirements, arc42 sections, and C4 nodes (`--fail-on-regression`, `--fail-on-stale`, `--fail-on-schema-risk`).
-- **Argos Architect Studio (`myarchitec ui`, port `8096`):** local web workspace with 3-step wizard, Auto-DAT tab, open-questions desk, batch human review, multi-audit trends, portfolio view, `Ctrl+K` command palette, and AI client setup wizard.
-
-### 5. Portfolio Mapping & ARGOS Continuity
-- **Enterprise & Kafka landscape (`system-landscape`, `kafka-landscape`):** producers, consumers, `CONSUMER_GROUP` / `STREAMS_APP` nodes, Avro/Protobuf/AsyncAPI contracts, HTTP/REST calls, RabbitMQ, shared databases (`SL-SHARED-DB`), and Backstage dependencies; exported to Word, interactive HTML, Markdown, JSON, and Graphviz `.dot`; hybrid code × broker merge (`--cluster-snapshot` / `import_kafka_crosscheck`).
-- **ARGOS supervision manifest (`supervision-manifest`, `publish-manifests`, `supervision-candidates`):** canonical **RFC 8785 JCS** export from `catalog-info.yaml` + `argos-supervision.yaml`, keyless Sigstore signing via reusable workflow `supervision-manifest.yml`, immutable publish, and Kafka event emission.
-- **RAG corpus export (`rag-export`):** produces deduplicated Markdown with canonical `argos-rag-doc/v1` YAML frontmatter and secret-blocking QA (`SECRET_EXPOSURE_BLOCKED`) for **ARGOS RAG**.
-
----
-
-## Use Cases
-
-- **Defend an Architecture Committee (CAT / CIO) review with verified facts** — Run a read-only deterministic or AI-assisted audit (`myarchitec analyze`) to deliver an executive Word report, an offline HTML dashboard, and a traceable human review queue.
-- **Keep DAT, DAA, and DEX continuously aligned on every PR** — Run `myarchitec impact-pr` in GitHub Actions or GitLab CI (no LLM calls) to catch stale rules and architecture drift before merge.
-- **Map a multi-repository Kafka & microservices landscape** — Scan a portfolio directory (`myarchitec kafka-landscape` / `system-landscape`) to expose orphan topics, schema mismatches, and shared databases.
-- **Bootstrap the ARGOS supervision loop** — Generate NFR candidates from code thresholds (`supervision-candidates`), publish signed RFC 8785 manifests to **ARGOS Supervisor**, and feed verified dossiers to **ARGOS RAG**.
-
----
-
-## Why ARGOS
-
-ARGOS Architect does not replace specialized security scanners, code-quality tools, or monitoring platforms (**SonarQube**, **Trivy**, **Semgrep**, **Prometheus**, **Backstage**). It **connects them inside a verified architecture graph**:
-
-- Reuses open standards (**Backstage `catalog-info.yaml`**, **arc42**, **C4 / Structurizr**, **OpenAPI 3.1**, **FINOS CALM**, **MADR**, **SARIF**, **MCP**).
-- Optionally orchestrates industry scanners (`gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `ArchUnit`, `NetArchTest`) in an isolated workspace (`--allow-exec`) without touching the target repo.
-- Feeds declarative contracts straight into the **ARGOS** observation, supervision, and knowledge loop.
-
-### Scope Boundaries — What ARGOS Architect (`AS-ARC`) Does and Does Not Do
-
-| ARGOS Architect (`AS-ARC`) **does** | ARGOS Architect (`AS-ARC`) **does not** |
-|---|---|
-| Analyze Git repos, monorepo subdirectories, and portfolios **read-only** (`git worktree --detach`) | Modify source code or commit changes to analyzed repositories |
-| Generate DAT, DAA, DEX, specs, CAT audits, AKM v2 graphs, `kafka-landscape`, and `system-landscape` | Connect live to production Kafka brokers or Prometheus servers (handled by **Argos Explorer** & **Argos Supervisor**) |
-| Export RFC 8785 supervision manifests and `argos-rag-doc/v1` RAG corpora | Execute production actions or manage live alert lifecycles (handled by **Argos Supervisor**) |
-| Expose 72 unique MCP tools, 12 Resources, 12 Prompts, and 14 Agent Skills (Bearer or OIDC JWT) | Index vector stores or fine-tune local LLMs (handled by **Argos RAG**) |
-
----
-
-## ARGOS Ecosystem
-
-ARGOS Architect is one of the **six** applications in the [ARGOS suite](https://devdownin.github.io/Argos/), designed to verify that what runs in production matches what the architecture intended. Each application also works standalone.
-
-| Application | Code | Role in the Suite | Links |
-|---|---|---|---|
-| **Argos Portal** | `AS-PTL` | **Entry point.** Showcases the suite, hosts shared UI & canonical contracts, and starts the Compose stack | [Site](https://devdownin.github.io/Argos/) · [Repo](https://github.com/devdownin/Argos) |
-| **Argos Architect** *(this repo)* | `AS-ARC` | **Design.** Documents and audits architecture from code, detects `STALE` drift, and exports supervision manifests | [Site](https://devdownin.github.io/myarchitect/) · [Repo](https://github.com/devdownin/myarchitect) |
-| **Argos Explorer** | `AS-EXP` | **Observation.** Explores Kafka with Flink SQL, traces flows, measures metrics, and serves read-only MCP | [Site](https://devdownin.github.io/Kafkaexplorer/) · [Repo](https://github.com/devdownin/Kafkaexplorer) |
-| **Argos Supervisor** | `AS-SUP` | **Supervision.** Human-governed AI supervision agent, investigation engine, manifest reconciliation, and **AMIS** integration | [Site](https://devdownin.github.io/Kex-anHarness/) · [Repo](https://github.com/devdownin/Kex-anHarness) |
-| **Argos RAG** | `AS-RAG` | **Knowledge.** 100% local cited document RAG, QLoRA/DPO fine-tuning, governed OpenAI gateway, and read-only MCP | [Site](https://devdownin.github.io/SpectraLLM/) · [Repo](https://github.com/devdownin/SpectraLLM) |
-| **Argos Pocket** | `AS-PKT` | **Mobile SRE cockpit.** Native Android 15+ client for Argos Supervisor (REST & A2A v1.0) | [Site](https://devdownin.github.io/kex-pocket/) · [Repo](https://github.com/devdownin/kex-pocket) |
-
----
-
-## Architecture Overview
-
-### Role in the ARGOS Ecosystem
-
-```mermaid
-flowchart LR
-    Repos["Git Repositories<br/>code + catalog-info.yaml<br/>+ argos-supervision.yaml"] --> ARC["Argos Architect (AS-ARC)<br/>CLI · Studio :8096 · MCP :8090"]
-    ARC -- "RFC 8785 manifest + Sigstore" --> MRepo["Immutable Repo (:8095)<br/>+ Kafka argos.manifests.published"]
-    ARC -- "Read-only MCP &amp; 14 Skills<br/>+ /reports/ gallery" --> SUP["Argos Supervisor (AS-SUP)<br/>Reconciliation, Investigations &amp; AMIS"]
-    ARC -- "rag-export (argos-rag-doc/v1)" --> RAG["Argos RAG (AS-RAG)<br/>Local cited indexing"]
-    MRepo --> SUP
-    SUP -- "Approved metrics &amp; MCP" --> EXP["Argos Explorer (AS-EXP)<br/>Kafka &amp; Flink SQL Observation"]
-    EXP -. "Broker snapshot / crosscheck via Supervisor" .-> ARC
-    SUP -. "Signed evidence (Planned)" .-> ARC
+```bash
+mkdir -p audit-output
+docker run --rm --network none \
+  -v /path/to/your-repo:/workspace:ro \
+  -v "$PWD/audit-output":/audit-output \
+  ghcr.io/devdownin/myarchitect:latest analyze /workspace --out /audit-output
 ```
 
-### MCP Privilege Isolation
+Or with Python 3.11+, from a clone of this repository:
 
-ARGOS Architect strictly isolates privileges across **3 dedicated MCP servers** unified behind `myarchitec-mcp` (filterable with `--toolsets`) plus **14 Agent Skills** (`kex://skills`):
+```bash
+python3 -m venv .venv && . .venv/bin/activate     # Windows: py -m venv .venv ; .venv\Scripts\activate
+pip install -e ".[polyglot]"                      # polyglot adds Python and TypeScript analysis
+myarchitec analyze /path/to/your-repo --open
+myarchitec ui --open                              # the Studio, on http://127.0.0.1:8096
+```
+
+Start with the one-page summary, then the open questions. On Linux, the output folder must be writable by the container's user; [`docs/DOCKERHUB.md`](docs/DOCKERHUB.md) covers it.
+
+## Keep it true
+
+A dossier is only useful while it matches the code. In your pipeline, `myarchitec impact-pr` compares a pull request with the last dossier and lists what it makes stale: business rules, requirements, chapters, diagrams. No model is called, and you choose whether it blocks the merge.
+
+```bash
+myarchitec impact-pr . --baseline ./audit-output/my-project --base origin/main --fail-on-stale
+```
+
+Ready-made GitHub Actions and GitLab CI templates are in [`docs/ci-templates/README.md`](docs/ci-templates/README.md).
+
+## Beyond one repository
+
+- **An application split over several repositories** gets one consolidated dossier, with version gaps and shared databases pointed out.
+- **A whole portfolio** gets a map: who calls whom, which topics have no consumer, which databases are shared.
+- **A platform with Kafka** gets its topology read from the code: producers, topics, consumer groups and message contracts. It can be compared with what a real cluster reports.
+
+```bash
+myarchitec system-landscape /path/to/repositories
+myarchitec kafka-landscape /path/to/repositories
+```
+
+## With an AI assistant
+
+Connect Claude, Gemini, ChatGPT, Codex or Antigravity through MCP, and ask in plain words: *"Audit this repository read-only and write the full dossier."*
+
+```bash
+myarchitec setup --client all --write-instructions --target-dir .
+```
+
+The assistant works through three servers with separate rights, joined behind one entry point. Reading is the default; running external scanners has to be allowed. In all: 72 tools, 12 Resources, 12 Prompts and 14 skills.
 
 ```mermaid
 flowchart LR
-    User["Architect / Tech Lead / CIO"] --> Agent["AI Assistant + 14 Agent Skills<br/>(Gemini, Claude, ChatGPT, Codex, Argos Supervisor)"]
-    Agent -->|"read-only"| RepoMCP["myarchitec-repo-mcp<br/>(24 tools: inventory, AST, Tarjan, Kafka, specs)"]
-    Agent -->|"opt-in --allow-exec"| ToolsMCP["myarchitec-tools-mcp<br/>(4 tools: gitleaks, semgrep, trivy, ArchUnit, NetArchTest)"]
-    Agent -->|"isolated output write"| ReportMCP["myarchitec-report-mcp<br/>(46 tools: compliance, QA, DAT/DAA/DEX, AKM v2, RAG)"]
-
-    RepoMCP -.-> Target["Git Repo / Target Folder<br/>(never modified)"]
-    ToolsMCP --> Work["Isolated Temporary Workspace"]
-    Work -.-> Target
-    ReportMCP --> Out["./audit-output/<br/>(Word, Offline HTML, JSON, OpenAPI, C4, CALM)"]
+    Agent["AI assistant<br/>+ 14 skills"] -->|"reads"| Repo["repo-mcp"]
+    Agent -->|"runs, if allowed"| Tools["tools-mcp"]
+    Agent -->|"writes reports"| Report["report-mcp"]
+    Repo -.-> Target["Your repository<br/>(never modified)"]
+    Tools --> Work["Isolated copy"]
+    Report --> Out["Output folder"]
 ```
 
 <details>
-<summary><strong>Technical Reference: Complete MCP Server Inventory (72 unique tools, 12 Resources, 12 Prompts + 5 resource templates)</strong></summary>
+<summary><strong>Reference: every MCP tool, server by server</strong></summary>
 
 | MCP Server | Permission Mode | Exposed Tools | Primary Role |
 |---|---|---|---|
@@ -179,133 +148,68 @@ flowchart LR
 
 </details>
 
----
+## Under the hood
 
-## Screenshots & Demonstrations
-
-All images below are authentic captures produced by running Argos Architect on real ARGOS suite repositories (`Kex-anHarness` and `Kafkaexplorer`).
-
-**Argos Architect Studio (`myarchitec ui`, port `8096`)** — project portfolio, review queue, 10 compliance packs, and multi-audit comparator.
-![Argos Architect Studio](docs/assets/studio.png)
-
-<details>
-<summary><strong>100% Offline HTML Portals — Go/No-Go CAT Audit, Auto-DAT arc42, Application Architecture (DAA) &amp; Kafka Landscape</strong></summary>
-
-**Audit Dashboard (`audit-dashboard.html`)** — Go/No-Go CAT gate, evaluation coverage, items to review, and `human-review.yml` export.
-![Argos Architect Audit Dashboard](docs/assets/audit-dashboard.png)
-
-**Auto-DAT arc42 (`dat.html`)** — living architecture dossier with epistemic qualifiers (`DECLARED`, `OBSERVED`, `INFERRED`, `STALE`, `CONFLICT`) and AKM v2 fingerprint.
-![Argos Architect Auto-DAT arc42](docs/assets/dat-c4.png)
-
-**Application Architecture (`daa.html`)** — domains, HTTP entrypoints, verified `file:line` citations, and supervision recommendations.
-![Argos Architect Application Architecture DAA](docs/assets/daa.png)
-
-**Kafka Landscape (`kafka-landscape.html`)** — multi-repository topology of applications, topics, consumer groups, and findings.
-![Argos Architect Kafka Landscape](docs/assets/kafka-landscape.png)
-
-</details>
-
----
-
-## Quick Start
-
-### Local Install (Python 3.11+)
-
-```bash
-# Linux / macOS
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev,polyglot]"   # polyglot adds Python & TypeScript Tree-sitter
-
-# Windows PowerShell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev,polyglot]"
+```mermaid
+flowchart LR
+    Src["Git repository,<br/>folder or portfolio"] --> An["Static analysis<br/>code, config, deployment"]
+    An --> G["Knowledge graph<br/>facts and evidence"]
+    H["Human answers<br/>and reviews"] --> G
+    LLM["AI model<br/>(optional)"] -.-> G
+    G --> Doc["DAA · DAT · DEX<br/>audit · summary"]
+    G --> Std["OpenAPI · C4<br/>CALM · TechDocs"]
+    G --> CI["Pull request<br/>impact"]
 ```
-
-### Official Container Image (GHCR / Docker Hub)
-
-```bash
-docker pull ghcr.io/devdownin/myarchitect:latest
-# Docker Hub mirror: docker pull compagnonsdudev/myarchitect:latest
-```
-
-### Run Immediately
-
-```bash
-# 1. Analyze a repository or portfolio and open Argos Architect Studio (port 8096)
-myarchitec analyze /path/to/order-service --open
-myarchitec ui --open
-
-# 2. Configure AI assistants (Claude, Gemini, ChatGPT, Codex CLI, Antigravity, Argos Supervisor)
-myarchitec setup --client all --write-instructions --target-dir .
-
-# 3. Run an air-gapped pre-audit container (network_mode: none)
-AUDIT_TARGET=/path/to/order-service docker compose -f docker-compose.audit.yml up
-```
-
----
-
-## Configuration & Integration
-
-- **MCP HTTP/SSE Authentication:** static Bearer token (`MYARCHITEC_MCP_AUTH_TOKEN`) **or** exclusive **OIDC JWT** mode (`--auth-mode oidc`, `RS256`/`ES256`/`PS256` via JWKS discovery, `iss`/`aud`/`scope` validation, static fallback rejected).
-- **ARGOS Supervisor & RAG Stacks:** [`docker-compose.kex-anharness.yml`](docker-compose.kex-anharness.yml), [`compose/kex-myarchitec.yml`](compose/kex-myarchitec.yml) (with `/reports/` relay for A2UI cards), [`compose/spectrallm-overlay.yml`](compose/spectrallm-overlay.yml), and opt-in isolated sidecar [`compose/repowise-sidecar.yml`](compose/repowise-sidecar.yml) (`AGPL-3.0-or-later`, fail-closed without `REPOWISE_ACCEPT_AGPL_LICENSE=true`).
-- **Reusable GitHub Actions Workflows:** `supervision-manifest.yml`, `architecture-pr-impact.yml`, and `architecture-pre-audit.yml`.
-
----
-
-## Technology Stack
 
 | Layer | Technologies |
 |---|---|
-| **Core & CLI** | Python `>= 3.11` (30 CLI subcommands), Pydantic `>= 2.9`, 10 CI-verified JSON Schemas |
-| **Static Analysis** | Tree-sitter (Java, C#, optional `[polyglot]` Python & TypeScript), Tarjan cycle detector, offline EOL catalog |
-| **MCP & Security** | `mcp >= 2.4` (`stdio`, `streamable-http`, `sse`), PyJWT OIDC/JWKS, secret redaction & blocking QA, isolated `git worktree --detach` |
-| **Deliverables** | `python-docx`, optional LibreOffice PDF, offline HTML/SVG portals, OpenAPI 3.1, Structurizr C4, FINOS CALM, Backstage TechDocs |
-| **Optional Scanners (Docker)** | `gitleaks 8.24.2`, `trufflehog 3.88.14`, `semgrep`, `trivy 0.77.0`, `osv-scanner 2.0.0`, `syft 1.20.0`, `hadolint 2.12.0`, `ArchUnit`, `NetArchTest` |
+| **Analysed code** | Java (Spring Boot, JAX-RS), .NET, Python, TypeScript |
+| **Core** | Python 3.11+, Tree-sitter, Pydantic |
+| **Deliverables** | `python-docx`, self-contained HTML, JSON Schemas |
+| **MCP** | `stdio`, `streamable-http` or `sse`, with a static token or OIDC |
+| **Optional scanners** | `gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, ArchUnit, NetArchTest |
 
----
+**What it leaves to others.** Argos Architect does not replace your security scanners or your code-quality tools: it runs or imports their results and places them in the architecture. It does not connect to production brokers or monitoring servers either.
+
+An optional sidecar, [`compose/repowise-sidecar.yml`](compose/repowise-sidecar.yml), adds deeper execution flows. It is under `AGPL-3.0-or-later` and refuses to start until you accept that license.
 
 ## Roadmap
 
 | Status | Capability |
 |---|---|
-| **Implemented** | Multi-language static analysis (Java/Spring/JAX-RS, .NET/ASP.NET Core, Python, TypeScript), Auto-DAT arc42, DAA, DEX (`DEX-STD-001`), CAT audits (10 packs / 60 requirements), AKM v2 (`v2.1`), deterministic `impact-pr` `STALE` governance, OpenAPI 3.1 / Structurizr / FINOS CALM / MADR / TechDocs |
-| **Implemented** | 72 unique MCP tools, 12 Resources, 12 Prompts, 14 Agent Skills, OIDC JWT auth, Argos Architect Studio (`:8096`), consolidated multi-repo DAA/DAT/DEX dossiers, `system-landscape` & `kafka-landscape`, `supervision-manifest` (RFC 8785) + Sigstore, `supervision-candidates`, `rag-export` (`argos-rag-doc/v1`), optional LLM code reading/storytelling/audit examination |
-| **In Progress** | Finalizing `0.9.0` release on `main` (Argos Architect rebranding, Studio port `8096`, colorblind-safe charts, consolidated multi-repo dossiers, `rag-export`, Antigravity client setup) |
-| **Under Consideration** | Non-ORM SQL parsers (Dapper, JDBC, MyBatis, NHibernate); optional semantic AST adapters (`--allow-exec` Roslyn / JavaParser); full Helm/Kustomize rendering & dynamic JAX-RS prefix resolution |
-
----
+| **Implemented** | Everything described above. The latest release is `v0.8.1`; the consolidated multi-repository dossiers, the operations and application dossiers' newest chapters and the Antigravity client are on `main` |
+| **In Progress** | Release `0.9.0` |
+| **Under Consideration** | SQL written outside an ORM (Dapper, JDBC, MyBatis), deeper Java and C# analysis through optional compilers, full Helm and Kustomize rendering |
 
 ## Documentation
 
-| Guide | Topic |
-|---|---|
-| [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) | Getting started, 6-step workflow, CLI & profiles (FR) |
-| [`docs/specification-discovery.md`](docs/specification-discovery.md) | Specification discovery & SI exports (OpenAPI, C4, CALM, TechDocs) |
-| [`docs/dat-engine.md`](docs/dat-engine.md) | Auto-DAT Engine (arc42), interactive C4 & AKM v2 graph |
-| [`docs/architecture-applicative.md`](docs/architecture-applicative.md) | DAA, JPA/EF Core vs SQL migrations, EOL & supervision recommendations |
-| [`docs/dossier-exploitation.md`](docs/dossier-exploitation.md) | Operations dossier (`DEX-STD-001`) & compliance score |
-| [`docs/audit.md`](docs/audit.md) | Architecture audit process, 13 axes & 10 compliance packs |
-| [`docs/lecture-du-code.md`](docs/lecture-du-code.md) · [`docs/instruction-audit.md`](docs/instruction-audit.md) | Optional LLM code reading, storytelling & contradictory audit examination |
-| [`docs/supervision-manifest.md`](docs/supervision-manifest.md) | ARGOS supervision manifest (RFC 8785, Sigstore, publication) |
-| [`docs/coherence-multi-depots.md`](docs/coherence-multi-depots.md) | Multi-repository coherence & consolidated dossiers |
-| [`docs/mcp-contracts.md`](docs/mcp-contracts.md) | MCP contracts (72 tools, 12 Resources, 12 Prompts) |
-| [`docs/integration-clients.md`](docs/integration-clients.md) · [`docs/ci-templates/README.md`](docs/ci-templates/README.md) | AI client setup, Docker, Argos Supervisor & CI/CD templates |
-| [`docs/reglages-et-reponses.md`](docs/reglages-et-reponses.md) | Configuration, human answers (`myarchitec.answers.yml`) & synthesis |
-| [`CHANGELOG.md`](CHANGELOG.md) | Version history |
+The guides are in French.
 
----
+| I want to… | Read |
+|---|---|
+| Start, step by step | [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) |
+| Understand each document | [`docs/architecture-applicative.md`](docs/architecture-applicative.md) · [`docs/dat-engine.md`](docs/dat-engine.md) · [`docs/dossier-exploitation.md`](docs/dossier-exploitation.md) |
+| Run an audit and review it | [`docs/audit.md`](docs/audit.md) · [`docs/instruction-audit.md`](docs/instruction-audit.md) |
+| Recover specifications from code | [`docs/specification-discovery.md`](docs/specification-discovery.md) |
+| Work across repositories | [`docs/coherence-multi-depots.md`](docs/coherence-multi-depots.md) |
+| Answer questions and tune the output | [`docs/reglages-et-reponses.md`](docs/reglages-et-reponses.md) |
+| Let a model read the code | [`docs/lecture-du-code.md`](docs/lecture-du-code.md) |
+| Connect an assistant or a server | [`docs/integration-clients.md`](docs/integration-clients.md) · [`docs/mcp-contracts.md`](docs/mcp-contracts.md) |
+| Turn a design into monitoring | [`docs/supervision-manifest.md`](docs/supervision-manifest.md) |
 
 ## Contributing
 
 ```bash
+pip install -e ".[dev,polyglot]"
 ruff check src tests
 python -m myarchitec.common.export_schemas --check
 pytest -n auto
 ```
 
+## License and status
+
+Actively developed: see [`CHANGELOG.md`](CHANGELOG.md). [GNU Affero General Public License v3.0](LICENSE); releases up to 0.8.0 remain under Apache-2.0. The bundled [Inter](https://rsms.me/inter/) font is under the [SIL OFL 1.1](src/myarchitec/common/fonts/OFL.txt). Argos Architect was formerly named MyArchitec: the repository, the `myarchitec` command and the images keep that name.
+
 ---
 
-## License & Project Status
-
-- **Status:** Active open-source development (latest release tag `v0.8.1`; `0.9.0` in progress on `main`).
-- **License:** **GNU Affero General Public License v3.0** (`AGPL-3.0-only`) — see [`LICENSE`](LICENSE). Releases `<= 0.8.0` remain under Apache-2.0. The bundled [Inter](https://rsms.me/inter/) font is licensed under [SIL OFL 1.1](src/myarchitec/common/fonts/OFL.txt).
+Argos Architect works on its own. It is also the design side of the [ARGOS suite](https://github.com/devdownin/Argos): the supervision contract a team declares next to its code can be exported from here and become monitoring.

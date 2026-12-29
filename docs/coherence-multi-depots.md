@@ -1,6 +1,6 @@
 # Cohérence entre dépôts
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
+> Guide d'[Argos Architect](../README.fr.md), de la [suite ARGOS](https://devdownin.github.io/Argos/).
 
 Quand une application est faite de plusieurs dépôts, son dossier (`applications/<nom>/application.html` et `.docx`) contient un chapitre **« Ce qui tient ensemble, ce qui diverge »**. `index.html` en donne une ligne par application, et `application.json` le détail dans la clé `coherence`.
 
