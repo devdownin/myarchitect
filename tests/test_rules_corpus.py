@@ -32,7 +32,7 @@ CASES = list(_cases())
 def _hits() -> frozenset[tuple[str, str]]:
     """Couples (cas, règle) relevés. Un seul balayage : chaque cas a son dossier."""
     with tempfile.TemporaryDirectory(prefix="regles-") as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()  # Windows donne un nom court (`RUNNER~1`), que le balayage résout
         for n, (_, _, _, name, text) in enumerate(CASES):
             target = root / f"cas{n}" / name
             target.parent.mkdir(parents=True)
