@@ -36,6 +36,7 @@ from myarchitec.common.redaction import redact_structure
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.repo_mcp.ast_analyzer import analyze_code_ast
+from myarchitec.repo_mcp.conformity import scan_conformity
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
@@ -45,7 +46,7 @@ from myarchitec.repo_mcp.vap_dat import analyze_vap_dat_documents
 
 from .charts import render_debt_hotspots_chart
 from .carry_over import INITIAL_NAME, apply_audit_answers, carry_previous, save_initial_state
-from .pre_evaluation import apply_review_effects, pre_evaluate as pre_evaluate_matrix
+from .pre_evaluation import apply_review_effects, pre_evaluate as pre_evaluate_matrix, strengths_after_review
 from .remediation_guide import propose_risks_and_plan
 from .requirements import load_requirements_catalog, recommend_packs_for_inventory
 
@@ -218,6 +219,7 @@ def _bootstrap_audit(
         ref=ref,
         extra_excludes=extra_excludes,
     )
+    conformity = scan_conformity(source_path=source_path, ref=ref, extra_excludes=extra_excludes)
     debt_hotspots = compute_debt_hotspots(
         source_path=source_path,
         ref=ref,
@@ -360,6 +362,7 @@ def _bootstrap_audit(
         "architecture_map": arch_map,
         "heuristics": heuristics,
         "ast_analysis": ast_analysis,
+        "conformity": conformity,
         "debt_hotspots": debt_hotspots,
         "context_signals": context_signals,
         "vap_dat": vap_dat,
@@ -409,6 +412,7 @@ def _bootstrap_audit(
                 kafka_flow=arch_map.get("kafka_flow"),
                 eol_assessment=inventory.get("eol_assessment"),
                 static_analysis=static_results,
+                conformity=conformity,
                 unproven=unproven,
             )
         if unproven:
@@ -424,6 +428,7 @@ def _bootstrap_audit(
     before_answers = (list(initial_matrix), list(candidate_findings))
     initial_matrix, candidate_findings, notes = apply_audit_answers(project.answers, initial_matrix, candidate_findings)
     initial_matrix = apply_review_effects(initial_matrix, candidate_findings)
+    strengths = strengths_after_review(strengths, initial_matrix)
     human_notes += [*notes, *project.answers.problems]
     limitations.extend(human_notes)
     risks, plan = propose_risks_and_plan(candidate_findings, risks, plan)

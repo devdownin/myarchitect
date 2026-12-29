@@ -10,6 +10,8 @@ Principes :
 - seules les exigences encore `not_verifiable` sont modifiées ;
 - la simple présence d'une technique (client HTTP, traitement planifié…) donne une observation à vérifier : elle ne
   change ni le statut de l'exigence, ni le score, ni le verdict ;
+- une exigence n'est « conforme » que si tous ses critères sont prouvés dans la source (`repo_mcp/conformity.py`) et si aucun
+  indice ne la contredit ; sinon elle reste non vérifiable, avec ce qui est prouvé et ce qui manque ;
 - un indice dont la preuve n'a pas pu être vérifiée n'est jamais écarté en silence (`unproven`).
 """
 
@@ -302,6 +304,7 @@ def pre_evaluate(
     kafka_flow: dict[str, Any] | None = None,
     eol_assessment: dict[str, Any] | None = None,
     static_analysis: dict[str, Any] | None = None,
+    conformity: dict[str, Any] | None = None,
     unproven: list[str] | None = None,
 ) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
     """Retourne (matrice mise à jour, constats candidats, points forts détectés).
@@ -426,6 +429,10 @@ def pre_evaluate(
             )
             if status == "compliant":
                 strengths.append("Runtimes et frameworks détectés sur des versions supportées (catalogue EOL).")
+        elif found := _conformity_status(entry, (conformity or {}).get(entry.req_id), source_root, leads.get(entry.req_id, [])):
+            data.update(found, origin="deterministic")
+            if found["status"] == ComplianceStatus.COMPLIANT.value:
+                strengths.append(_strength(entry))
         elif entry.req_id in leads:
             data.update(
                 finding_ids=[fid for _, fid in leads[entry.req_id]],
@@ -439,6 +446,56 @@ def pre_evaluate(
     return updated, findings, strengths
 
 
+def _conformity_status(entry: ComplianceEntry, found: dict[str, Any] | None, source_root: Path | None,
+                       leads: Sequence[tuple[str, str]]) -> dict[str, Any] | None:
+    """Statut tiré des critères lus : conforme si tous sont prouvés et relus dans la source, sinon non vérifiable et documenté."""
+    if not found:
+        return None
+    proved: list[str] = []
+    refs: list[str] = []
+    unread = 0
+    for check in found["proved"]:
+        proofs = _verified_proofs(source_root, check["sites"])
+        if not proofs:
+            unread += 1
+            continue
+        spots = [f"{p.path}:{p.start_line}" for p in proofs]
+        more = len({(s["path"], s["line"]) for s in check["sites"]}) - len(spots)
+        proved.append(f"{check['text']} ({', '.join(spots)}{f' et {more} autre(s)' if more > 0 else ''})")
+        refs += spots
+    if found["compliant"] and not unread and not leads:
+        return {"status": ComplianceStatus.COMPLIANT.value, "confidence": Confidence.MEDIUM.value, "evidence_refs": list(dict.fromkeys(refs)),
+                "justification": f"Pré-évaluation déterministe : {' ; '.join(proved)}. À confirmer en revue."}
+    parts = []
+    if proved:
+        parts.append(f"{'Prouvé' if found['decidable'] else 'Éléments favorables, qui ne suffisent pas à conclure'} : {' ; '.join(proved)}.")
+    if found["missing"]:
+        whys: dict[str, list[str]] = {}
+        for check in found["missing"]:
+            whys.setdefault(check["why"], []).append(check["text"])
+        parts.append("Non établi : " + " ; ".join(f"{', '.join(texts)} ({why})" for why, texts in whys.items()) + ".")
+    if unread:
+        parts.append(f"{unread} critère(s) dont la preuve n'a pas pu être relue.")
+    if leads:
+        parts.append(f"Point(s) à vérifier : {', '.join(sorted({r for r, _ in leads}))}.")
+    if not parts:
+        return None
+    return {"status": ComplianceStatus.NOT_VERIFIABLE.value, "evidence_refs": list(dict.fromkeys(refs)), "finding_ids": [fid for _, fid in leads],
+            "justification": f"Pré-évaluation déterministe : {' '.join(parts)}"}
+
+
+def _strength(entry: ComplianceEntry) -> str:
+    return f"{entry.requirement.rstrip('.')} ({entry.req_id})."
+
+
+def strengths_after_review(strengths: Sequence[str], matrix: Sequence[ComplianceEntry]) -> list[str]:
+    """Un point fort tiré d'une conformité automatique disparaît quand une personne la conteste, et revient avec elle."""
+    contested = {_strength(e) for e in matrix if e.justification.startswith(CONFORMITY_OUT)}
+    back = [_strength(e) for e in matrix if e.origin == "deterministic" and e.status == ComplianceStatus.COMPLIANT and e.evidence_refs]
+    return list(dict.fromkeys([*(s for s in strengths if s not in contested), *back]))
+
+
+CONFORMITY_OUT = "Conformité automatique contestée en revue. Motif initial : "
 REVIEWED_OUT = "Constat(s) automatique(s) contesté(s) en revue"
 
 
@@ -446,12 +503,20 @@ def apply_review_effects(matrix: list[ComplianceEntry], findings: Sequence[Findi
     """Une exigence posée par l'outil ne reste pas en écart quand une personne a contesté tous les constats qui la motivaient.
 
     Elle redevient non vérifiable, pas conforme : le faux positif est levé, l'exigence reste à instruire. Revenir sur la
-    contestation rétablit l'écart. Un statut posé par un auditeur ou une personne n'est jamais touché.
+    contestation rétablit l'écart. De même, une conformité posée par l'outil et contestée ne compte plus. Un statut posé par un auditeur ou une personne n'est jamais touché.
     """
     by_id = {f.finding_id: f for f in findings}
     out: list[ComplianceEntry] = []
     for entry in matrix:
         gaps = [f for i in entry.finding_ids if (f := by_id.get(i)) and f.status != FindingStatus.OBSERVATION]
+        if entry.origin == "deterministic" and not gaps:
+            contested = entry.human_review.status == HumanReviewStatus.CONTESTED
+            if contested and entry.status == ComplianceStatus.COMPLIANT:
+                entry = entry.model_copy(update={"status": ComplianceStatus.NOT_VERIFIABLE, "confidence": Confidence.LOW,
+                                                 "justification": CONFORMITY_OUT + entry.justification})
+            elif not contested and entry.justification.startswith(CONFORMITY_OUT):
+                entry = entry.model_copy(update={"status": ComplianceStatus.COMPLIANT, "confidence": Confidence.MEDIUM,
+                                                 "justification": entry.justification.removeprefix(CONFORMITY_OUT)})
         reviewed_out = entry.justification.startswith(REVIEWED_OUT)
         partial = entry.status == ComplianceStatus.PARTIALLY_COMPLIANT
         if entry.origin == "deterministic" and gaps and (partial or reviewed_out):

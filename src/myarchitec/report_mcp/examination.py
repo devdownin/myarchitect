@@ -147,6 +147,7 @@ def build_audit_plan(audit_results_path: str | Path, source_path: str | Path, *,
                 items.append({"id": x.req_id, "kind": "requirement", "gate": x.gate, "severity": x.severity.value, "title": x.requirement,
                               "criteria": known.acceptance_criteria if known else [], "expected_evidence": known.expected_evidence if known else [],
                               "applicability": known.applicability if known else "",
+                              "read_so_far": x.justification,
                               "question": "Le code ou la configuration en apporte-t-il la preuve, ou montre-t-il le contraire ?"})
     stats = examination_stats(results)
     return {
