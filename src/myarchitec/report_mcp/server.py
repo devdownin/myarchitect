@@ -21,6 +21,7 @@ from myarchitec.common.mcp_transport import (
     register_health_route,
     run_mcp_server,
 )
+from myarchitec.common.compact_results import compact_tool_results
 from myarchitec.common.tool_errors import explain_tool_failures
 
 from .bootstrap import bootstrap_audit_workspace
@@ -1741,6 +1742,7 @@ def create_server(allow_exec: bool = False) -> MCPServer:
     register_tools(server, allow_exec=allow_exec, include_server_info=True)
     register_resources_and_prompts(server)
     explain_tool_failures(server)
+    compact_tool_results(server)
     register_health_route(server, get_server_info)
     return server
 
