@@ -5,11 +5,14 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import copy
+import hashlib
 import hmac
 import logging
 import os
 from pathlib import Path
+import time
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
@@ -20,9 +23,178 @@ from .errors import AuditError
 from .exclusions import ensure_within_root
 from .oidc_auth import OidcBearerASGIApp, OidcSettings
 
+_logger = logging.getLogger("myarchitec.mcp.http")
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
 ALLOWED_REPORT_EXTENSIONS = frozenset(
     {".html", ".docx", ".md", ".json", ".png", ".svg", ".pdf", ".yml", ".yaml", ".csv", ".mmd", ".dsl", ".dot", ".txt"}
 )
+
+
+def _normalise_origin(raw: str | None) -> str | None:
+    """Normalise une origine HTTP (`scheme://host[:port]`) ou retourne `None` si invalide."""
+    if not raw:
+        return None
+    trimmed = raw.strip()
+    if not trimmed or trimmed in {"*", "null"}:
+        return None
+    parsed = urlparse(trimmed)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return None
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username or parsed.password:
+        return None
+    host = parsed.hostname.lower()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme.lower()}://{host}{port}"
+
+
+def _parse_allowed_origins(allowed_origins: str | None, allowed_hosts: str | None) -> frozenset[str]:
+    origins: set[str] = set()
+    if allowed_origins:
+        for item in allowed_origins.split(","):
+            norm = _normalise_origin(item)
+            if norm:
+                origins.add(norm)
+    if allowed_hosts:
+        for item in allowed_hosts.split(","):
+            host = item.strip()
+            if not host:
+                continue
+            for scheme in ("http", "https"):
+                norm = _normalise_origin(f"{scheme}://{host}")
+                if norm:
+                    origins.add(norm)
+    return frozenset(origins)
+
+
+class OriginCheckASGIApp:
+    """Vérifie l'en-tête HTTP `Origin` sur `/mcp`, `/sse` et `/reports/` (protection DNS rebinding MCP)."""
+
+    def __init__(self, app: Any, allowed_origins: frozenset[str]) -> None:
+        self.app = app
+        self.allowed_origins = allowed_origins
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        method = str(scope.get("method") or "GET").upper()
+        path = str(scope.get("path") or "/")
+        if path == "/health" and method == "GET":
+            await self.app(scope, receive, send)
+            return
+
+        origin = None
+        for raw_key, raw_val in scope.get("headers") or ():
+            if raw_key.lower() == b"origin":
+                origin = raw_val.decode("latin-1").strip()
+                break
+
+        if origin is not None:
+            normalised = _normalise_origin(origin)
+            if normalised is None or normalised not in self.allowed_origins:
+                resp = JSONResponse(
+                    {
+                        "error": "mcp_origin_forbidden",
+                        "message": "Origine HTTP non autorisée pour ce serveur MCP (--allowed-origins).",
+                    },
+                    status_code=403,
+                )
+                await resp(scope, receive, send)
+                return
+
+        await self.app(scope, receive, send)
+
+
+class RateLimitAndAuditASGIApp:
+    """Quota fixe par minute par appelant + journalisation structurée des appels HTTP MCP."""
+
+    _MAX_BUCKETS = 256
+
+    def __init__(self, app: Any, requests_per_minute: int = 120) -> None:
+        self.app = app
+        self.requests_per_minute = max(0, int(requests_per_minute))
+        self._buckets: dict[str, tuple[int, int]] = {}
+
+    def _caller_key(self, scope: dict[str, Any]) -> str:
+        state = scope.get("state") or {}
+        if isinstance(state, dict) and state.get("oidc_subject"):
+            return f"oidc:{state['oidc_subject']}"
+        for raw_key, raw_val in scope.get("headers") or ():
+            if raw_key.lower() == b"authorization":
+                header = raw_val.decode("latin-1").strip()
+                if header.lower().startswith("bearer "):
+                    token = header[7:].strip()
+                    if token:
+                        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+                        return f"bearer:{digest}"
+        client = scope.get("client")
+        host = client[0] if isinstance(client, (list, tuple)) and client else "unknown"
+        return f"ip:{host}"
+
+    def _allow(self, caller: str, now_s: float) -> tuple[bool, int]:
+        if self.requests_per_minute <= 0:
+            return True, 0
+        minute = int(now_s // 60)
+        if len(self._buckets) >= self._MAX_BUCKETS and caller not in self._buckets:
+            stale = [k for k, (m, _) in self._buckets.items() if m != minute]
+            for k in stale:
+                self._buckets.pop(k, None)
+            if len(self._buckets) >= self._MAX_BUCKETS:
+                self._buckets.pop(next(iter(self._buckets)))
+        bucket_min, count = self._buckets.get(caller, (minute, 0))
+        if bucket_min != minute:
+            count = 0
+        count += 1
+        self._buckets[caller] = (minute, count)
+        if count > self.requests_per_minute:
+            retry_after = max(1, 60 - int(now_s % 60))
+            return False, retry_after
+        return True, 0
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        method = str(scope.get("method") or "GET").upper()
+        path = str(scope.get("path") or "/")
+        if path == "/health" and method == "GET":
+            await self.app(scope, receive, send)
+            return
+
+        caller = self._caller_key(scope)
+        allowed, retry_after = self._allow(caller, time.time())
+        if not allowed:
+            _logger.warning("MCP HTTP %s %s caller=%s status=429 rate_limited", method, path, caller)
+            resp = JSONResponse(
+                {
+                    "error": "rate_limited",
+                    "message": f"Quota MCP dépassé ({self.requests_per_minute} req/min).",
+                    "retry_after_seconds": retry_after,
+                },
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+            )
+            await resp(scope, receive, send)
+            return
+
+        status_code = 500
+        start = time.monotonic()
+
+        async def _send_wrapper(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message.get("type") == "http.response.start":
+                status_code = int(message.get("status", 500))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, _send_wrapper)
+        finally:
+            duration_ms = int((time.monotonic() - start) * 1000)
+            _logger.info("MCP HTTP %s %s caller=%s status=%d duration_ms=%d", method, path, caller, status_code, duration_ms)
 
 
 class BearerAuthASGIApp:
@@ -192,9 +364,26 @@ def add_transport_args(parser: argparse.ArgumentParser) -> None:
         help="Liste d'en-têtes Host autorisés séparés par des virgules (active la protection DNS rebinding).",
     )
     parser.add_argument(
+        "--allowed-origins",
+        default=os.getenv("MYARCHITEC_ALLOWED_ORIGINS"),
+        help="Origines navigateur autorisées séparées par des virgules pour /mcp, /sse et /reports/ (défaut : aucune, 403 si Origin inconnu).",
+    )
+    parser.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        default=os.getenv("MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED", "").strip().lower() in {"1", "true", "yes"},
+        help="Autorise explicitement l'écoute HTTP hors loopback sans --auth-token ni --auth-mode oidc (déconseillé).",
+    )
+    parser.add_argument(
+        "--rate-limit-per-minute",
+        type=int,
+        default=int(os.getenv("MYARCHITEC_MCP_RATE_LIMIT_PER_MINUTE", "120")),
+        help="Quota maximal de requêtes HTTP MCP par minute et par appelant (0 désactive, défaut : 120).",
+    )
+    parser.add_argument(
         "--auth-token",
         default=os.getenv("MYARCHITEC_MCP_AUTH_TOKEN"),
-        help="Jeton Bearer requis sur /mcp, /sse et /reports/ (laisser vide pour mode local sans auth).",
+        help="Jeton Bearer requis sur /mcp, /sse et /reports/ (obligatoire hors loopback sauf --allow-unauthenticated).",
     )
     parser.add_argument(
         "--auth-mode",
@@ -251,11 +440,26 @@ def build_http_app(
     path: str = "/mcp",
     stateless: bool = False,
     allowed_hosts: str | None = None,
+    allowed_origins: str | None = None,
     auth_token: str | None = None,
+    allow_unauthenticated: bool = False,
+    rate_limit_per_minute: int = 120,
     serve_reports: str | Path | None = None,
     oidc: OidcSettings | None = None,
 ) -> Any:
-    """Construit l'application ASGI HTTP (`streamable-http` ou `sse`) avec `/reports/` et Bearer auth optionnels."""
+    """Construit l'application ASGI HTTP (`streamable-http` ou `sse`) avec contrôle Origin, auth fail-closed hors loopback et quota."""
+    cleaned_token = (auth_token or "").strip()
+    if oidc is not None and cleaned_token:
+        # Deux modes exclusifs : accepter aussi le secret statique en ferait la porte la plus facile.
+        raise ValueError("Mode OIDC : --auth-token / MYARCHITEC_MCP_AUTH_TOKEN doit rester vide.")
+
+    normalised_host = (host or "127.0.0.1").strip().lower()
+    if normalised_host not in _LOOPBACK_HOSTS and oidc is None and not cleaned_token and not allow_unauthenticated:
+        raise ValueError(
+            "Serveur MCP hors loopback sans authentification refusé : fournissez --auth-token, "
+            "--auth-mode oidc ou --allow-unauthenticated."
+        )
+
     if serve_reports:
         register_reports_routes(server, serve_reports)
 
@@ -273,14 +477,13 @@ def build_http_app(
             host=host,
         )
 
-    cleaned_token = (auth_token or "").strip()
+    app = RateLimitAndAuditASGIApp(app, requests_per_minute=rate_limit_per_minute)
     if oidc is not None:
-        if cleaned_token:
-            # Deux modes exclusifs : accepter aussi le secret statique en ferait la porte la plus facile.
-            raise ValueError("Mode OIDC : --auth-token / MYARCHITEC_MCP_AUTH_TOKEN doit rester vide.")
-        return OidcBearerASGIApp(app, oidc)
-    if cleaned_token:
+        app = OidcBearerASGIApp(app, oidc)
+    elif cleaned_token:
         app = BearerAuthASGIApp(app, cleaned_token)
+    origins = _parse_allowed_origins(allowed_origins, allowed_hosts)
+    app = OriginCheckASGIApp(app, origins)
     return app
 
 
@@ -376,7 +579,10 @@ def run_mcp_server(server: MCPServer, args: argparse.Namespace) -> None:
         path=args.path,
         stateless=bool(args.stateless),
         allowed_hosts=getattr(args, "allowed_hosts", None),
+        allowed_origins=getattr(args, "allowed_origins", None),
         auth_token=getattr(args, "auth_token", None),
+        allow_unauthenticated=bool(getattr(args, "allow_unauthenticated", False)),
+        rate_limit_per_minute=int(getattr(args, "rate_limit_per_minute", 120)),
         serve_reports=getattr(args, "serve_reports", None),
         oidc=oidc_settings_from_args(args),
     )

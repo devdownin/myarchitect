@@ -278,14 +278,24 @@ def _unknown_toolsets(toolsets: Sequence[str] | str | None) -> list[str]:
 
 
 def get_unified_server_info(
-    profile: Literal["read-only", "full"],
+    profile: Literal["strict-read-only", "read-only", "full"],
     toolsets: Sequence[str] | str | None = None,
     server: MCPServer | None = None,
 ) -> dict[str, Any]:
     """Retourne les métadonnées du serveur MCP unifié."""
     allow_exec = profile == "full"
     active_ts, allowed = resolve_allowed_tools(toolsets)
-    tools = _unique_tools_list(allowed)
+    if server is not None:
+        tool_mgr = getattr(server, "_tool_manager", None)
+        tools_dict = getattr(tool_mgr, "_tools", None)
+        tools = sorted(tools_dict.keys()) if isinstance(tools_dict, dict) else _unique_tools_list(allowed)
+    else:
+        tools = _unique_tools_list(allowed)
+    permission_mode = (
+        "unified_full"
+        if allow_exec
+        else ("unified_strict_read_only" if profile == "strict-read-only" else "unified_read_only")
+    )
     return {
         "name": "myarchitec-mcp",
         "version": __version__,
@@ -294,7 +304,7 @@ def get_unified_server_info(
         "active_toolsets": active_ts,
         "available_toolsets": sorted(TOOLSET_GROUPS.keys()),
         "unknown_toolsets": _unknown_toolsets(toolsets),
-        "permission_mode": "unified_full" if allow_exec else "unified_read_only",
+        "permission_mode": permission_mode,
         "tools_count": len(tools),
         "implemented_tools": tools,
         "planned_tools": [],
@@ -305,7 +315,7 @@ def get_unified_server_info(
 
 
 def create_unified_server(
-    profile: Literal["read-only", "full"] = "read-only",
+    profile: Literal["strict-read-only", "read-only", "full"] = "read-only",
     toolsets: Sequence[str] | str | None = None,
 ) -> MCPServer:
     """Construit le serveur MCP unifié selon le profil de sécurité et les toolsets demandés."""
@@ -332,12 +342,17 @@ def create_unified_server(
     register_exec_tools(server, allow_exec=allow_exec, include_server_info=False)
     register_report_tools(server, allow_exec=allow_exec, include_server_info=False)
 
-    if allowed is not None:
-        tool_mgr = getattr(server, "_tool_manager", None)
-        tools_dict = getattr(tool_mgr, "_tools", None)
-        if isinstance(tools_dict, dict):
+    tool_mgr = getattr(server, "_tool_manager", None)
+    tools_dict = getattr(tool_mgr, "_tools", None)
+    if isinstance(tools_dict, dict):
+        if allowed is not None:
             for name in list(tools_dict.keys()):
                 if name not in allowed:
+                    del tools_dict[name]
+        if profile == "strict-read-only":
+            for name, tool_obj in list(tools_dict.items()):
+                ann = getattr(tool_obj, "annotations", None)
+                if getattr(ann, "readOnlyHint", False) is not True:
                     del tools_dict[name]
 
     _slim_schemas(server)
@@ -352,9 +367,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Serveur MCP unifié Argos Architect")
     parser.add_argument(
         "--profile",
-        choices=["read-only", "full"],
+        choices=["strict-read-only", "read-only", "full"],
         default="read-only",
-        help="Profil d'autorisation : read-only (défaut) ou full (active --allow-exec).",
+        help="Profil d'autorisation : strict-read-only (zéro écriture), read-only (défaut, sans exécution externe) ou full (active --allow-exec).",
     )
     parser.add_argument(
         "--allow-exec",
@@ -369,7 +384,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     add_transport_args(parser)
     args = parser.parse_args(argv)
-    profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
+    profile: Literal["strict-read-only", "read-only", "full"] = "full" if args.allow_exec else args.profile
     server = create_unified_server(profile=profile, toolsets=args.toolsets)
     run_mcp_server(server, args)
 
