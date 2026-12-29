@@ -9,6 +9,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ### Ajouté
 - **Preuves de conformité lues dans le dépôt.** L'audit sait conclure « conforme » pour 14 exigences de plus : domaine, injection, erreurs, validation et format des API, migrations, chaîne de livraison, sondes et ressources Kubernetes, tests. Chaque critère doit être prouvé par un emplacement cité ; un seul critère non lu, et l'exigence reste « non vérifiable ». La conclusion reste à confirmer en revue ; la contester la retire.
+- **Ces preuves se lisent en Java, en C# et en partie en Python, avec GitHub Actions ou GitLab CI.** Dans un dépôt à plusieurs langages, chaque critère doit être prouvé dans chacun. Une inclusion GitLab venue d'un autre projet, une tâche manuelle ou qui peut échouer ne prouvent rien.
 - **Une exigence non vérifiable dit où elle en est** : ce qui est prouvé, ce qui manque et pourquoi. Pour 20 autres exigences, qui demandent un jugement, l'audit cite les éléments favorables sans conclure. Le rapport Word et `get_audit_plan` (`read_so_far`) les reprennent.
 
 ### Modifié

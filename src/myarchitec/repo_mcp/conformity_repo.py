@@ -14,6 +14,7 @@ import yaml
 
 from myarchitec.common.exclusions import iter_audit_files
 
+from .conformity_gitlab import Pipeline, read_pipeline
 from .db_access import _flatten
 from .heuristics import _without_comments, is_audit_test_path
 
@@ -58,6 +59,10 @@ class SourceFile:
 
     def site(self, pattern: str | re.Pattern[str]) -> Site | None:
         rx = re.compile(pattern) if isinstance(pattern, str) else pattern
+        # Écarter d'un coup un fichier sans correspondance : bien plus rapide que ligne à ligne sur un grand dépôt.
+        # `\\s` ne franchit pas les fins de ligne, faute de quoi de longues plages vides coûteraient très cher.
+        if not re.search(r"\(\?!|\[[^\]]*\\s", rx.pattern) and not re.compile(rx.pattern.replace(r"\s", r"[^\S\n]"), rx.flags | re.M).search(self.code):
+            return None
         return next(({"path": self.rel, "line": i} for i, line in enumerate(self.lines, 1) if rx.search(line)), None)
 
     def at(self, line: int) -> Site:
@@ -75,8 +80,11 @@ class Step:
     events: frozenset[str]
     # Étape sous condition, ou dont l'échec ne bloque rien : elle existe, mais ne contrôle pas chaque passage.
     optional: bool = False
+    job: str = ""  # tâche GitLab
 
     def site(self) -> Site:
+        if self.job:
+            return self.file.site(rf"^[\"']?{re.escape(self.job)}[\"']?\s*:") or self.file.at(1)
         first = next((x.strip() for x in self.run.splitlines() if x.strip()), "")
         return self.file.site(re.escape(self.uses or first)) or self.file.at(1)
 
@@ -91,12 +99,12 @@ class Workload:
 
 BUILD_FILES = ("pom.xml", "build.gradle", "build.gradle.kts")
 _WORKFLOW_RE = re.compile(r"(?:^|/)\.github/workflows/[^/]+\.ya?ml$")
-_OTHER_CI_RE = re.compile(r"(?:^|/)(?:Jenkinsfile[^/]*|\.gitlab-ci\.yml|azure-pipelines[^/]*\.ya?ml|bitbucket-pipelines\.yml|\.travis\.yml|\.drone\.yml)$|(?:^|/)\.circleci/config\.yml$|(?:^|/)\.teamcity/|(?:^|/)cloudbuild\.ya?ml$", re.I)
+_OTHER_CI_RE = re.compile(r"(?:^|/)(?:Jenkinsfile[^/]*|azure-pipelines[^/]*\.ya?ml|bitbucket-pipelines\.yml|\.travis\.yml|\.drone\.yml)$|(?:^|/)\.circleci/config\.yml$|(?:^|/)\.teamcity/|(?:^|/)cloudbuild\.ya?ml$", re.I)
 # Azure Pipelines n'impose aucun nom de fichier : on le reconnaît à son contenu.
 _AZURE_RE = re.compile(r"^(?:trigger|pr|pool|stages|extends|resources)\s*:", re.M)
 _DOCKERFILE_RE = re.compile(r"^(?:dockerfile|containerfile)(?:[.-].*)?$|\.dockerfile$", re.I)
 _CONFIG_RE = re.compile(r"(?:^|/)(?:application|bootstrap)[\w.-]*\.(?:ya?ml|properties)$")
-# Un langage de serveur que les lectures Java et .NET ne couvrent pas : aucune conclusion pour toute l'application.
+# Autres langages de serveur : chaque exigence dit lesquels elle sait lire, et ne conclut pas si un autre est présent.
 _BACKEND_SUFFIXES = {".kt": "Kotlin", ".scala": "Scala", ".groovy": "Groovy", ".py": "Python", ".go": "Go", ".rb": "Ruby", ".php": "PHP",
                      ".rs": "Rust", ".vb": "Visual Basic", ".fs": "F#"}
 _NODE_SERVER_RE = re.compile(r'"(?:express|fastify|koa|@nestjs/core|@hapi/hapi|@grpc/grpc-js)"\s*:')
@@ -140,7 +148,7 @@ class Repo:
         found = {_BACKEND_SUFFIXES[f.suffix] for f in self.prod if f.suffix in _BACKEND_SUFFIXES}
         # Des scripts d'appoint ou de construction ne sont pas un serveur.
         if not any(re.fullmatch(r"pyproject\.toml|setup\.py|Pipfile|requirements[\w.-]*\.txt", f.name) for f in self.prod) and not any(
-                f.suffix == ".py" and re.search(r"^\s*(?:import|from)\s+(?:flask|fastapi|django|sqlalchemy|aiohttp|tornado|grpc)\b", f.code, re.M) for f in self.prod):
+                f.suffix == ".py" and re.search(r"^[ \t]*(?:import|from)\s+(?:flask|fastapi|django|sqlalchemy|aiohttp|tornado|grpc)\b", f.code, re.M) for f in self.prod):
             found.discard("Python")
         if not any(f.suffix == ".groovy" and "/src/main/" in f"/{f.rel}" and "buildSrc" not in f.rel.split("/") for f in self.prod):
             found.discard("Groovy")
@@ -209,8 +217,15 @@ class Repo:
         return out
 
     @cached_property
+    def gitlab(self) -> Pipeline | None:
+        by_rel = {f.rel: f.text for f in self.files}
+        return read_pipeline(by_rel.get)
+
+    @cached_property
     def other_ci(self) -> list[str]:
-        return [f.rel for f in self.files if _OTHER_CI_RE.search(f.rel) or f.suffix in (".yml", ".yaml") and ".github/" not in f.rel
+        """Ce qui, dans la CI, n'a pas pu être lu."""
+        unread = [f"inclusion GitLab {x}" for x in self.gitlab.unread] if self.gitlab else []
+        return unread + [f.rel for f in self.files if _OTHER_CI_RE.search(f.rel) or f.suffix in (".yml", ".yaml") and ".github/" not in f.rel
                 and len(set(_AZURE_RE.findall(f.text))) >= 2 and re.search(r"^\s*(?:-\s*)?(?:steps|jobs|stages|template)\s*:", f.text, re.M)]
 
     @staticmethod
@@ -224,6 +239,8 @@ class Repo:
         for f, doc in self.workflows:
             on = (doc or {}).get("on", (doc or {}).get(True))
             events = frozenset([on] if isinstance(on, str) else [str(e) for e in on or []])
+            if "push" in events and isinstance(on, dict) and isinstance(on["push"], dict) and set(on["push"]) & {"tags"} and "branches" not in on["push"]:
+                events = events - {"push"} | {"tag"}
             for job in self.jobs(doc):
                 for s in job.get("steps") or []:
                     if isinstance(s, dict) and not _never(s):
@@ -231,11 +248,16 @@ class Repo:
                         run = "\n".join(x for x in str(s.get("run") or "").splitlines() if not x.lstrip().startswith("#"))
                         optional = _optional(job) or _optional(s) or bool(re.search(r"\|\|\s*(?:true|:|exit 0|echo)\b", run))
                         out.append(Step(f, str(s.get("uses") or ""), run, options, events, optional))
+        files = {f.rel: f for f in self.files}
+        out += [Step(files[j.path], "", j.run, {"kept": _kept(j.options)}, j.events, j.optional, j.name) for j in (self.gitlab.jobs if self.gitlab else [])]
         return out
 
-    def ci_test_step(self) -> Step | None:
-        """Étape qui lance les tests à chaque demande de fusion."""
-        return next((s for s in self.steps if "pull_request" in s.events and not s.optional and runs_tests(s.run)), None)
+    def ci_paths(self) -> set[str]:
+        return {f.rel for f, _ in self.workflows} | set(self.gitlab.paths if self.gitlab else [])
+
+    def ci_test_step(self, language: str) -> Step | None:
+        """Étape qui lance les tests de ce langage à chaque demande de fusion."""
+        return next((s for s in self.steps if "pull_request" in s.events and not s.optional and runs_tests(s.run, language)), None)
 
     # --- Images et charges ----------------------------------------------------------------------------------
 
@@ -285,14 +307,21 @@ class Repo:
 
     @cached_property
     def applications(self) -> list[SourceFile]:
-        """Points d'entrée des applications à déployer : classe Spring Boot, programme ASP.NET."""
+        """Points d'entrée des applications à déployer : classe Spring Boot, programme ASP.NET, application Python."""
         web = {self.module(f.rel) for f in self.prod if f.suffix == ".csproj" and "Microsoft.NET.Sdk.Web" in f.text}
         return [f for f in self.prod if f.suffix in (".java", ".kt") and re.search(r"@SpringBootApplication\b", f.code)
-                or f.name in ("Program.cs", "Startup.cs") and self.module(f.rel) in web and (f.name == "Program.cs")]
+                or f.name in ("Program.cs", "Startup.cs") and self.module(f.rel) in web and (f.name == "Program.cs")
+                or f.suffix == ".py" and re.search(r"^\w+(?:\s*:\s*\w+)?\s*=\s*(?:FastAPI|Flask|Starlette)\s*\(|\breturn\s+(?:FastAPI|Flask)\s*\(|\bWSGI_APPLICATION\s*=", f.code, re.M)]
 
 
 def _never(node: dict[str, Any]) -> bool:
     return str(node.get("if", "")).strip().lower() in ("false", "${{ false }}")
+
+
+def _kept(job: dict[str, Any]) -> bool:
+    """Artefact gardé sans limite : par défaut, GitLab efface les siens après quelques semaines."""
+    kept = job.get("artifacts")
+    return isinstance(kept, dict) and str(kept.get("expire_in", "")).strip().lower() == "never"
 
 
 def _optional(node: dict[str, Any]) -> bool:
@@ -300,15 +329,17 @@ def _optional(node: dict[str, Any]) -> bool:
     return condition not in ("", "always()", "success()", "true", "!cancelled()") or node.get("continue-on-error", False) is not False
 
 
-_TEST_RUN_RE = re.compile(
-    r"(?:\bmvnw?|mvnw(?:\.cmd)?)\b[^\n;&|]*\b(?:test|verify|install|package|deploy)\b|\bgradlew?\b[^\n;&|]*\b(?:test|check|build)\b|\bdotnet\s+test\b"
-    r"|\bpytest\b|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b")
-_SKIP_RE = re.compile(r"-DskipTests(?!=false)|-Dmaven\.test\.skip(?!=false)|-DskipITs|-x\s+(?:test|check)\b|-P\s*skip", re.I)
+_TEST_RUN_RE = {
+    "Java": re.compile(r"(?:\bmvnw?|mvnw(?:\.cmd)?)\b[^\n;&|]*\b(?:test|verify|install|package|deploy)\b|\bgradlew?\b[^\n;&|]*\b(?:test|check|build)\b"),
+    "C#": re.compile(r"\bdotnet\s+test\b"),
+    "Python": re.compile(r"\bpytest\b|\bpython3?\s+-m\s+unittest\b|\bmanage\.py\s+test\b|\btox\b"),
+}
+_SKIP_RE = re.compile(r"-DskipTests(?!=false)|-Dmaven\.test\.skip(?!=false)|-DskipITs|--filter\b|--ignore\b|--deselect\b|\s-k\s|-x\s+(?:test|check)\b|-P\s*skip", re.I)
 
 
-def runs_tests(run: str) -> bool:
+def runs_tests(run: str, language: str) -> bool:
     joined = re.sub(r"\\\n\s*", " ", run)
-    return any(_TEST_RUN_RE.search(line) and not _SKIP_RE.search(line) for line in joined.splitlines())
+    return any(_TEST_RUN_RE[language].search(line) and not _SKIP_RE.search(line) for line in joined.splitlines())
 
 
 def listed(names: Sequence[str], limit: int = 3) -> str:

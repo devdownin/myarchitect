@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
+from itertools import islice
 from pathlib import Path
 import re
 from typing import Any
@@ -94,7 +95,7 @@ def _images(repo: Repo) -> Check:
         else:
             check.sites.append(f.at(froms[-1]))
     for f in repo.of(".yml", ".yaml"):
-        if "/.github/" in f"/{f.rel}":
+        if "/.github/" in f"/{f.rel}" or f.rel in repo.ci_paths():
             continue
         for i, x in enumerate(f.lines, 1):
             if not (m := re.match(r"""^\s*(?:-\s*)?image:\s*["']?([^\s"'#]+)""", x)):
@@ -137,7 +138,11 @@ def _cve_scan(repo: Repo) -> Check:
                 _SCAN_ACTION_RE.match(s.uses) and not config_only or _SCAN_RUN_RE.search(s.run)):
             check.sites.append(s.site())
     if not check.sites:
-        check.gap = "aucune analyse de vulnérabilités bloquante lue dans les workflows GitHub" + (
+        models = [t for t in (repo.gitlab.templates if repo.gitlab else []) if re.search(r"(?:Dependency|Container)-Scanning", t)]
+        if models:  # tâche facultative par défaut, et l'analyse des dépendances suit la licence GitLab
+            check.gap = f"modèle GitLab {listed(models)} inclus : son échec ne bloque rien et son lancement dépend de l'instance"
+            return check
+        check.gap = "aucune analyse de vulnérabilités bloquante lue dans la CI" + (
             f" ({listed(repo.other_ci)} non lu)" if repo.other_ci else "")
     return check
 
@@ -263,7 +268,7 @@ def _eco001(repo: Repo) -> list[Check]:
 # --- SC-001 et SC-002 : chaîne de livraison --------------------------------------------------------------------
 
 _PUBLISH_RUN_RE = re.compile(r"\bdocker\s+(?:image\s+)?push\b|\bdocker\s+buildx\b.*--push|\bmvnw?\b.*\bdeploy\b|\b(?:npm|pnpm|yarn)\s+publish\b|\bgradlew?\b.*\bpublish|"
-                             r"\bdotnet\s+nuget\s+push\b|\btwine\s+upload\b|\bgh\s+release\s+(?:create|upload)\b|jib:build\b|\bjib\b(?!Docker)|build-image\b.*publish|\bhelm\s+push\b")
+                             r"/kaniko/executor\b(?!.*--no-push)|\b(?:buildah|podman)\s+push\b|\bcrane\s+(?:push|copy)\b|\bdotnet\s+nuget\s+push\b|\buv\s+publish\b|\bpoetry\s+publish\b|\btwine\s+upload\b|\bgh\s+release\s+(?:create|upload)\b|jib:build\b|\bjib\b(?!Docker)|build-image\b.*publish|\bhelm\s+push\b")
 _PUBLISH_ACTION_RE = re.compile(r"^(?:softprops/action-gh-release|pypa/gh-action-pypi-publish|goreleaser/goreleaser-action|JS-DevTools/npm-publish)", re.I)
 
 
@@ -275,23 +280,33 @@ def _publishes(step: Any) -> bool:
 def _sbom(step: Any) -> bool:
     if step.uses.startswith("docker/build-push-action"):
         return str(step.options.get("sbom", "")).lower() == "true"  # rangé avec l'image dans le registre
+    if step.job and re.search(r"\b(?:syft|cyclonedx|trivy\b.*\b(?:cyclonedx|spdx))", step.run, re.I) and step.options.get("kept"):
+        return True
     return step.uses.startswith(("actions/attest-sbom", "anchore/sbom-action")) and str(step.options.get("upload-artifact", "true")).lower() != "false" \
         or bool(re.search(r"\bcosign\s+attest\b.*\b(?:cyclonedx|spdx)", step.run))
 
 
+def _chain(step: Any) -> str:
+    return "GitLab CI" if step.job else step.file.rel
+
+
 def _sc001(repo: Repo) -> list[Check]:
-    published = {s.file.rel: s for s in repo.steps if _publishes(s)}
+    published: dict[str, set[str]] = {}
+    for s in repo.steps:
+        if _publishes(s):
+            published.setdefault(_chain(s), set()).update(s.events)
     out = []
     for text, test in (("SBOM produit et conservé à chaque publication", _sbom),
                        ("artefacts publiés signés", lambda s: s.uses.startswith(("actions/attest-build-provenance", "actions/attest@"))
                         or bool(re.search(r"\bcosign\s+sign\b", s.run)))):
         check = Check(text)
         missing = []
-        for rel in published:
-            step = next((s for s in repo.steps if s.file.rel == rel and not s.optional and test(s)), None)
+        for rel, events in published.items():
+            # Signer les versions ne dit rien des images publiées depuis une branche : mêmes événements exigés.
+            step = next((s for s in repo.steps if _chain(s) == rel and not s.optional and events <= s.events and test(s)), None)
             (check.sites.append(step.site()) if step else missing.append(rel))
         if not published or repo.other_ci:
-            check.gap = "aucune publication lue dans les workflows GitHub" if not published else f"autre CI non lue : {listed(repo.other_ci)}"
+            check.gap = "aucune publication lue dans la CI" if not published else f"CI non lue : {listed(repo.other_ci)}"
         elif missing:
             check.gap = f"rien de tel dans {listed(missing)}"
         out.append(check)
@@ -329,12 +344,15 @@ def _sc002(repo: Repo) -> list[Check]:
             held.append(f.rel)
         else:
             secrets.sites.append(f.at(1))
+    if repo.gitlab:
+        # Droits du jeton de tâche, variables protégées : réglés dans le projet GitLab, invisibles d'ici.
+        unread.append("droits et variables réglés dans GitLab, hors du dépôt")
     for check, bad, why in ((pinned, loose, "action sans empreinte"), (rights, open_rights, "bloc `permissions` absent ou large"),
                             (secrets, held, "secret ou déclencheur à justifier")):
         if bad or unread or repo.other_ci:
             check.gap = f"{why} : {listed(bad)}" if bad else f"CI non lue : {listed(unread + repo.other_ci)}"
         elif not check.sites:
-            check.gap = "rien à lire dans les workflows GitHub"
+            check.gap = "aucune CI lue"
     return [pinned, rights, secrets]
 
 
@@ -377,7 +395,7 @@ def _clues(repo: Repo, req: str) -> list[Check]:
     for text, where, pattern in CLUES.get(req, ()):
         rx = re.compile(pattern)
         files: Sequence[SourceFile] = [f for f in repo.prod if re.search(where, f.rel)]
-        if sites := [s for f in files if (s := f.site(rx))]:
+        if sites := list(islice((s for f in files if (s := f.site(rx))), 5)):  # quelques exemples suffisent
             out.append(Check(text, sites))
     return out
 

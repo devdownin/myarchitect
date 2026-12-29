@@ -1,4 +1,4 @@
-"""Preuves de conformité lues dans le code Java et C# : injection, erreurs, API, schéma, domaine, tests."""
+"""Preuves de conformité lues dans le code Java, C# et Python : injection, erreurs, API, schéma, domaine, tests."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import re
 from tree_sitter import Node, Parser
 
 from .ast_analyzer import _GENERATED_RE, CSHARP_LANGUAGE, JAVA_LANGUAGE, _node_text, _walk
-from .conformity_repo import Check, Repo, SourceFile, listed
+from . import conformity_dotnet as dotnet, conformity_python as python
+from .conformity_repo import Check, Repo, SourceFile, Step, listed
 
 _TYPES = ("class_declaration", "record_declaration", "interface_declaration", "enum_declaration")
 
@@ -56,7 +57,7 @@ def _parse(files: list[SourceFile], language: object) -> list[tuple[SourceFile, 
 
 
 class Code:
-    """Types Java et arbres C# du dépôt, lus une fois pour toutes les exigences."""
+    """Arbres et types Java, C# et Python du dépôt, lus une fois pour toutes les exigences."""
 
     def __init__(self, repo: Repo) -> None:
         self.repo = repo
@@ -64,7 +65,11 @@ class Code:
         self.cs_trees = _parse([f for f in repo.of(".cs") if not _GENERATED_RE.search(f.rel)], CSHARP_LANGUAGE)
         self.types = list(self._types(self.java_trees))
         self.tests = list(self._types(_parse(repo.of(".java", tests=True), JAVA_LANGUAGE)))
-        self.broken = [f.rel for f, _, root in self.java_trees + self.cs_trees if root.has_error]
+        self.cs_types = dotnet.types_of(self.cs_trees)
+        self.cs_tests = dotnet.types_of(_parse(repo.of(".cs", tests=True), CSHARP_LANGUAGE))
+        self.py_trees, unread = python.parse(repo.of(".py")) if "Python" in repo.other_backends else ([], [])
+        self.py_tests = python.parse(repo.of(".py", tests=True))[0] if self.py_trees else []
+        self.broken = [f.rel for f, _, root in self.java_trees + self.cs_trees if root.has_error] + unread
         self.entities = {t.name for t in self.types if t.has("Entity", "Document", "Table", "MappedSuperclass", "Embeddable")}
         self.controllers = [t for t in self.types if t.has("RestController", "Controller")]
 
@@ -75,14 +80,19 @@ class Code:
                 if n.type in _TYPES:
                     yield JavaType(f, raw, n, _node_text(n.child_by_field_name("name"), raw), marks(n, raw))
 
-    def limits(self, dotnet: bool = True) -> str:
+    @property
+    def languages(self) -> list[str]:
+        return [name for name, trees in (("Java", self.java_trees), ("C#", self.cs_trees), ("Python", self.py_trees)) if trees]
+
+    def limits(self, *covered: str) -> str:
         """Pourquoi le code lu ne couvre pas toute l'application ; vide s'il la couvre."""
-        others = list(self.repo.other_backends) + ([] if dotnet or not self.cs_trees else ["C#"])
+        covered = covered or ("Java", "C#", "Python")
+        others = sorted({*self.repo.other_backends, *self.languages} - set(covered))
         if others:
             return f"code non couvert par cette lecture : {listed(others)}"
         if self.broken:
             return f"fichiers mal lus : {listed(self.broken)}"
-        return "" if self.java_trees or dotnet and self.cs_trees else "aucun code Java" + (" ou C#" if dotnet else "")
+        return "" if self.languages else f"aucun code {' ou '.join(covered)}"
 
 
 def code_of(repo: Repo) -> Code:
@@ -96,6 +106,20 @@ def code_of(repo: Repo) -> Code:
 def _check(text: str, sites: list[dict], bad: list[str], why: str, limits: str = "", none: str = "rien à lire") -> Check:
     gap = limits or (f"{why} : {listed(bad)}" if bad else "" if sites else none)
     return Check(text, sites, gap)
+
+
+Part = tuple[list[dict], list[str]]
+
+
+def _by_language(code: Code, parts: dict[str, Callable[[], list[Part]]], limits: str, *criteria: tuple[str, str, str]) -> list[Check]:
+    """Un critère n'est prouvé que s'il l'est dans chaque langage présent."""
+    read = {name: parts[name]() for name in code.languages if name in parts}
+    out = []
+    for i, (text, why, none) in enumerate(criteria):
+        sites = [s for part in read.values() for s in part[i][0]]
+        empty = [name for name, part in read.items() if not part[i][0] and not part[i][1]]
+        out.append(_check(text, [] if empty else sites, [b for part in read.values() for b in part[i][1]], why, limits, f"{none} ({listed(empty)})" if empty else none))
+    return out
 
 
 # --- STD-005 : injection par constructeur, pas d'état global mutable -------------------------------------------
@@ -154,7 +178,7 @@ def _std005(repo: Repo) -> list[Check]:
         if not re.search(r"(?:Program|Startup|Extensions?|Factory)\.cs$", f.rel):
             by_field += [f"{f.rel} (GetService)" for _ in [0] if re.search(r"\.Get(?:Required)?Service\s*[<(]", f.code)]
     by_field += [f"{t.file.rel} (getBean)" for t in code.types if re.search(r"\.getBean\s*\(", t.file.code)]
-    limits = code.limits()
+    limits = code.limits("Java", "C#")
     return [_check("dépendances reçues par le constructeur", injected, by_field, "injection hors constructeur", limits, "aucun composant injecté lu"),
             _check("aucun état statique modifiable", injected, state, "état statique modifiable", limits, "aucun composant lu")]
 
@@ -208,7 +232,10 @@ def _std006(repo: Repo) -> list[Check]:
     found = list(_catches(code.java_trees + code.cs_trees))
     lost = [f"{f.rel}:{n}" for f, n, kept in found if not kept] + [f"{f.rel} (flux réactif)" for f in repo.of(".java") if _REACTIVE_RE.search(f.code)]
     kept = [f.at(n) for f, n, ok in found if ok]
-    return [_check("gestionnaire d'erreurs central dans chaque API", [central[m] for m in web if m in central], [r for m, r in web.items() if m not in central],
+    (py_central, py_without), (py_kept, py_lost) = python.errors(code.py_trees)
+    kept += py_kept
+    lost += py_lost
+    return [_check("gestionnaire d'erreurs central dans chaque API", [central[m] for m in web if m in central] + py_central, [r for m, r in web.items() if m not in central] + py_without,
                    "API sans gestionnaire lu", limits, "aucune API lue"),
             _check("chaque exception capturée est journalisée ou relancée avec sa cause" if kept else "aucune exception capturée puis perdue",
                    kept or list(central.values()), lost, "exception ni journalisée ni relancée avec sa cause", limits)]
@@ -255,13 +282,25 @@ def _dto_problem(code: Code, by_name: dict[str, list[JavaType]], name: str, seen
 
 def _std008(repo: Repo) -> list[Check]:
     code = code_of(repo)
-    limits = code.limits(dotnet=False)
+    limits = code.limits("Java", "C#")
+    cs_parts: list[Part] = []
+    if not limits and code.cs_trees:
+        cs_parts, limits = dotnet.exchanges(repo, code)
+    parts: dict[str, Callable[[], list[Part]]] = {"C#": lambda: cs_parts or [([], []), ([], [])]}
+    if code.java_trees:
+        java, limits = _java_exchanges(repo, code, limits)
+        parts["Java"] = lambda: java
+    return _by_language(code, parts, limits, ("entrées validées sur chaque route", "entrée sans validation lue", "aucun corps de requête lu"),
+                        ("types d'échange distincts des entités", "à vérifier", "aucune route lue"))
+
+
+def _java_exchanges(repo: Repo, code: Code, limits: str) -> tuple[list[Part], str]:
     if not limits and (other := [f.rel for f in repo.of(".java") if _OTHER_API_RE.search(f.code)]):
         limits = f"API non lue ici : {listed(other)}"
     if not limits and any("spring-boot-starter-data-rest" in f.code for f in repo.files if f.name in ("pom.xml", "build.gradle", "build.gradle.kts")):
         limits = "Spring Data REST expose les entités sans contrôleur"
     if not limits and (views := [t.file.rel for t in code.controllers if not t.has("RestController")]):
-        limits = f"contrôleurs de pages non couverts : {listed(views)}"
+        limits = f"contrôleurs sans `@RestController`, non couverts : {listed(views)}"
     by_name: dict[str, list[JavaType]] = {}
     for t in code.types:
         by_name.setdefault(t.name, []).append(t)
@@ -297,8 +336,7 @@ def _std008(repo: Repo) -> list[Check]:
                     ok = False
                 (valid.append(t.site(p)) if ok else invalid.append(where))
             (mixed.append(f"{where} ({why})") if why else apart.append(t.site(m)))
-    return [_check("entrées validées sur chaque route", valid if bodies else [], invalid, "entrée sans validation lue", limits, "aucun corps de requête lu"),
-            _check("types d'échange distincts des entités", apart, mixed, "à vérifier", limits, "aucune route lue")]
+    return [(valid if bodies else [], invalid), (apart, mixed)], limits
 
 
 # --- STD-009 : format d'erreur ----------------------------------------------------------------------------------
@@ -309,7 +347,7 @@ _CS_ERROR_BODY_RE = re.compile(r"\b(?:BadRequest|NotFound|Conflict|Unprocessable
 
 def _std009(repo: Repo) -> list[Check]:
     code = code_of(repo)
-    limits = code.limits() or ("réglages Spring servis d'ailleurs" if repo.external_settings else "")
+    limits = code.limits("Java", "C#") or ("réglages Spring servis d'ailleurs" if repo.external_settings else "")
     web = _web_modules(repo, code)
     good: dict[str, dict] = {}
     odd: list[str] = []
@@ -350,7 +388,7 @@ def _std010(repo: Repo) -> list[Check]:
     code = code_of(repo)
     limits = code.limits()
     if not limits and any(f.name == "package.json" and _OTHER_ORM_RE.search(f.text) for f in repo.prod):
-        limits = "un accès aux données hors Java et .NET n'est pas lu"
+        limits = "un accès aux données par Node.js n'est pas lu"
     if not limits and (repo.external_settings or repo.unreadable_settings):
         limits = "réglages Spring servis d'ailleurs ou illisibles"
     owners: dict[str, str] = {}
@@ -376,6 +414,8 @@ def _std010(repo: Repo) -> list[Check]:
     auto += [f"{f.rel} (scripts au démarrage)" for f, v in repo.setting("spring.sql.init.mode", "spring.datasource.initialization-mode") if v.lower() != "never"]
     auto += [f.rel for f in repo.of(".java") if re.search(r"hbm2ddl|setGenerateDdl\s*\(\s*true|SchemaExport|SchemaUpdate", f.code)]
     auto += [f.rel for f in repo.of(".cs") if re.search(r"\bEnsureCreated(?:Async)?\s*\(|Database\s*\.\s*Migrate(?:Async)?\s*\(|MigrateDbContext", f.code)]
+    (py_sites, py_missing), (_, py_auto) = python.schema(repo, code.py_trees)
+    sites, missing, auto = sites + py_sites, missing + py_missing, auto + py_auto
     explicit = [s for f, _ in repo.setting("spring.jpa.hibernate.ddl-auto") if (s := f.site(r"ddl-auto"))]
     text = "aucune création de schéma par l'application" + ("" if explicit or not owners else " (valeur par défaut `none` avec Flyway ou Liquibase)")
     return [_check("migrations versionnées pour chaque accès aux données", sites, missing, "migrations non lues", limits, "aucune base relationnelle lue"),
@@ -391,7 +431,12 @@ _BRANCHES = {"if_statement", "for_statement", "enhanced_for_statement", "while_s
 
 def _std003(repo: Repo) -> list[Check]:
     code = code_of(repo)
-    limits = code.limits(dotnet=False)
+    return _by_language(code, {"Java": lambda: _java_domain(repo, code), "C#": lambda: dotnet.domain(repo, code), "Python": lambda: python.domain(code.py_trees)}, code.limits(),
+                        ("domaine sans dépendance au web, à la persistance ni au broker", "dépendance à vérifier", "aucun domaine isolé lu"),
+                        ("logique métier portée par le domaine", "module sans domaine isolé", "domaine sans logique lisible"))
+
+
+def _java_domain(repo: Repo, code: Code) -> list[Part]:
     domain = [(f, raw, root) for f, raw, root in code.java_trees if "domain" in f.rel.split("/")[:-1]]
     modules = {repo.module(f.rel) for f, _, _ in domain}
     without = {repo.module(t.file.rel): t.file.rel for t in code.types if t.has("Service", "RestController", "Controller", "Entity") and repo.module(t.file.rel) not in modules}
@@ -401,9 +446,7 @@ def _std003(repo: Repo) -> list[Check]:
         imports = re.findall(r"^\s*import\s+(?:static\s+)?([\w.*]+)\s*;", f.code, re.M)
         odd = [i for i in imports if not _NEUTRAL_IMPORT_RE.match(i) and "domain" not in i.split(".")]
         (foreign.append(f"{f.rel} ({odd[0] if odd else 'nom complet'})") if odd or _INFRA_NAME_RE.search(f.code) else clean.append(f.site(r"^\s*package\s") or f.at(1)))
-    first = _check("domaine sans dépendance au web, à la persistance ni au broker", clean, foreign, "dépendance à vérifier", limits, "aucun paquet `domain` lu")
-    second = _check("logique métier portée par le domaine", clean if logic >= 3 else [], list(without.values()), "module sans paquet `domain`", limits, "domaine sans logique lisible")
-    return [first, second]
+    return [(clean, foreign), (clean if logic >= 3 else [], list(without.values()))]
 
 
 # --- STD-025, STD-026, STD-027 : tests --------------------------------------------------------------------------
@@ -415,14 +458,22 @@ _OFF_RE = re.compile(r"@(?:Disabled|Ignore)\b")
 
 def _std025(repo: Repo) -> list[Check]:
     code = code_of(repo)
-    limits = code.limits(dotnet=False)
+    return _by_language(code, {"Java": lambda: _java_unit_tests(code), "C#": lambda: dotnet.unit_tests(repo, code), "Python": lambda: python.unit_tests(code.py_trees, code.py_tests)},
+                        code.limits(), ("chaque test porte une assertion", "test sans assertion lue", "aucun test lu"),
+                        ("chaque classe de service a son test unitaire", "service sans test unitaire lu", "aucune classe de service reconnue"))
+
+
+def _java_unit_tests(code: Code) -> list[Part]:
     checked, silent = [], []
     exercised: set[str] = set()
     for t in code.tests:
         whole, live = t.text(t.node), False
         for m in t.members("method_declaration"):
             m_marks = marks(m, t.raw)
-            if not _TEST_MARK_RE.search(m_marks) or _OFF_RE.search(m_marks + t.marks):
+            if not _TEST_MARK_RE.search(m_marks):
+                continue
+            if _OFF_RE.search(m_marks + t.marks):
+                whole = whole.replace(t.text(m), "")  # un test coupé n'essaie rien
                 continue
             body = re.sub(r"//[^\n]*", "", t.text(m.child_by_field_name("body")))
             if _ASSERT_RE.search(body) or re.search(r"@Test\s*\(\s*expected\b", m_marks):
@@ -434,8 +485,7 @@ def _std025(repo: Repo) -> list[Check]:
             exercised |= set(re.findall(r"\bnew\s+(\w+)\s*(?:<[^>]*>)?\(", whole)) | set(re.findall(r"@InjectMocks\s+(?:private\s+)?(\w+)", whole))
     business = [t for t in code.types if t.has("Service") and t.node.type == "class_declaration"]
     untested = [t.name for t in business if t.name not in exercised]
-    return [_check("chaque test porte une assertion", checked, silent, "test sans assertion lue", limits, "aucun test lu"),
-            _check("chaque classe de service a son test unitaire", [t.site() for t in business], untested, "service sans test unitaire lu", limits, "aucune classe de service reconnue")]
+    return [(checked, silent), ([t.site() for t in business], untested)]
 
 
 _ENGINES = {
@@ -446,9 +496,27 @@ _ENGINES = {
     "RabbitMQ": (r"starter-amqp|amqp-client|stream-rabbit", r"RabbitMQContainer")}
 
 
+# Un moteur que la lecture ne sait pas relier à son conteneur d'essai : le critère « chaque moteur » reste ouvert.
+_OTHER_ENGINE_RE = re.compile(r"\b(?:elastic\w*|opensearch\w*|cassandra\w*|couchbase\w*|neo4j\w*|pulsar\w*|activemq\w*|artemis\w*|cosmos\w*|dynamodb\w*|servicebus\w*|sqs\w*|pubsub\w*|kinesis\w*|clickhouse\w*|db2\w*|nats\w*)\b", re.I)
+
+
 def _std026(repo: Repo) -> list[Check]:
     code = code_of(repo)
-    limits = code.limits(dotnet=False)
+    limits = code.limits()
+    declared = [m[0] for f in repo.files if f.suffix == ".csproj" or f.name in ("pom.xml", "build.gradle", "build.gradle.kts", "pyproject.toml") or re.fullmatch(r"requirements[\w.-]*\.txt", f.name)
+                for line in f.lines if re.search(r"artifactId|Include=|[\"'=:]", line) and (m := _OTHER_ENGINE_RE.search(line))]
+    if not limits and declared:
+        limits = f"moteurs non couverts : {listed(declared)}"
+    checks = _by_language(code, {"Java": lambda: _java_engines(repo, code), "C#": lambda: dotnet.real_engines(repo, code), "Python": lambda: python.real_engines(repo, code.py_trees, code.py_tests)},
+                          limits, ("chaque base et broker essayé sur un moteur réel", "aucun conteneur d'essai lu pour", "aucun moteur reconnu"),
+                          ("aucun substitut en mémoire", "substitut en mémoire", "aucun essai sur moteur réel lu"),
+                          ("chaque accès aux données appelé par un test", "requêtes sans test lu", "aucun essai sur moteur réel lu"))
+    steps = {name: _test_step(repo, code, name) for name in code.languages}
+    return [*checks, _check("essais lancés par la CI à chaque demande de fusion", [s.site() for s in steps.values() if s], [name for name, s in steps.items() if not s],
+                            "lancement non lu dans la CI", limits, "lancement non lu dans la CI")]
+
+
+def _java_engines(repo: Repo, code: Code) -> list[Part]:
     real, missing, memory = [], [], []
     for module in {repo.module(f.rel) for f in repo.of(".java")}:
         own = "\n".join(f.code for f in repo.files if f.name in ("pom.xml", "build.gradle", "build.gradle.kts") and f.rel.rpartition("/")[0] == module)
@@ -465,15 +533,17 @@ def _std026(repo: Repo) -> list[Check]:
     repositories = [t for t in code.types if t.node.type == "interface_declaration" and re.search(r"\bextends\s+[\w.]*(?:Repository|Dao)\b", t.text(t.node).split("{", 1)[0])
                     and next(t.members("method_declaration"), None) is not None]
     unseen = [t.name for t in repositories if not re.search(rf"\b{t.name}\b", mentioned)]
-    step = repo.ci_test_step()
-    late = [t.file.rel for t in code.tests if re.search(r"(?:^IT|IT$|ITCase$)", t.name)]
+    return [(real, missing), (real, memory), ([t.site() for t in repositories] or real, unseen)]
+
+
+def _test_step(repo: Repo, code: Code, language: str) -> Step | None:
+    """Étape de CI qui lance tous les tests du langage ; avec Maven, les tests `*IT` demandent failsafe et `verify`."""
+    step = repo.ci_test_step(language)
+    late = language == "Java" and any(re.search(r"(?:^IT|IT$|ITCase$)", t.name) for t in code.tests)
     if step and late and any(f.name == "pom.xml" for f in repo.files) and not (
             re.search(r"\b(?:verify|install)\b", step.run) and any("maven-failsafe-plugin" in f.code for f in repo.files if f.name == "pom.xml")):
-        step = None
-    return [_check("chaque base et broker essayé sur un moteur réel", real, missing, "aucun conteneur d'essai lu pour", limits, "aucun moteur reconnu"),
-            _check("aucun substitut en mémoire", real, memory, "substitut en mémoire", limits, "aucun essai sur moteur réel lu"),
-            _check("chaque dépôt de requêtes appelé par un test", [t.site() for t in repositories] or real, unseen, "requêtes sans test lu", limits),
-            _check("essais lancés par la CI à chaque demande de fusion", [step.site()] if step else [], [], "", limits, "lancement non lu dans les workflows GitHub")]
+        return None
+    return step
 
 
 _ARCH_RE = re.compile(r"@ArchTest\b|\bNetArchTest\b|\bArchUnitNET\b|\bArchRule\b")
@@ -485,11 +555,11 @@ _GATE_RUN_RE = re.compile(r"sonar\.qualitygate\.wait=true|checkstyle:check|spotl
 def _std027(repo: Repo) -> list[Check]:
     in_pr = [s for s in repo.steps if "pull_request" in s.events and not s.optional]
     tests = [f for f in repo.tests if f.suffix in (".java", ".kt", ".cs") and _ARCH_RE.search(f.code) and not re.search(r"@ArchIgnore\b|@Disabled\b", f.code)]
-    runner = repo.ci_test_step()
-    rules = [f.site(_ARCH_RE) for f in tests] + [runner.site()] if tests and runner else [s.site() for s in in_pr if _ARCH_RUN_RE.search(s.run)]
+    runners = [repo.ci_test_step(name) for name in sorted({"C#" if f.suffix == ".cs" else "Java" for f in tests})]
+    rules = [f.site(_ARCH_RE) for f in tests] + [s.site() for s in runners if s] if tests and all(runners) else [s.site() for s in in_pr if _ARCH_RUN_RE.search(s.run)]
     gates = [s.site() for s in in_pr if _GATE_RUN_RE.search(s.run) or s.uses.startswith(("SonarSource/sonarqube-quality-gate-action", "sonarsource/sonarqube-quality-gate-action"))]
     return [_check("règles d'architecture vérifiées à chaque demande de fusion", [r for r in rules if r], [], "", "", "règles d'architecture non lues, ou non lancées par la CI"),
-            _check("porte de qualité à chaque demande de fusion", gates, [], "", "", "porte de qualité non lue dans les workflows GitHub")]
+            _check("porte de qualité à chaque demande de fusion", gates, [], "", "", "porte de qualité non lue dans la CI")]
 
 
 CODE_RULES: dict[str, Callable[[Repo], list[Check]]] = {

@@ -112,23 +112,23 @@ Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BA
 
 ## Preuves de conformité (`conformity`)
 
-L'audit conclut « conforme » seulement si **tous** les critères ci-dessous sont prouvés dans le dépôt et si aucun indice ne contredit l'exigence. Un critère non lu (gabarit Helm, serveur de configuration, autre CI que GitHub Actions, langage non couvert) laisse l'exigence « non vérifiable », avec ce qui manque. La conclusion porte `origin="deterministic"` et reste à confirmer en revue.
+L'audit conclut « conforme » seulement si **tous** les critères ci-dessous sont prouvés dans le dépôt et si aucun indice ne contredit l'exigence. Un critère non lu (gabarit Helm, serveur de configuration, inclusion GitLab d'un autre projet, CI autre que GitHub Actions et GitLab, langage non couvert) laisse l'exigence « non vérifiable », avec ce qui manque. La conclusion porte `origin="deterministic"` et reste à confirmer en revue. Dans un dépôt à plusieurs langages, chacun doit prouver le critère.
 
 | Exigence | Critères, tous nécessaires | Portée |
 |---|---|---|
-| STD-003 | Paquets `domain` sans import web, ORM ni broker ; domaine présent dans chaque module métier et porteur de logique | Java |
+| STD-003 | Paquets `domain` (Java, Python) ou projets `*.Domain` (C#) sans import web, ORM ni broker ; domaine présent dans chaque module métier et porteur de logique | Java, C#, Python |
 | STD-005 | Dépendances reçues par le constructeur ; aucun état statique modifiable | Java, C# |
-| STD-006 | Gestionnaire central dans chaque API ; chaque exception capturée est relancée ou journalisée avec sa cause | Java, C# |
-| STD-008 | Chaque entrée typée ou validée ; aucun type d'échange ne mène à une entité | Java (`@RestController`) |
+| STD-006 | Gestionnaire central dans chaque API ; chaque exception capturée est relancée ou journalisée avec sa cause | Java, C#, Python (FastAPI, Flask, DRF) |
+| STD-008 | Chaque entrée typée ou validée ; aucun type d'échange ne mène à une entité | Java (`@RestController`), C# (`[ApiController]`, hors routes minimales) |
 | STD-009 | Format RFC 9457 dans chaque API ; aucune erreur écrite à part | Java, C# |
-| STD-010 | Migrations versionnées pour chaque accès aux données ; aucun schéma créé par l'application, dans aucun profil | Java, C# |
+| STD-010 | Migrations versionnées pour chaque accès aux données ; aucun schéma créé par l'application, dans aucun profil | Java (Flyway, Liquibase), C# (EF Core), Python (Alembic, Django) |
 | STD-021 | Dépendances et images à version fixe ; conteneurs non root ; analyse des vulnérabilités bloquante dans la CI | Toutes piles |
 | STD-024 | Manifeste pour chaque application ; sondes distinctes ; Actuator limité à l'état et aux métriques | Kubernetes, Spring, .NET |
-| STD-025 | Une assertion dans chaque test ; un test unitaire pour chaque classe `@Service` | Java |
-| STD-026 | Chaque moteur essayé avec Testcontainers ; aucun substitut en mémoire ; requêtes appelées par un test ; essais lancés à chaque demande de fusion | Java |
+| STD-025 | Une assertion dans chaque test ; un test unitaire pour chaque classe ou fonction de service | Java, C#, Python |
+| STD-026 | Chaque moteur essayé avec Testcontainers ; aucun substitut en mémoire ; requêtes appelées par un test ; essais lancés à chaque demande de fusion | Java, C#, Python ; GitHub Actions, GitLab CI |
 | STD-027 | Règles d'architecture et porte de qualité à chaque demande de fusion | ArchUnit, NetArchTest, import-linter… |
-| SC-001 | SBOM conservé et signature dans chaque workflow qui publie | GitHub Actions |
-| SC-002 | Actions fixées par empreinte ; `permissions` restreintes ; aucun secret statique | GitHub Actions |
+| SC-001 | SBOM conservé et signature dans chaque chaîne qui publie | GitHub Actions, GitLab CI |
+| SC-002 | Actions fixées par empreinte ; `permissions` restreintes ; aucun secret statique | GitHub Actions seul : GitLab règle ces droits hors du dépôt |
 | ECO-001 | Demandes et limites sur chaque conteneur ; mémoire de la JVM réglée | Kubernetes |
 
 Les exigences qui demandent un jugement ou une mesure (STD-016, STD-018, STD-019, STD-020, STD-030…) ne sont jamais conclues : l'audit cite les éléments favorables trouvés, sans changer leur statut.
