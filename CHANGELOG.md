@@ -5,7 +5,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.9.0] — Non publié
+## [0.9.0] — 2026-12-29
 
 ### Ajouté
 - **Icône de la suite Argos** dans le Studio, la galerie des livrables, le site et le README.

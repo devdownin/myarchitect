@@ -177,8 +177,7 @@ Un sidecar facultatif, [`compose/repowise-sidecar.yml`](compose/repowise-sidecar
 
 | Statut | Capacité |
 |---|---|
-| **Disponible** | Tout ce qui est décrit ci-dessus. La dernière version publiée est `v0.8.1` ; les dossiers consolidés multi-dépôts, les chapitres les plus récents des dossiers applicatif et d'exploitation et le client Antigravity sont sur `main` |
-| **En cours** | Version `0.9.0` |
+| **Disponible** | Tout ce qui est décrit ci-dessus. La dernière version publiée est `v0.9.0` |
 | **À l'étude** | SQL écrit hors ORM (Dapper, JDBC, MyBatis), analyse plus fine de Java et C# par des compilateurs facultatifs, rendu complet de Helm et Kustomize |
 
 ## Documentation
