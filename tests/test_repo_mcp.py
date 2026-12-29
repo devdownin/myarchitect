@@ -285,7 +285,7 @@ def test_dotnet_plain_dir_and_mcp_server_calls(tmp_path: Path) -> None:
 
     heur = run_heuristics_scan(dotnet_dir)
     rule_ids = {h["rule_id"] for h in heur["heuristics"]}
-    assert {"DOTNET-001", "DOTNET-002", "DOTNET-003"} <= rule_ids
+    assert {"DOTNET-001", "DOTNET-002", "DOTNET-005"} <= rule_ids
 
     # Appel réel via MCPServer.call_tool
     srv = create_server()

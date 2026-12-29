@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 from typing import Any
@@ -33,7 +34,7 @@ def _relativize(raw_path: str, workdir: Path) -> str:
     try:
         return Path(raw_path).resolve().relative_to(workdir.resolve()).as_posix()
     except (OSError, ValueError):
-        return raw_path.replace("\\", "/").lstrip("./")
+        return re.sub(r"^(?:\.?/)+", "", raw_path.replace("\\", "/"))
 
 
 def parse_gitleaks_json(raw_json: str, workdir: Path) -> list[dict[str, Any]]:

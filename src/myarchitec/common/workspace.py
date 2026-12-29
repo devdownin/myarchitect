@@ -476,7 +476,10 @@ class IsolatedWorkspace:
                 if candidate.is_symlink():
                     try:
                         ensure_within_root(src_root, candidate)
-                    except AuditError:
+                    except (AuditError, OSError, RuntimeError):  # RuntimeError : boucle de liens
+                        ignored.append(name)
+                        continue
+                    if not candidate.exists():  # lien cassé : rien à copier
                         ignored.append(name)
                         continue
                 rel_posix = (rel_dir / name).as_posix()

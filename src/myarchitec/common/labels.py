@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .governance import is_open_finding
 from .models import (
     ComplianceEntry,
     ComplianceStats,
@@ -149,10 +150,7 @@ def compute_maturity(
     else:
         level = MaturityLevel.HIGH
 
-    has_open_critical = any(
-        f.severity == Severity.CRITICAL and f.human_review.status != HumanReviewStatus.WAIVED
-        for f in findings
-    )
+    has_open_critical = any(f.severity == Severity.CRITICAL and is_open_finding(f) for f in findings)
     capped = False
     if has_open_critical and level in (MaturityLevel.GOOD, MaturityLevel.HIGH):
         level = MaturityLevel.MEDIUM

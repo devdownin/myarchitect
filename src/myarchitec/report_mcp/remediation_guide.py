@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
 import re
 
-from myarchitec.common.models import Confidence, EffortEstimate, Finding, HumanReviewStatus, Priority, RemediationAction, RiskItem, Severity
+from myarchitec.common.governance import is_open_finding
+from myarchitec.common.models import Confidence, EffortEstimate, Finding, FindingStatus, Priority, RemediationAction, RiskItem, Severity
 
 # Thème -> risque pour l'activité.
 RISKS = {
@@ -74,6 +74,9 @@ GUIDES: dict[str, Guide] = {
                         "Des routes répondent sans authentification, ou acceptent des appels de n'importe quel site.",
                         "Nommer les origines autorisées et réserver `[AllowAnonymous]` aux routes publiques.",
                         'policy.WithOrigins("https://app.exemple.fr")', (1, 3)),
+    "DOTNET-005": Guide("intrusion", "Vérifier les routes ouvertes sans authentification",
+                        "Une route `[AllowAnonymous]` qui n'est pas publique répond à tout le monde.",
+                        "Réserver `[AllowAnonymous]` aux routes publiques et exiger l'authentification par défaut.", days=(0.5, 1)),
     "JAVA-006": Guide("intrusion", "Limiter les endpoints Actuator exposés",
                       "`env`, `heapdump` ou `loggers` livrent la configuration et la mémoire du service à qui atteint le port.",
                       "N'exposer que les endpoints utiles, sur un port de gestion filtré.",
@@ -298,10 +301,8 @@ def _level(likelihood: Severity, impact: Severity) -> Severity:
 
 
 def _open(finding: Finding) -> bool:
-    review = finding.human_review
-    if review.status == HumanReviewStatus.WAIVED:
-        return review.waiver_expires_at is not None and review.waiver_expires_at < date.today()
-    return review.status != HumanReviewStatus.CONTESTED
+    """Une simple présence à vérifier (« observation » automatique) n'est pas un écart : ni risque, ni action."""
+    return finding.status != FindingStatus.OBSERVATION and is_open_finding(finding)
 
 
 def _ordered_ids(found: Sequence[Finding]) -> list[str]:

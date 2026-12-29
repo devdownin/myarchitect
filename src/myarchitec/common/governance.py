@@ -55,6 +55,13 @@ def _is_active_waiver(entry: Any) -> bool:
     return exp_date >= date.today()
 
 
+def is_open_finding(finding: Any) -> bool:
+    """Un constat compte tant qu'il n'est ni contesté en revue, ni couvert par une dérogation encore valable."""
+    review = finding.get("human_review") if isinstance(finding, dict) else getattr(finding, "human_review", None)
+    status = str(_field(review, "status") or "").strip().lower() if review is not None else ""
+    return status != "contested" and not _is_active_waiver(finding)
+
+
 @dataclass(frozen=True)
 class CatVerdict:
     """Verdict de la porte Go/No-Go CAT et ventilation des exigences bloquantes."""
@@ -73,7 +80,7 @@ def compute_cat_verdict(compliance_matrix: Iterable[Any]) -> CatVerdict:
 
     - `NO-GO CAT` : au moins une exigence bloquante non conforme (hors dérogation active) ;
     - `NON STATUABLE CAT` : au moins une exigence bloquante non vérifiable (preuve manquante :
-      on ne peut ni accorder ni refuser le Go) ;
+      on ne peut ni accorder ni refuser le Go), ou aucune exigence bloquante dans le référentiel actif ;
     - `GO SOUS RÉSERVE CAT` : uniquement des écarts partiels sur les exigences bloquantes ;
     - `GO CAT` : toutes les exigences bloquantes sont conformes, non applicables ou sous dérogation active.
     """
@@ -86,7 +93,7 @@ def compute_cat_verdict(compliance_matrix: Iterable[Any]) -> CatVerdict:
     nv = [e for e in active_entries if _field(e, "status") == "not_verifiable"]
     if nc:
         verdict = CAT_NO_GO
-    elif nv:
+    elif nv or not entries:  # sans exigence bloquante examinée, rien ne fonde un Go
         verdict = CAT_UNDETERMINED
     elif partial:
         verdict = CAT_GO_WITH_RESERVES
@@ -162,5 +169,6 @@ __all__: Sequence[str] = (
     "compute_cat_verdict",
     "evaluated_coverage",
     "format_score",
+    "is_open_finding",
     "is_score_significant",
 )

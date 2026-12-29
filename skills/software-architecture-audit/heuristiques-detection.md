@@ -2,6 +2,8 @@
 
 Chaque pattern est un **indice**, pas une preuve : lire le contexte avant tout constat. Vérifier qu'une configuration n'est pas surchargée par profil (`application-prod.yml`, variables d'environnement, Helm values).
 
+Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BATCH-001`, `BATCH-002`, `AI-H02`, `DOTNET-005`) : le constat a le statut `observation` et l'exigence reste « non vérifiable ». Lire le code, puis poser le statut avec `set_compliance_status`.
+
 ## Java / Spring Boot
 
 | Indice | Commande indicative | Exigences |
