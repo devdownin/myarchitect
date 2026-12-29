@@ -34,6 +34,9 @@ PLACEHOLDER_VALUES = frozenset(
 )
 
 PLACEHOLDER_PREFIXES = ("${", "{{", "<", "ENC(", "vault:")
+# Consigne laissée au lecteur d'une documentation : `votre-jeton`, `remplacez-moi`, `your_token`. Un séparateur est
+# exigé, et aucun chiffre : `Votre2024!` reste un secret.
+PLACEHOLDER_PHRASE_RE = re.compile(r"(?i)^(?:votre|remplace[rz]?|your|replace)(?:[-_][^\W\d_]+)+$")
 
 PEM_PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
@@ -82,6 +85,8 @@ VARIABLE_REFERENCE_RE = re.compile(
 TYPE_ANNOTATION_VALUES = frozenset({"string", "number", "boolean", "any", "unknown", "object"})
 # Niveaux de permission d'un workflow GitHub (`id-token: write`) : un mot du vocabulaire, pas un secret.
 PERMISSION_VALUES = frozenset({"read", "write", "none"})
+# Lecture indexée dans du code, y compris embarqué dans un YAML de CI : `os.environ["CI_VAR"]`.
+INDEXED_READ_RE = re.compile(r"^[A-Za-z_][\w.]*\[$")
 # Valeur non quotée qui est un identifiant de code : `capteur.password`, `tokens[0`.
 CODE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.?!]*(?:\[[A-Za-z0-9_$.]*)?$")
 
@@ -127,7 +132,7 @@ def _is_placeholder(candidate: str) -> bool:
         return True
     if stripped.startswith("REDACTED") or stripped.endswith(("...", "…")):
         return True
-    if VARIABLE_REFERENCE_RE.match(stripped):
+    if VARIABLE_REFERENCE_RE.match(stripped) or PLACEHOLDER_PHRASE_RE.match(stripped):
         return True
     return False
 
@@ -135,8 +140,8 @@ def _is_placeholder(candidate: str) -> bool:
 def _is_label_or_setting(match: re.Match[str], value: str) -> bool:
     """Vrai pour une clé composée ou entre guillemets dont la valeur est un libellé ou un réglage, pas un secret.
 
-    `"confirmPassword": "Confirmer"`, `resetPassword: "Réinitialiser"` et `max_token: 4096` ont la forme d'un secret ;
-    `POSTGRES_PASSWORD: petclinic` et `"Password": "Azerty123"` en sont un.
+    Libellé d'interface (« Confirmer » sous une clé `confirmPassword`) ou réglage (4096 sous `max_token`) : écarté.
+    Une valeur sous `POSTGRES_PASSWORD`, ou avec un chiffre sous une clé JSON `Password`, reste un secret.
     """
     prefix, line = match.group(1), match.string[match.string.rfind("\n", 0, match.start()) + 1 : match.start()]
     if re.search(r"\$\{?[\w.-]*$", line):  # nom d'une variable : `${DB_PASSWORD:?absent}`, `"$PWD":/app`
@@ -154,7 +159,7 @@ def _is_label_or_setting(match: re.Match[str], value: str) -> bool:
             return True
         if value.isalpha() and re.match(r"[ \t]+[A-Za-z]", match.string[match.end() :]):  # une phrase, pas une valeur
             return True
-    # `existingSecret: my-openai`, `UserAccessToken = "user_token"` : un nom, sans chiffre ni signe.
+    # Un nom sans chiffre ni signe : celui d'un Secret Kubernetes sous `existingSecret`, celui d'un cookie.
     return (json_key or camel) and re.sub(r"[-_]", "", value).isalpha()
 
 
@@ -221,6 +226,8 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
         if _is_label_or_setting(match, value):
             return match.group(0)
         if not quoted and CODE_CALL_EXPR_RE.match(value):
+            return match.group(0)
+        if not quoted and suffix and INDEXED_READ_RE.match(value):
             return match.group(0)
         if not quoted and value.lower() in TYPE_ANNOTATION_VALUES:
             return match.group(0)

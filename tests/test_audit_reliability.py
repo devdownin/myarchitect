@@ -187,6 +187,21 @@ def test_names_labels_and_code_are_not_secrets(line: str) -> None:
     assert redact_text(line, code_context=line.startswith(("const", "Token"))).redaction_count == 0
 
 
+@pytest.mark.parametrize(
+    ("line", "alerts"),
+    [
+        ('-e APP_AUTH_TOKEN="votre-jeton-secret"', 0),
+        ('$env:APP_AUTH_TOKEN = "remplacer-par-jeton-aleatoire"', 0),
+        ('headers={"PRIVATE-TOKEN": os.environ["CI_COMMENT_TOKEN"]},', 0),
+        ('APP_AUTH_TOKEN="votre-jeton-2024"', 1),
+        ("DB_PASSWORD=Votre2024!", 1),
+        ("DB_PASSWORD=yourmajesty", 1),
+    ],
+)
+def test_documentation_instructions_are_not_secrets(line: str, alerts: int) -> None:
+    assert redact_text(line).redaction_count == alerts
+
+
 # --- Statuts, score, verdict ----------------------------------------------------------------------------------
 
 
