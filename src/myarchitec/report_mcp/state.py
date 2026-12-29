@@ -26,7 +26,7 @@ from myarchitec.common.models import (
 from myarchitec.common.redaction import redact_structure
 
 from .evidence import verify_source_slice
-from .pre_evaluation import apply_review_effects
+from .pre_evaluation import apply_review_effects, strengths_after_review
 from .remediation_guide import propose_risks_and_plan
 
 
@@ -51,6 +51,7 @@ def _load_audit_results(path: str | Path) -> tuple[Path, AuditResults]:
 def _save_with_recalculated_summary(target: Path, results: AuditResults) -> dict[str, Any]:
     results.risks, results.remediation_plan = propose_risks_and_plan(results.findings, results.risks, results.remediation_plan)
     results.compliance_matrix = apply_review_effects(results.compliance_matrix, results.findings)
+    results.summary.strengths = strengths_after_review(results.summary.strengths, results.compliance_matrix)
     comp = compute_maturity(results.compliance_matrix, results.findings)
     results.summary.overall_maturity = comp.overall_maturity
     results.summary.compliance_stats = comp.compliance_stats

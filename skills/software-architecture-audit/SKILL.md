@@ -100,6 +100,7 @@ Calculés par `common/governance.py` et `common/labels.py`, jamais à la main :
 - Les constats `F-AUTO-*` et statuts `origin="deterministic"` sont des **indices**. Aucun ne figure dans la clôture comme constat établi tant qu'il n'a pas été relu (`read_source_slice`), confirmé (`upsert_finding` / `set_compliance_status`, qui passent l'origine à `auditor`), requalifié ou contesté.
 - Les exigences initialisées par `bootstrap_audit` à `not_verifiable` (« en attente d'évaluation par l'auditeur ») doivent être instruites une à une ; `get_review_queue` liste ce qui reste.
 - Un audit dont `validate_audit_results` signale encore des éléments déterministes non revus est livré avec la mention **« pré-audit non instruit »**.
+- Un « conforme » automatique cite une preuve par critère (`evidence_refs`). Le relire comme un indice : un critère prouvé peut manquer un cas que le code cache. Une exigence non vérifiable dit ce qui est déjà prouvé et ce qui manque : partir de là.
 
 ### 2.8 Données sensibles
 - Tout secret détecté est **masqué** (`AKIA****…`, 4 premiers caractères max, ou `[REDACTED_PRIVATE_KEY]`) dans `audit-results.json`, `evidence/`, `.docx` et `.md`.

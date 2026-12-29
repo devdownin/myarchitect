@@ -1034,6 +1034,11 @@ def _build_docx(
             ],
             semantic_cols={3},
         )
+        started = [e for e in to_investigate if e.origin == "deterministic" and e.evidence_refs]
+        if started:
+            doc.add_paragraph("Pour certaines, l'analyse a déjà lu une partie des preuves :")
+            for e in started:
+                _add_rich_paragraph(doc, f"**{e.req_id}.** {e.justification.removeprefix('Pré-évaluation déterministe : ')}", style="List Bullet")
         for e in to_investigate:
             if searched := search_sentence(e):
                 _add_rich_paragraph(doc, f"**{e.req_id}.** {searched}")
