@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import is_score_significant
 from myarchitec.common.labels import display_finding_title
+from myarchitec.common.governance import is_open_finding
 from myarchitec.common.models import AuditResults, ComplianceStatus, HumanReviewStatus
 
 STATUS_RANK: dict[ComplianceStatus, int] = {
@@ -257,7 +258,7 @@ def build_audit_timeline(results_paths: Sequence[str | Path]) -> dict[str, Any]:
         open_p0_p1 = sum(
             1
             for f in res.findings
-            if f.severity.value in ("critical", "high") and f.human_review.status != HumanReviewStatus.WAIVED
+            if f.severity.value in ("critical", "high") and is_open_finding(f)
         )
         points.append(
             {

@@ -155,6 +155,15 @@ _AST_TITLES = {
 }
 
 
+# Python et TypeScript numérotent les mêmes écarts que Java et C# : un seul constat, un seul guide.
+_AST_ALIASES = {
+    "AST-PY-001": "AST-COMPLEXITY", "AST-TS-001": "AST-COMPLEXITY",
+    "AST-PY-002": "AST-LONG-METHOD", "AST-TS-002": "AST-LONG-METHOD",
+    "AST-PY-003": "AST-GOD-CLASS",
+    "AST-PY-004": "AST-EMPTY-CATCH", "AST-PY-005": "AST-EMPTY-CATCH", "AST-TS-004": "AST-EMPTY-CATCH",
+}
+
+
 def _is_secondary(path: str) -> bool:
     """Documentation, test ou exemple : une preuve valable, mais pas la première à montrer."""
     low = path.lower()
@@ -180,7 +189,7 @@ def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[d
         )
     by_rule: dict[str, dict[str, Any]] = {}
     for issue in ast_analysis.get("issues") or []:
-        rid = issue.get("rule_id")
+        rid = _AST_ALIASES.get(str(issue.get("rule_id")), issue.get("rule_id"))
         req = issue.get("req_id")
         if not rid or not req:
             continue

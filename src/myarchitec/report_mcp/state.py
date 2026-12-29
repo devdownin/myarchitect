@@ -296,9 +296,9 @@ def set_human_review_status(
 ) -> dict[str, Any]:
     """Applique la revue contradictoire humaine sur un constat ou une exigence."""
     target, results = _load_audit_results(audit_results_path)
-    exp_date = date.fromisoformat(waiver_expires_at) if waiver_expires_at else None
 
     try:
+        exp_date = date.fromisoformat(waiver_expires_at) if waiver_expires_at else None
         review = HumanReview(
             status=HumanReviewStatus(status),
             reviewer=reviewer,

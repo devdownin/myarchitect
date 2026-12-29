@@ -249,6 +249,13 @@ def _compute_cat_verdict(results: AuditResults) -> tuple[str, list[Any], list[An
     return cat.verdict, cat.entries, cat.non_compliant, cat.partial, cat.not_verifiable
 
 
+def _cat_pending(results: AuditResults) -> str:
+    cat = compute_cat_verdict(results.compliance_matrix)
+    return "".join(f", {len(entries)} {text}" for entries, text in (
+        (cat.unconfirmed, "conforme(s) d'après l'outil à confirmer"), (cat.undated, "dérogation(s) sans date de fin"),
+        (cat.expired, "dérogation(s) expirée(s)")) if entries)
+
+
 def _build_executive_narrative(results: AuditResults, display_project: str) -> str:
     """Récit exécutif pédagogique en 3 paragraphes (verdict, couverture hors code, effort/priorités)."""
     summary = results.summary
@@ -284,6 +291,11 @@ def _build_executive_narrative(results: AuditResults, display_project: str) -> s
                 reasons.append(f"{len(cat_nv)} non vérifiable(s) dans le code seul")
             if cat_partial:
                 reasons.append(f"{len(cat_partial)} partiellement conforme(s)")
+            cat = compute_cat_verdict(results.compliance_matrix)
+            if cat.unconfirmed:
+                reasons.append(f"{len(cat.unconfirmed)} conforme(s) d'après l'outil mais à confirmer par une personne")
+            if cat.undated:
+                reasons.append(f"{len(cat.undated)} sous dérogation sans date de fin")
             cat_explain = (
                 f"En Comité d'Architecture Technique (CAT), le verdict est {cat_verdict} : "
                 f"sur {len(cat_entries)} exigence(s) bloquante(s), {', '.join(reasons)} empêche(nt) "
@@ -347,7 +359,7 @@ def _build_reading_guide_text() -> str:
     return "\n".join(
         [
             "• **Score de maturité (0–100)** : moyenne pondérée des exigences évaluées (Conforme = 100 %, Partiel = 50 %, Non conforme = 0 %), plafonnée à « Moyenne » tant qu'un constat Critique reste ouvert.",
-            "• **Verdict CAT (Comité d'Architecture Technique)** : porte de validation Go / No-Go calculée sur les exigences marquées [CAT] ; une seule exigence bloquante non conforme donne un NO-GO CAT ; une exigence bloquante sans preuve donne « NON STATUABLE CAT » : la preuve reste à fournir.",
+            "• **Verdict CAT (Comité d'Architecture Technique)** : porte de validation Go / No-Go calculée sur les exigences marquées [CAT] ; une seule exigence bloquante non conforme donne un NO-GO CAT ; une exigence bloquante sans preuve donne « NON STATUABLE CAT » : la preuve reste à fournir ; une conformité posée par l'outil et non confirmée, ou une dérogation sans date de fin, donne un GO SOUS RÉSERVE CAT.",
             "• **Non vérifiable ≠ Non conforme** : signale qu'aucune preuve n'existe dans le code source (ex. sauvegardes, PRA, déploiement, SLO) ; ces points sont regroupés dans la section « À instruire ».",
             "• **Priorités P0 à P3 & Quick Wins** : P0 = urgence critique, P1 = consolidation court terme, P2 = industrialisation moyen terme, P3 = amélioration continue. Un Quick Win offre un gain de sécurité ou de fiabilité rapide pour un faible effort.",
         ]
@@ -1431,7 +1443,7 @@ def _build_markdown_overview(
         f"- **Dépôt :** `{_repository_label(meta.repository)}` (`{meta.branch or '-'}` @ `{(meta.commit or meta.directory_sha256 or '-')[:12]}`)",
         f"- **Date :** {meta.audit_date.isoformat()}",
         f"- **Référentiel :** {meta.referential} (v{meta.referential_version})",
-        f"- **Verdict CAT :** **`{cat_verdict}`** ({len(cat_entries)} bloquante(s) : {len(cat_nc)} NC, {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s))",
+        f"- **Verdict CAT :** **`{cat_verdict}`** ({len(cat_entries)} bloquante(s) : {len(cat_nc)} NC, {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s){_cat_pending(results)})",
         f"- **Maturité :** `{score_val}` — {score_lbl}{flags_txt} · Non vérifiable : {summary.not_verifiable_rate * 100:.1f} %",
         "",
         "## Synthèse décisionnelle",

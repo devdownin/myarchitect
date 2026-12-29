@@ -12,11 +12,12 @@ from typing import Any, Literal
 
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
-from myarchitec.common.redaction import redact_text
+from myarchitec.common.redaction import DEFAULT_PASSWORD, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 from myarchitec.common.scan_cache import digest, remember, tree_digest
 
 from .db_access import is_test_path
+from .python_rules import python_hits
 
 
 # Fichiers source : affecter `autreVariable` à `password` y est du code, pas un secret.
@@ -222,8 +223,71 @@ def _confirm_dynamic_html(lines: list[str], idx: int, rel_path: str) -> bool:
     return not re.search(r"""\.innerHTML\s*=\s*(["'`])(?:(?!\1|\$\{).)*\1\s*;?\s*$""", lines[idx - 1])
 
 
-# Présence à vérifier, pas un écart : un client HTTP ou un traitement planifié n'enfreint rien par lui-même.
-LEAD_RULES = frozenset({"JAVA-002", "JAVA-010", "BATCH-001", "BATCH-002", "AI-H02", "DOTNET-005"})
+# Une requête commence par un de ces mots ; la variable doit y tenir la place d'une valeur (`= …`, `LIKE …`, `VALUES (…`).
+# Un nom de table ou de colonne assemblé est courant dans les outils de schéma et vient rarement de l'extérieur.
+_SQL_HEAD = r"(?:(?:SELECT|select)\s.{1,400}?\s(?:FROM|from)\s|(?:INSERT|insert)\s+(?:INTO|into)\s|(?:UPDATE|update)\s+\S+\s+(?:SET|set)\s|(?:DELETE|delete)\s+(?:FROM|from)\s)"
+_SQL_VALUE = r"(?:=|<|>|\b(?:LIKE|like)|\b(?:VALUES|values|IN|in)\s*\([^()]*)\s*[\"'%]*"
+_SQL_PLUS_RE = re.compile(rf"""(?:["']\s*{_SQL_HEAD}|\b(?:WHERE|where)\s)[^"]*{_SQL_VALUE}["']\s*\+\s*([\w.]+(?:\(\))?)(?!\s*\()""")
+_SQL_FORMAT_RE = re.compile(rf"""["']\s*{_SQL_HEAD}[^"]*{_SQL_VALUE}(?:%s[^"]*["']+\s*%\s*[\w(]|\{{\w*\}}[^"]*["']+\s*\.format\s*\()""")
+_SQL_INSERT_RE = re.compile(rf"""(?P<open>(?<![\w])[fF]["']{{1,3}}|\$@?"|@\$"|(?<![\w)\]])`)\s*(?P<sql>{_SQL_HEAD}.*)""")
+# Ces méthodes d'Entity Framework transforment l'interpolation en paramètres.
+_SQL_BOUND_RE = re.compile(r"\b(?:FromSqlInterpolated|FromSql|ExecuteSqlInterpolated(?:Async)?|ExecuteSql(?:Async)?|SqlQuery)\s*(?:<[^>]*>)?\s*\(")
+
+
+def _confirm_built_sql(lines: list[str], idx: int, rel_path: str) -> bool:
+    """SQL-001 : une variable entre dans le texte de la requête. Une constante en majuscules (nom de table) n'en est pas une."""
+    line = lines[idx - 1]
+    if re.search(r"(?:^|/)migrations?/", rel_path):  # valeurs écrites par l'équipe, jouées une fois
+        return False
+    if re.search(r"\blog(?:ger)?\w*\s*\.|console\.", line, re.I):
+        return False
+    if m := _SQL_PLUS_RE.search(line):
+        return _sql_outside_value(m[1])
+    if rel_path.endswith(".py") and _SQL_FORMAT_RE.search(line):
+        return True
+    m = _SQL_INSERT_RE.search(line)
+    if not m or _SQL_BOUND_RE.search(" ".join(lines[max(0, idx - 3) : idx])):
+        return False
+    if {"py": "f", "cs": "$"}.get(rel_path.rsplit(".", 1)[-1], "`") not in m["open"].lower():
+        return False
+    hole = r"\$\{([^{}]*)\}" if "`" in m["open"] else r"\{([^{}]*)\}"
+    return any(_sql_outside_value(h.strip()) for h in re.findall(_SQL_VALUE + hole, m["sql"]))
+
+
+def _sql_outside_value(expression: str) -> bool:
+    """Une variable, un attribut ou un accesseur ; pas une constante, un identifiant technique ni un marqueur `p(1)`."""
+    if not re.fullmatch(r"[\w.$?!\[\]]+(?:\.[gG]et\w+\(\))?", expression):
+        return False
+    last = re.split(r"[.]", expression)[-1]
+    return not last.isupper() and not last.isdigit() and last.lower() not in ("getid()", "length", "size", "count")
+
+
+def _confirm_unchecked_certificate(lines: list[str], idx: int, rel_path: str) -> bool:
+    """TLS-001 : `verify=False` ne vise un certificat que dans un fichier qui fait des appels HTTP."""
+    if rel_path.endswith(".py") and re.search(r"\bverify\s*=\s*False", lines[idx - 1]):
+        return any(re.search(r"\b(?:requests|httpx|aiohttp|urllib3)\b", line) for line in lines)
+    return True
+
+
+def _confirm_orm_sync(lines: list[str], idx: int, rel_path: str) -> bool:
+    """NODE-001 : beaucoup d'objets ont une méthode `sync` ; seule celle de Sequelize touche au schéma."""
+    return "synchronize" in lines[idx - 1] or any("sequelize" in line.lower() for line in lines)
+
+
+def _confirm_shipped_debug(lines: list[str], idx: int, rel_path: str) -> bool:
+    """PY-004 : `DEBUG = True` est normal dans un fichier de réglages réservé au développement."""
+    return not re.search(r"(?:^|[/_.-])(?:local|dev|development|debug|example|sample)s?(?:[/_.-]|$)", rel_path.lower())
+
+
+def _confirm_service_console(lines: list[str], idx: int, rel_path: str) -> bool:
+    """DOTNET-006 : un programme en ligne de commande écrit à la console ; un service ou un contrôleur doit journaliser."""
+    return any(re.search(r"\bILogger\b|\[ApiController\]|:\s*(?:Controller|ControllerBase|BackgroundService)\b|\bHttpContext\b|\bDbContext\b", line)
+               for line in lines) and not rel_path.endswith("Program.cs")
+
+
+# Présence à vérifier, pas un écart : un client HTTP ou un traitement planifié n'enfreint rien par lui-même. Pour SQL-001,
+# la ligne ne dit pas si la valeur vient de l'extérieur.
+LEAD_RULES = frozenset({"JAVA-002", "JAVA-010", "BATCH-001", "BATCH-002", "AI-H02", "DOTNET-005", "FE-H03", "SQL-001"})
 
 RULES: tuple[HeuristicRule, ...] = (
     # Java / Spring Boot
@@ -383,6 +447,71 @@ RULES: tuple[HeuristicRule, ...] = (
         file_extensions=(".cs",),
         pattern=re.compile(r"\b(?:EnsureCreated|Database\.Migrate)\s*\("),
     ),
+    HeuristicRule(
+        rule_id="DOTNET-006",
+        stack="dotnet",
+        title="Sortie console directe dans un service (Console.Write)",
+        requirements=("STD-022",),
+        file_extensions=(".cs",),
+        pattern=re.compile(r"\bConsole\.(?:Write|WriteLine|Error\.Write\w*)\s*\("),
+        confirm=_confirm_service_console,
+    ),
+    # Toutes piles
+    HeuristicRule(
+        rule_id="SQL-001",
+        stack="security",
+        title="Requête SQL assemblée avec une variable",
+        requirements=("STD-008",),
+        file_extensions=(".java", ".kt", ".cs", ".py", ".ts", ".js"),
+        pattern=re.compile(r"\b(?:select|insert|update|delete|where)\s", re.I),
+        confirm=_confirm_built_sql,
+    ),
+    HeuristicRule(
+        rule_id="TLS-001",
+        stack="security",
+        title="Vérification du certificat TLS désactivée",
+        requirements=("STD-020",),
+        file_extensions=(".java", ".kt", ".cs", ".py", ".ts", ".js"),
+        pattern=re.compile(
+            r"DangerousAcceptAnyServerCertificateValidator|ServerCertificate(?:Custom)?ValidationCallback\s*\+?=.*(?:=>\s*true\b|return\s+true\b)"
+            r"|\b(?:NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER|TrustAllStrategy|InsecureTrustManagerFactory)\b(?!\s*;)"
+            r"|ostnameVerifier\s*\(?\s*\(\s*\w+\s*,\s*\w+\s*\)\s*->\s*true\b|checkServerTrusted\s*\([^)]*\)[^{;]*\{\s*\}"
+            r"|\bverify\s*=\s*False\b|_create_unverified_context|\bverify_mode\s*=\s*(?:ssl\.)?CERT_NONE|\bcheck_hostname\s*=\s*False\b"
+            r"|\brejectUnauthorized\s*:\s*false\b|NODE_TLS_REJECT_UNAUTHORIZED[\"'\]]*\s*=\s*[\"']?0|\bstrictSSL\s*:\s*false\b"
+        ),
+        confirm=_confirm_unchecked_certificate,
+    ),
+    HeuristicRule(
+        rule_id="CORS-001",
+        stack="security",
+        title="Appels acceptés depuis n'importe quel site (CORS, Python et Node)",
+        requirements=("STD-020",),
+        file_extensions=(".py", ".ts", ".js"),
+        pattern=re.compile(
+            r"allow_origins\s*=\s*\[\s*[\"']\*[\"']|\bCORS_(?:ORIGIN_ALLOW_ALL|ALLOW_ALL_ORIGINS)\s*=\s*True\b|\bCORS\(\s*app\s*\)"
+            r"|\borigin\s*:\s*[\"']\*[\"']|\.enableCors\(\s*\)|\.use\(\s*cors\(\s*\)|Access-Control-Allow-Origin[\"']\s*[,:\]]\s*=?\s*[\"']\*"
+        ),
+    ),
+    # Python (les règles PY-001 à PY-003 sont dans python_rules.py)
+    HeuristicRule(
+        rule_id="PY-004",
+        stack="python",
+        title="Mode debug actif (Django, Flask)",
+        requirements=("STD-020",),
+        file_extensions=(".py",),
+        pattern=re.compile(r"^DEBUG\s*=\s*True\b|\bapp\.run\([^)]*\bdebug\s*=\s*True\b"),
+        confirm=_confirm_shipped_debug,
+    ),
+    # Node / TypeScript
+    HeuristicRule(
+        rule_id="NODE-001",
+        stack="node",
+        title="Schéma de base modifié au démarrage (TypeORM synchronize, Sequelize sync)",
+        requirements=("STD-010",),
+        file_extensions=(".ts", ".js"),
+        pattern=re.compile(r"^\s*synchronize\s*:\s*true\b|[{,]\s*synchronize\s*:\s*true\b|\.sync\(\s*\{[^}]*(?:force|alter)\s*:\s*true"),
+        confirm=_confirm_orm_sync,
+    ),
     # Conteneurs
     HeuristicRule(
         rule_id="CONTAINER-001",
@@ -423,7 +552,7 @@ RULES: tuple[HeuristicRule, ...] = (
         requirements=("STD-030", "STD-020"),
         file_extensions=(".java", ".kt", ".cs", ".yml", ".yaml", ".properties", ".json", ".xml", ".sh"),
         pattern=re.compile(
-            r"\bnew\s+FTPClient\b|(?:ftp|telnet)://|(?:useSSL|ssl|encrypt)\s*[:=]\s*['\"]?false\b",
+            r"\bnew\s+FTPClient\b|(?<![a-z])(?:ftp|telnet)://|(?:useSSL|ssl|encrypt)\s*[:=]\s*['\"]?false\b",
             re.I,
         ),
     ),
@@ -526,6 +655,14 @@ RULES: tuple[HeuristicRule, ...] = (
         confirm=_confirm_dynamic_html,
     ),
     HeuristicRule(
+        rule_id="FE-H03",
+        stack="frontend",
+        title="Protection d'Angular contre l'injection contournée (bypassSecurityTrust…)",
+        requirements=("FE-002",),
+        file_extensions=(".ts",),
+        pattern=re.compile(r"\.bypassSecurityTrust(?:Html|Script|Style|Url|ResourceUrl)\s*\("),
+    ),
+    HeuristicRule(
         rule_id="FE-H02",
         stack="frontend",
         title="Balise `<img>` sans attribut `alt` détectée (accessibilité RGAA / WCAG)",
@@ -538,7 +675,7 @@ RULES: tuple[HeuristicRule, ...] = (
 
 
 # Projet de tests .NET (`Orders.UnitTests/`), module `test_x.py`, `x_test.go`, dossiers `e2e` et `cypress`.
-_TEST_DIR_RE = re.compile(r"(?:^|[._-])(?:unit|integration|functional|acceptance|e2e)?tests?$|^(?:e2e|cypress|testfixtures|__tests__)$", re.I)
+_TEST_DIR_RE = re.compile(r"(?:^|[._-])(?:unit|integration|functional|acceptance|e2e)?tests?$|^(?:e2e|cypress|testing|testfixtures|__tests__|\.semgrep)$", re.I)
 _TEST_FILE_RE = re.compile(r"^(?:test_.*|conftest)\.py$|_test\.(?:go|py)$|\.(?:test|spec)\.[cm]?[jt]sx?$", re.I)
 
 
@@ -646,6 +783,9 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
         "supply_chain",
         "frontend",
         "finops",
+        "security",
+        "python",
+        "node",
     }
     if stack == "auto":
         has_java = any(p.suffix.lower() in (".java", ".kt") or p.name.lower() == "pom.xml" for p in files)
@@ -668,6 +808,10 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
         "CONTAINER-002": [],
         "K8S-001": [],
         "SEC-001": [],
+        "SEC-002": [],
+        "PY-001": [],
+        "PY-002": [],
+        "PY-003": [],
         "SC-H02": [],
         "ECO-H01": [],
     }
@@ -773,15 +917,27 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
                         }
                     )
 
+        if path.suffix.lower() == ".py" and not is_test:
+            for rid, line_no in python_hits(text):
+                extra_totals[rid] += 1
+                if len(extra_findings[rid]) < max_matches_per_rule:
+                    extra_findings[rid].append({"path": rel_posix, "line": line_no, "excerpt": redact_text(lines[line_no - 1].strip()).text[:240]})
+
         # Détection de secrets (toujours masqués dans la sortie)
         if not is_test:
             code_context = path.suffix.lower() in SOURCE_CODE_EXTENSIONS
             for idx, line in enumerate(lines, start=1):
                 red = redact_text(line, code_context=code_context)
                 if red.redaction_count > 0:
-                    extra_totals["SEC-001"] += 1
-                    if len(extra_findings["SEC-001"]) < max_matches_per_rule:
-                        extra_findings["SEC-001"].append(
+                    # Une valeur de repli (`${DB_PASSWORD:petclinic}`) n'est pas le secret de production : règle à part.
+                    # Dans une documentation, elle n'est qu'un exemple.
+                    only_default = red.secret_types == [DEFAULT_PASSWORD]
+                    if only_default and path.suffix.lower() in (".md", ".adoc", ".rst", ".txt", ".html"):
+                        continue
+                    rid = "SEC-002" if only_default else "SEC-001"
+                    extra_totals[rid] += 1
+                    if len(extra_findings[rid]) < max_matches_per_rule:
+                        extra_findings[rid].append(
                             {
                                 "path": rel_posix,
                                 "line": idx,
@@ -815,6 +971,10 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
         "CONTAINER-002": ("container", "Dockerfile sans directive USER non-root", ["STD-021"]),
         "K8S-001": ("container", "Manifeste Kubernetes incomplet (probes/resources/non-root)", ["STD-018", "STD-021", "STD-024"]),
         "SEC-001": ("security", "Secret potentiel détecté (extrait masqué)", ["STD-019"]),
+        "SEC-002": ("security", "Mot de passe par défaut écrit dans la configuration (extrait masqué)", ["STD-019"]),
+        "PY-001": ("python", "Appel HTTP sortant sans délai (requests, urllib, httpx)", ["STD-016"]),
+        "PY-002": ("python", "Désérialisation qui peut exécuter du code (pickle, yaml.load)", ["STD-008"]),
+        "PY-003": ("python", "Schéma de base créé au démarrage (SQLAlchemy create_all)", ["STD-010"]),
         "SC-H02": ("supply_chain", "Action GitHub Actions non épinglée par commit SHA complet", ["SC-002"]),
         "ECO-H01": ("finops", "Dockerfile Java sans borne mémoire conteneur (`MaxRAMPercentage` / `-Xmx`)", ["ECO-001"]),
     }
