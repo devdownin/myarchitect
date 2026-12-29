@@ -103,7 +103,8 @@ def test_strict_read_only_profile_exposes_only_read_only_tools() -> None:
     assert len(tools_dict) > 20
     for name, tool in tools_dict.items():
         ann = getattr(tool, "annotations", None)
-        assert ann is not None and getattr(ann, "readOnlyHint", None) is True, f"Outil non lecture seule exposé : {name}"
+        is_ro = getattr(ann, "read_only_hint", getattr(ann, "readOnlyHint", None))
+        assert ann is not None and is_ro is True, f"Outil non lecture seule exposé : {name}"
 
     info = get_unified_server_info(profile="strict-read-only", server=strict_srv)
     assert info["permission_mode"] == "unified_strict_read_only"

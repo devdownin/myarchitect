@@ -352,7 +352,8 @@ def create_unified_server(
         if profile == "strict-read-only":
             for name, tool_obj in list(tools_dict.items()):
                 ann = getattr(tool_obj, "annotations", None)
-                if getattr(ann, "readOnlyHint", False) is not True:
+                is_ro = getattr(ann, "read_only_hint", getattr(ann, "readOnlyHint", False))
+                if is_ro is not True:
                     del tools_dict[name]
 
     _slim_schemas(server)
