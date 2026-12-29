@@ -14,6 +14,8 @@ from collections.abc import Callable, Sequence
 import re
 from typing import Any
 
+from myarchitec.repo_mcp.csharp_events import CONSUMER_KIND
+
 _RELATIONAL = re.compile(r"PostgreSQL|MySQL|MariaDB|SQL Server|Oracle|H2|DB2|HSQL|Derby", re.I)
 _CONSUMER = re.compile(r"listen|consum|subscri", re.I)
 _WRITES = {"POST": "created", "PUT": "updated", "PATCH": "updated", "DELETE": "deleted"}
@@ -22,7 +24,9 @@ _VERBS = {"new": "created", "create": "created", "add": "created", "edit": "upda
 _SAID = {"created": "Combien de `{x}` sont créés, et combien de tentatives échouent ?", "updated": "Combien de `{x}` sont modifiés, et combien de tentatives échouent ?",
          "deleted": "Combien de `{x}` sont supprimés, et ce volume est-il habituel ?",
          "requests": "Combien de demandes `{x}` aboutissent, sont refusées, échouent ?"}
+_GENERIC_METHOD = re.compile(r"(?:handle|consume|on|listen|receive|process|execute|run)(?:Message|Event|Async|Internal)*$", re.I)
 _PARAM = re.compile(r"^[{:<*]")
+_ONESELF = ("me", "self", "current")
 _MAX_BUSINESS_KPIS = 4
 
 _EXPOSE = {
@@ -74,18 +78,39 @@ def apps_of(evidence: str, apps: Sequence[dict[str, Any]]) -> list[dict[str, Any
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", ".", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", ".", text).lower()).strip(".")
+    """`RabbitMQEventBus` → `rabbit.mq.event.bus` ; la minuscule isolée d'`eShop` reste attachée au mot."""
+    return re.sub(r"[^a-z0-9]+", ".", re.sub(r"(?<=[A-Za-z0-9][a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", ".", text).lower()).strip(".")
+
+
+def _treatment(name: str) -> str:
+    """Ce que fait un traitement, d'après sa classe : `OrderListener.onMessage` → `Order`, `sendReport` garde son nom."""
+    owner, _, method = name.split("(")[0].strip().rpartition(".")
+    said = owner if owner and _GENERIC_METHOD.match(method) else method
+    return re.sub(r"(?:Integration|Domain)?(?:Event|Message|Command)?(?:Handler|Consumer|Listener)$|(?:Hosted|Background)Service$", "", said) or said
+
+
+def _names_action(parts: Sequence[str], method: str) -> bool:
+    """Le dernier segment est une action s'il suit une collection (`orders/cancel`) ou un élément (`orders/{id}/cancel`)."""
+    if len(parts) < 2 or _PARAM.match(parts[-1]) or parts[-1].lower().endswith("s") or parts[-1].lower() in _ONESELF:
+        return False
+    if _PARAM.match(parts[-2]):
+        return method == "POST" and len(parts) > 2
+    return parts[-2].lower().endswith("s")
 
 
 def _business(k: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Une métrique par écriture ou traitement que rien ne mesure, nommée d'après la route ou la classe."""
     metered = {e["path"] for m in k["metrics"]["custom"] for e in m["evidence"]}
+    events = {m["evidence"] for m in k["interfaces"]["messages"] if m["kind"] == CONSUMER_KIND}
+    modules = {n["id"] for n in k["components"]["nodes"]} if k["components"]["level"] == "module" else set()
     out: dict[str, dict[str, Any]] = {}
 
     def add(name: str, kind: str, question: str, component: str, evidence: str) -> None:
         owners = apps_of(evidence, apps)
         # Le nom de l'application sépare deux services qui écrivent la même ressource.
-        prefix = _slug(owners[0]["name"]) if len(owners) == 1 else _slug(k["project_name"])
+        # Un projet hors de la supervision lue (application mobile) garde son propre nom.
+        folder = next((p for p in evidence.split("/") if p in modules), "") if not owners else ""
+        prefix = _slug(owners[0]["name"] if len(owners) == 1 else folder or k["project_name"])
         full = f"{prefix}.{name}"
         out.setdefault(full, {"name": full, "type": kind, "question": question, "component": component, "evidence": evidence,
                               "apps": [a["name"] for a in owners]})
@@ -100,9 +125,9 @@ def _business(k: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[st
         action = _VERBS.get(last.lower()) or _WRITES[e["method"]]
         if last.lower() in _VERBS:
             named = named[:-1]
-        elif e["method"] == "POST" and len(parts) > 2 and _PARAM.match(parts[-2]) and not last.lower().endswith("s"):
-            # /orders/{id}/cancel : la route nomme l'action.
-            resource = next((p for p in reversed(parts[:-2]) if not _PARAM.match(p)), e["domain"])
+        elif e["method"] in ("POST", "PUT", "PATCH") and _names_action(parts, e["method"]):
+            # /orders/{id}/cancel ou /orders/cancel : la route nomme l'action.
+            resource = next((p for p in reversed(parts[:-1]) if not _PARAM.match(p)), e["domain"])
             add(f"{_slug(resource)}.{_slug(last)}", "compteur", f"Combien de fois l'action `{last}` aboutit-elle, est-elle refusée, échoue-t-elle ?",
                 e["handler"] or e["route"], e["evidence"])
             continue
@@ -114,8 +139,12 @@ def _business(k: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[st
     for u in k["metrics"]["unmetered"]:
         if u["covered_by"]:
             continue
-        short = _slug(u["name"].split("(")[0].strip().rpartition(".")[2] or u["name"])
-        if u["nature"] == "appel sortant":
+        short = _slug(_treatment(u["name"]))
+        if u["nature"] == "accès au cache":
+            add(f"{short}.duree", "minuteur", "Le cache répond-il, et en combien de temps ?", u["name"], u["evidence"])
+        elif u["nature"] == "message" and u["evidence"] in events:
+            add("evenements.traites", "minuteur", "Combien d'événements sont traités, rejetés, et en combien de temps ? Une étiquette `evenement` les distingue.", u["name"], u["evidence"])
+        elif u["nature"] == "appel sortant":
             add(f"{short}.appels", "minuteur", "Le système appelé répond-il, et en combien de temps ?", u["name"], u["evidence"])
         elif u["nature"] == "message":
             add(f"{short}.messages", "minuteur", "Combien de messages sont traités, rejetés, et en combien de temps ?", u["name"], u["evidence"])
@@ -265,7 +294,7 @@ def _actions(k: dict[str, Any], apps: Sequence[dict[str, Any]], business: Sequen
     add("Structurer les journaux", "Aucun format structuré n'a été lu : chercher par requête ou par composant demande d'analyser du texte.", plain, _how(_LOGS, plain, _OTHER_LOGS))
     if business:
         names = {n for b in business for n in b["apps"]}
-        add("Mesurer l'activité métier", f"{len(business)} opération(s) métier n'ont pas de mesure propre. Une métrique technique compte des appels ; elle ne dit pas si l'opération a abouti.",
+        add("Mesurer l'activité métier", f"Il manque une mesure propre à {len(business)} opération(s) métier. Une métrique technique compte des appels ; elle ne dit pas si l'opération a abouti.",
             [a for a in apps if a["name"] in names] or list(apps), "Voir « métriques métier à ajouter » : commencer par les deux ou trois que le métier regarderait chaque matin.")
     lacking = [name for name, key in (("aucune règle d'alerte", "alerts"), ("aucun tableau de bord", "dashboards")) if not platform[key]]
     if lacking:

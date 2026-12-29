@@ -158,7 +158,7 @@ def _parts(root: Path, extra_excludes: Sequence[str], label: str, repositories: 
             apps = discover_project_topology(repo, extra_excludes=extra_excludes, single_repository=repositories.get(base or ".", False))["applications"]
         except AuditError:
             apps = []
-        run = [a for a in apps if a.get("role") not in ("test", "library")]
+        run = [a for a in apps if a.get("role") not in ("test", "library", "orchestrator")]
         libraries = [repo / str(a.get("path") or ".") for a in apps if a.get("role") == "library"]
         if len(run) <= 1 and base:
             run = [{**(run[0] if run else {}), "name": base, "path": "."}]

@@ -24,6 +24,7 @@ from .standard import (
     PROCEDURES,
     REQUIRED_APPROVALS,
     REVIEW_DAYS,
+    LANGUAGES,
     RUNTIMES,
 )
 
@@ -55,7 +56,7 @@ def build_profile(d: DexInput, f: dict[str, Any]) -> dict[str, Any]:
             "linux": linux, "windows": windows, "iis": bool(p.iis), "production": p.production, "sections": sections,
             "origin": {"runtimes": "déclaré" if p.runtimes is not None else "détecté", "hosting": "déclaré" if p.hosting is not None else "détecté",
                        "async": "déclaré" if p.async_flows is not None else "détecté"},
-            "runtime_labels": [RUNTIMES[r] for r in runtimes], "hosting_labels": [HOSTING[h] for h in hosting]}
+            "runtime_labels": [RUNTIMES[r] for r in runtimes] or list(f["other_languages"]), "hosting_labels": [HOSTING[h] for h in hosting]}
 
 
 def _applies(condition: str, profile: dict[str, Any]) -> bool:
@@ -94,8 +95,8 @@ def components(d: DexInput, f: dict[str, Any]) -> list[dict[str, Any]]:
                          "hosting": "Kubernetes", "location": w["namespace"], "ports": w["ports"], "owner": None, "service": None,
                          "health": None, "runtime": None, "evidence": w["evidence"]})
     if not rows:
-        rows = [{"name": m["name"], "type": None, "version": m["version"], "environment": None, "hosting": None, "location": None, "ports": [],
-                 "owner": None, "service": None, "health": None, "runtime": RUNTIMES[m["runtime"]], "evidence": m["evidence"]} for m in f["modules"]]
+        rows = [{"name": m["name"], "type": m.get("type"), "version": m["version"], "environment": None, "hosting": None, "location": None, "ports": [],
+                 "owner": None, "service": None, "health": None, "runtime": RUNTIMES.get(m["runtime"], LANGUAGES.get(m["runtime"], m["runtime"])), "evidence": m["evidence"]} for m in f["modules"]]
     for c in d.components:
         said = {k: v for k, v in c.model_dump(mode="json").items() if v not in (None, [])}
         same = [r for r in rows if r["name"].casefold() == c.name.casefold() and (not c.environment or r["environment"] in (None, c.environment))]

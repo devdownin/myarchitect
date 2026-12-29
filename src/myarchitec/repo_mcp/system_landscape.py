@@ -169,7 +169,7 @@ def extract_system_landscape(
             }
         )
         app_by_repo[unique_label(rp.name, seen_labels)] = app_name
-        for alias in _spring_names(rp, extra_excludes) | {str(a["name"]) for a in topo.get("applications") or [] if a.get("role") not in ("test", "library")}:
+        for alias in _spring_names(rp, extra_excludes) | {str(a["name"]) for a in topo.get("applications") or [] if a.get("role") not in ("test", "library", "orchestrator")}:
             aliases[_norm_name(alias)].add(app_name)
         app_by_norm[_norm_name(app_name)] = app_name
         app_by_norm[_norm_name(rp.name)] = app_name

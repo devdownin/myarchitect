@@ -107,7 +107,16 @@ def _relations(spec: C4DiagramSpec) -> list[str]:
     for r in spec.relations:
         kind = r.label + (f" ({r.protocol})" if r.protocol else "") + f", {STATUS_FR[r.status]}"
         kinds[kind][names.get(r.source_id, r.source_id)].append(names.get(r.target_id, r.target_id))
-    return [f"**{kind}** : " + " ; ".join(f"{a} → {', '.join(dict.fromkeys(b))}" for a, b in by.items()) for kind, by in kinds.items()]
+    out = []
+    for kind, by in kinds.items():
+        users: dict[str, list[str]] = defaultdict(list)
+        for a, targets in by.items():
+            for b in dict.fromkeys(targets):
+                users[b].append(a)
+        # Le côté qui compte le moins de noms ouvre la phrase : cinq services vers une base font une ligne, pas cinq.
+        said = [f"{', '.join(a)} → {b}" for b, a in users.items()] if len(users) < len(by) else [f"{a} → {', '.join(dict.fromkeys(b))}" for a, b in by.items()]
+        out.append(f"**{kind}** : " + " ; ".join(said))
+    return out
 
 
 def _figures(spec: C4DiagramSpec, folder: Path, prefix: str, landscape: bool) -> list[Any]:
@@ -128,7 +137,7 @@ def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir:
         meta.append(["Version analysée", f"`{git.commit_sha[:8]}`" + (f" (branche `{git.branch}`)" if git.branch else "")])
     if model.completeness:
         meta.append(["État de complétude", _in_french(f"`{getattr(model.completeness.status, 'value', model.completeness.status)}`")])
-    meta += [["Instantané", f"`{model.snapshot_hash}`"], ["Questions ouvertes", str(len(model.open_questions))]]
+    meta += [["Instantané", f"`{model.snapshot_hash[:19]}`"], ["Questions ouvertes", str(len(model.open_questions))]]
     add_cover_page(doc, doc_title=DOC_TITLE, project_name=model.component_name, meta_rows=meta)
 
     blocks = [(kind, body if kind in ("mermaid", "code") else ([_in_french(c) for c in body[0]], [[_in_french(c) for c in r] for r in body[1]])

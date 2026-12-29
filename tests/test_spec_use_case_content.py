@@ -191,8 +191,8 @@ def test_brouillon_cas_d_usage_et_matrice_remplis(tmp_path: Path) -> None:
     assert {"SELLER", "ADMIN", "Lecture", "Admin", "Compta", "Anonyme"} <= actors
     assert not any("SecurityConfig" in a["name"] for a in draft["actors"])
     rows = {(p["actor"], p["rights"]) for p in draft["permissions_matrix"]}
-    assert ("Anonyme", "`permitAll()`") in rows
-    assert ("SELLER, ADMIN", '`hasAnyRole("SELLER", "ADMIN")`') in rows
+    assert ("Anonyme", "`permitAll()`, règle par chemin") in rows
+    assert ("SELLER, ADMIN", '`hasAnyRole("SELLER", "ADMIN")`, règle par chemin') in rows
     assert any(r.startswith("`[Authorize(Roles = \"Admin,Compta\")]`") for _a, r in rows)
     # L'opération WCF n'a pas de règle lue : elle est signalée, pas inventée.
     assert any(a == "Non déterminé" for a, _r in rows)

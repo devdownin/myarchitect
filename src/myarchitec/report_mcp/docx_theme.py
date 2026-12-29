@@ -302,7 +302,7 @@ def compute_col_widths_cm(headers: Sequence[str], rows: Sequence[Sequence[str]],
         if h_low in narrow_headers:
             w = max(1.6, min(2.7, max_len * 0.14 + 0.8))
         elif "preuve" in h_low or "référence" in h_low:
-            w = max(4.0, min(6.2, max_len * 0.11 + 1.4))
+            w = max(4.0, min(7.6, max_len * 0.11 + 1.4))
         else:
             w = max(2.4, min(7.5, max_len * 0.12 + 1.2))
         weights.append(w)
@@ -826,6 +826,12 @@ def embed_picture(
     if inline.width > Inches(width_inches):
         inline.height = int(inline.height * Inches(width_inches) / inline.width)
         inline.width = Inches(width_inches)
+    # Plus haute que la page, l'image laissait une page vide avant elle et sa légende seule sur la suivante.
+    section = doc.sections[-1]
+    room = section.page_height - section.top_margin - section.bottom_margin - Cm(3)
+    if inline.height > room > 0:
+        inline.width = int(inline.width * room / inline.height)
+        inline.height = int(room)
     set_picture_alt_text(inline, alt_text)
     cap = doc.add_paragraph()
     cap.alignment = WD_ALIGN_PARAGRAPH.CENTER

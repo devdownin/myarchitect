@@ -161,7 +161,7 @@ def test_spec_bootstrap_propagates_symbol_linked_features_and_clean_details(tmp_
     assert draft["use_cases"][0]["linked_features"] == [draft["functional_domains"][0]["id"]]
     assert draft["business_rules"][0]["symbol"] == "MAX_ORDER_ITEMS"
     assert draft["business_rules"][0]["source_anchors"]
-    kafka_iface = next(i for i in draft["interfaces"] if i["kind"] == "kafka_listener")
+    kafka_iface = next(i for i in draft["interfaces"] if i["kind"] == "Consommateur Kafka")
     assert "{" not in kafka_iface["contract"]
     assert "Topic: orders.created" in kafka_iface["contract"]
 
