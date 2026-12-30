@@ -89,7 +89,18 @@ Le DEX n'est pas testé : ce qui lui manque vient des personnes, pas du code. Si
 
 Par défaut, la mission s'arrête à 5 dollars ou 1 500 000 jetons. L'appel en cours se termine : le dépassement peut atteindre un appel. Les documents sont quand même produits, et disent ce qui n'a pas été examiné.
 
-Repère mesuré sur un petit dépôt de trois services, avec Claude Opus 5.5 : 5 $ couvrent la lecture et le récit, mais une partie seulement de l'audit (0,15 $ par constat ou exigence). Compter une dizaine de dollars pour tout examiner.
+### Ce qu'on a mesuré
+
+Une mission sur un petit dépôt de démonstration (trois services Java et Kafka), avec Claude Opus 5.5 et Sonnet 5.5 comme contradicteur, en deux passages :
+
+| Étape | Résultat | Coût |
+| --- | --- | ---: |
+| Lecture et contre-vérification | 14 risques distincts, tous maintenus | 2,30 $ |
+| Relecture de l'audit | 10 points sur 49, soit 0,15 $ le point | 1,48 $ |
+| Récit | 6 chapitres sur 6 | 0,68 $ |
+| Test des documents | DAA 7 sur 8, DAT 8 sur 8 | 1,34 $ |
+
+Pour tout examiner sur ce dépôt, compter une dizaine de dollars. Les parts de budget ont été resserrées depuis, et n'ont pas encore été mesurées sur une mission complète.
 
 Le coût est celui que l'agent déclare. Argos Supervisor ne le connaît que si un tarif est réglé (`kex.agent.token-budget.input-token-cost-micros` et `output-token-cost-micros`) : sinon, seule la limite de jetons joue, et le coût s'affiche « non communiqué ».
 
@@ -120,7 +131,7 @@ L'enquête par exigence a son propre jeu, 12 petits dépôts :
 python -m myarchitec.requirement_eval --model MODELE --out resultat-exigences.json
 ```
 
-Il compte à part l'erreur grave : « conforme » là où une ligne montre le contraire.
+Il compte à part l'erreur grave : « conforme » là où une ligne montre le contraire. Claude Opus 5.5 : 10 cas justes sur 12, aucune erreur grave ; les 2 autres concluaient bien, mais des contrôles trop stricts, assouplis depuis, les ont refusés.
 
 Limites : ces codes sont courts et tiennent dans un seul fichier. Une bonne note ne prouve pas la même qualité sur un grand dépôt.
 
