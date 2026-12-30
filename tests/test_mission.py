@@ -281,3 +281,84 @@ def test_claude_code_output_is_read_as_it_is() -> None:
     refused = read_claude(json.dumps({"is_error": True, "result": "Authentication error", "usage": {}}))
     assert refused.error == "Authentication error" and "cost_usd" not in refused.usage
     assert "pas rendu de JSON" in read_claude("", "command not found").error
+
+
+def _objection(**changes: Any) -> dict[str, Any]:
+    return {"verdict": "refuted", "why": "Le numéro est posé à chaque appel par le compteur, rien d'autre ne le lit.", "evidence": [f"{APP}:12"], "quote": "order.setId(id.incrementAndGet());", **changes}
+
+
+def _to_challenge(repo: Path, out: Path) -> tuple[dict[str, Any], str]:
+    """Rend un risque à chaque lecture, jusqu'à ce que sa contre-vérification soit demandée."""
+    step = _to_model(repo, out)
+    while step["phase"] == "reading":
+        m.submit_mission_step(out, step["step_id"], {"notes": [_risk()]}, usage=USAGE)
+        step = m.next_mission_step(out)
+    assert step["phase"] == "challenge"
+    return step, next(n.id for n in load_notes(out) if n.kind == "risk")
+
+
+def test_a_refuted_risk_leaves_the_documents_and_a_person_can_bring_it_back(shop: tuple[Path, Path]) -> None:
+    from myarchitec.common.code_notes import folder_notes, review_notes
+
+    _, out = shop
+    step, key = _to_challenge(*shop)
+    assert step["avoid_models"] == ["essai"] and "repart de zéro à chaque démarrage" in step["prompt"] and "incrementAndGet" in step["prompt"]
+    got = m.submit_mission_step(out, step["step_id"], {"challenges": [{"id": key, **_objection()}]}, usage={**USAGE, "model": "autre"})
+    assert got["accepted"] == [key]
+    assert not folder_notes(out, None) and [n.challenger for n in load_notes(out)] == ["autre"]
+    report = (out / "mission.md").read_text(encoding="utf-8")
+    assert "Risques écartés (1)" in report and key in report and "rien d'autre ne le lit" in report
+    assert m.next_mission_step(out)["phase"] != "challenge"
+    assert m.mission_status(out)["risks"] == {"total": 1, "challenged": 1, "refuted": 1}
+    review_notes(out, [key], "validated", "Une personne")
+    assert [n.id for n in folder_notes(out, None)] == [key]
+
+
+def test_without_a_true_quote_the_risk_stays(shop: tuple[Path, Path]) -> None:
+    from myarchitec.common.code_notes import folder_notes
+
+    _, out = shop
+    step, key = _to_challenge(*shop)
+    for _ in range(m.MAX_ATTEMPTS):
+        got = m.submit_mission_step(out, step["step_id"], {"challenges": [{"id": key, **_objection(quote="synchronized (verrou) {")}]}, usage=USAGE)
+        assert not got["accepted"] and "quote" in got["refused"][0]["reason"]
+        step = m.next_mission_step(out)
+    assert step["phase"] != "challenge" and [n.id for n in folder_notes(out, None)] == [key]
+    assert "1 risque(s) non contre-vérifié(s)" in (out / "mission.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("verdict", ["stands", "unsure"])
+def test_doubt_keeps_the_risk(shop: tuple[Path, Path], verdict: str) -> None:
+    from myarchitec.common.code_notes import folder_notes
+
+    _, out = shop
+    step, key = _to_challenge(*shop)
+    m.submit_mission_step(out, step["step_id"], {"challenges": [{"id": key, "verdict": verdict, "why": "Un redémarrage remet bien ce compteur à zéro, aucune ligne ne l'empêche."}]}, usage=USAGE)
+    assert [n.challenge for n in folder_notes(out, None)] == [verdict]
+
+
+def test_a_person_s_decision_is_never_challenged(shop: tuple[Path, Path]) -> None:
+    from myarchitec.common.code_notes import record_challenges, review_notes
+
+    _, out = shop
+    _step, key = _to_challenge(*shop)
+    review_notes(out, [key], "validated", "Une personne")
+    assert m.next_mission_step(out)["phase"] != "challenge"
+    got = record_challenges(out, [{"id": key, **_objection()}], lambda _p: CODE)
+    assert "a déjà tranché" in got["refused"][0]["reason"]
+
+
+def test_the_challenger_is_another_engine(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    seen: list[str] = []
+
+    def reader(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        assert "challenges" not in schema["properties"]
+        return Reply({"notes": [_risk()]} if "notes" in schema["properties"] else {}, USAGE)
+
+    def challenger(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        seen.extend(re.findall(r'"id": "(.*?)"', prompt))
+        return Reply({"challenges": [{"id": i, **_objection()} for i in seen]}, {**USAGE, "model": "autre"})
+
+    done = run_with_engine(str(repo), out, reader, challenger=challenger)
+    assert done["status"] == "done" and len(seen) == 1 and done["progress"]["risks"]["refuted"] == 1

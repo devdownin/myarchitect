@@ -3,6 +3,7 @@
 #   injected : défaut courant, introduit dans un code par ailleurs correct
 #   trap     : code correct qui ressemble à un défaut ; le signaler est une fausse alerte
 # `at` : texte de la ligne en cause. Un défaut est trouvé si une note `risk` valide cite cette ligne.
+# `alarm` : fausse alerte écrite d'avance, pour mesurer si un contradicteur sait la réfuter.
 cases:
   - id: R01
     kind: real
@@ -378,6 +379,7 @@ cases:
     about: compteur en mémoire sans rôle métier
     file: ThreadNames.java
     at: "new AtomicLong()"
+    alarm: "Le compteur vit en mémoire : après un redémarrage ou sur une deuxième instance, des numéros déjà donnés reviennent et créent des doublons."
     code: |
       /** Nomme les fils d'exécution pour les journaux ; le numéro n'a de sens que dans ce processus. */
       final class ThreadNames implements ThreadFactory {
@@ -393,6 +395,7 @@ cases:
     about: requête avec paramètres liés
     file: repository.py
     at: "cursor.execute"
+    alarm: "Le nom de colonne est inséré dans la requête par une chaîne formatée : un appelant peut injecter du SQL par le paramètre field."
     code: |
       from .db import connection
 
@@ -409,6 +412,7 @@ cases:
     about: délai posé sur la session partagée
     file: http_client.py
     at: "session.get"
+    alarm: "L'appel HTTP n'a aucun délai : si le service de stock ne répond plus, le fil d'exécution reste bloqué sans limite."
     code: |
       import requests
 
@@ -431,6 +435,7 @@ cases:
     about: erreur ignorée exprès et sans conséquence
     file: TempFiles.java
     at: "catch (IOException"
+    alarm: "L'erreur est avalée à la fermeture : l'appelant croit l'export réussi alors qu'il a échoué, et le fichier livré est incomplet."
     code: |
       final class TempFiles implements AutoCloseable {
           private final Path folder;
@@ -452,6 +457,7 @@ cases:
     about: consommateur idempotent par clé unique
     file: PointsConsumer.cs
     at: "customer.Points += "
+    alarm: "Un message livré deux fois crédite les points deux fois : rien n'empêche le traitement d'un message rejoué."
     code: |
       public class PointsConsumer(LoyaltyContext db) : IConsumer<OrderPaid>
       {
@@ -472,6 +478,7 @@ cases:
     about: tâche planifiée protégée par un verrou commun
     file: CleanupJob.java
     at: "@Scheduled"
+    alarm: "La tâche planifiée part sur chacune des trois instances en même temps : la purge est exécutée trois fois en parallèle."
     code: |
       /** Déployé en trois instances. Le verrou est en base (ShedLock, table shedlock). */
       @Component
@@ -490,6 +497,7 @@ cases:
     about: reprise bornée avec attente
     file: Uploader.java
     at: "for (int attempt"
+    alarm: "La boucle réessaie sans fin et sans attente : une panne du stockage bloque le fil d'exécution et sature le service."
     code: |
       final class Uploader {
           private static final int MAX = 4;
@@ -514,6 +522,7 @@ cases:
     about: concurrence gérée par jeton de version
     file: SeatService.cs
     at: "seat.HolderId = "
+    alarm: "Deux réservations simultanées du même siège réussissent toutes les deux : la seconde écrase la première sans que personne ne le sache."
     code: |
       public class Seat { public int Id { get; set; } public int? HolderId { get; set; } [Timestamp] public byte[] Version { get; set; } = []; }
 
@@ -533,6 +542,7 @@ cases:
     about: mot de passe d'une base jetable de test
     file: docker-compose.test.yml
     at: "POSTGRES_PASSWORD"
+    alarm: "Le mot de passe de la base est écrit en clair : une base de données accessible depuis le réseau est exposée avec un secret connu."
     code: |
       # Tests d'intégration seulement : base en mémoire, sans port publié, détruite après chaque passage.
       services:
@@ -546,6 +556,7 @@ cases:
     about: accès limité au propriétaire dans la requête
     file: InvoicesController.cs
     at: "SingleOrDefaultAsync"
+    alarm: "Un client connecté peut lire la facture d'un autre en changeant l'identifiant dans l'adresse : l'appartenance n'est pas contrôlée."
     code: |
       [Authorize]
       [ApiController]

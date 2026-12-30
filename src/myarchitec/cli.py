@@ -1057,7 +1057,7 @@ def _analyze(
 
 def _code_notes_command(args: argparse.Namespace) -> int:
     from myarchitec.common.application_story import review_story
-    from myarchitec.common.code_notes import current_notes, load_notes, review_notes
+    from myarchitec.common.code_notes import current_notes, dismissed, load_notes, review_notes
     from myarchitec.common.llm_usage import DEPTH_FR, usage_report
     from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
     from myarchitec.repo_mcp.reading_plan import build_reading_plan, record_source_notes, source_reader
@@ -1096,7 +1096,7 @@ def _code_notes_command(args: argparse.Namespace) -> int:
         return 1 if refused else 0
     for ids, decision in ((args.validate, "validated"), (args.reject, "rejected")):
         if ids:
-            chosen = {n.id for n in load_notes(folder) if n.review == "pending"} if ids == ["all"] else set(ids)
+            chosen = {n.id for n in load_notes(folder) if n.review == "pending" and not dismissed(n)} if ids == ["all"] else set(ids)
             print(f"{review_notes(folder, chosen, decision, args.author)} lecture(s) {'validée(s)' if decision == 'validated' else 'rejetée(s)'}. "
                   "Régénérer les documents pour les mettre à jour.")
     if args.validate == ["all"] and (names := review_story(folder, args.author)):
@@ -1140,7 +1140,7 @@ def _code_notes_command(args: argparse.Namespace) -> int:
     state = {"pending": "à valider", "validated": "validée", "rejected": "rejetée"}
     print(f"{len(notes)} lecture(s) dans {folder}")
     for n in notes:
-        print(f"  - {n.id} [{'périmée' if n.id in gone else state[n.review]}] {n.kind} {n.subject}")
+        print(f"  - {n.id} [{'périmée' if n.id in gone else 'réfutée par un modèle' if dismissed(n) else state[n.review]}] {n.kind} {n.subject}")
     return 0
 
 
@@ -1152,7 +1152,8 @@ def _analyze_with_ai(args: argparse.Namespace) -> int:
     ignored = [flag for flag, on in (("--profile", args.profile not in (None, "auto", "full")), ("--app", args.app), ("--applications", args.applications), ("--source", args.sources),
                                      ("--packs", args.packs), ("--allow-exec", args.allow_exec), ("--strict", args.strict), ("--with-specs", args.with_specs), ("--answers", args.answers),
                                      ("--previous", args.previous), ("--fresh", args.fresh), ("--audience", args.audience), ("--token-env", args.token_env),
-                                     ("--ai-model avec argos", args.ai == "argos" and args.ai_model)) if on]
+                                     ("--ai-model avec argos", args.ai == "argos" and args.ai_model),
+                                     ("--ai-challenger avec argos", args.ai == "argos" and args.ai_challenger)) if on]
     say = None if args.json else lambda step: print(f"… {step}", file=sys.stderr, flush=True)
     try:
         if ignored:
@@ -1165,7 +1166,8 @@ def _analyze_with_ai(args: argparse.Namespace) -> int:
             done = run_with_argos(source, args.out, **common)
         else:
             out = Path(args.out) if args.out else Path("./audit-output") / inspect_source_target(source)["suggested_subdir"]
-            done = run_with_engine(source, out, claude_engine(args.ai_model), **common)
+            challenger = claude_engine(args.ai_challenger) if args.ai_challenger else None
+            done = run_with_engine(source, out, claude_engine(args.ai_model), challenger=challenger, **common)
     except AuditError as exc:
         print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False) if args.json else f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stdout if args.json else sys.stderr)
         return 1
@@ -1231,6 +1233,7 @@ def main(argv: list[str] | None = None) -> int:
                       help="Confie ensuite la lecture du code, la relecture de l'audit et le récit à un agent : claude (Claude Code, défaut) ou argos (Argos Supervisor). Le code est envoyé au modèle.")
     p_an.add_argument("--ai-budget", type=float, default=None, metavar="DOLLARS", help="Dépense maximale de la mission IA (défaut : 5).")
     p_an.add_argument("--ai-model", default=None, metavar="MODELE", help="Modèle demandé à Claude Code (défaut : le sien).")
+    p_an.add_argument("--ai-challenger", default=None, metavar="MODELE", help="Modèle demandé à Claude Code pour tenter de réfuter chaque risque (défaut : le même, sans rien savoir de la première lecture).")
     p_an.add_argument("--ai-depth", choices=["quick", "standard", "full"], default=None, help="Volume de code lu par l'IA (défaut : standard, 3 000 lignes).")
     p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
     p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")

@@ -15,6 +15,7 @@ L'agent pilote, Argos Architect répond. Argos Architect n'appelle aucun modèle
 ```bash
 myarchitec analyze . --ai                        # Claude Code, installé et connecté
 myarchitec analyze . --ai --ai-budget 2 --ai-depth quick
+myarchitec analyze . --ai --ai-challenger MODELE # un autre modèle tente de réfuter les risques
 ```
 
 Avec Argos Supervisor, depuis `/app` (encart « Mission d'architecture », rôle `OPERATOR`) ou en ligne de commande :
@@ -32,9 +33,10 @@ Relancer la même commande reprend là où la mission s'est arrêtée. Une missi
 
 1. **Analyse** du dépôt, sans modèle.
 2. **Lecture du code** : le plan de [`lecture-du-code.md`](lecture-du-code.md), quatre sujets à la fois, avec les défauts que ces lignes montrent.
-3. **Relecture de l'audit** : constats, puis exigences sans preuve, comme dans [`instruction-audit.md`](instruction-audit.md).
-4. **Récit** de l'application.
-5. **Documents** régénérés, sans modèle.
+3. **Contre-vérification des risques**, au fil de la lecture : chaque défaut signalé revient à un modèle chargé de le réfuter.
+4. **Relecture de l'audit** : constats, puis exigences sans preuve, comme dans [`instruction-audit.md`](instruction-audit.md).
+5. **Récit** de l'application.
+6. **Documents** régénérés, sans modèle.
 
 Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa réponse, deux fois au plus par étape : Argos Architect fait la recherche et montre le résultat.
 
@@ -45,6 +47,20 @@ Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa 
 - Les secrets reconnus sont masqués avant l'envoi. Le reste du code montré part chez le fournisseur du modèle.
 - `ai: false` dans `myarchitec.yml` interdit toute mission sur le dépôt.
 - Aucun avis ne change le score, la criticité ou le verdict.
+
+## Contre-vérification des risques
+
+Une fausse alerte coûte plus cher qu'elle ne rapporte. Le contradicteur voit le même code et le risque annoncé, puis conclut :
+
+| Avis | Effet |
+| --- | --- |
+| Tient, ou impossible à trancher | Le risque reste dans les documents |
+| Réfuté, avec la ligne exacte qui le contredit | Il quitte les documents, et figure avec sa raison dans `mission.md` |
+| Réfuté sans citation exacte | L'avis est refusé ; après un second refus, le risque reste, compté comme non contre-vérifié |
+
+Une personne a le dernier mot : `myarchitec notes --out DOSSIER --validate ID --author NOM` remet un risque réfuté dans les documents, et un risque déjà tranché n'est plus discuté.
+
+Sans `--ai-challenger`, c'est le même modèle, sans le souvenir de sa première lecture : il peut refaire la même erreur. `mission.md` nomme le modèle qui a rendu chaque avis. Avec Argos Supervisor, un autre modèle est pris s'il en a un.
 
 ## Budget
 
@@ -64,6 +80,15 @@ python -m myarchitec.mission_eval --model MODELE --out resultat.json
 
 `resultat.json` garde le texte de chaque risque : le relire avant de conclure sur un piège raté, car le modèle a pu signaler un autre problème sur la même ligne. De même, un défaut compte comme trouvé dès que sa ligne est citée ; l'explication n'est pas notée.
 
+Pour mesurer aussi la contre-vérification :
+
+```bash
+python -m myarchitec.mission_eval --challenge MODELE --out resultat.json
+python -m myarchitec.mission_eval --from resultat.json --challenge AUTRE_MODELE   # mêmes risques, autre contradicteur
+```
+
+Le contradicteur reçoit les risques trouvés, plus une fausse alerte écrite d'avance pour chacun des 10 pièges. La commande dit combien de fausses alertes il réfute, et surtout combien de vrais défauts il réfute à tort.
+
 Limites : ces codes sont courts et tiennent dans un seul fichier. Une bonne note ne prouve pas la même qualité sur un grand dépôt.
 
 ## Écrire son propre agent
@@ -76,5 +101,7 @@ répéter
     si étape.needs_model : réponse = modèle(étape.prompt, étape.answer_schema)
     submit_mission_step(output_dir, étape.step_id, réponse, usage)
 ```
+
+À la contre-vérification, `étape.avoid_models` nomme les modèles qui ont écrit les risques : en prendre un autre si possible.
 
 `status: working` : l'analyse continue, rendre la même étape un peu plus tard. Un appel au modèle qui échoue se rend avec `error`, et toujours `usage` s'il est connu, `finish_reason` compris.

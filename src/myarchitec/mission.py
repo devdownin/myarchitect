@@ -17,7 +17,7 @@ from typing import Any
 from uuid import uuid4
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
-from myarchitec.common.code_notes import KIND_TITLES, parse_ref
+from myarchitec.common.code_notes import KIND_TITLES, CodeNote, dismissed, load_notes, parse_ref, record_challenges
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.llm_usage import check_depth, resolve_depth
@@ -31,14 +31,14 @@ from myarchitec.report_mcp.examination import build_audit_plan, record_examinati
 MISSION_FILENAME = "mission.json"
 RESULTS_FILENAME = "audit-results.json"
 SCHEMA_VERSION = "1.0"
-PHASES = {"analyze": "Analyse du dépôt", "reading": "Lecture du code", "audit": "Relecture de l'audit", "story": "Récit de l'application", "documents": "Production des documents"}
+PHASES = {"analyze": "Analyse du dépôt", "reading": "Lecture du code", "challenge": "Contre-vérification des risques", "audit": "Relecture de l'audit", "story": "Récit de l'application", "documents": "Production des documents"}
 DEFAULT_BUDGET_USD = 5.0
 DEFAULT_MAX_TOKENS = 1_500_000
 MAX_ATTEMPTS = 2
 MAX_LOOKS = 2
 # Ce que disent les fournisseurs quand la réponse atteint le plafond de sortie du modèle.
 _CUT = {"length", "max_tokens"}
-_BATCH = {"reading": 4, "finding": 2, "requirement": 3, "story": 3}
+_BATCH = {"reading": 4, "challenge": 3, "finding": 2, "requirement": 3, "story": 3}
 _MAX_CODE = 24_000
 _MAX_LOOK = 12_000
 _MAX_FILES = 200
@@ -159,6 +159,11 @@ def _all(fetch: Callable[[str | None], dict[str, Any]]) -> tuple[dict[str, Any],
 def _reading(state: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plan, rows = _all(lambda c: build_reading_plan(state["source"], folder, ref=state["ref"], depth=state["depth"], limit=40, cursor=c))
     return plan, _keep(state, rows, _reading_key)
+
+
+def _risks(state: dict[str, Any], folder: Path) -> list[CodeNote]:
+    """Les risques que personne n'a encore cherché à réfuter."""
+    return [n for n in load_notes(folder) if n.kind == "risk" and n.review == "pending" and not n.challenge and not _aside(state, f"challenge:{n.id}")]
 
 
 def _audit(state: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -287,6 +292,13 @@ def _examinations_schema(kind: str) -> dict[str, Any]:
     return _object({"examinations": {"type": "array", "items": row}, "look": _LOOK_SCHEMA})
 
 
+def _challenge_schema() -> dict[str, Any]:
+    text = {"type": "string"}
+    row = _object({"id": text, "verdict": {"type": "string", "enum": ["stands", "unsure", "refuted"]}, "why": text, "evidence": _texts("chemin:début-fin"), "quote": text},
+                  ("id", "verdict", "why"))
+    return _object({"challenges": {"type": "array", "items": row}, "look": _LOOK_SCHEMA})
+
+
 def _story_schema(chapters: Sequence[str]) -> dict[str, Any]:
     text = {"type": "string"}
     paragraph = _object({"text": text, "evidence": _texts()}, ("text", "evidence"))
@@ -315,6 +327,20 @@ def _reading_step(root: Path, ask_for: dict[str, str], rows: list[dict[str, Any]
     return {"keys": [_reading_key(t) for t in batch], "title": ", ".join(t["subject"] for t in batch), "task": task,
             "material": _code(root, [s for t in batch for s in t["read"]]) + (f"\nFichiers du dépôt :\n{_files(root)}" if any(not t["read"] for t in batch) else ""),
             "schema": _notes_schema()}
+
+
+def _challenge_step(root: Path, risks: Sequence[CodeNote]) -> dict[str, Any]:
+    batch = risks[: _BATCH["challenge"]]
+    claims = [{"id": n.id, "subject": n.subject, "statement": n.statement, "consequence": n.postconditions, "lines": n.evidence} for n in batch]
+    task = ("Un premier lecteur signale ces risques. Il a pu se tromper : pour chacun, cherche ce qui le contredirait dans le code, puis rends un avis dans `challenges`.\n"
+            "- `refuted` : une ligne montre que le problème décrit ne peut pas se produire (délai déjà posé, verrou, clé unique, transaction, contrôle fait ailleurs). "
+            "`evidence` et `quote` citent cette ligne, `why` dit comment elle l'empêche.\n"
+            "- `stands` : le problème peut se produire ; `why` donne le déroulement concret.\n"
+            "- `unsure` : ces lignes ne permettent pas de trancher ; `why` dit ce qu'il faudrait voir.\n"
+            "Juge le problème décrit, pas son importance : un risque mineur mais réel tient. Dans le doute, ne réfute pas. `why` : de 40 à 600 caractères.\n\n"
+            f"Risques :\n{_json(claims)}")
+    return {"keys": [f"challenge:{n.id}" for n in batch], "title": ", ".join(n.subject for n in batch), "task": task,
+            "material": _code(root, [e for n in batch for e in n.evidence]), "schema": _challenge_schema(), "written_by": sorted({n.reader for n in batch if n.reader})}
 
 
 def _audit_step(root: Path, plan: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -365,6 +391,13 @@ def reading_prompt(root: Path, targets: list[dict[str, Any]]) -> tuple[str, dict
     from myarchitec.repo_mcp.reading_plan import _ASK
 
     step = _reading_step(root, _ASK, targets)
+    schema = {**step["schema"], "properties": {k: v for k, v in step["schema"]["properties"].items() if k != "look"}}
+    return "\n\n".join([_RULES, "## Travail\n" + step["task"], "## Conclure\nTout le code est ci-dessous : réponds maintenant, sans `look`.", "## Matière\n" + step["material"]]), schema
+
+
+def challenge_prompt(root: Path, risks: Sequence[CodeNote]) -> tuple[str, dict[str, Any]]:
+    """La consigne d'une contre-vérification, hors mission, pour le jeu d'essai."""
+    step = _challenge_step(root, risks)
     schema = {**step["schema"], "properties": {k: v for k, v in step["schema"]["properties"].items() if k != "look"}}
     return "\n\n".join([_RULES, "## Travail\n" + step["task"], "## Conclure\nTout le code est ci-dessous : réponds maintenant, sans `look`.", "## Matière\n" + step["material"]]), schema
 
@@ -455,6 +488,8 @@ def _progress(state: dict[str, Any], folder: Path, plan: dict[str, Any] | None =
     if audit:
         out["audit"] = audit["progress"]
     out["chapters_missing"] = _chapters(state, folder)
+    risks = [n for n in load_notes(folder) if n.kind == "risk" and n.review == "pending"]
+    out["risks"] = {"total": len(risks), "challenged": sum(bool(n.challenge) for n in risks), "refuted": sum(map(dismissed, risks))}
     return out
 
 
@@ -483,7 +518,11 @@ def next_mission_step(output_dir: str | Path) -> dict[str, Any]:
             state["stopped"] = ""
             most = state.get("narrow", {})
             plan, rows = _reading(state, folder)
-            if rows:
+            risks = _risks(state, folder)
+            # Au fil de la lecture : si le budget s'arrête en route, les risques déjà lus ont été contre-vérifiés.
+            if risks and (not rows or len(risks) >= _BATCH["challenge"]):
+                phase = "challenge"
+            elif rows:
                 phase = "reading"
             else:
                 audit, todo = _audit(state, folder)
@@ -492,6 +531,8 @@ def next_mission_step(output_dir: str | Path) -> dict[str, Any]:
             with IsolatedWorkspace(resolve_source(state["source"], ref=state["ref"])) as root:
                 if phase == "reading":
                     step = _reading_step(Path(root), plan["what_to_explain"], rows[: most.get(phase)])
+                elif phase == "challenge":
+                    step = _challenge_step(Path(root), risks[: most.get(phase)])
                 elif phase == "audit" and audit:
                     step = _audit_step(Path(root), audit, todo[: most.get(phase)])
                 elif phase == "story":
@@ -506,7 +547,9 @@ def next_mission_step(output_dir: str | Path) -> dict[str, Any]:
     out = {"status": "running", "step_id": current["step_id"], "phase": phase, "phase_label": PHASES[phase], "title": current["title"], "needs_model": step is not None,
            "progress": _progress(state, folder, plan, audit)}
     if step:
-        return {**out, "prompt": _prompt(state, step), "answer_schema": step["schema"]}
+        # Un modèle se relit mal lui-même : l'agent qui en a un autre le choisit ici.
+        other = {"avoid_models": step["written_by"]} if step.get("written_by") else {}
+        return {**out, "prompt": _prompt(state, step), "answer_schema": step["schema"], **other}
     return {**out, "how": "Aucun modèle à appeler : rendre cette étape par `submit_mission_step`, sans réponse."}
 
 
@@ -533,6 +576,14 @@ def _record(state: dict[str, Any], folder: Path, phase: str, keys: Sequence[str]
             return [], []
         got = record_source_notes(state["source"], folder, notes[:40], reader=model, ref=state["ref"], depth=state["depth"])
         return got["accepted"], [{"about": str(r["subject"]), "reason": r["reason"]} for r in got["refused"]]
+    if phase == "challenge":
+        ids = {k.partition(":")[2] for k in keys}
+        rows = [c for c in answer.get("challenges") or [] if isinstance(c, dict) and c.get("id") in ids]
+        if not rows:
+            return [], []
+        with IsolatedWorkspace(resolve_source(state["source"], ref=state["ref"])) as root:
+            got = record_challenges(folder, rows, source_reader(Path(root)), challenger=model)
+        return got["accepted"], [{"about": r["id"], "reason": r["reason"]} for r in got["refused"]]
     if phase == "audit":
         allowed = {k.partition(":")[2] for k in keys}
         rows = [e for e in answer.get("examinations") or [] if isinstance(e, dict) and e.get("id") in allowed]
@@ -631,10 +682,18 @@ def write_mission_report(output_dir: str | Path) -> Path:
         lines.append(f"| {PHASES[u['phase']]} | {u['model'] or 'non communiqué'} | {u['calls']} | {tokens} | {'inconnu' if u['unpriced'] else _dollars(u['cost_usd'])} |")
     lines += ["", f"## Mis de côté ({len(aside)})", ""]
     lines += [f"- {PHASES[a['phase']]}, {a['item']} : {a['reason']}" for a in aside] or ["Rien."]
+    risks = [n for n in load_notes(folder) if n.kind == "risk" and n.review == "pending"]
+    gone = [n for n in risks if dismissed(n)]
+    lines += ["", f"## Risques écartés ({len(gone)})", ""]
+    lines += [f"- `{n.id}` {n.subject} ({', '.join(n.evidence)}) : {n.challenge_why}" + (f" Avis de {n.challenger}." if n.challenger else "") for n in gone] or ["Aucun."]
+    if gone:
+        lines += ["", "Un modèle les a réfutés, citation à l'appui : ils ne figurent pas dans les documents. Pour en garder un : `myarchitec notes --out DOSSIER --validate ID --author NOM`."]
+    if unseen := sum(not n.challenge for n in risks):
+        lines += ["", f"{unseen} risque(s) non contre-vérifié(s), gardé(s) dans les documents."]
     path = folder / "mission.md"
     path.write_text("\n".join([*lines, "", "Les avis d'un modèle ne changent ni score, ni criticité, ni verdict : une personne tranche.", ""]), encoding="utf-8")
     return path
 
 
-__all__ = ["DEFAULT_BUDGET_USD", "MISSION_FILENAME", "PHASES", "load_mission", "mission_status", "next_mission_step", "reading_prompt", "spending", "spending_text", "start_mission",
+__all__ = ["DEFAULT_BUDGET_USD", "MISSION_FILENAME", "PHASES", "load_mission", "mission_status", "next_mission_step", "challenge_prompt", "reading_prompt", "spending", "spending_text", "start_mission",
            "submit_mission_step", "write_mission_report"]
