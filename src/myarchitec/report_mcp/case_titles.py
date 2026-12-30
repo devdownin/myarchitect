@@ -58,7 +58,7 @@ def _action(symbol: str, method: str, route: str) -> str:
     if method in ("GET", "HEAD") and verb == "Actualiser":
         verb = ""
     if verb:
-        if parts and words[0] == parts[-1]:
+        if parts and (words[0] == parts[-1] or verb == _BY_WORD.get(parts[-1])):
             parts = parts[:-1]
         obj = " ".join(words[1:]) or " ".join(parts[-2:])
         if obj and verb == "Consulter" and len(words) < 2 and route.rstrip("/").endswith("}"):
