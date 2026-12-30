@@ -105,6 +105,8 @@ Un dossier n'est utile que tant qu'il correspond au code. Dans votre pipeline, `
 myarchitec impact-pr . --baseline ./audit-output/mon-projet --base origin/main --fail-on-stale
 ```
 
+En option, `myarchitec review-pr` fait relire le code changé par un modèle : chaque remarque cite une ligne changée et passe une contre-vérification. L'avis ne bloque rien.
+
 Des modèles GitHub Actions et GitLab CI prêts à l'emploi sont dans [`docs/ci-templates/README.md`](docs/ci-templates/README.md).
 
 ## Au-delà d'un dépôt

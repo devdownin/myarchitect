@@ -19,7 +19,7 @@ from uuid import uuid4
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
 from myarchitec.common.architecture_judgment import (MAX_CHANGED, MAX_CHOICES, MAX_FILES, MAX_TRADEOFFS, PATCHES_DIR, Fix, choices_basis, fix_is_current, history, introduced, load_judgment, patch_name, record_choices, record_fixes, was_judged,
                                                      write_patches)
-from myarchitec.common.code_notes import KIND_TITLES, QUALITIES, CodeNote, current_notes, dismissed, load_notes, note_id, parse_ref, record_challenges, record_notes, without_dismissed
+from myarchitec.common.code_notes import KIND_TITLES, MAX_RANGE, QUALITIES, CodeNote, current_notes, dismissed, load_notes, note_id, parse_ref, record_challenges, record_notes, without_dismissed
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.llm_usage import check_depth, resolve_depth
@@ -344,7 +344,8 @@ def _widen(root: Path, spans: Sequence[str]) -> list[str]:
                 merged[-1][1] = max(merged[-1][1], end)
             else:
                 merged.append([start, end])
-        out += [f"{path}:{a}-{b}" for a, b in merged]
+        # Des passages voisins réunis peuvent dépasser ce qu'une référence a le droit de couvrir.
+        out += [f"{path}:{x}-{min(x + MAX_RANGE - 1, b)}" for a, b in merged for x in range(a, b + 1, MAX_RANGE)]
     return out
 
 
@@ -1056,7 +1057,7 @@ def write_mission_report(output_dir: str | Path) -> Path:
     lines += ["", f"## Risques écartés ({len(gone)})", ""]
     lines += [f"- `{n.id}` {n.subject} ({', '.join(n.evidence)}) : {n.challenge_why}" + (f" Avis de {n.challenger}." if n.challenger else "") for n in gone] or ["Aucun."]
     if gone:
-        lines += ["", "Un modèle les a réfutés, citation à l'appui : ils ne figurent pas dans les documents. Pour en garder un : `myarchitec notes --out DOSSIER --validate ID --author NOM`."]
+        lines += ["", "Un modèle les a réfutés, citation à l'appui : ils ne figurent pas dans les documents. Pour en garder un : `myarchitec code-notes DOSSIER --validate ID --author NOM`, ou l'onglet « Propositions de l'IA » du Studio."]
     if unseen := sum(not n.challenge for n in risks):
         lines += ["", f"{unseen} risque(s) non contre-vérifié(s), gardé(s) dans les documents."]
     book = load_judgment(folder)

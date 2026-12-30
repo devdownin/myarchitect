@@ -105,6 +105,8 @@ A dossier is only useful while it matches the code. In your pipeline, `myarchite
 myarchitec impact-pr . --baseline ./audit-output/my-project --base origin/main --fail-on-stale
 ```
 
+Optionally, `myarchitec review-pr` has a model read the changed code: every remark quotes a changed line and is challenged before it is published. It never blocks a merge.
+
 Ready-made GitHub Actions and GitLab CI templates are in [`docs/ci-templates/README.md`](docs/ci-templates/README.md).
 
 ## Beyond one repository

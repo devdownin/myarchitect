@@ -44,6 +44,7 @@ from myarchitec.report_mcp.answer_desk import dossier_root, list_answers, save_a
 from myarchitec.report_mcp.whats_new import remember_dossier
 from myarchitec.report_mcp.review_queue import apply_review_decision, build_review_queue
 from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
+from myarchitec.report_mcp.proposals import decide_proposal, list_proposals, waiting
 from myarchitec.report_mcp.project_views import VIEWS_CSS, VIEWS_JS, views_toolbar
 from myarchitec.report_mcp.studio_gallery import (
     build_project_history,
@@ -1462,6 +1463,7 @@ function openProjectHub(key) {
   if (p.dex_html_rel) tabs.push({ id: 'dex', label: 'Dossier d’exploitation', url: '/reports/' + encodeURI(p.dex_html_rel) });
   if (p.kafka_html_rel) tabs.push({ id: 'kafka', label: 'Flux Kafka', url: '/reports/' + encodeURI(p.kafka_html_rel) });
   if (p.index_rel || p.synthesis_docx_rel || p.dat_json_rel) tabs.push({ id: 'answers', label: 'Questions et réponses' });
+  if (p.proposals_waiting != null) tabs.push({ id: 'proposals', label: 'Propositions de l\u2019IA' + (p.proposals_waiting ? ' (' + p.proposals_waiting + ')' : '') });
   window._HUB_TABS = tabs;
   document.getElementById('hubTabs').innerHTML = tabs.map((t, i) =>
     '<button type="button" class="hub-tab' + (i === 0 ? ' active' : '') + '" data-hub-tab="' + escHtml(t.id) + '" onclick="renderHubTab(\\'' + escHtml(t.id) + '\\')">' + escHtml(t.label) + '</button>'
@@ -1479,6 +1481,7 @@ function renderHubTab(tabId) {
   document.querySelectorAll('#hubTabs .hub-tab').forEach(b => b.classList.toggle('active', b.dataset.hubTab === tabId));
   const body = document.getElementById('hubBody');
   if (tabId === 'answers') { renderAnswers(p.rel_dir); return; }
+  if (tabId === 'proposals') { renderProposals(p.rel_dir); return; }
   const tab = (window._HUB_TABS || []).find(t => t.id === tabId);
   if (tab && tab.url) {
     body.innerHTML = '<div class="row-inline" style="margin-bottom:8px;justify-content:flex-end;"><a class="btn" target="_blank" href="' + tab.url + '">Ouvrir en plein écran ↗</a></div>'
@@ -1627,15 +1630,115 @@ async function saveAnswer(btn, erase) {
     fail('Le Studio ne répond pas : réponse non enregistrée.');
   } finally { btn.disabled = false; }
 }
-function relaunchFromAnswers() {
-  const d = ANSWERS.data;
+function relaunchFromAnswers() { relaunchDossier(ANSWERS.data); }
+function relaunchDossier(d) {
   closeProjectHub();
   showTab('panelWizard');
   selectWizardIntent('all-in-one');
   document.getElementById('wizSource').value = d.source_path || '';
   document.getElementById('wizOutSubdir').value = d.rel_dir === '.' ? '' : d.rel_dir;
   updateWizardStepper();
-  toast('Vérifiez la source, puis lancez : les réponses enregistrées seront reprises.');
+  toast('Vérifiez la source, puis lancez : les réponses et décisions enregistrées seront reprises.');
+}
+let PROPOSALS = null;
+const PROP_GROUPS = [['choice', 'Choix d\u2019architecture'], ['fix', 'Correctifs'], ['risk', 'Risques'], ['note', 'Autres lectures du code']];
+const PROP_STATES = { pending: ['À trancher', 'pill-warn'], kept: ['Retenu', 'pill-ok'], rejected: ['Écarté', 'pill-muted'] };
+const PROP_CHALLENGE = { stands: 'Contre-vérifié : il tient', unsure: 'Contre-vérifié sans certitude', refuted: 'Réfuté par un modèle : absent des documents' };
+const PROP_EFFORT = { small: 'faible', medium: 'moyen', large: 'important' };
+async function renderProposals(dir) {
+  const body = document.getElementById('hubBody');
+  body.innerHTML = '<p class="muted">Chargement des propositions…</p>';
+  const resp = await fetch('/api/proposals?dir=' + encodeURIComponent(dir));
+  const data = await resp.json();
+  if (!HUB_PROJECT || HUB_PROJECT.rel_dir !== dir || !document.querySelector('#hubTabs .hub-tab.active[data-hub-tab="proposals"]')) return;
+  if (!resp.ok) { body.innerHTML = '<p class="muted">' + escHtml(data.message || data.error) + '</p>'; return; }
+  PROPOSALS = { dir, source_path: data.source_path, rel_dir: data.rel_dir };
+  let author = '';
+  try { author = localStorage.getItem('myarchitec-reviewer') || ''; } catch (e) {}
+  body.innerHTML = '<div class="step-box"><div id="propSummary" aria-live="polite"></div>'
+    + '<div class="row-inline" style="margin-top:10px;align-items:flex-end;">'
+    + '<div style="flex:1;min-width:170px;"><label class="fld" for="propAuthor">Votre nom, repris dans la décision</label><input type="text" id="propAuthor" maxlength="80" value="' + escHtml(author) + '" /></div>'
+    + '<div style="flex:1;min-width:170px;"><label class="fld" for="propState">Afficher</label><select id="propState" onchange="drawProposals()"><option value="todo">À trancher</option><option value="done">Déjà tranchées ou réfutées</option><option value="">Toutes</option></select></div>'
+    + '<button type="button" class="btn btn-primary" onclick="relaunchDossier(PROPOSALS)">Mettre à jour le dossier</button></div></div>'
+    + '<div id="propList"></div>';
+  takeProposals(data);
+}
+function takeProposals(data) {
+  PROPOSALS.items = data.items;
+  PROPOSALS.counts = data.counts;
+  const n = data.waiting;
+  document.getElementById('propSummary').innerHTML = '<strong>' + n + ' proposition' + (n > 1 ? 's' : '') + ' à trancher</strong>. '
+    + '<span class="muted">Un modèle propose, vous décidez. Vos décisions entrent dans les documents à la prochaine mise à jour. Les constats de l\u2019audit relus par l\u2019IA se tranchent dans « Instruction ».</span>';
+  HUB_PROJECT.proposals_waiting = n;
+  document.querySelector('#hubTabs [data-hub-tab="proposals"]').textContent = 'Propositions de l\u2019IA' + (n ? ' (' + n + ')' : '');
+  drawProposals();
+}
+function propTodo(i) { return i.state === 'pending' && !i.hidden; }
+function drawProposals() {
+  const want = document.getElementById('propState').value;
+  const shown = PROPOSALS.items.filter(i => !want || (want === 'todo') === propTodo(i));
+  document.getElementById('propList').innerHTML = PROP_GROUPS.map(([kind, label]) => {
+    const rows = shown.filter(i => i.kind === kind);
+    if (!rows.length) return '';
+    const batch = kind === 'note' && rows.filter(propTodo).length > 1
+      ? '<button type="button" class="btn" onclick="decideShownNotes(this)">Valider ces ' + rows.filter(propTodo).length + ' lectures</button><p class="ans-err" data-err hidden></p>' : '';
+    return '<h3 style="margin:16px 0 4px;">' + label + ' (' + rows.length + ')</h3>' + batch
+      + rows.map(i => '<details class="ans-item" data-prop="' + escHtml(kind + ':' + i.id) + '">' + proposalCard(i) + '</details>').join('');
+  }).join('') || '<p class="muted">Aucune proposition dans cette sélection.</p>';
+}
+function propRefs(list) { return '<p class="muted">' + (list || []).map(e => '<code>' + escHtml(e) + '</code>').join(', ') + '</p>'; }
+function propLine(label, text) { return text ? '<p><strong>' + label + ' :</strong> ' + escHtml(text) + '</p>' : ''; }
+function proposalCard(i) {
+  const st = i.hidden ? ['Réfuté', 'pill-muted'] : PROP_STATES[i.state];
+  let html = '<summary><span class="pill ' + st[1] + '">' + st[0] + '</span> ' + (i.outdated ? '<span class="pill pill-bad">Code changé depuis</span> ' : '')
+    + '<span class="ans-q">' + escHtml(i.title) + '</span><span class="muted ans-meta">' + escHtml(i.id) + (i.about && i.kind === 'note' ? ' · ' + escHtml(i.about) : '') + '</span></summary><div class="ans-form">';
+  if (i.kind === 'choice') {
+    html += propLine('Problème', i.problem) + propRefs(i.evidence) + propLine('Si rien ne change', i.if_nothing);
+    html += i.options.map(o => '<div class="ans-hint"><strong>' + o.number + '. ' + escHtml(o.name) + '</strong>' + (o.number === i.recommended ? ' <span class="pill pill-ok">Conseillée</span>' : '') + (i.option === o.number ? ' <span class="pill pill-warn">Retenue</span>' : '')
+      + '<p>' + escHtml(o.change) + '</p>' + propLine('Gains', o.gains) + propLine('Coûts', o.costs) + propLine('Effort', PROP_EFFORT[o.effort] || o.effort) + '</div>').join('') + propLine('Pourquoi ce conseil', i.why);
+  } else if (i.kind === 'fix') {
+    html += '<p>' + escHtml(i.summary) + '</p>' + propLine('À vérifier', i.effects) + (i.test ? propLine('Test proposé', i.test + ' : ' + i.proves) : propLine('Sans test', i.no_test));
+    html += i.patch_text ? '<pre class="ev" style="max-height:320px;overflow:auto;" tabindex="0" aria-label="Correctif proposé">' + escHtml(i.patch_text) + '</pre><p class="muted">Jamais appliqué ni exécuté. Pour l\u2019essayer, depuis la racine du dépôt : <code>git apply DOSSIER/' + escHtml(i.patch) + '</code></p>' : '';
+  } else {
+    html += '<p>' + escHtml(i.text) + '</p>' + propLine(i.kind === 'risk' ? 'Conséquence' : 'Résultat', i.consequence) + '<div class="ev">' + escHtml(i.quote) + '</div>' + propRefs(i.evidence);
+    if (i.challenge) html += '<p><strong>' + PROP_CHALLENGE[i.challenge] + '.</strong> ' + escHtml(i.challenge_why) + '</p>';
+    html += '<p class="muted">Selon le modèle : ' + escHtml(i.certainty) + (i.reader ? ' · ' + escHtml(i.reader) : '') + '</p>';
+  }
+  if (i.by) html += '<p class="muted">Tranché par ' + escHtml(i.by) + (i.on ? ', le ' + escHtml(i.on) : '') + (i.reason ? ' : ' + escHtml(i.reason) : '') + '</p>';
+  html += '<p class="ans-err" data-err hidden></p>';
+  const btn = (o, label, main) => '<button type="button" class="dec' + (main ? ' primary' : '') + '" onclick="decideProposal(this, ' + o + ')">' + label + '</button>';
+  const reason = i.kind === 'choice' || i.kind === 'fix' ? '<label class="fld">Raison (facultatif), reprise dans la décision<textarea rows="2" maxlength="600" data-f="reason"></textarea></label>' : '';
+  const keep = i.kind === 'choice' ? i.options.map(o => btn(o.number, 'Retenir l\u2019option ' + o.number, o.number === i.recommended)).join('')
+    : btn(1, i.kind === 'fix' ? 'Retenir le correctif' : i.hidden ? 'Garder quand même' : i.kind === 'risk' ? 'Confirmer le risque' : 'Valider la lecture', true);
+  const act = '<div data-act>' + reason + '<div class="dec-row">' + keep + btn(0, 'Écarter') + '</div></div>';
+  html += i.state === 'pending' ? act : '<button type="button" class="btn" onclick="this.nextElementSibling.hidden=false;this.remove()">Revenir dessus</button>' + act.replace('<div data-act>', '<div data-act hidden>');
+  return html + '</div>';
+}
+async function sendProposal(payload, btn, err) {
+  const fail = msg => { err.textContent = msg; err.hidden = false; };
+  const author = document.getElementById('propAuthor').value.trim();
+  err.hidden = true;
+  if (!author) { fail('Indiquez votre nom en haut de la page : une décision est signée.'); document.getElementById('propAuthor').focus(); return; }
+  try { localStorage.setItem('myarchitec-reviewer', author); } catch (e) {}
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/api/proposals', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dir: PROPOSALS.dir, author, ...payload }) });
+    const data = await resp.json();
+    if (!resp.ok) { fail(data.message || data.error); return; }
+    takeProposals(data);
+    toast('Décision enregistrée.');
+  } catch (e) {
+    fail('Le Studio ne répond pas : décision non enregistrée.');
+  } finally { btn.disabled = false; }
+}
+function decideProposal(btn, option) {
+  const el = btn.closest('.ans-item');
+  const item = PROPOSALS.items.find(i => i.kind + ':' + i.id === el.dataset.prop);
+  return sendProposal({ kind: item.kind, id: item.id, option, reason: el.querySelector('[data-f="reason"]')?.value || '', replace: item.state !== 'pending' }, btn, el.querySelector('[data-err]'));
+}
+function decideShownNotes(btn) {
+  const ids = PROPOSALS.items.filter(i => i.kind === 'note' && propTodo(i)).map(i => i.id);
+  return sendProposal({ kind: 'note', ids, option: 1 }, btn, btn.nextElementSibling);
 }
 function selectedProfiles() {
   const s = document.getElementById('wizPackStrategy').value;
@@ -2891,7 +2994,7 @@ def create_studio_app(
                 "reports_dir": str(root),
                 "allow_exec": allow_exec,
                 "packs": list_requirement_packs(),
-                "projects": scan_reports_gallery(root),
+                "projects": _projects(),
                 "portfolio": scan_portfolio_overview(root),
             },
             ensure_ascii=False,
@@ -2910,8 +3013,12 @@ def create_studio_app(
             }
         )
 
+    def _projects() -> list[dict[str, Any]]:
+        found = scan_reports_gallery(root)
+        return [{**p, "proposals_waiting": waiting(root / str(p["rel_dir"]))} for p in found]
+
     async def api_projects(_request: Request) -> Response:
-        return JSONResponse({"reports_dir": str(root), "projects": scan_reports_gallery(root)})
+        return JSONResponse({"reports_dir": str(root), "projects": _projects()})
 
     async def api_portfolio(_request: Request) -> Response:
         return JSONResponse(scan_portfolio_overview(root))
@@ -3191,6 +3298,31 @@ def create_studio_app(
             folder = _answers_dir(data.get("dir"))
             with review_lock:
                 return _answers_payload(folder, save_answer(folder, data))
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    async def api_proposals_get(request: Request) -> Response:
+        try:
+            folder = _answers_dir(request.query_params.get("dir"))
+            return JSONResponse({**list_proposals(folder), "source_path": list_answers(folder)["source_path"], "rel_dir": folder.relative_to(root).as_posix()})
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    async def api_proposals_post(request: Request) -> Response:
+        # Comme pour les réponses : un formulaire d'un autre site ne peut pas décider à la place d'une personne.
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"error": "invalid_input", "message": "Contenu JSON attendu."}, status_code=415)
+        data = await request.json()
+        if not isinstance(data, dict):
+            return JSONResponse({"error": "invalid_input", "message": "Objet JSON attendu."}, status_code=400)
+        try:
+            folder = _answers_dir(data.get("dir"))
+            with review_lock:
+                return JSONResponse(decide_proposal(folder, data))
         except PermissionError as exc:
             return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
         except AuditError as exc:
@@ -3627,6 +3759,8 @@ def create_studio_app(
         Route("/api/export-issues", api_export_issues, methods=["POST"]),
         Route("/api/answers", api_answers_get, methods=["GET"]),
         Route("/api/answers", api_answers_post, methods=["POST"]),
+        Route("/api/proposals", api_proposals_get, methods=["GET"]),
+        Route("/api/proposals", api_proposals_post, methods=["POST"]),
         Route("/api/review/queue", api_review_queue, methods=["GET"]),
         Route("/api/review/decision", api_review_decision, methods=["POST"]),
         Route("/api/review/batch", api_review_batch, methods=["POST"]),
