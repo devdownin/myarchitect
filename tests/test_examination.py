@@ -91,6 +91,9 @@ def test_missing_evidence_is_documented_not_judged(audit: tuple[Path, Path]) -> 
     refused = record_examinations(results, repo, [{"id": need, "verdict": "refuted"}])
     assert "set_compliance_status" in refused["refused"][0]["reason"]
     raw = {"id": need, "verdict": "nothing_found", "counter": "Ni configuration ni script du dépôt ne traite ce sujet.", "counter_terms": ["flyway", "liquibase"]}
+    # Une ligne citée comme repère n'a pas d'extrait à prouver ; un extrait faux reste refusé. Douze textes cherchés valent mieux que deux.
+    raw |= {"evidence": ["pom.xml:1"], "counter_terms": [f"absent{i}" for i in range(12)]}
+    assert "`quote`" in record_examinations(results, repo, [{**raw, "quote": "inventé de toutes pièces"}])["refused"][0]["reason"]
     assert record_examinations(results, repo, [raw])["accepted"] == [need]
     entry = next(c for c in _load(results)["compliance_matrix"] if c["req_id"] == need)
     assert entry["status"] == "not_verifiable" and entry["examination"]["verdict"] == "nothing_found"

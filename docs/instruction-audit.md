@@ -17,14 +17,15 @@ L'analyse statique propose des constats à partir de règles générales. Elle n
 | `confirmed` | Le constat est vrai ici | Pourquoi, scénario, correction dans ce code |
 | `nuanced` | Vrai, mais de portée différente | Pourquoi, correction, criticité proposée |
 | `refuted` | Faux dans ce code | Pourquoi, et la recherche qui le montre |
+| `evidence_found` | Exigence : la preuve, ou son contraire, est dans le code | Statut proposé, pourquoi, passage cité |
 | `nothing_found` | Exigence : aucune preuve après recherche | Textes cherchés et conclusion |
 | `not_applicable` | Exigence : l'application n'emploie pas la technique visée | Pourquoi, et des textes dont aucun n'existe dans le dépôt |
 
-Une preuve trouvée pour une exigence s'enregistre par `set_compliance_status`.
+`evidence_found` ne change pas le statut, une personne le confirme. `set_compliance_status` l'enregistre directement.
 
 ## La contre-lecture
 
-Pour un constat élevé ou critique, et pour tout avis qui atténue ou écarte, l'agent donne au moins deux textes qui contrediraient le constat. Argos Architect les cherche lui-même dans le code et publie le nombre de résultats. L'agent ne peut donc pas annoncer une recherche qu'il n'a pas faite.
+Pour un constat élevé ou critique, pour tout avis qui atténue ou écarte, et pour une exigence proposée « conforme », l'agent donne au moins deux textes qui contrediraient sa conclusion. Argos Architect les cherche lui-même dans le code et publie le nombre de résultats. L'agent ne peut donc pas annoncer une recherche qu'il n'a pas faite. Vingt textes sont cherchés au plus, les suivants sont ignorés.
 
 L'outil refuse aussi un extrait absent des lignes citées, un secret, et une explication recopiée du catalogue des règles.
 

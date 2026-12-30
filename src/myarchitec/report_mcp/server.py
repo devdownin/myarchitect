@@ -489,8 +489,8 @@ def register_tools(
             "Enregistre la relecture de constats et d'exigences (1 à 20). Champs : `id`, `verdict`, `why` (pourquoi c'est un problème dans ce code), `scenario` "
             "(ce qui arrive, à qui), `fix` (la correction ici), `evidence` (`chemin:début-fin` relus), `quote` (extrait exact), `counter_terms` (textes que l'outil "
             "cherche dans le code pour contredire le constat), `counter` (ce que cette recherche a donné). Verdicts d'un constat : confirmed, nuanced (avec "
-            "`proposed_severity`), refuted. D'une exigence : evidence_found (avec `proposed_status`), nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
-            "verdict qui l'atténue. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
+            "`proposed_severity`), refuted. D'une exigence : evidence_found (avec `proposed_status`), nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, pour tout "
+            "verdict qui l'atténue, et pour une exigence proposée `compliant`. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -509,7 +509,7 @@ def register_tools(
     @server.tool(
         name="start_mission",
         description=(
-            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, contre-vérification des risques, relecture de l'audit, récit, puis documents. "
+            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, contre-vérification des risques, relecture de l'audit, récit, test des documents par des questions, puis documents. "
             "L'agent la déroule en boucle avec `next_mission_step` et `submit_mission_step`. Budget par défaut : 5 dollars et 1 500 000 jetons, comptés d'après ce que l'agent déclare."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,

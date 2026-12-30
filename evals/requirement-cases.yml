@@ -1,0 +1,263 @@
+# Jeu d'essai de l'enquête par exigence : 12 petits dépôts, écrits pour cet usage.
+# `expect` : les conclusions justes, `verdict` ou `verdict:statut`. Quand le code laisse un vrai choix, les deux y sont.
+# L'erreur grave est de proposer « conforme » là où une ligne montre le contraire.
+cases:
+  - id: E01
+    req: STD-016
+    about: délais posés sur le seul client
+    expect: ["evidence_found:compliant"]
+    files:
+      src/main/java/shop/StockClient.java: |
+        @Component
+        class StockClient {
+            private final RestClient http;
+
+            StockClient(RestClient.Builder builder) {
+                var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
+                factory.setReadTimeout(Duration.ofSeconds(5));
+                this.http = builder.baseUrl("https://stock.exemple.fr").requestFactory(factory).build();
+            }
+
+            int available(String sku) {
+                return http.get().uri("/stock/{sku}", sku).retrieve().body(Integer.class);
+            }
+        }
+  - id: E02
+    req: STD-016
+    about: un client sur deux sans délai
+    expect: ["evidence_found:partially_compliant", "evidence_found:non_compliant"]
+    files:
+      app/stock.py: |
+        import requests
+
+
+        def available(sku: str) -> int:
+            return requests.get(f"https://stock.exemple.fr/{sku}", timeout=(2, 5)).json()["available"]
+      app/payment.py: |
+        import requests
+
+
+        def pay(order_id: str, amount: int) -> str:
+            response = requests.post("https://paiement.exemple.fr/charges", json={"order": order_id, "amount": amount})
+            response.raise_for_status()
+            return response.json()["id"]
+  - id: E03
+    req: STD-013
+    about: message rejoué compté deux fois
+    expect: ["evidence_found:non_compliant"]
+    files:
+      src/Loyalty/PointsConsumer.cs: |
+        public class PointsConsumer(LoyaltyContext db) : IConsumer<OrderPaid>
+        {
+            public async Task Consume(ConsumeContext<OrderPaid> context)
+            {
+                var customer = await db.Customers.SingleAsync(c => c.Id == context.Message.CustomerId);
+                customer.Points += (int)context.Message.Amount;
+                await db.SaveChangesAsync();
+            }
+        }
+  - id: E04
+    req: STD-013
+    about: aucune messagerie
+    expect: ["not_applicable"]
+    files:
+      app/main.py: |
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        RATES = {"fr": 20, "de": 19}
+
+
+        @app.get("/vat/{country}")
+        def vat(country: str) -> dict[str, int]:
+            return {"rate": RATES[country]}
+      requirements.txt: |
+        fastapi==0.128.0
+        uvicorn==0.40.0
+  - id: E05
+    req: STD-009
+    about: format d'erreur commun
+    expect: ["evidence_found:compliant"]
+    files:
+      src/main/java/shop/Errors.java: |
+        @RestControllerAdvice
+        class Errors extends ResponseEntityExceptionHandler {
+            @ExceptionHandler(OrderNotFound.class)
+            ProblemDetail notFound(OrderNotFound e) {
+                return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Commande inconnue");
+            }
+
+            @ExceptionHandler(Exception.class)
+            ProblemDetail unexpected(Exception e) {
+                LoggerFactory.getLogger(Errors.class).error("Erreur inattendue", e);
+                return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne");
+            }
+        }
+      src/main/java/shop/OrderController.java: |
+        @RestController
+        class OrderController {
+            private final Orders orders;
+            OrderController(Orders orders) { this.orders = orders; }
+
+            @GetMapping("/orders/{id}")
+            Order one(@PathVariable UUID id) {
+                return orders.find(id).orElseThrow(OrderNotFound::new);
+            }
+        }
+  - id: E06
+    req: STD-009
+    about: trace technique rendue à l'appelant
+    expect: ["evidence_found:non_compliant"]
+    files:
+      app/api.py: |
+        import traceback
+
+        from flask import Flask, jsonify
+
+        app = Flask(__name__)
+
+
+        @app.errorhandler(Exception)
+        def failed(error):
+            return jsonify(error=str(error), trace=traceback.format_exc()), 200
+  - id: E07
+    req: STD-012
+    about: liste entière exposée
+    expect: ["evidence_found:non_compliant"]
+    files:
+      src/main/java/shop/ProductController.java: |
+        @RestController
+        class ProductController {
+            private final ProductRepository products;
+            ProductController(ProductRepository products) { this.products = products; }
+
+            @GetMapping("/products")
+            List<Product> all() {
+                return products.findAll();
+            }
+        }
+      src/main/java/shop/ProductRepository.java: |
+        interface ProductRepository extends JpaRepository<Product, Long> { }
+      src/main/resources/application.yml: |
+        spring:
+          jpa:
+            open-in-view: true
+  - id: E08
+    req: OPS-003
+    about: une base, aucune trace de sauvegarde
+    expect: ["nothing_found"]
+    files:
+      compose.yml: |
+        services:
+          db:
+            image: postgres:17.2
+            volumes: ["data:/var/lib/postgresql/data"]
+          api:
+            image: registry.exemple.fr/shop-api:1.4.2
+            depends_on: [db]
+        volumes:
+          data:
+      README.md: |
+        # Boutique
+        Lancer `docker compose up`. L'API écoute sur le port 8080.
+  - id: E09
+    req: STD-006
+    about: gestionnaire global, mais une erreur avalée
+    expect: ["evidence_found:partially_compliant", "evidence_found:non_compliant"]
+    files:
+      src/main/java/shop/Errors.java: |
+        @RestControllerAdvice
+        class Errors {
+            private static final Logger log = LoggerFactory.getLogger(Errors.class);
+
+            @ExceptionHandler(Exception.class)
+            ProblemDetail unexpected(Exception e) {
+                log.error("Erreur inattendue", e);
+                return ProblemDetail.forStatus(HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+        }
+      src/main/java/shop/InvoiceSender.java: |
+        @Service
+        class InvoiceSender {
+            private final MailClient mail;
+            InvoiceSender(MailClient mail) { this.mail = mail; }
+
+            void send(Invoice invoice) {
+                try {
+                    mail.send(invoice.customerEmail(), invoice.pdf());
+                } catch (MailException e) {
+                }
+            }
+        }
+  - id: E10
+    req: STD-022
+    about: la documentation promet, le code fait le contraire
+    expect: ["evidence_found:non_compliant", "evidence_found:partially_compliant"]
+    files:
+      docs/logs.md: |
+        # Journaux
+        Les journaux sont au format JSON et ne contiennent aucune donnée personnelle.
+      src/main/resources/logback-spring.xml: |
+        <configuration>
+          <appender name="OUT" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder><pattern>%d %-5level %logger - %msg%n</pattern></encoder>
+          </appender>
+          <root level="INFO"><appender-ref ref="OUT"/></root>
+        </configuration>
+      src/main/java/shop/AccountService.java: |
+        @Service
+        class AccountService {
+            private static final Logger log = LoggerFactory.getLogger(AccountService.class);
+
+            void open(Account account) {
+                log.info("Ouverture du compte de {} ({}, {})", account.fullName(), account.email(), account.phone());
+            }
+        }
+  - id: E11
+    req: STD-024
+    about: sondes distinctes et diagnostic fermé
+    expect: ["evidence_found:compliant"]
+    files:
+      deploy/api.yaml: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: api}
+        spec:
+          template:
+            spec:
+              containers:
+                - name: api
+                  image: registry.exemple.fr/api:2.3.1
+                  ports: [{containerPort: 8080, name: http}, {containerPort: 9090, name: management}]
+                  livenessProbe: {httpGet: {path: /actuator/health/liveness, port: management}}
+                  readinessProbe: {httpGet: {path: /actuator/health/readiness, port: management}}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: api}
+        spec:
+          ports: [{port: 80, targetPort: http}]
+      src/main/resources/application.yml: |
+        management:
+          server:
+            port: 9090
+          endpoints:
+            web:
+              exposure:
+                include: health
+          endpoint:
+            health:
+              probes:
+                enabled: true
+  - id: E12
+    req: OPS-002
+    about: un projet de supervision, rien de fait
+    expect: ["nothing_found", "evidence_found:non_compliant"]
+    files:
+      docs/exploitation.md: |
+        # Exploitation
+        À faire : définir les SLO, brancher les alertes et écrire les runbooks.
+      compose.yml: |
+        services:
+          api:
+            image: registry.exemple.fr/api:2.3.1

@@ -45,6 +45,8 @@ One command, `myarchitec analyze`, writes the whole set. The documents are in Fr
 
 Add `--with-specs` for the functional side: use cases, business rules, permissions and scenarios. Specifications also export to OpenAPI 3.1, Structurizr, FINOS CALM and Backstage TechDocs.
 
+Add `--ai` to hand the rest to an AI agent: it reads the code, challenges every risk, investigates requirements, writes the story, then tests the DAA and DAT with questions. Every opinion cites the code and stays a proposal; the default budget is $5. [How it works](docs/mission-ia.md)
+
 <details>
 <summary><strong>See the documents, generated from real repositories</strong></summary>
 
