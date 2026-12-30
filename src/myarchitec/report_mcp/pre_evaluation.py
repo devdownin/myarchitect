@@ -39,6 +39,7 @@ from myarchitec.common.redaction import HIDDEN_VALUE, hide_secret, redact_text
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.heuristics import LEAD_RULES
 
+from .contract_findings import contract_signals
 from .eol_findings import eol_signals, std034_status
 from .evidence import verify_source_slice
 from .kafka_findings import kafka_flow_signals
@@ -396,9 +397,11 @@ def pre_evaluate(
     static_analysis: dict[str, Any] | None = None,
     conformity: dict[str, Any] | None = None,
     unproven: list[str] | None = None,
+    contracts: Sequence[dict[str, Any]] = (),
 ) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
     """Retourne (matrice mise à jour, constats candidats, points forts détectés).
 
+    ``contracts`` : écarts avec les dépôts voisins, lus par le dossier d'application (``application_dossier.write_places``).
     ``unproven`` reçoit les règles déclenchées dont aucune preuve n'a pu être relue dans la source.
     """
     by_req = {e.req_id: e for e in matrix}
@@ -416,6 +419,7 @@ def pre_evaluate(
         + eol_signals(eol_assessment, source_root)
         + _cycle_signals(dep_graph)
         + _static_analysis_signals(static_analysis, heuristics)
+        + contract_signals(contracts)
     ):
         reqs = [r for r in sig["requirements"] if r in by_req]
         if not reqs:

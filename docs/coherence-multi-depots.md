@@ -11,8 +11,9 @@ Quand une application est faite de plusieurs dépôts, son dossier (`application
 | Socle technique | Versions des composants principaux (Java, Spring Boot, .NET, Node.js, bases, brokers…) lues dans chaque dépôt | Une autre branche que la référence. Deux correctifs d'une même branche (3.5.1 et 3.5.4) sont alignés |
 | Frontières et données | Composants seuls à utiliser leurs données | Base partagée, clé étrangère vers la table d'un autre composant |
 | Frontières et données | Appels HTTP et gRPC sans boucle | Composants qui s'appellent en rond |
+| Contrats d'échange | Appels HTTP, gRPC et messages qui suivent le même contrat des deux côtés | Chemin, verbe, champ ou type que l'autre dépôt n'attend plus |
 
-Les contrats d'échange, les pratiques transverses, la structure du code et les décisions ne sont pas encore comparés ; le dossier le dit.
+Les pratiques transverses, la structure du code et les décisions ne sont pas encore comparés ; le dossier le dit.
 
 ## Par rapport à quoi
 
@@ -20,7 +21,7 @@ Les contrats d'échange, les pratiques transverses, la structure du code et les 
 2. **Sinon la majorité** : la branche de plus de la moitié des composants, à partir de trois composants comparés.
 3. **Sinon aucune référence** : les versions sont montrées, sans taux ni écart.
 
-La majorité n'est pas un objectif. Si sa version n'est plus maintenue, le dossier le dit et ne conseille pas d'y revenir. Une version non lue n'est pas un écart. Il n'y a pas de note globale, et le score d'audit comme le verdict CAT ne changent pas.
+La majorité n'est pas un objectif. Si sa version n'est plus maintenue, le dossier le dit et ne conseille pas d'y revenir. Une version non lue n'est pas un écart. Il n'y a pas de note globale, et ces mesures ne changent ni le score d'audit ni le verdict CAT. Seuls les écarts de contrat entrent dans l'audit des dépôts concernés, voir plus bas.
 
 ## Déclarer la cible et accepter un écart
 
@@ -36,11 +37,32 @@ accepted:
 ```
 
 - Mettre les versions entre guillemets : sans eux, YAML lit `3.10` comme `3.1`.
-- `subject` est un produit suivi, `data` (données partagées) ou `calls` (appels en boucle).
-- Sans `repositories`, l'écart est accepté pour tous les dépôts.
+- `subject` est un produit suivi, `data` (données partagées), `calls` (appels en boucle) ou `contracts` (contrats d'échange).
+- Sans `repositories`, l'écart est accepté pour tous les dépôts. Avec, citer tous les dépôts de l'écart : les deux côtés d'un contrat.
 - Une fois la date `review` passée, l'écart revient dans la liste à examiner, avec son motif.
 
 Le fichier vaut pour toutes les applications du dossier.
+
+## Les contrats d'échange
+
+Un écart n'est donné que si **les deux côtés ont été lus**. Sinon l'échange est compté comme non comparé, avec sa raison.
+
+| Gravité | Exemples |
+|---|---|
+| Élevée | Chemin que l'autre dépôt n'expose pas, verbe refusé, champ obligatoire jamais envoyé, types incompatibles, numéro de champ protobuf changé |
+| Moyenne | Champ attendu, non obligatoire, que l'autre côté n'envoie pas |
+| Sans effet attendu | Champ envoyé mais non lu, par exemple. Reste dans `application.json`, sans écart |
+
+- **HTTP, côté appelant** : RestTemplate, WebClient, RestClient, Feign, `@HttpExchange`, client Micronaut ; HttpClient, Refit, RestEase ; requests et httpx. Le chemin suit les routes des passerelles.
+- **Messages** : type émis et type lu sur le même topic Kafka ou le même message de bus .NET. Les schémas Avro et les fichiers `.proto` sont comparés entre eux.
+- **Nom d'un champ** : celui du JSON (`@JsonProperty`, `[JsonPropertyName]`, alias pydantic), pas celui du code.
+- **Non lus** : appels écrits en TypeScript ou en Kotlin, API exposées avec Micronaut, types des messages RabbitMQ, chemins réécrits par certaines passerelles, champs dont le type est construit à l'exécution.
+
+La comparaison porte sur les versions présentes dans le dossier, pas sur celles déployées.
+
+### Dans l'audit de chaque dépôt
+
+Avec `myarchitec analyze` sur le dossier qui réunit les dépôts, l'audit de chacun reprend ses écarts de contrat, preuves prises dans son propre code : STD-007 pour un appel HTTP ou gRPC (`CONTRACT-HTTP`), STD-015 pour un message (`CONTRACT-MESSAGE`). Un chemin ou un verbe faux n'est signalé que chez l'appelant ; un champ ou un type, des deux côtés. Ces constats sont à confirmer en revue et suivent les règles de score habituelles. Un écart accepté n'y figure pas. L'audit lancé sur un dépôt seul ne compare rien.
 
 ## D'où viennent les échanges
 
