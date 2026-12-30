@@ -50,6 +50,13 @@ _SECRET_NAME_RE = re.compile(r"passw(?:or)?d|pwd$|secret|token|api_?key|private_
 _TEST_PATH_RE = re.compile(r"(?:^|/)(?:src/test|tests?|testdata|e2e|examples?|samples?|node_modules|vendor|\.github)/", re.I)
 
 
+# Un outil de construction ou une tâche ponctuelle n'est pas un service qui tourne.
+ONE_SHOT, TOOLCHAIN = "tâche ponctuelle", "outil de construction"
+_TOOLCHAIN_RE = re.compile(r"(?:^|/)(?:maven|gradle|node|golang|rust|sdk|dotnet/sdk|buildpack-deps)(?::|@|$)", re.I)
+_ONE_SHOT_NAME_RE = re.compile(r"(?:^|[-_])(?:init|setup|seed|seeder|prefetch|migrate|migration|migrations|probe|bootstrap|download)(?:[-_]|$)|[-_]models?$", re.I)
+_ASIDE_ENVS = frozenset({"ci", "test", "demo"})
+
+
 class _Loader(yaml.SafeLoader):
     """Accepte les étiquettes propres à un outil (``!reset``, ``!vault``) sans les interpréter."""
 
@@ -98,6 +105,9 @@ def _role(images: list[str], name: str) -> str:
     # Les outils d'abord : « kafka-ui » et « postgres-exporter » ne sont ni un broker ni une base.
     if re.search(r"exporter|kafka-ui|akhq|kafdrop|pgadmin|commander", repo, re.I):
         return "platform"
+    # « kafka-sql-explorer » se connecte à Kafka, il n'en est pas un.
+    if re.search(r"(?:kafka|rabbitmq|postgres|mysql|redis|mongo)[\w-]*-(?:explorer|consumer|producer|gateway|service|api|app|worker)$", repo, re.I):
+        return "application"
     return next((role for role, rx in _IMAGE_ROLES if rx.search(repo)), "application")
 
 
@@ -141,6 +151,7 @@ class _Scan:
         self.literals: dict[str, list[str]] = {}
         self.privileged: list[tuple[str, str]] = []
         self.no_tls: list[tuple[str, str]] = []
+        self.awaited: set[str] = set()  # services Compose dont un autre attend la fin
 
     # --- Kubernetes ------------------------------------------------------------------------------
     def kubernetes(self, doc: dict[str, Any], rel: str, line: int, env: str | None) -> None:
@@ -244,7 +255,11 @@ class _Scan:
             for k, v in node.value:
                 if k.value == "services" and isinstance(v, yaml.MappingNode):
                     lines = {str(sk.value): sk.start_mark.line + 1 for sk, _sv in v.value}
-        for name, svc in _dict(doc.get("services")).items():
+        services = _dict(doc.get("services"))
+        for svc in services.values():
+            waits = _dict(_dict(svc).get("depends_on"))
+            self.awaited |= {str(d) for d, how in waits.items() if _dict(how).get("condition") == "service_completed_successfully"}
+        for name, svc in services.items():
             svc, ref = _dict(svc), f"{rel}:{lines.get(str(name), 1)}"
             image, build = svc.get("image"), svc.get("build")
             if build in ("null", "~"):  # `build: !reset null` retire la construction du fichier de base
@@ -258,8 +273,11 @@ class _Scan:
                 published.append(f"{p.get('published') or '?'}→{p.get('target')}" if isinstance(p, dict)
                                  else str(p).replace(":", "→"))
             variables = _env_names(svc.get("environment"))
+            stays = bool(published or svc.get("healthcheck") or str(svc.get("restart") or "no") not in ("no", "False"))
+            kind = ("service" if stays else TOOLCHAIN if image and _TOOLCHAIN_RE.search(str(image))
+                    else ONE_SHOT if _ONE_SHOT_NAME_RE.search(str(name)) else "service")
             w = RuntimeWorkload(
-                name=str(name), kind="service", platform="compose", environment=env, role=_role([str(image)] if image else [], str(name)),
+                name=str(name), kind=kind, platform="compose", environment=env, role=_role([str(image)] if image else [], str(name)),
                 images=images, replicas=deploy.get("replicas") if isinstance(deploy.get("replicas"), int) else None,
                 ports=published, probes=["santé"] if svc.get("healthcheck") else [], resources=_resources(deploy.get("resources")),
                 secrets=[str(_dict(s).get("source") or s) for s in _list(svc.get("secrets"))],
@@ -383,6 +401,12 @@ def _links(scan: _Scan) -> None:
                     w.depends_on.append(RuntimeLink(target=target, reason=f"secret {secret}", qualification=FactQualification.INFERRED))
 
 
+def _near(w: RuntimeWorkload) -> tuple[int, int, str]:
+    """Le fichier le plus proche de la racine, puis le nom le plus court : `hub.yml` avant `hub.gpu.yml`."""
+    rel = w.evidence.rsplit(":", 1)[0]
+    return rel.count("/"), len(rel), rel
+
+
 def _findings(scan: _Scan) -> list[RuntimeFinding]:
     """Constats d'exploitation. Compose, d'ordinaire un poste de développement, n'est pas jugé."""
     out: list[RuntimeFinding] = []
@@ -421,11 +445,25 @@ def _diagrams(topo: RuntimeTopology) -> list[C4DiagramSpec]:
         groups.setdefault((w.platform, w.environment), []).append(w)
     if any(platform != "compose" for platform, _env in groups):
         groups = {g: ws for g, ws in groups.items() if g[0] != "compose"}  # le poste de développement est résumé en texte
+    if len(groups) > 1:
+        aside = {g for g in groups if g[0] == "compose" and g[1] in _ASIDE_ENVS}
+        if len(aside) < len(groups):
+            groups = {g: ws for g, ws in groups.items() if g not in aside}
+            if aside:
+                topo.limits.append(f"Fichiers Compose laissés hors des schémas : {', '.join(sorted(str(e) for _p, e in aside))}.")
     order = sorted(groups, key=lambda g: (rank[g[0]], env_rank.get(g[1], 3), g[1] or ""))
     out: list[C4DiagramSpec] = []
     for platform, env in order[:MAX_DIAGRAMS]:
-        members = sorted({w.name: w for w in groups[(platform, env)]}.values(),
+        running = groups[(platform, env)]
+        if platform == "compose":
+            # Le fichier le plus proche de la racine décrit le service ; les autres le complètent.
+            running = sorted(running, key=_near, reverse=True)
+            running = [w for w in running if w.kind == "service"] or running
+        members = sorted({w.name: w for w in running}.values(),
                          key=lambda w: ("application", "database", "broker", "platform").index(w.role))[:MAX_NODES]
+        if platform == "compose":
+            members.sort(key=_near)  # la pile principale d'abord
+        stacks = {w.evidence.rsplit(":", 1)[0] for w in members}
         used: set[str] = set()
         ids = {w.name: sanitize_mermaid_id(w.name, used) for w in members}
         els, rels = [], []
@@ -440,7 +478,7 @@ def _diagrams(topo: RuntimeTopology) -> list[C4DiagramSpec]:
             image = re.sub(r"\$\{\w+:?-([^{}]*)\}", r"\1", w.images[0]).rsplit("/", 1)[-1]
             count = f" ×{w.replicas}" if w.replicas and w.replicas > 1 else f" ×{w.autoscaling}" if w.autoscaling else ""
             els.append(C4Element(id=ids[w.name], name=f"{w.name}{count}", kind=kinds.get(w.role, "container"), technology=image,  # type: ignore[arg-type]
-                                 boundary=w.namespace or {"kubernetes": "Kubernetes", "helm": "Helm", "compose": "Docker Compose"}[platform],
+                                 boundary=w.evidence.rsplit(":", 1)[0] if platform == "compose" and len(stacks) > 1 else w.namespace or {"kubernetes": "Kubernetes", "helm": "Helm", "compose": "Docker Compose"}[platform],
                                  status="DECLARED" if w.qualification == FactQualification.DECLARED else "INFERRED",
                                  evidence_refs=[w.evidence]))
             rels += [C4Relation(source_id=ids[w.name], target_id=ids[d.target], label="Utilise", status=d.qualification.value)  # type: ignore[arg-type]
@@ -520,6 +558,9 @@ def build_runtime_topology(root: Path) -> tuple[RuntimeTopology | None, list[C4D
                 scan.limits.append(f"{rel_dir} : correctifs Kustomize non appliqués (images, réplicas et namespace lus).")
     if not scan.workloads and not scan.exposures and not charts:
         return None, []
+    for w in scan.workloads:
+        if w.platform == "compose" and w.name in scan.awaited:
+            w.kind = ONE_SHOT
     _links(scan)
     topo = RuntimeTopology(workloads=scan.workloads, exposures=scan.exposures, findings=_findings(scan),
                            network_policies=scan.policies, unrendered_charts=unrendered, limits=list(dict.fromkeys(scan.limits)))

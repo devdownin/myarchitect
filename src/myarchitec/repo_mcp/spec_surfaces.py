@@ -59,7 +59,9 @@ CSHARP_LANGUAGE = Language(ts_csharp.language())
 SPRING_MAPPING_RE = re.compile(
     r"@(Request|Get|Post|Put|Delete|Patch)Mapping(?:\s*\(([^)]*)\))?"
 )
-MCP_TOOL_RE = re.compile(r"@McpTool\s*\((.*?)\)", re.DOTALL)
+# Un texte peut contenir une parenthèse, et l'annotation en imbrique une autre (`@McpAnnotations(…)`).
+_JAVA_ARGS = r'(?:"""(?:.*?)"""|"(?:[^"\\\n]|\\.)*"|[^()"]|\((?:"(?:[^"\\\n]|\\.)*"|[^()"])*+\))*+'
+MCP_TOOL_RE = re.compile(rf"@McpTool\s*\(({_JAVA_ARGS})\)", re.DOTALL)
 CONFIG_PROPS_RE = re.compile(r'@ConfigurationProperties\s*\(\s*(?:prefix\s*=\s*)?"([^"]+)"')
 VALUE_PROP_RE = re.compile(r'@Value\s*\(\s*"\$\{([^}:]+)')
 
@@ -341,9 +343,11 @@ def _cs_method(node: Node, name: str) -> Node | None:
 def _first_string_arg(arg_text: str | None) -> str:
     if not arg_text:
         return ""
-    m = re.search(r"""(?:value|path)\s*=\s*["']([^"']*)["']""", arg_text)
+    m = re.search(r"""\b(?:value|path)\s*=\s*\{?\s*["']([^"']*)["']""", arg_text)
     if m:
         return m.group(1)
+    # `consumes = "application/json"` n'est pas une route.
+    arg_text = re.sub(r"""\b(?:consumes|produces|params|headers|name)\s*=\s*(?:\{[^}]*\}|"[^"]*"|[\w.]+)""", "", arg_text)
     m2 = re.search(r"""["']([^"']*)["']""", arg_text)
     return m2.group(1) if m2 else ""
 
@@ -556,9 +560,10 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                         mmcp = MCP_TOOL_RE.search(m_mods)
                         if mmcp:
                             tname_m = re.search(r"""name\s*=\s*"([^"]+)\"""", mmcp.group(1))
-                            tdesc_m = re.search(r'description\s*=\s*"([^"]+)"', mmcp.group(1))
+                            tdesc_m = re.search(r'description\s*=\s*(?:"""(.*?)"""|"([^"]+)")', mmcp.group(1), re.DOTALL)
                             if tdesc_m and "summary" not in meta:
-                                meta = {**meta, "summary": redact_text(tdesc_m.group(1)[:160]).text}
+                                said = re.sub(r"\s+", " ", tdesc_m.group(1) or tdesc_m.group(2)).strip()
+                                meta = {**meta, "summary": redact_text(said[:400]).text}
                             buckets["endpoints"].append(
                                 {
                                     "kind": "mcp_tool",

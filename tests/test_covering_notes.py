@@ -127,10 +127,11 @@ def test_unfounded_note_is_refused(shop: Path, tmp_path: Path, raw: dict[str, ob
 def test_specifications_follow_intentions(shop: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     before = json.loads(Path(bootstrap_spec_workspace(shop, out / "specs")["files"]["draft"]).read_text(encoding="utf-8"))
-    assert [u["title"] for u in before["use_cases"]] == ["GET /customers/new", "POST /customers/new", "GET /customers.html"] and before["glossary"] == []
+    assert [u["title"] for u in before["use_cases"]] == [
+        "Consulter « customers new » (GET /customers/new)", "Créer « customers » (POST /customers/new)", "Consulter « customers » (GET /customers.html)"] and before["glossary"] == []
     record_source_notes(shop, out, [usecase(), term()])
     after = json.loads(Path(bootstrap_spec_workspace(shop, out / "specs")["files"]["draft"]).read_text(encoding="utf-8"))
-    assert [u["title"] for u in after["use_cases"]] == ["Inscrire un client", "GET /customers.html"], "une route non couverte garde son cas d'usage"
+    assert [u["title"] for u in after["use_cases"]] == ["Inscrire un client", "Consulter « customers » (GET /customers.html)"], "une route non couverte garde son cas d'usage"
     assert after["use_cases"][0]["trigger"] == "`GET /customers/new`, `POST /customers/new`" and after["use_cases"][0]["info_level"] == "deduction"
     assert after["glossary"][0]["term"].startswith("Client") and [d["name"] for d in after["functional_domains"]] == ["Client (`customers`)"]
     assert after["coverage"]["use_cases"] == {"found": 3, "kept": 3} and not after["coverage"]["partial"]
