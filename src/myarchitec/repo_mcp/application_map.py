@@ -312,9 +312,37 @@ def _groups(root: Path, parts: list[dict[str, Any]], links: list[dict[str, Any]]
     return out
 
 
+def _surfaces(root: Path, extra_excludes: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+    """Surfaces de tous les composants, aux chemins relatifs à ``root``.
+
+    Un dépôt rangé dans un sous-dossier, ou un projet pris pour un dépôt dans une copie sans ``.git``, y est lu sous son seul nom.
+    """
+    found = extract_specification_surfaces(root, max_items_per_category=5000, extra_excludes=extra_excludes)
+    real = {}
+    for x in found["source"].get("services") or []:
+        at = Path(x["source"]["location"])
+        if at.is_relative_to(root.resolve()) and (rel := at.relative_to(root.resolve()).as_posix()) != x["name"]:
+            real[f"{x['name']}/"] = f"{rel}/"
+
+    def placed(value: Any) -> Any:
+        if isinstance(value, list):
+            return [placed(v) for v in value]
+        if not isinstance(value, dict):
+            return value
+        out = {k: placed(v) for k, v in value.items()}
+        if isinstance(path := value.get("path"), str) and (name := next((n for n in real if path.startswith(n)), None)):
+            out["path"] = real[name] + path[len(name):]
+        return out
+
+    return placed(found["surfaces"]) if real else found["surfaces"]
+
+
 def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra_excludes: Sequence[str] = (),
-             repositories: Mapping[str, bool] | None = None) -> dict[str, Any]:
-    """``repositories`` : voir ``repositories_of``, à fournir quand ``root`` est une copie."""
+             repositories: Mapping[str, bool] | None = None, read: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``repositories`` : voir ``repositories_of``, à fournir quand ``root`` est une copie.
+
+    ``read`` reçoit ce que la carte a lu et ne rend pas : ``endpoints``, et ``messages`` par composant, topic et sens.
+    """
     label = label or root.name
     parts = _parts(root, extra_excludes, label, repositories or {})
     if len(parts) < 2:
@@ -324,7 +352,7 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
     def owner(path: str) -> str | None:
         return next((p["name"] for p in by_path if path.startswith(p["path"] + "/")), None)
 
-    surfaces = extract_specification_surfaces(root, max_items_per_category=5000, extra_excludes=extra_excludes)["surfaces"]
+    surfaces = _surfaces(root, extra_excludes)
     endpoints: dict[str, list[dict[str, Any]]] = {}
     for ep in surfaces["endpoints"]:
         if not is_test_path(ep["path"]) and (o := owner(ep["path"])):
@@ -348,6 +376,7 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
         if relayed := _relayed(root, x["sites"], in_code):
             labels.append(f"relais de {', '.join(f'`{p}`' for p in relayed)}")
         links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or _unlabelled(x), "relay": bool(relayed), "auth": x["auth"],
+                      **({"relays": relayed} if relayed else {}),
                       "fallback": _fallbacks(root, folder_of[x["source"]], [f"{s['path']}:{s['line']}" for s in x["sites"]], extra_excludes),
                       "sends": [f"{s['path']}:{s['line']}" for s in (code or x["sites"])][:3], "receives": list(hits)[:3]})
     for x in typed:
@@ -383,6 +412,13 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
         for g in s.get("consumer_groups") or []:
             for t in g.get("topics") or []:
                 group_sites.setdefault((o, t), []).extend(g.get("sites") or [])
+    if read is not None:
+        read["endpoints"], messages = surfaces["endpoints"], read.setdefault("messages", {})
+        for e in flow.get("edges") or []:
+            if e["kind"] in ("produces", "consumes") and (o := part_of(str(e["service"]), e["sites"])):
+                kept = messages.setdefault((o, e["topic"], e["kind"]), {"types": set(), "sites": []})
+                kept["types"].update(e.get("message_types") or [])
+                kept["sites"] += e["sites"]
     for topic in sorted(set(makes) & set(takes)):
         for a in sorted(makes[topic]):
             for b in sorted(takes[topic] - {a}):

@@ -6,7 +6,7 @@ Un hôte inconnu n'est jamais rapproché d'un service par ressemblance vague : i
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 import re
 from typing import Any
@@ -33,7 +33,7 @@ _BLOCK_RE = re.compile(r"/\*.*?\*/", re.S)
 # Une route Ocelot nomme son service (annuaire) ou son hôte et son port, sans écrire d'adresse.
 _OCELOT = "DownstreamPathTemplate"
 _OCELOT_RE = re.compile(r'"ServiceName"\s*:\s*"([\w.-]+)"|"Host"\s*:\s*"([\w.-]+)"\s*,\s*"Port"\s*:\s*"?(\d+)', re.I)
-_LOCAL = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal"})
+LOCAL = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal"})
 # Trop de services y écoutent sans l'écrire : ces ports ne désignent personne.
 _SHARED_PORTS = frozenset({80, 443, 8080})
 _LISTEN_RES = (
@@ -183,7 +183,7 @@ def _link(texts: Iterable[tuple[str, str, str]], names: Mapping[str, set[str]],
         for start, scheme, host, port in _host_sites(text, Path(rel).suffix.lower(), names):
             if scheme:
                 hosts.setdefault(owner, set()).add(host.split(".")[0].lower())
-            local = host.lower() in _LOCAL
+            local = host.lower() in LOCAL
             there = listening.get(int(port), set()) if local and port else set()
             target = next(iter(there)) if len(there) == 1 else None if local else find(host)
             if target is None or target == owner or (purpose := _purpose(text, start)) == "none":
@@ -228,11 +228,29 @@ def links_between(folders: Mapping[str, Sequence[Path]], names: Mapping[str, set
     return _link(texts, {app: {_norm(n) for n in found} - {""} for app, found in names.items()}, ports)
 
 
+def host_finder(root: Path, applications: Sequence[dict[str, Any]], extra_excludes: Sequence[str] = ()) -> Callable[[str, str], str | None]:
+    """``(hôte, port) → application``, avec les mêmes règles que ``extract_service_links`` ; ``None`` pour un hôte inconnu ou ambigu."""
+    _texts, names, ports = _addresses(root, applications, extra_excludes)
+    find = _matcher(names)
+
+    def resolve(host: str, port: str = "") -> str | None:
+        if host.lower() not in LOCAL:
+            return find(host)
+        there = [n for n, found in ports.items() if port.isdigit() and int(port) in found]
+        return there[0] if len(there) == 1 else None
+    return resolve
+
+
 def extract_service_links(root: Path, applications: Sequence[dict[str, Any]], extra_excludes: Sequence[str] = ()) -> list[dict[str, Any]]:
     """``[{source, target, host, protocol, path, line, assembled, auth, local, sites}]`` ; ``applications`` porte ``name`` et ``path`` (voir ``topology``)."""
+    texts, names, ports = _addresses(root, applications, extra_excludes)
+    return _link(texts, names, ports)[0] if len(names) > 1 else []
+
+
+def _addresses(root: Path, applications: Sequence[dict[str, Any]],
+               extra_excludes: Sequence[str]) -> tuple[list[tuple[str, str, str]], dict[str, set[str]], dict[str, set[int]]]:
+    """Les textes qui nomment un hôte, et pour chaque application ses noms et les ports où elle écoute."""
     apps = {str(a["name"]): str(a.get("path") or ".") for a in applications if a.get("name") and a.get("role") not in ("test", "library", "orchestrator")}
-    if len(apps) < 2:
-        return []
     by_path = sorted(((p, n) for n, p in apps.items() if p != "."), key=lambda x: -len(x[0]))
     names = {n: {_norm(n), _norm(Path(p).name)} - {""} if p != "." else {_norm(n)} for n, p in apps.items()}
     texts: list[tuple[str, str, str]] = []
@@ -246,4 +264,4 @@ def extract_service_links(root: Path, applications: Sequence[dict[str, Any]], ex
         ports.setdefault(owner, set()).update(_listened(text))
         if _names_a_host(text):
             texts.append((owner, rel, text))
-    return _link(texts, names, ports)[0]
+    return texts, names, ports

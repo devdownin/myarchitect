@@ -414,6 +414,7 @@ def _bootstrap_audit(
                 static_analysis=static_results,
                 conformity=conformity,
                 unproven=unproven,
+                contracts=project.place.get("contracts") or (),
             )
         if unproven:
             limitations.append(f"Indice(s) sans preuve relisible dans la source, donc sans constat : {', '.join(sorted(set(unproven)))}.")

@@ -120,7 +120,7 @@ def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: 
     def rate(s: dict[str, Any]) -> str:
         return f"{s['aligned']} sur {s['compared']}" if s["compared"] else "sans référence" if s["without_reference"] else "non lu"
 
-    coherence = "".join(f"<tr><td>{links({a['name']: a['files']['html']})}</td><td>{rate(s['stack'])}</td><td>{rate(s['data'])}</td>"
+    coherence = "".join(f"<tr><td>{links({a['name']: a['files']['html']})}</td><td>{rate(s['stack'])}</td><td>{rate(s['data'])}</td><td>{rate(s['contracts'])}</td>"
                         f"<td>{sum(x['gaps'] for x in s.values())}</td><td>{sum(x['accepted'] for x in s.values())}</td></tr>" for a, s in measured)
 
     def _doc_links(files: dict[str, str] | None) -> str:
@@ -148,7 +148,7 @@ def render_portfolio_index(source: Path, projects: list[dict[str, Any]], views: 
         "<h2>Documents transverses</h2>", f"<ul>{shared}</ul>" if shared else "<p>Aucune vue produite.</p>",
         "<h2>Documents par application (DAA · DAT · DEX)</h2><table><thead><tr><th>Application</th><th>Services / Dépôts</th>"
         f"<th>Source</th><th>DAA</th><th>DAT</th><th>DEX</th></tr></thead><tbody>{app_rows}</tbody></table>" if app_rows else "",
-        "<h2>Cohérence des applications</h2><table><thead><tr><th>Application</th><th>Versions alignées</th><th>Composants seuls maîtres de leurs données</th>"
+        "<h2>Cohérence des applications</h2><table><thead><tr><th>Application</th><th>Versions alignées</th><th>Composants seuls maîtres de leurs données</th><th>Échanges au même contrat</th>"
         f"<th>Écarts à examiner</th><th>Écarts acceptés</th></tr></thead><tbody>{coherence}</tbody></table>" if coherence else "",
         "<h2>Documents par projet</h2>",
         '<input class="filter" id="projFilter" aria-label="Filtrer les projets" placeholder="Filtrer : nom, dossier, langage, application…">' if len(projects) > 8 else "",

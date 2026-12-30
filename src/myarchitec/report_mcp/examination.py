@@ -45,6 +45,7 @@ COUNTER = {
     "rgpd": "La donnée est-elle personnelle ? Est-elle masquée ou chiffrée avant ce point ?",
     "cascade": "Un délai, une reprise ou un disjoncteur est-il posé plus haut, dans le client ou la configuration ?",
     "messages": "La configuration ou le conteneur d'écoute gère-t-il déjà l'erreur, la reprise ou les doublons ?",
+    "contrats": "Les deux dépôts ont-ils été lus à la même version ? Un convertisseur, une passerelle ou une valeur par défaut absorbe-t-il la différence ?",
     "donnees": "Un outil de migration, un autre profil ou un appel transactionnel plus haut couvre-t-il ce cas ?",
     "lenteur": "Quel est le volume réel ? Une pagination, un cache ou une jointure explicite limite-t-il déjà la charge ?",
     "obsolescence": "La version lue est-elle celle qui s'exécute ? Un support étendu est-il souscrit ?",
