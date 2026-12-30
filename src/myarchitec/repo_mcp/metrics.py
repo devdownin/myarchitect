@@ -168,7 +168,7 @@ PACKAGES: tuple[tuple[str, str, tuple[_Family, ...]], ...] = (
 # --- Santé, journaux, traces ----------------------------------------------------------------------
 # (motif de dépendance, motif de code) : ce qui prouve qu'une application porte déjà ce signal.
 _HEALTH = (r"spring-boot-starter-actuator|spring-boot-actuator|quarkus-smallrye-health|micronaut-management|@nestjs/terminus|@godaddy/terminus|django-health-check",
-           r"\.MapHealthChecks\s*\(|\bimplements\s+HealthIndicator\b|[\"'`]/(?:health|healthz|livez|readyz|ready|live)[\"'`]")
+           r"\.MapHealthChecks\s*\(|\bimplements\s+HealthIndicator\b|[\"'`](?:/(?:api|health))?/(?:health|healthz|livez|readyz|ready|live)[\"'`]")
 _JSON_LOGS = (r"logstash-logback-encoder|log4j-layout-template-json|logback-ecs-encoder|quarkus-logging-json|Serilog\.Formatting\.Compact|python-json-logger|structlog|pino|nestjs-pino|go\.uber\.org/zap",
               r"\bAddJsonConsole\s*\(|\bslog\s*\.\s*NewJSONHandler\s*\(")
 _TRACES = (r"micrometer-tracing-bridge-.+|spring-boot-starter-opentelemetry|spring-boot-starter-zipkin|spring-cloud-starter-(?:sleuth|zipkin)|opentelemetry-spring-boot-starter"

@@ -360,6 +360,21 @@ def _join_route(prefix: str, sub: str) -> str:
     return f"/{p}/{s}"
 
 
+_EXECUTOR_RE = re.compile(r"\.\s*(?:scheduleAtFixedRate|scheduleWithFixedDelay)\s*\(\s*(?:this\s*::\s*(\w+)|\(\s*\)\s*->\s*(?:this\.)?(\w+)\s*\()?")
+
+
+def _executor_jobs(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Tâches répétées lancées par le code (``ScheduledExecutorService``), sans annotation Spring."""
+    if not re.search(r"\bScheduledExecutorService\b|\bScheduledThreadPoolExecutor\b", text):
+        return []
+    code, out = blank_java_comments(text), {}
+    for m in _EXECUTOR_RE.finditer(code):
+        name = f"{symbol}.{task}" if (task := m.group(1) or m.group(2)) else symbol
+        line = code.count("\n", 0, m.start()) + 1
+        out.setdefault(name, {"kind": "java_executor", "symbol": name, "path": rel, "start_line": line, "end_line": line, "details": {}})
+    return list(out.values())
+
+
 def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, list[dict[str, Any]]]) -> None:
     raw = path.read_bytes()
     text = raw.decode("utf-8-sig", errors="replace")
@@ -657,6 +672,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                     "details": {"client": "KafkaProducer/KafkaConsumer/KafkaTemplate"},
                 }
             )
+        buckets["scheduled_and_async_jobs"].extend(_executor_jobs(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_producer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_consumer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_consumer_groups(text, path.stem, rel))

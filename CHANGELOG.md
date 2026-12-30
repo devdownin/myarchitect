@@ -22,6 +22,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Corpus annoté** : chaque règle a au moins un vrai cas et un cas à ignorer (`tests/fixtures/regles-corpus.yml`). La CI refuse un oubli ou une fausse alerte de plus, et une règle sans cas.
 - **Fin de dérogation dans le portail d'audit** : un champ date accompagne la décision « Dérogation ».
 - **Tables créées par le code** (`SQL-002`) : un `CREATE TABLE` envoyé en JDBC ou en ADO.NET donne un constat sur STD-010, et le DAA nomme la table. Flink SQL et les migrations écrites en code sont écartés.
+- **Tâches répétées Java** (`ScheduledExecutorService`) : lues comme les `@Scheduled`, dans les spécifications, le DAA, le DAT et le DEX.
+- **Systèmes externes nommés par la configuration.** Le DAA cite les adresses publiques de `application*.yml` et `appsettings*.json`.
 
 ### Modifié
 - **Vue système** : chaque lien porte sa preuve (`evidence` dans le JSON, colonne dans les tableaux), les appels d'une même source se regroupent dans le graphe, et les colonnes toujours vides disparaissent. Le chiffre « liens Kafka » devient « appels » et « liens par message ».
@@ -36,8 +38,18 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **DAT : le rôle d'un bloc est lu dans le code** : routes, entités, messages, appels. Le niveau 3 montre les bibliothèques partagées et leurs utilisateurs, ou n'est pas dessiné.
 - **DAA : un échange par ligne** (publié par, reçu par), règles réunies par classe, composants comptés sans les projets de tests.
 - **Une valeur de développement est un mot de passe par défaut** (`dev-only-mcp-token`, `probe-test-token`) : `SEC-002` au lieu de `SEC-001`, donc hors `--fail-on-secrets`. Elle reste masquée.
+- **Paramétrage des clients Kafka** : une même liste de valeurs par défaut n'est écrite qu'une fois.
 
 ### Corrigé
+- **DAT : routes comptées au-delà de 80.** Le compte s'arrêtait là, mêlait routes, outils MCP et services voisins, et un service pouvait paraître vide.
+- **Briques attribuées à la mauvaise application** : FastAPI d'un service rangé dans le dépôt, Kafka lu dans le nom ou les liens d'un `package.json`.
+- **Contradictions entre documents** : le DAT cite le SBOM et la signature lus dans la CI, le DEX demande le Java de l'image livrée, `/health/live` compte comme route de santé.
+- **DAA : un cycle est donné comme un groupe**, pas comme un chemin fléché, et `/api/**` n'est plus un domaine.
+- **Objet de l'application** : le paragraphe rédigé qui suit une devise ou une accroche du README est lu.
+- **Clients Kafka** : réglages posés par une classe utilitaire, adresse locale qu'une variable d'environnement Spring remplace.
+- **`@Autowired` seul sur sa ligne, au-dessus d'un constructeur ou d'une méthode**, n'est plus une injection sur champ.
+- **Conteneur d'essai générique** (`new GenericContainer<>("postgres:…")`) reconnu comme moteur réel.
+- **Compose** : `build: !reset null` et `${IMAGE:-nom:version}` sont compris.
 - **Dépôt .NET sans solution** : ses projets de contrat, de domaine et de tests étaient comptés comme des services, et les liens vers le vrai service se perdaient.
 - **Une origine CORS ou une adresse de redirection n'est plus prise pour un appel**, et l'émetteur de jetons n'est plus un service dont chaque appel échoue à l'arrêt.
 - **Kafka Streams** n'est plus signalé « sans groupe » : son `application.id` en tient lieu.

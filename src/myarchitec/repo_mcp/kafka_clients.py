@@ -135,6 +135,8 @@ class _Block:
     parents: list[_Block] = field(default_factory=list)
     folded: bool = False
     replaces_factory: bool = False
+    # Méthodes d'autres classes à qui le client confie ses réglages : `KafkaGroups.configure(props, …)`.
+    helpers: set[str] = field(default_factory=set)
     # Pour un ``@KafkaListener`` : la fabrique de conteneurs nommée, ou « » pour celle par défaut.
     container_factory: str | None = None
 
@@ -554,6 +556,7 @@ def _java_blocks(text: str, rel: str, config: Callable[[str], str | None]) -> li
                 if p is not None and p is not b:
                     b.parents.append(p)
         spans = [by_name[n] for n in [method.name, *below]]
+        b.helpers = {f"{m[1]}.{m[2]}" for s in spans for m in re.finditer(r"\b([A-Z]\w*)\.(\w+)\s*\(", code[s.start:s.end])}
         b.spring_base = any(_BUILDS_FROM_SPRING_RE.search(code[s.header:s.end]) for s in spans)
     for b in blocks.values():
         for p in b.parents:
@@ -878,6 +881,11 @@ class ClientSettingsCollector:
                 code += _python_blocks(text, rel)
             elif kind in (".ts", ".tsx", ".js", ".mjs", ".cjs"):
                 code += _ts_blocks(text, rel)
+        for b in code:
+            shared_by = [x for x in code if x.name in b.helpers and x.path != b.path and x.role in (b.role, COMMON) and b not in x.parents]
+            b.parents += shared_by
+            for x in shared_by:
+                x.folded = True
         replaced = {b.role: b for b in code if b.replaces_factory}
         code = [b for b in code if not b.replaces_factory]
         if not (code or base or used):

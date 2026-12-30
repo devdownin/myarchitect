@@ -271,6 +271,16 @@ def _confirm_unchecked_certificate(lines: list[str], idx: int, rel_path: str) ->
     return True
 
 
+def _confirm_field_injection(lines: list[str], idx: int, rel_path: str) -> bool:
+    """JAVA-001 : seule sur sa ligne, l'annotation peut porter sur un constructeur ou une méthode, dont le nom est suivi de `(`."""
+    after = re.sub(r"^.*?@Autowired\b(?:\s*\([^)]*\))?", "", lines[idx - 1])
+    for line in [after, *lines[idx: idx + 8]]:
+        code = re.sub(r"@\w[\w.]*(?:\([^)]*\))?|//.*$", "", line).strip()
+        if code:
+            return "(" not in re.split(r"[=;]", code, maxsplit=1)[0]
+    return False
+
+
 def _confirm_orm_sync(lines: list[str], idx: int, rel_path: str) -> bool:
     """NODE-001 : beaucoup d'objets ont une méthode `sync` ; seule celle de Sequelize touche au schéma."""
     return "synchronize" in lines[idx - 1] or any("sequelize" in line.lower() for line in lines)
@@ -300,6 +310,7 @@ RULES: tuple[HeuristicRule, ...] = (
         requirements=("STD-005",),
         file_extensions=(".java", ".kt"),
         pattern=re.compile(r"@Autowired\s*(?:$|private\b|protected\b)"),
+        confirm=_confirm_field_injection,
     ),
     HeuristicRule(
         rule_id="JAVA-002",

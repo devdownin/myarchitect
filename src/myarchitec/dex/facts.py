@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from datetime import date
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -17,12 +18,14 @@ from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, r
 from myarchitec.dat.runtime_topology import _dict, _documents, _list, build_runtime_topology
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.db_access import is_test_path, split_declared
+from myarchitec.repo_mcp.eol import EOL_CATALOG_DATE, classify
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.repo_mcp.metrics import extract_metrics
 from myarchitec.repo_mcp.purpose import read_purpose
 from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.support_table import JAVA_PRODUCTS, build_support_table
 from myarchitec.repo_mcp.topology import NOT_DEPLOYED_ROLES, discover_project_topology
 
 _SENSITIVE_RE = re.compile(r"passw|pwd|secret|token|api[-_.]?key|private[-_.]?key|credential|connectionstring|database[-_.]?url|(?:^|_)dsn$", re.I)
@@ -222,6 +225,17 @@ def _stores(root: Path, inv: dict[str, Any], apps: Sequence[dict[str, Any]], kin
     return out
 
 
+def _with_run_java(rows: list[dict[str, Any]], root: Path, extra_excludes: Sequence[str]) -> list[dict[str, Any]]:
+    """L'exploitation a besoin du Java de l'image livrée, pas de celui que vise la compilation."""
+    image = next((r for r in build_support_table(root, extra_excludes) if r["product"] in JAVA_PRODUCTS and r["note"].startswith("code compilé pour Java")), None)
+    if image is None or sum(r["technology"] == "Java" for r in rows) != 1:
+        return rows
+    status, end = classify(image["product"], image["version"], date.fromisoformat(EOL_CATALOG_DATE))
+    run = {"technology": "Java", "version": image["version"], "status": status, "eol_date": end, "evidence_path": image["evidence"], "targets": []}
+    others = [r for r in rows if r["technology"] != "Java"]
+    return [run, *others]
+
+
 def _versions(inv: dict[str, Any]) -> list[dict[str, Any]]:
     """``net11.0-ios`` et ``net11.0`` demandent le même runtime : une ligne, pas cinq."""
     rows: dict[tuple[str, str], dict[str, Any]] = {}
@@ -307,7 +321,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
         "identity": identity if identity.get("status") == "declared" else {},
         "purpose": read_purpose(root, extra_excludes=extra_excludes),
         "runtimes": runtimes, "other_languages": others, "versions": [
-            *_versions(inv)] + [
+            *_with_run_java(_versions(inv), root, extra_excludes)] + [
             {"technology": c["name"], "version": c["version"], "status": "commercial", "eol_date": None, "evidence_path": c["evidence_files"][0]}
             for c in inv["commercial_components"]],
         "modules": _modules(inv, apps), "service_stores": _stores(root, inv, apps, "datastores"), "service_brokers": _stores(root, inv, apps, "brokers"),

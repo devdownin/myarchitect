@@ -286,6 +286,16 @@ def _sbom(step: Any) -> bool:
         or bool(re.search(r"\bcosign\s+attest\b.*\b(?:cyclonedx|spdx)", step.run))
 
 
+def delivery_proofs(root: Path) -> tuple[list[Any], list[Any]]:
+    """Où la CI produit un SBOM, et où elle signe ou atteste ce qu'elle publie."""
+    steps = Repo(root).steps
+    return [s.site() for s in steps if _sbom(s)], [s.site() for s in steps if _signs(s)]
+
+
+def _signs(step: Any) -> bool:
+    return step.uses.startswith(("actions/attest-build-provenance", "actions/attest@")) or bool(re.search(r"\bcosign\s+sign\b", step.run))
+
+
 def _chain(step: Any) -> str:
     return "GitLab CI" if step.job else step.file.rel
 
@@ -297,8 +307,7 @@ def _sc001(repo: Repo) -> list[Check]:
             published.setdefault(_chain(s), set()).update(s.events)
     out = []
     for text, test in (("SBOM produit et conservé à chaque publication", _sbom),
-                       ("artefacts publiés signés", lambda s: s.uses.startswith(("actions/attest-build-provenance", "actions/attest@"))
-                        or bool(re.search(r"\bcosign\s+sign\b", s.run)))):
+                       ("artefacts publiés signés", _signs)):
         check = Check(text)
         missing = []
         for rel, events in published.items():

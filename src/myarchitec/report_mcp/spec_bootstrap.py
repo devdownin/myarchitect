@@ -153,7 +153,7 @@ MAX_SCENARIOS = 12
 SERVER_ENDPOINT_KINDS = ("spring_http", "jaxrs_http", "aspnet_controller", "aspnet_minimal_api", "python_http", "grpc_method")
 CONSUMER_KINDS = ("kafka_listener", "kafka_consumer", "scs_stream_listener", "dotnet_event_consumer")
 # @Async exécute en arrière-plan ce qu'un autre appelle : ce n'est pas un déclencheur.
-JOB_KINDS = ("spring_scheduled", "dotnet_hosted_service", "quartz_job")
+JOB_KINDS = ("spring_scheduled", "java_executor", "dotnet_hosted_service", "quartz_job")
 _TOPIC_IN_ANNOTATION_RE = re.compile(r'topics?\s*=\s*\{?\s*"([^"]+)"')
 _VERSION_SEG_RE = re.compile(r"^v\d+$", re.IGNORECASE)
 # Contrôleur d'exemple des modèles ASP.NET : ce n'est pas une fonctionnalité.
@@ -177,7 +177,7 @@ def _owner(symbol: str) -> str:
 def _route_segments(ep: dict[str, Any]) -> list[str]:
     route = str((ep.get("details") or {}).get("route") or "")
     # `/vets` et `/vets.html` présentent la même chose sous deux formes.
-    segs = [re.sub(r"(?<=\w)\.(?:html?|json|xml|jsp|do)$", "", s) for s in route.strip("/").split("/") if s and not s.startswith("{")]
+    segs = [re.sub(r"(?<=\w)\.(?:html?|json|xml|jsp|do)$", "", s) for s in route.strip("/").split("/") if s and not s.startswith("{") and s.strip("*")]
     while segs and (segs[0].lower() == "api" or _VERSION_SEG_RE.match(segs[0])):
         segs = segs[1:]
     return segs
@@ -644,6 +644,8 @@ def _collect_triggers(
                 continue
         if kind == "quartz_job":
             actor, how = f"Planificateur {det.get('framework') or 'Quartz'}", "déclenchement planifié (planning à lire dans la configuration Quartz)"
+        elif kind == "java_executor":
+            actor, how = "Planificateur interne", "exécution répétée par `ScheduledExecutorService`"
         elif kind == "spring_scheduled":
             actor, how = "Planificateur Spring", f"planification `@Scheduled({det.get('config') or ''})`"
         else:
@@ -813,7 +815,7 @@ INTERFACE_FR = {
     "kafka_consumer": "Consommateur Kafka", "scs_stream_listener": "Consommateur Kafka", "kafka_producer": "Producteur Kafka",
     "dotnet_event_consumer": "Événement reçu (bus .NET)", "dotnet_event_producer": "Événement publié (bus .NET)",
     "spring_scheduled": "Tâche planifiée", "spring_async": "Traitement asynchrone", "dotnet_hosted_service": "Service de fond .NET",
-    "quartz_job": "Tâche Quartz",
+    "quartz_job": "Tâche Quartz", "java_executor": "Tâche répétée",
 }
 STORE_FR = {"jpa_entity": "Entité JPA", "ef_dbcontext": "Contexte EF Core", "domain_record": "Objet de domaine", "sql_migration_table": "Table d'une migration SQL",
             "pydantic_model": "Modèle Pydantic"}

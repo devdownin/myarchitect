@@ -60,6 +60,7 @@ def readme_purpose(text: str) -> tuple[str, int] | None:
     headings = 0
     block: list[str] = []
     start = 0
+    slogan: tuple[str, int] | None = None
     for i, line in enumerate([*lines, ""]):
         s = line.strip()
         if s.startswith(("```", "~~~")):
@@ -73,18 +74,22 @@ def readme_purpose(text: str) -> tuple[str, int] | None:
             block = []
             continue
         if structural:
-            if block and _usable(found := _clean(" ".join(block))):
-                return _shorten(found), start
+            if block and _usable(found := _clean(raw := " ".join(block))):
+                # Tout en gras ou en italique : une accroche. Un paragraphe rédigé, s'il suit, dit mieux à quoi sert l'application.
+                if not re.fullmatch(r"(\*\*|__|\*|_)(?:(?!\1).)+\1", raw):
+                    return _shorten(found), start
+                slogan = slogan or (_shorten(found), start)
             block = []
             if s.startswith("#"):
-                headings += not _ABOUT.search(s)
+                # « ### Explore. Investigate. » sous le titre : une devise, pas une rubrique.
+                headings += not _ABOUT.search(s) and not (headings and s.endswith((".", "!", "?")))
                 if headings > 1:
-                    return None
+                    return slogan
             continue
         if not block:
             start = i + 1
         block.append(s)
-    return None
+    return slogan
 
 
 def _candidates(root: Path, extra_excludes: Sequence[str]) -> list[tuple[str, str, int]]:

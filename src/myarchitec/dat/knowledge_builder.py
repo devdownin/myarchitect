@@ -20,6 +20,7 @@ from myarchitec.common.project import current_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
+from myarchitec.repo_mcp.conformity import delivery_proofs
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import split_declared
@@ -228,6 +229,10 @@ _NO_AUTH_RE = re.compile(
     r"|\b(?:sans|aucune?|pas d['’])\s*(?:authentification|contrôle d['’]accès)\b(?!\s+(?:n['’]est\s+)?(?:requise?|nécessaire|pour|sur|si)\b)")
 
 
+def _nested_in(path: str, parent: str) -> bool:
+    return path not in ("", ".") and (parent in ("", ".") or path.startswith(parent.rstrip("/") + "/"))
+
+
 def _declared_open(root: Path) -> dict[str, str] | None:
     """La phrase de SECURITY.md ou du README qui dit que l'application n'authentifie pas ses utilisateurs."""
     for name in ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md", "README.md"):
@@ -251,6 +256,7 @@ def _build_security_posture(
     security_boundaries: list[dict[str, Any]] | None = None,
     runtime: RuntimeTopology | None = None,
     declared_open: dict[str, str] | None = None,
+    delivery: tuple[list[Any], list[Any]] = ([], []),
 ) -> SecurityPosture:
     """``declared_open`` : la phrase de la documentation qui dit que l'application n'authentifie pas (``quote``, ``ref``)."""
     workloads = [w for w in runtime.workloads if w.platform != "compose"] if runtime else []
@@ -309,7 +315,7 @@ def _build_security_posture(
     auth_known = FactQualification.INFERRED if has_auth else FactQualification.DECLARED if declared_open else FactQualification.UNKNOWN
     has_tls = any(k in ctx_text for k in ("tls", "https", "ssl", "ingress"))
     ci_cd_entries = inventory.get("ci_cd_files") or inventory.get("ci_cd") or []
-    has_sbom = any(
+    has_sbom = bool(delivery[0]) or any(
         "sbom" in str(p).lower() or "cyclonedx" in str(p).lower()
         for p in ci_cd_entries
     )
@@ -424,9 +430,11 @@ def _build_security_posture(
         ),
         _axis(
             "SBOM & chaîne d'approvisionnement",
-            "Référence SBOM détectée dans la CI/CD." if has_sbom else "Génération de SBOM (CycloneDX/SPDX) et signature d'artefacts non détectées.",
+            "La CI produit un SBOM" + (" et atteste ou signe ce qu'elle publie." if delivery[1] else ", sans signature lue.") if delivery[0]
+            else "Référence SBOM détectée dans la CI/CD." if has_sbom else "Génération de SBOM (CycloneDX/SPDX) et signature d'artefacts non détectées.",
             FactQualification.DECLARED if has_sbom else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if has_sbom else ConfidenceLevel.NONE,
+            refs=[f"{s['path']}:{s['line']}" for s in [*delivery[0][:3], *delivery[1][:2]]],
             gaps=[] if has_sbom else ["Produire un SBOM (Syft/CycloneDX) et signer les images/artefacts."],
         ),
         _axis(
@@ -851,10 +859,11 @@ def build_architecture_knowledge(
         _surf_all: dict[str, Any] = {}
         entities = extract_data_model(root)["entities"]
         declared_open = _declared_open(root)
+        delivery = delivery_proofs(root)
         try:
             _surf_all = extract_specification_surfaces(
                 source_path=root,
-                max_items_per_category=80,
+                max_items_per_category=5000,
             ).get("surfaces", {})
             sec_surfaces = list(_surf_all.get("security_boundaries", []) or [])
             for ep in _surf_all.get("endpoints", []) or []:
@@ -1056,7 +1065,8 @@ def build_architecture_knowledge(
                     technology=block_technology(comp, stacks, len(selected_comps) == 1),
                     responsibility=block_role([cpath, *uses.get(cname, [])], _surf_all, entities,
                                               calls=[str(x["target"]) for x in service_links if x["source"] == cname],
-                                              brokers=[_broker_name(str(b)) for b in comp.get("brokers") or []]),
+                                              brokers=[_broker_name(str(b)) for b in comp.get("brokers") or []],
+                                              nested=[p for c in selected_comps if (p := str(c.get("path") or ".")) != cpath and _nested_in(p, cpath)]),
                     qualification=FactQualification.DECLARED if identity_declared else FactQualification.INFERRED,
                     evidence_refs=[f"{cpath}"] if cpath else [],
                 )
@@ -1307,7 +1317,8 @@ def build_architecture_knowledge(
             *strategy_facts(notes, now),
         ]
 
-        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime, declared_open=declared_open)
+        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime, declared_open=declared_open,
+                                           delivery=delivery)
         quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
 
         mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"

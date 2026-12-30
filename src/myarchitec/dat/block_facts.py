@@ -14,6 +14,8 @@ LANGUAGES = {"C#", "F#", "Java", "Kotlin", "Scala", "Groovy", "Python", "JavaScr
 _ECOSYSTEM = {".csproj": ".NET", ".fsproj": ".NET", ".vbproj": ".NET", "pom.xml": "Java (Maven)", "build.gradle": "JVM (Gradle)",
               "build.gradle.kts": "JVM (Gradle)", "package.json": "Node.js", "pyproject.toml": "Python", "requirements.txt": "Python", "go.mod": "Go"}
 _NAMES = 4
+# Un réglage, un groupe ou un envoi n'est pas un message reçu.
+_NOT_RECEIVED = {PRODUCER_KIND, "kafka_producer", "kafka_client", "kafka_topic_config", "kafka_consumer_group", "kafka_group_config", "scs_function_definition"}
 
 
 def names(values: Iterable[str], limit: int = _NAMES) -> str:
@@ -36,29 +38,35 @@ def _inside(item: dict[str, Any], path: str) -> bool:
 
 
 def block_role(paths: Sequence[str], surfaces: dict[str, Any], entities: Sequence[dict[str, Any]], *,
-               calls: Sequence[str] = (), brokers: Sequence[str] = ()) -> str:
-    """Une phrase de faits comptés. Le rôle métier, lui, se lit ou se déclare : il n'est pas deviné ici."""
+               calls: Sequence[str] = (), brokers: Sequence[str] = (), nested: Sequence[str] = ()) -> str:
+    """Une phrase de faits comptés. Le rôle métier, lui, se lit ou se déclare : il n'est pas deviné ici.
+
+    ``nested`` : dossiers des autres blocs rangés dans celui-ci ; leurs faits sont les leurs."""
     path = paths[0]
 
     def mine(key: str) -> list[dict[str, Any]]:
-        return [x for x in surfaces.get(key) or [] if isinstance(x, dict) and any(_inside(x, p) for p in paths)]
+        return [x for x in surfaces.get(key) or [] if isinstance(x, dict) and any(_inside(x, p) for p in paths)
+                and not any(_inside(x, n) for n in nested)]
 
     facts: list[str] = []
     endpoints = mine("endpoints")
     screens = [e for e in endpoints if e.get("kind") == "ui_route"]
-    endpoints = [e for e in endpoints if e.get("kind") not in ("ui_route", "frontend_api_client")]
+    endpoints = [e for e in endpoints if e.get("kind") not in ("ui_route", "frontend_api_client", "mcp_tool")]
+    tools = [e for e in mine("endpoints") if e.get("kind") == "mcp_tool"]
     grpc = [e for e in endpoints if "grpc" in str(e.get("kind"))]
     if routes := len(endpoints) - len(grpc):
         facts.append(f"expose {count(routes, 'route HTTP', 'routes HTTP')}")
     if grpc:
         facts.append(f"{'' if facts else 'expose '}{count(len(grpc), 'méthode gRPC', 'méthodes gRPC')}")
+    if tools:
+        facts.append(f"offre {count(len(tools), 'outil MCP', 'outils MCP')}")
     if screens:
         facts.append(f"affiche {count(len(screens), 'écran', 'écrans')}")
     if stored := [str(e["name"]) for e in entities if any(_inside(e, p) for p in paths)]:
         facts.append(f"garde {names(stored)}")
     events = mine("messaging_and_events")
     sent = {str((e.get("details") or {}).get("event")) for e in events if e.get("kind") == PRODUCER_KIND}
-    if handled := [e for e in events if e.get("kind") != PRODUCER_KIND]:
+    if handled := {str((e.get("details") or {}).get("topic") or (e.get("details") or {}).get("event") or e.get("symbol")) for e in events if e.get("kind") not in _NOT_RECEIVED}:
         facts.append(f"traite {count(len(handled), 'message', 'messages')}")
     if sent:
         facts.append(f"publie {count(len(sent), 'événement', 'événements')}")

@@ -247,9 +247,11 @@ class _Scan:
         for name, svc in _dict(doc.get("services")).items():
             svc, ref = _dict(svc), f"{rel}:{lines.get(str(name), 1)}"
             image, build = svc.get("image"), svc.get("build")
+            if build in ("null", "~"):  # `build: !reset null` retire la construction du fichier de base
+                build = None
             if not image and not build:
                 continue  # fragment de surcharge : le service est décrit dans le fichier de base
-            images = [str(image)] if image else [f"construite depuis {_dict(build).get('context', '.') if isinstance(build, dict) else build}"]
+            images = [str(image)] if image else [f"construite depuis {_dict(build).get('context') or '.' if isinstance(build, dict) else build}"]
             deploy = _dict(svc.get("deploy"))
             published = []
             for p in _list(svc.get("ports")):
@@ -435,7 +437,7 @@ def _diagrams(topo: RuntimeTopology) -> list[C4DiagramSpec]:
                                 status="DECLARED") for t in e.targets if t in ids]
         kinds = {"database": "database", "broker": "broker"}
         for w in members:
-            image = w.images[0].rsplit("/", 1)[-1]
+            image = re.sub(r"\$\{\w+:?-([^{}]*)\}", r"\1", w.images[0]).rsplit("/", 1)[-1]
             count = f" ×{w.replicas}" if w.replicas and w.replicas > 1 else f" ×{w.autoscaling}" if w.autoscaling else ""
             els.append(C4Element(id=ids[w.name], name=f"{w.name}{count}", kind=kinds.get(w.role, "container"), technology=image,  # type: ignore[arg-type]
                                  boundary=w.namespace or {"kubernetes": "Kubernetes", "helm": "Helm", "compose": "Docker Compose"}[platform],
