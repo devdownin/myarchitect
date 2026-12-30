@@ -286,9 +286,9 @@ def _sbom(step: Any) -> bool:
         or bool(re.search(r"\bcosign\s+attest\b.*\b(?:cyclonedx|spdx)", step.run))
 
 
-def delivery_proofs(root: Path) -> tuple[list[Any], list[Any]]:
+def delivery_proofs(root: Path, beside: Path | None = None) -> tuple[list[Any], list[Any]]:
     """Où la CI produit un SBOM, et où elle signe ou atteste ce qu'elle publie."""
-    steps = Repo(root).steps
+    steps = Repo(root, beside=beside).steps
     return [s.site() for s in steps if _sbom(s)], [s.site() for s in steps if _signs(s)]
 
 
@@ -414,14 +414,28 @@ def scan_conformity(source_path: str | Path, ref: str | None = None, extra_exclu
     descriptor = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     isolated = descriptor.kind == SourceKind.GIT_REMOTE or ref is not None and descriptor.kind == SourceKind.GIT_LOCAL
     with IsolatedWorkspace(descriptor, extra_excludes=extra_excludes) if isolated else nullcontext(Path(descriptor.resolved_root)) as root:
-        return assess(Path(root), extra_excludes)
+        home = descriptor.git_root or descriptor.resolved_root if descriptor.kind != SourceKind.GIT_REMOTE else None
+        return assess(Path(root), extra_excludes, Path(home) if home else None)
 
 
-def assess(root: Path, extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
-    repo = Repo(root, extra_excludes)
+def _name_borrowed(repo: Repo, checks: list[Check]) -> None:
+    """Une preuve prise dans un autre projet le dit : seule son inclusion se vérifie dans ce dépôt."""
+    borrowed: dict[tuple[Any, Any], set[str]] = {}
+    for s in repo.steps:
+        if s.borrowed:
+            site = s.site()
+            borrowed.setdefault((site["path"], site["line"]), set()).add(s.borrowed)
+    for c in checks if borrowed else ():
+        if origins := sorted({o for site in c.sites for o in borrowed.get((site["path"], site["line"]), ())}):
+            c.text += f" (écrit dans {listed([f'`{o}`' for o in origins])}, lu dans la copie locale de ce projet)"
+
+
+def assess(root: Path, extra_excludes: Sequence[str] = (), beside: Path | None = None) -> dict[str, Any]:
+    repo = Repo(root, extra_excludes, beside)
     out: dict[str, Any] = {}
     for req in sorted({*RULES, *CLUES}):
         checks = RULES[req](repo) if req in RULES else _clues(repo, req)
+        _name_borrowed(repo, checks)
         for c in checks:
             if c.proved and not c.sites:  # une affirmation sans emplacement n'est pas une preuve
                 c.gap = "aucun emplacement à citer"

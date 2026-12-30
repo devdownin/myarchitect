@@ -44,7 +44,7 @@ def build_open_questions(model: ArchitectureKnowledgeModel) -> list[OpenQuestion
     if model.deployment is None:
         if not clustered:
             q.append(("exploitation.deploiement", "Où l'application est-elle déployée, et par quel outil ?", "Exploitation",
-                      "Le dépôt ne contient aucun manifeste." if runtime is None else "La charte Helm du dépôt ne se lit pas sans la rendre."
+                      "Le dépôt ne contient aucun manifeste." if runtime is None else "La charte Helm du dépôt n'a pas pu être rendue."
                       if runtime.unrendered_charts else "Le dépôt ne décrit qu'un environnement Docker Compose."))
         else:
             q.append(("exploitation.versions", "Quelle version tourne dans chaque environnement ?", "Exploitation",

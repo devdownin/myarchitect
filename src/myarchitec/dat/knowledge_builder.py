@@ -860,7 +860,8 @@ def build_architecture_knowledge(
         _surf_all: dict[str, Any] = {}
         entities = extract_data_model(root)["entities"]
         declared_open = _declared_open(root)
-        delivery = delivery_proofs(root)
+        home = source_desc.git_root or source_desc.resolved_root
+        delivery = delivery_proofs(root, Path(home) if home else None)
         try:
             _surf_all = extract_specification_surfaces(
                 source_path=root,

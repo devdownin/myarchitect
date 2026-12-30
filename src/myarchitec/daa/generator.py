@@ -213,7 +213,7 @@ def _outbound(arch: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Les appels entre services, les adresses publiques de la configuration, et les tables (Python, JDBC, ADO.NET) que le modèle de données ne sait pas encore lire."""
+    """Les appels entre services, les adresses publiques de la configuration, et les tables déclarées en Python ou créées en JDBC ou ADO.NET : celles que le modèle de données n'a pas lues sont annoncées."""
     source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
         apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
@@ -303,6 +303,9 @@ def _questions(k: dict[str, Any], declared: bool = False) -> list[dict[str, str]
     if k["data_model"]["entities"] or k["tables_unread"]:
         q.append(("donnees.sensibles", "Quelles données sont personnelles ou sensibles, et combien de temps sont-elles conservées ?",
                   "Responsable des données", "Ni la classification ni la rétention ne se lisent dans le modèle."))
+    if any(lim["kind"] == "python_migrations_unread" for lim in k["data_model"]["limits"]):
+        q.append(("donnees.migrations-python", "Les migrations Alembic ou Django produisent-elles le schéma attendu par le code ?", "Équipe de développement",
+                  "Elles ne sont pas rejouées par l'outil : lancer `alembic check` ou `manage.py makemigrations --check` dans la CI."))
     if any(lim["kind"] == "liquibase_unread" for lim in k["data_model"]["limits"]):
         q.append(("donnees.liquibase", "Le schéma produit par Liquibase correspond-il au modèle du code ?", "Équipe de développement",
                   "Les changelogs ne sont pas encore rejoués par l'outil."))
@@ -391,8 +394,8 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "layer_leaks": [x for x in arch.get("layer_leak_signals") or [] if not is_test_path(x["path"])],
     }
     k["service_links"], k["tables_unread"], k["external_hosts"] = _workspace_facts(source_path, ref, extra_excludes)
-    if model["entities"]:
-        k["tables_unread"] = []
+    known = {(e["path"], e["line"]) for e in model["entities"]} | {e["table"].casefold() for e in model["entities"]}
+    k["tables_unread"] = [t for t in k["tables_unread"] if (t["path"], t["line"]) not in known and t["name"].casefold() not in known]
     by_file = {(s["path"], x["target"]) for x in k["service_links"] for s in x["sites"]}
     caches = [d["name"] for d in k["interfaces"]["datastores"] if re.search(r"redis|memcached|hazelcast", d["name"], re.I)]
     for o in k["interfaces"]["outbound"]:
@@ -478,7 +481,7 @@ def size_line(k: dict[str, Any]) -> str:
     parts.append(_entry_points(k))
     if s["entities"] or not k["tables_unread"]:
         parts += [count(s["entities"], "entité"), count(s["relations"], "relation")]
-    else:
+    if k["tables_unread"]:
         parts.append(count(len(k["tables_unread"]), "table repérée, sans ses colonnes", "tables repérées, sans leurs colonnes"))
     return ", ".join(parts)
 
@@ -572,14 +575,12 @@ def _render_support(k: dict[str, Any]) -> list[str]:
 
 
 def _render_model(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
-    m = k["data_model"]
-    if not m["entities"]:
-        found = k["tables_unread"]
-        if not found:
-            return []
-        return [f"{count(len(found), 'table est déclarée', 'tables sont déclarées')} dans le code ({_few(sorted({t['orm'] for t in found}), None)}). Leurs colonnes et leurs "
+    m, found = k["data_model"], k["tables_unread"]
+    unread = [f"{count(len(found), 'table est déclarée', 'tables sont déclarées')} dans le code ({_few(sorted({t['orm'] for t in found}), None)}). Leurs colonnes et leurs "
                 "relations ne sont pas analysées par l'outil : le diagramme est à établir par l'équipe.", "",
-                *_table(["Table déclarée", "Preuve"], [[f"**{t['name']}**", f"`{t['path']}:{t['line']}`"] for t in found[: caps.long_rows]], len(found))]
+                *_table(["Table déclarée", "Preuve"], [[f"**{t['name']}**", f"`{t['path']}:{t['line']}`"] for t in found[: caps.long_rows]], len(found))] if found else []
+    if not m["entities"]:
+        return unread
     out: list[str] = []
     shown = sorted(m["diagrams"], key=lambda d: -d["mermaid"].count("\n"))[: caps.diagrams]
     if len(m["diagrams"]) > len(shown):
@@ -608,7 +609,7 @@ def _render_model(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         n = len(m["mismatches"])
         out += [f"Le modèle a été comparé à {len(read)} schéma(s) lu(s) dans le dépôt ({', '.join('`' + s['id'] + '`' for s in read[:4])}"
                 + ("…" if len(read) > 4 else "") + ") : " + (f"**{n} écart(s)**, détaillés plus bas." if n else "**aucun écart**."), ""]
-    return out
+    return [*out, *unread]
 
 
 def _render_interfaces(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:

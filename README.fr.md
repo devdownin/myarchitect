@@ -178,7 +178,7 @@ Un sidecar facultatif, [`compose/repowise-sidecar.yml`](compose/repowise-sidecar
 | Statut | Capacité |
 |---|---|
 | **Disponible** | Tout ce qui est décrit ci-dessus. La dernière version publiée est `v0.9.0` |
-| **À l'étude** | SQL écrit hors ORM (Dapper, JDBC, MyBatis), analyse plus fine de Java et C# par des compilateurs facultatifs, rendu complet de Helm et Kustomize |
+| **À l'étude** | SQL écrit hors ORM (Dapper, JDBC, MyBatis), analyse plus fine de Java et C# par des compilateurs facultatifs, rendu complet de Kustomize |
 
 ## Documentation
 

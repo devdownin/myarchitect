@@ -22,6 +22,7 @@ PLACEHOLDER_VALUES = frozenset(
         "your_api_key_here",
         "changethis",
         "not-set",
+        "unused",
         "null",
         "none",
         "true",
@@ -65,6 +66,8 @@ SECRET_ASSIGNMENT_RE = re.compile(
     # Un préfixe est admis : `DB_PASSWORD`, `dbPassword`. La clé peut être entre guillemets (JSON).
     r"((?<!/)(?:\b|(?<=\\[nrt])|(?<=[a-z0-9]_)|(?-i:(?<=[a-z0-9])(?=[A-Z])))"
     r"(?:password|passwd|pwd|(?:secret|signing|encryption)[-_]?key|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
+    # Type écrit entre la clé et la valeur : `password: str = "…"` (Python), `token: string = '…'`, `KEY: &str = "…"`.
+    r"""(?:[ \t]*:[ \t]*(?:&(?:'static[ \t]+)?)?(?:str|string)(?=[ \t]*=[ \t]*["']))?"""
     r"""(?:["'](?=[ \t]*:))?[ \t]*[:=][ \t]*["']?)"""
     # La valeur s'arrête à un `\n` écrit que suit une autre clé, pour que cette clé soit examinée à son tour.
     # Une valeur déjà masquée s'arrête à la balise HTML qui la suit : la cellule d'après est examinée à son tour.
@@ -100,7 +103,18 @@ MASK_RE = re.compile(r"•{3,}(?=$|[<`&|.\\])")
 # Emplacement d'un `printf` : `KEY=%s\n`.
 _FORMAT_RE = re.compile(r"%[sdqv](?:\\[nrt])*")
 # La valeur dit elle-même qu'il n'y a pas de clé : `local-llm-no-key`, `not-needed`.
-_ABSENT_KEY_RE = re.compile(r"(?i)(?:^|[-_])(?:no[-_](?:key|token|password|secret|auth)|not[-_](?:needed|used|required))$")
+_ABSENT_KEY_RE = re.compile(r"(?i)(?:^|[-_])(?:no[-_](?:key|token|password|secret|auth)|not[-_](?:needed|used|required)|no[-_]authentication)$")
+# Case à remplir écrite en capitales : `__REPLACE_ME__`, `dtn_REPLACE_ME`, `SET_A_PASSWORD_HERE_123`.
+_FILL_IN_RE = re.compile(r"REPLACE_?ME|CHANGE_ME|(?:^|_)(?:YOUR|SET|INSERT|PUT)_[A-Z_]+_HERE(?:_\d+)?$|^<?YOUR_[A-Z_]+>?$")
+# Référence à une clé rangée ailleurs : `$dex.github.clientSecret`, `$slack-token`. Un chiffre en ferait un mot de passe possible.
+_DOTTED_REFERENCE_RE = re.compile(r"^\$[A-Za-z]+(?:[.-][A-Za-z]+)+$")
+# Variable de style (`--bui-gray-9`, `var(--shadow--xs)`) ou fichier désigné par son chemin (`/jmx/jmxremote.password`).
+_NOT_A_VALUE_RE = re.compile(r"^(?:var\()?--[a-z][\w-]*\)?$|^/[a-z]+(?:[/.-][a-z]+)*/[a-z]+(?:[.-][a-z]+)*$|^[\w./-]+\.(?:md|json|ya?ml|txt|pem|crt|jks|p12)$")
+# Compte d'exemple d'une adresse : `postgres://user:password@host`. Les deux moitiés doivent être génériques.
+_SAMPLE_USER_RE = re.compile(r"(?i)//(?:(?:db|my)?[-_]?user(?:[-_]?name)?|login|utilisateur|foo)?:$")
+_SAMPLE_PASSWORD_RE = re.compile(r"(?i)(?:(?:db|my)?[-_]?(?:pass(?:word|wd)?|pwd|secret)|mot[-_]?de[-_]?passe|bar)$")
+# Adresse complète servant de repli : `${DB_URL:-postgres://…`.
+_FALLBACK_HEAD_RE = re.compile(r"\$\{[\w.-]+:-?(?:jdbc:)?$")
 # La valeur dit elle-même qu'elle ne sert qu'au développement ou aux tests : `dev-only-mcp-token`, `probe-test-token`.
 _DEV_VALUE_RE = re.compile(r"(?:[a-z]+[-_])*(?:dev|test|demo|dummy|fake|example|sample|stub|mock)[-_](?:[a-z]+[-_])*(?:key|token|password|passwd|secret)")
 _KEYWORD_VALUES = frozenset({"password", "passwd", "secret", "token", "apikey", "api_key"})
@@ -172,6 +186,8 @@ def _is_placeholder(candidate: str) -> bool:
         return True
     if stripped.startswith("REDACTED") or stripped.endswith(("...", "…")):
         return True
+    if _FILL_IN_RE.search(stripped) or _DOTTED_REFERENCE_RE.match(stripped):
+        return True
     if VARIABLE_REFERENCE_RE.match(stripped) or PLACEHOLDER_PHRASE_RE.match(stripped):
         return True
     return False
@@ -194,6 +210,7 @@ def _is_label_or_setting(match: re.Match[str], value: str) -> bool:
     if value.isdigit() and re.match(r"(?i)token", prefix):
         return True
     quoted = prefix.endswith(('"', "'"))
+    value = value.rstrip("`")  # `gitlab:projectAccessToken:create`, cité dans une documentation
     if not quoted:
         if value.startswith("(") or camel and "." in value and CODE_IDENTIFIER_RE.match(value):  # `makeToken = (id) =>`
             return True
@@ -201,6 +218,31 @@ def _is_label_or_setting(match: re.Match[str], value: str) -> bool:
             return True
     # Un nom sans chiffre ni signe : celui d'un Secret Kubernetes sous `existingSecret`, celui d'un cookie.
     return (json_key or camel) and re.sub(r"[-_]", "", value).isalpha()
+
+
+def _names_itself(match: re.Match[str], value: str) -> bool:
+    """Constante de code dont la valeur reprend le nom : ``RESET_PASSWORD = "reset-password"``.
+
+    Le nom doit compter deux mots et la valeur aussi : un mot de passe égal au seul mot « password » reste vu.
+    """
+    line = match.string[match.string.rfind("\n", 0, match.start()) + 1 : match.end(1)]
+    name = re.search(r"([\w$]+)[\"']?[ \t]*[:=][ \t]*[\"']?$", line)
+    if name is None or not re.fullmatch(r"[A-Za-z_-]+", value) or not re.search(r"[a-z][A-Z]|[a-zA-Z][-_][a-zA-Z]", value):
+        return False
+    said, called = (re.sub(r"[^a-z]", "", x.lower()) for x in (value, name[1]))
+    return bool(re.search(r"[a-z][A-Z]|[a-zA-Z]_[a-zA-Z]", name[1])) and said.startswith(called)
+
+
+def _is_sentence(match: re.Match[str], value: str) -> bool:
+    """Texte entre guillemets qui parle d'un secret : ``"Invalid or expired token."``, ``'CelerData password'``."""
+    quote = match.group(1)[-1]
+    if quote not in "\"'":
+        return False
+    line_end = match.string.find("\n", match.end())
+    rest = match.string[match.start(2) : line_end if line_end >= 0 else len(match.string)].split(quote, 1)
+    words = rest[0].split()
+    return (len(rest) == 2 and len(words) > 1 and not re.search(r"\d", rest[0]) and all(re.fullmatch(r"[^\W_]+(?:['’-][^\W_]+)*[.,:!?]?", w) for w in words)
+            and any(re.fullmatch(r"(?i)(?:password|token|secret|key)s?[.,:!?]?", w) for w in words))
 
 
 def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
@@ -245,9 +287,12 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
 
     def _replace_uri(match: re.Match[str]) -> str:
         pwd = match.group(2)
-        if _is_placeholder(pwd):
+        # `{password}` ou `{postgres-password.value}` : un gabarit, que le code ou l'outil remplit.
+        if _is_placeholder(pwd) or re.fullmatch(r"\{[\w.-]*\}|%\w|%\(\w+\)s", pwd):
             return match.group(0)
-        _record("connection_string_password")
+        if _SAMPLE_USER_RE.search(match.group(1)) and _SAMPLE_PASSWORD_RE.match(pwd):
+            return match.group(0)
+        _record(FALLBACK_KIND if _FALLBACK_HEAD_RE.search(match.string[: match.start()]) else "connection_string_password")
         return f"{match.group(1)}{mask_secret(pwd, prefix_len=0)}{match.group(3)}"
 
     def _replace_vendor(match: re.Match[str]) -> str:
@@ -265,17 +310,32 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
     def _replace_assignment(match: re.Match[str]) -> str:
         prefix, value, suffix = match.group(1), match.group(2), match.group(3)
         quoted = prefix.endswith(('"', "'"))
-        if _is_label_or_setting(match, value):
+        if _is_label_or_setting(match, value) or _is_sentence(match, value) or _NOT_A_VALUE_RE.match(value.rstrip("`")):
+            return match.group(0)
+        # `PublicKeyToken=b77a5c561934e089` : identité publique d'une bibliothèque .NET.
+        if re.search(r"(?i)public_?key_?$", match.string[: match.start()][-12:]):
+            return match.group(0)
+        # `badge.svg?token=…` : le jeton d'une image publique.
+        if re.search(r"badge[\w./-]*\?(?:[\w=&-]*&)?$", match.string[: match.start()][-200:]):
             return match.group(0)
         if not quoted and CODE_CALL_EXPR_RE.match(value):
             return match.group(0)
         if not quoted and suffix and INDEXED_READ_RE.match(value):
             return match.group(0)
+        line_start = match.string[match.string.rfind("\n", 0, match.start()) + 1 : match.start()]
         if not quoted and value.lower() in TYPE_ANNOTATION_VALUES:
             return match.group(0)
-        if not quoted and value.rstrip("`").lower() in PERMISSION_VALUES:
+        if not quoted and value.rstrip("`.").lower() in PERMISSION_VALUES:
             return match.group(0)
-        if code_context and not quoted and (CODE_IDENTIFIER_RE.match(value) or re.match(r"[!+\[(-]|\w+<", value)):
+        if code_context and not quoted and (CODE_IDENTIFIER_RE.match(value) or re.match(r"[!+\[(&/:-]|[\w.]+(?:<|\[)", value)):
+            return match.group(0)
+        # `Arc::from(…)`, `Token::Eof` : du Rust ; un attribut Vue lié (`:token`) : une expression ; `cle-${nom}` : une valeur assemblée.
+        if code_context and (not quoted and re.match(r"\w+::", value) or quoted and re.search(r"(?:^|\s):[\w-]*$", line_start) and prefix.endswith('="')
+                             or value.startswith("`") and value.endswith("$") and match.string[match.end(2) :].startswith("{")):
+            return match.group(0)
+        if value.startswith("-----"):  # en-tête d'un fichier de clé cité seul : la clé elle-même est vue par sa forme
+            return match.group(0)
+        if code_context and quoted and (value.lower() in TYPE_ANNOTATION_VALUES or _names_itself(match, value)):
             return match.group(0)
         # Des mots liés par `_` ou `.` : un nom technique (code d'erreur, clé). Avec des tirets, cela peut être une phrase secrète.
         if code_context and quoted and re.fullmatch(r"[A-Za-z]+(?:[_.][A-Za-z]+)+", value):
@@ -289,7 +349,6 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
         # Dans du code, une constante dont la valeur est son propre mot-clé nomme un champ ; dans une configuration, c'est un mot de passe faible.
         if code_context and quoted and value.lower() in _KEYWORD_VALUES:
             return match.group(0)
-        line_start = match.string[match.string.rfind("\n", 0, match.start()) + 1 : match.start()]
         # En commentaire, un réglage dont la valeur répète le mot-clé est un exemple, que rien ne lit.
         if re.match(r"\s*(?:#|//)", line_start) and value.lower() in _KEYWORD_VALUES:
             return match.group(0)

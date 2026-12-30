@@ -26,6 +26,7 @@ from .service_links import extract_service_links, gateway_paths
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
 from .typed_links import extract_typed_links, without_grpc_addresses
+from .yarp_code import yarp_routes
 
 APPLICATIONS_FILENAME = "myarchitec.applications.yml"
 KIND_FR = {"http": "appel HTTP", "grpc": "appel gRPC", "kafka": "message Kafka", "rabbitmq": "message RabbitMQ", "message": "message .NET",
@@ -48,10 +49,11 @@ def _segments(route: str) -> list[str]:
     return ["{}" if re.search(r"[{*:$]", s) else s.casefold() for s in route.split("?")[0].strip("/").split("/") if s]
 
 
-def _relayed(root: Path, sites: Sequence[dict[str, Any]]) -> list[str]:
+def _relayed(root: Path, sites: Sequence[dict[str, Any]], in_code: Mapping[tuple[str, int], list[str]]) -> list[str]:
     """Chemins qu'une passerelle (Spring Cloud, Ocelot, YARP) relaie au service, lus à côté de son adresse."""
     out = []
     for s in sites:
+        out += in_code.get((s["path"], s["line"]), [])
         if re.search(r"\.ya?ml$", s["path"]):
             lines = (root / s["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
             for line in lines[s["line"] : s["line"] + 6]:
@@ -61,6 +63,37 @@ def _relayed(root: Path, sites: Sequence[dict[str, Any]]) -> list[str]:
         elif s["path"].endswith(".json"):
             out += gateway_paths((root / s["path"]).read_text(encoding="utf-8", errors="replace")).get(s["line"], [])
     return list(dict.fromkeys(out))
+
+
+def _key_line(text: str, key: str) -> list[int]:
+    """Lignes d'un JSON où la clé ``A:B`` porte une adresse ; seul son dernier mot est comparé."""
+    wanted = re.compile(r'"' + re.escape(key.split(":")[-1]) + r'"\s*:\s*"[a-z+]+://', re.I)
+    return [n for n, line in enumerate(text.splitlines(), 1) if wanted.search(line)]
+
+
+def _yarp_in_code(root: Path, folder: str, extra_excludes: Sequence[str]) -> tuple[dict[tuple[str, int], list[str]], list[str]]:
+    """Routes YARP écrites en C# d'un composant : ``{(fichier, ligne de l'adresse): [chemins]}``, et celles sans adresse lue."""
+    placed: dict[tuple[str, int], list[str]] = {}
+    unread: list[str] = []
+    settings: dict[str, str] | None = None
+    for path in iter_audit_files(root / folder, extra_excludes=extra_excludes):
+        rel = path.relative_to(root.resolve()).as_posix()
+        if path.suffix.lower() != ".cs" or is_test_path(rel):
+            continue
+        for r in yarp_routes(path.read_bytes()):
+            sites = [(rel, r["line"])] if "line" in r else []
+            if "key" in r:
+                if settings is None:
+                    settings = {f.relative_to(root.resolve()).as_posix(): f.read_text(encoding="utf-8", errors="replace")
+                                for f in iter_audit_files(root / folder, extra_excludes=extra_excludes) if re.match(r"appsettings.*\.json$", f.name, re.I)}
+                sites = [(name, n) for name, text in settings.items() for n in _key_line(text, r["key"])]
+            for site in sites:
+                kept = placed.setdefault(site, [])
+                if r["path"] not in kept:
+                    kept.append(r["path"])
+            if not sites:
+                unread.append(f"`{r['path']}` ({rel}:{r['at']})")
+    return placed, list(dict.fromkeys(unread))
 
 
 def _foreign_tables(root: Path, owner: Callable[[str], str | None], extra_excludes: Sequence[str]) -> list[dict[str, Any]]:
@@ -299,6 +332,12 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
     links: list[dict[str, Any]] = []
     folder_of = {p["name"]: p["path"] for p in parts}
     folder_map = {p["name"]: [root / p["path"]] for p in parts if p["path"] != "."}
+    in_code: dict[tuple[str, int], list[str]] = {}
+    for p in by_path:
+        placed, unread = _yarp_in_code(root, p["path"], extra_excludes)
+        in_code.update(placed)
+        if unread:
+            p["unread_relays"] = unread
     typed = extract_typed_links(folder_map, extra_excludes, {n: f"{folder_of[n]}/" for n in folder_map})
     for x in without_grpc_addresses(extract_service_links(root, parts, extra_excludes), typed):
         code = [s for s in x["sites"] if not re.search(r"\.(?:ya?ml|properties|json|config)$", s["path"])]
@@ -306,7 +345,7 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
         hits = {_span(ep): ep for t in texts.values() for ep in _called(t, endpoints.get(x["target"], []))}
         # Le chemin seul : l'adresse écrite chez l'appelant ne dit pas quel verbe il utilise.
         labels = [f"`{ep['details'].get('route')}`" for ep in hits.values()]
-        if relayed := _relayed(root, x["sites"]):
+        if relayed := _relayed(root, x["sites"], in_code):
             labels.append(f"relais de {', '.join(f'`{p}`' for p in relayed)}")
         links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or _unlabelled(x), "relay": bool(relayed), "auth": x["auth"],
                       "fallback": _fallbacks(root, folder_of[x["source"]], [f"{s['path']}:{s['line']}" for s in x["sites"]], extra_excludes),

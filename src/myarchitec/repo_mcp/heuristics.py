@@ -24,7 +24,7 @@ from .python_rules import python_hits
 
 # Fichiers source : affecter `autreVariable` à `password` y est du code, pas un secret.
 SOURCE_CODE_EXTENSIONS = frozenset(
-    {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".java", ".kt", ".scala", ".groovy", ".cs", ".vb", ".py", ".go", ".razor", ".vue", ".php", ".rb", ".rs", ".graphql"}
+    {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".java", ".kt", ".scala", ".groovy", ".cs", ".vb", ".py", ".go", ".razor", ".vue", ".php", ".rb", ".rs", ".graphql", ".swift", ".dart", ".fs", ".cshtml", ".svelte", ".mts", ".cts", ".tf"}
 )
 
 
@@ -688,11 +688,15 @@ RULES: tuple[HeuristicRule, ...] = (
 
 
 # Projet de tests .NET (`Orders.UnitTests/`), module `test_x.py`, `x_test.go`, dossiers `e2e` et `cypress`.
-_TEST_DIR_RE = re.compile(r"(?:^|[._-])(?:unit|integration|functional|acceptance|e2e)?tests?$|^(?:e2e|cypress|testing|testfixtures|__tests__|\.semgrep)$", re.I)
-_TEST_FILE_RE = re.compile(r"^(?:test_.*|conftest)\.py$|_test\.(?:go|py)$|\.(?:test|spec)\.[cm]?[jt]sx?$", re.I)
+_TEST_DIR_RE = re.compile(r"(?:^|[._-])(?:unit|integration|functional|acceptance|e2e)?tests?$|^(?:e2e|cypress|testing|testfixtures|testdata|testsuite|__\w*(?:test|mock|snapshot|e2e)\w*__|\.semgrep)$", re.I)
+_TEST_FILE_RE = re.compile(r"^(?:test_.*|conftest)\.py$|_test\.(?:go|py)$|\.(?:\w*test|spec|\w*e2e|stories)\.[cm]?[jt]sx?$|^tests?\.rs$|_tests?\.rs$", re.I)
 
 
-_TRANSLATION_RE = re.compile(r"(?:^|/)(?:i18n|l10n|locales?|lang|translations?)/.*\.(?:json|ya?ml|properties|ts|js|xlf|xliff|resx)$|/messages(?:_\w+)?\.properties$", re.I)
+_TRANSLATION_RE = re.compile(r"(?:^|/)(?:i18n|l10n|locales?|lang|translations?)/.*\.(?:json|ya?ml|properties|ts|js|xlf|xliff|resx|pot?)$|/messages(?:_\w+)?\.properties$", re.I)
+
+
+# Couple de clés publié par la documentation d'AWS : masqué dans les textes, mais ce n'est le secret de personne.
+_AWS_DOC_KEY_RE = re.compile(r"AKIA[0-9A-Z]{9}EXAMPLE|wJalrXUtnFEMI/K7MDENG/bPxRfiCY(?:EXAMPLE)?KEY")
 
 
 def is_audit_test_path(rel_posix: str) -> bool:
@@ -947,9 +951,9 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
 
         # Détection de secrets (toujours masqués dans la sortie)
         if not is_test:
-            code_context = path.suffix.lower() in SOURCE_CODE_EXTENSIONS
+            code_context = path.suffix.lower() in SOURCE_CODE_EXTENSIONS or path.name in ("Fastfile", "Jenkinsfile")
             for idx, line in enumerate(lines, start=1):
-                red = redact_text(line, code_context=code_context)
+                red = redact_text(_AWS_DOC_KEY_RE.sub("", line), code_context=code_context)
                 if red.redaction_count > 0:
                     # Une valeur de repli n'est pas le secret de production : règle à part.
                     # Dans une documentation, elle n'est qu'un exemple.

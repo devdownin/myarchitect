@@ -1,7 +1,7 @@
 """Topologie de déploiement déclarée dans le dépôt : Kubernetes, Kustomize, Helm et Docker Compose.
 
-Lecture seule des manifestes, sans rendu ni accès à un cluster. Ce que le dépôt déclare est ``DECLARED`` ;
-les valeurs par défaut d'une charte Helm et les liens déduits d'un nom d'hôte sont ``INFERRED``.
+Lecture seule des manifestes, sans accès à un cluster. Ce que le dépôt déclare est ``DECLARED`` ; une charte Helm,
+rendue avec les seules valeurs du dépôt, et les liens déduits d'un nom d'hôte sont ``INFERRED``.
 Aucune valeur de secret ou de variable n'est conservée : seuls les noms le sont.
 """
 
@@ -11,11 +11,14 @@ from collections.abc import Iterator
 import copy
 from pathlib import Path, PurePosixPath
 import re
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
+from myarchitec.common.environments import ENVIRONMENTS, NOT_OPERATED, environment_of
 from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.repo_mcp.helm_render import WORKLOADS as WORKLOAD_KINDS
+from myarchitec.repo_mcp.helm_render import Release, chart_releases, is_subchart
 
 from .c4_builder import render_c4_mermaid, sanitize_mermaid_id, validate_mermaid_diagram
 from .models import (
@@ -32,12 +35,6 @@ from .models import (
 
 MAX_DIAGRAMS = 3
 MAX_NODES = 24
-WORKLOAD_KINDS = frozenset({"Deployment", "StatefulSet", "DaemonSet", "CronJob", "Job", "Rollout", "DeploymentConfig"})
-_ENVS = {
-    "dev": "dev", "development": "dev", "local": "local", "override": "local", "int": "int", "integration": "int",
-    "test": "test", "tests": "test", "qa": "qa", "uat": "uat", "recette": "recette", "staging": "staging", "stage": "staging",
-    "preprod": "preprod", "prod": "prod", "production": "prod", "demo": "demo", "ci": "ci", "devcontainer": "dev",
-}
 _IMAGE_ROLES = (
     ("database", re.compile(r"postgres|mysql|mariadb|mssql|sqlserver|oracle|mongo|redis|valkey|elasticsearch|opensearch"
                             r"|cassandra|couchdb|influxdb|timescale|cockroach|minio|memcached|clickhouse|azurite|sql-edge|database|-db$", re.I)),
@@ -90,15 +87,6 @@ def _list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def environment_of(rel: str) -> str | None:
-    """Environnement lu dans le chemin : ``overlays/prod``, ``values-staging.yaml``, ``docker-compose.dev.yml``."""
-    p = PurePosixPath(rel)
-    for word in reversed([w for part in (*p.parts[:-1], p.stem) for w in re.split(r"[-_.]", part.lower())]):
-        if word in _ENVS:
-            return _ENVS[word]
-    return None
-
-
 def _role(images: list[str], name: str) -> str:
     # Les deux derniers segments : « mssql/server » ne se reconnaît pas à « server » seul.
     repo = " ".join("/".join(re.sub(r"[@:][^/]*$", "", i).split("/")[-2:]) for i in images) or name
@@ -140,7 +128,9 @@ def _resources(res: Any) -> str | None:
 
 
 class _Scan:
-    def __init__(self) -> None:
+    def __init__(self, platform: Literal["kubernetes", "helm"] = "kubernetes") -> None:
+        self.platform = platform  # d'où viennent les manifestes Kubernetes lus
+        self.unjudged: set[int] = set()  # charges décrites, mais dont un environnement précise les valeurs
         self.workloads: list[RuntimeWorkload] = []
         self.exposures: list[RuntimeExposure] = []
         self.limits: list[str] = []
@@ -161,13 +151,13 @@ class _Scan:
                 self.kubernetes(_dict(item), rel, line, env)
             return
         name, ns, ref = str(meta.get("name") or "?"), meta.get("namespace"), f"{rel}:{line}"
-        env = env or (_ENVS.get(str(ns).lower()) if ns else None)
+        env = env or (ENVIRONMENTS.get(str(ns).lower()) if ns else None)
         if kind in WORKLOAD_KINDS:
             self._workload(kind, name, ns, spec, ref, env)
         elif kind == "Service":
             typ = str(spec.get("type") or "ClusterIP")
             ports = [f"{p.get('port')}→{p.get('targetPort') or p.get('port')}" for p in _list(spec.get("ports")) if isinstance(p, dict)]
-            exp = RuntimeExposure(name=name, kind=f"Service {typ}", platform="kubernetes", environment=env, namespace=ns, ports=ports,
+            exp = RuntimeExposure(name=name, kind=f"Service {typ}", platform=self.platform, environment=env, namespace=ns, ports=ports,
                                   external=typ in ("NodePort", "LoadBalancer"), evidence=ref)
             self.selectors[id(exp)] = {str(k): str(v) for k, v in _dict(spec.get("selector")).items()}
             self.exposures.append(exp)
@@ -180,11 +170,33 @@ class _Scan:
                     w.autoscaling = f"{spec.get('minReplicas') or 1} à {spec.get('maxReplicas')}"
         elif kind in ("NetworkPolicy", "CiliumNetworkPolicy"):
             self.policies.append(ref)
-        elif kind == "Secret":
+        elif kind == "Secret" and self.platform == "kubernetes":  # celui d'une charte vient de ses valeurs, ou se tire au hasard
             keys = sorted(k for block in ("data", "stringData") for k, v in _dict(doc.get(block)).items()
                           if v and "{{" not in str(v) and _SECRET_NAME_RE.search(str(k)))
             if keys:
                 self.literals.setdefault(ref, []).extend(f"{name}.{k}" for k in keys)
+
+    def release(self, release: Release, base: str) -> None:
+        """Manifestes d'une charte rendue. Les valeurs de ``values.yaml`` ne se jugent pas si un environnement les précise."""
+        own = _Scan("helm")
+        for rel, line, doc in sorted(release.rendered.docs, key=lambda d: d[2].get("kind") == "HorizontalPodAutoscaler"):
+            own.kubernetes(doc, base + rel, line, release.environment)
+        for w in own.workloads:
+            # Un espace de noms ne dit pas l'environnement d'une charte : la commande de déploiement peut en choisir un autre.
+            w.environment = release.environment
+        self.workloads += own.workloads
+        self.exposures += own.exposures
+        self.policies += own.policies
+        self.limits += own.limits
+        self.env |= own.env
+        self.labels |= own.labels
+        self.selectors |= own.selectors
+        if not release.judged:
+            self.unjudged |= {id(w) for w in own.workloads}
+            return
+        self.literals |= own.literals
+        self.privileged += own.privileged
+        self.no_tls += own.no_tls
 
     def _workload(self, kind: str, name: str, ns: Any, spec: dict[str, Any], ref: str, env: str | None) -> None:
         tpl = _dict(_dict(spec.get("jobTemplate")).get("spec")) if kind == "CronJob" else spec
@@ -220,7 +232,7 @@ class _Scan:
         volumes += [f"PVC {_dict(_dict(t).get('metadata')).get('name')}" for t in _list(spec.get("volumeClaimTemplates"))]
         first = containers[0]
         w = RuntimeWorkload(
-            name=name, kind=kind, platform="kubernetes", environment=env, namespace=ns, role=_role(images, name), images=images,
+            name=name, kind=kind, platform=self.platform, environment=env, namespace=ns, role=_role(images, name), images=images,
             replicas=spec.get("replicas") if isinstance(spec.get("replicas"), int) else None,
             schedule=str(spec["schedule"]) if spec.get("schedule") else None,
             ports=[str(p.get("containerPort")) for c in containers for p in _list(c.get("ports")) if isinstance(p, dict)],
@@ -228,7 +240,7 @@ class _Scan:
                                          ("startupProbe", "démarrage")) if first.get(key)],
             resources=_resources(first.get("resources")), secrets=sorted(str(s) for s in secrets if s),
             configs=sorted(str(s) for s in configs if s), service_account=pod.get("serviceAccountName") or None,
-            volumes=volumes, qualification=FactQualification.DECLARED, evidence=ref)
+            volumes=volumes, qualification=FactQualification.DECLARED if self.platform == "kubernetes" else FactQualification.INFERRED, evidence=ref)
         self.workloads.append(w)
         self.env[id(w)] = variables
         self.labels[id(w)] = {str(k): str(v) for k, v in _dict(_dict(pod_tpl.get("metadata")).get("labels")).items()}
@@ -241,7 +253,7 @@ class _Scan:
         backends = re.findall(r"'(?:serviceName|name)': '([\w.-]+)'", str(spec.get("rules")) + str(spec.get("defaultBackend"))
                               + str({"to": spec.get("to")}) + str(spec.get("routes")))
         tls = bool(spec.get("tls"))
-        self.exposures.append(RuntimeExposure(name=name, kind=kind, platform="kubernetes", environment=env, namespace=ns,
+        self.exposures.append(RuntimeExposure(name=name, kind=kind, platform=self.platform, environment=env, namespace=ns,
                                               hosts=list(dict.fromkeys(hosts)), tls=tls, external=True,
                                               targets=list(dict.fromkeys(backends)), evidence=ref))
         if not tls and kind in ("Ingress", "Route", "IngressRoute"):
@@ -410,8 +422,8 @@ def _near(w: RuntimeWorkload) -> tuple[int, int, str]:
 def _findings(scan: _Scan) -> list[RuntimeFinding]:
     """Constats d'exploitation. Compose, d'ordinaire un poste de développement, n'est pas jugé."""
     out: list[RuntimeFinding] = []
-    ops = [w for w in scan.workloads if w.platform != "compose" and w.environment not in ("dev", "local", "test", "ci")]
-    k8s = [w for w in ops if w.platform == "kubernetes" and w.kind not in ("Job", "CronJob")]
+    ops = [w for w in scan.workloads if w.platform != "compose" and w.environment not in NOT_OPERATED and id(w) not in scan.unjudged]
+    k8s = [w for w in ops if w.kind != "charte Helm" and w.kind not in ("Job", "CronJob")]
     apps = [w for w in k8s if w.role == "application"]
 
     def add(severity: str, title: str, items: list[tuple[str, str]], advice: str) -> None:
@@ -484,6 +496,8 @@ def _diagrams(topo: RuntimeTopology) -> list[C4DiagramSpec]:
             rels += [C4Relation(source_id=ids[w.name], target_id=ids[d.target], label="Utilise", status=d.qualification.value)  # type: ignore[arg-type]
                      for d in w.depends_on if d.target in ids]
         label = {"kubernetes": "Kubernetes", "helm": "Helm, valeurs par défaut", "compose": "Docker Compose"}[platform]
+        if env and platform == "helm":
+            label = "Helm"
         spec = C4DiagramSpec(level="deployment", title=f"Déploiement — {label}" + (f" ({env})" if env else ""), elements=els, relations=rels)
         spec.mermaid_code = render_c4_mermaid(spec)
         spec.syntax_errors = validate_mermaid_diagram(spec.mermaid_code)
@@ -531,23 +545,43 @@ def build_runtime_topology(root: Path) -> tuple[RuntimeTopology | None, list[C4D
     for doc, rel, line, env in late:
         scan.kubernetes(doc, rel, line, env)
     unrendered: list[str] = []
+    absent: list[str] = []
+    rendered: list[str] = []
     for c in sorted(charts):
-        base = "" if c == "." else f"{c}/"
-        if "/charts/" in f"/{base}" and any(c.startswith(f"{o}/") for o in charts if o != c) and f"{base}values.yaml" not in files:
+        if is_subchart(c, charts):
             continue
+        base = "" if c == "." else f"{c}/"
         chart = _load_one(files[f"{base}Chart.yaml"])
-        values_rel = next((f"{base}{n}" for n in ("values.yaml", "values.yml") if f"{base}{n}" in files), None)
-        values = _load_one(files[values_rel]) if values_rel else {}
-        if values_rel:
-            scan.helm(chart, values, None, f"{values_rel}:1")
-        for rel in sorted(files):
-            p = PurePosixPath(rel)
-            if p.parent.as_posix() == c and rel != values_rel and re.match(r"values[-_.]", p.name) and (env := environment_of(p.name)):
-                scan.helm(chart, _merge(values, _load_one(files[rel])), env, f"{rel}:1")
-        unrendered.append(str(chart.get("name") or c))
+        name = str(chart.get("name") or c)
+        releases = chart_releases(root / c)
+        missing = list(dict.fromkeys(x for r in releases for x in r.rendered.absent))
+        absent += [f"{x} ({name})" for x in missing]
+        lost = {base + f: why for r in releases for f, why in r.rendered.unread.items()}
+        imageless = any(not re.search(r"'image': '", str(d)) for r in releases for _f, _l, d in r.workloads())
+        if any(r.workloads() for r in releases) and not imageless:
+            for r in releases:
+                scan.release(r, base)
+            if lost:
+                scan.limits.append(f"Charte {name}, gabarit(s) non rendu(s) : " + " ; ".join(f"{f} ({why})" for f, why in sorted(lost.items())[:5]) + ".")
+            used = [r.values for r in releases if r.values]
+            rendered.append(f"{name} ({', '.join(used) or 'sans valeurs'})")
+            continue
+        # Aucune charge rendue : une charte sans gabarit, ou dont les gabarits viennent d'une dépendance. Restent ses valeurs.
+        if (root / c / "templates").is_dir() and not lost and not imageless and not missing:
+            continue
+        values = _load_one(files[f"{base}{releases[0].values}"]) if f"{base}{releases[0].values}" in files else {}
+        for r in releases:
+            if f"{base}{r.values}" in files:
+                scan.helm(chart, _merge(values, _load_one(files[base + r.values])) if r.environment else values, r.environment, f"{base}{r.values}:1")
+        unrendered.append(name)
+    if rendered:
+        scan.limits.append(f"Charte(s) Helm rendue(s) avec les seules valeurs du dépôt : {', '.join(rendered)}. "
+                           "Une valeur donnée au déploiement (`--set`, chaîne de livraison) n'est pas connue.")
     if unrendered:
         scan.limits.append(f"Charte(s) Helm non rendue(s) : {', '.join(unrendered)}. Seules leurs valeurs sont lues ; "
                            "une charge décrite uniquement par un gabarit manque.")
+    if absent:
+        scan.limits.append(f"Charte(s) dont dépend le déploiement, absentes du dépôt et non lues : {', '.join(absent)}.")
     for rel_dir, f in sorted(kustom.items()):
         k = _load_one(f)
         refs = {(Path(root) / rel_dir / str(r)).resolve() for r in [*_list(k.get("resources")), *_list(k.get("bases"))] if "://" not in str(r)}

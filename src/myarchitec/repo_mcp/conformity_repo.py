@@ -16,6 +16,8 @@ from myarchitec.common.dockerfiles import is_dev_dockerfile, is_dockerfile
 from myarchitec.common.exclusions import iter_audit_files
 
 from .conformity_gitlab import Pipeline, read_pipeline
+from .gitlab_neighbours import neighbour_reader
+from .helm_render import chart_releases, is_subchart
 from .db_access import _flatten
 from .heuristics import _without_comments, is_audit_test_path
 
@@ -82,8 +84,12 @@ class Step:
     # Étape sous condition, ou dont l'échec ne bloque rien : elle existe, mais ne contrôle pas chaque passage.
     optional: bool = False
     job: str = ""  # tâche GitLab
+    borrowed: str = ""  # fichier d'un autre projet GitLab qui écrit la tâche
 
     def site(self) -> Site:
+        if self.borrowed:
+            project = re.split(r"[@:]", self.borrowed, maxsplit=1)[0]
+            return self.file.site(rf"project[\"']?\s*:\s*[\"']?/?{re.escape(project)}\b") or self.file.site(r"^include\s*:") or self.file.at(1)
         if self.job:
             return self.file.site(rf"^[\"']?{re.escape(self.job)}[\"']?\s*:") or self.file.at(1)
         first = next((x.strip() for x in self.run.splitlines() if x.strip()), "")
@@ -111,8 +117,10 @@ _NODE_SERVER_RE = re.compile(r'"(?:express|fastify|koa|@nestjs/core|@hapi/hapi|@
 
 
 class Repo:
-    def __init__(self, root: Path, extra_excludes: Sequence[str] = ()) -> None:
+    def __init__(self, root: Path, extra_excludes: Sequence[str] = (), beside: Path | None = None) -> None:
+        """``beside`` : dépôt d'origine, quand ``root`` n'en est qu'une copie ; ses voisins complètent la CI GitLab."""
         self.root = root.resolve()
+        self.beside = beside or self.root
         self.files = [SourceFile(p.relative_to(self.root).as_posix(), p, p.read_text(encoding="utf-8", errors="replace"))
                       for p in iter_audit_files(self.root, extra_excludes=extra_excludes)]
         self.prod = [f for f in self.files if not is_audit_test_path(f.rel)]
@@ -219,7 +227,7 @@ class Repo:
     @cached_property
     def gitlab(self) -> Pipeline | None:
         by_rel = {f.rel: f.text for f in self.files}
-        return read_pipeline(by_rel.get)
+        return read_pipeline(by_rel.get, projects=neighbour_reader(self.beside))
 
     @cached_property
     def other_ci(self) -> list[str]:
@@ -249,7 +257,7 @@ class Repo:
                         optional = _optional(job) or _optional(s) or bool(re.search(r"\|\|\s*(?:true|:|exit 0|echo)\b", run))
                         out.append(Step(f, str(s.get("uses") or ""), run, options, events, optional))
         files = {f.rel: f for f in self.files}
-        out += [Step(files[j.path], "", j.run, {"kept": _kept(j.options)}, j.events, j.optional, j.name) for j in (self.gitlab.jobs if self.gitlab else [])]
+        out += [Step(files[j.path], "", j.run, {"kept": _kept(j.options)}, j.events, j.optional, j.name, j.borrowed) for j in (self.gitlab.jobs if self.gitlab else [])]
         return out
 
     def ci_paths(self) -> set[str]:
@@ -279,8 +287,11 @@ class Repo:
 
     @cached_property
     def _manifests(self) -> tuple[list[Workload], list[str]]:
-        found, unread = [], []
+        found, unread = self._charts
+        found, unread, rendered = [*found], [*unread], self._chart_folders
         for f in self.prod:
+            if any(f.rel.startswith(f"{c}templates/") or f.rel.startswith(f"{c}charts/") for c in rendered):
+                continue
             if f.suffix not in (".yml", ".yaml", ".tpl") or not re.search(r"^kind:\s*[\"']?(?:Deployment|StatefulSet|DaemonSet|List)\b", f.code, re.M):
                 continue
             docs = None if "{{" in f.code else self.yaml_docs(f)
@@ -296,6 +307,30 @@ class Repo:
                 line = next((i for i, x in enumerate(f.lines, 1) if re.match(rf"\s*name:\s*[\"']?{re.escape(name)}[\"']?\s*$", x)), 1)
                 found.append(Workload(f, line, name, [c for c in pod.get("containers") or [] if isinstance(c, dict)]))
         return found, unread
+
+    @cached_property
+    def _chart_folders(self) -> list[str]:
+        folders = {f.rel.rpartition("/")[0] or "." for f in self.prod if f.name == "Chart.yaml"}
+        return ["" if c == "." else f"{c}/" for c in sorted(folders) if not is_subchart(c, folders)]
+
+    @cached_property
+    def _charts(self) -> tuple[list[Workload], list[str]]:
+        """Charges des chartes Helm, rendues avec les valeurs de chaque environnement d'exploitation, sinon celles par défaut."""
+        found, unread, files = [], [], {f.rel: f for f in self.files}
+        for base in self._chart_folders:
+            for r in chart_releases(self.root / base):
+                if not r.judged:
+                    continue
+                for rel in r.rendered.unread:
+                    kinds = re.findall(r"^\s*kind:\s*[\"']?(\S+)", f.code if (f := files.get(base + rel)) else "", re.M)
+                    if not kinds or any(re.match(r"Deployment|StatefulSet|DaemonSet|List|\{\{", k) for k in kinds):
+                        unread.append(base + rel)
+                for rel, line, d in r.workloads():
+                    if d["kind"] in ("Deployment", "StatefulSet", "DaemonSet") and (f := files.get(base + rel)):
+                        pod = ((d.get("spec") or {}).get("template") or {}).get("spec") or {}
+                        name = str((d.get("metadata") or {}).get("name") or "?")
+                        found.append(Workload(f, line, name, [c for c in pod.get("containers") or [] if isinstance(c, dict)]))
+        return found, list(dict.fromkeys(unread))
 
     @property
     def workloads(self) -> list[Workload]:

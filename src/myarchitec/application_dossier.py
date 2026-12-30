@@ -324,6 +324,9 @@ def _doubts(view: dict[str, Any], notes: Sequence[CodeNote], story_missing: Sequ
     talking = {n for x in [*links, *view["outside"]] if x["kind"] in MESSAGES for n in (x["source"], x["target"])}
     if mute := [f"{p['name']} ({', '.join(p['brokers'])})" for p in view["parts"] if p.get("brokers") and p["name"] not in talking]:
         out.append(f"Une messagerie est configurée, mais aucun de ses messages n'a pu être relié à un autre composant : {_names(mute)}. Des échanges manquent peut-être au schéma.")
+    for p in view["parts"]:
+        if unread := p.get("unread_relays"):
+            out.append(f"{p['name']} relaie {_names(unread)} vers une adresse que son code calcule ou que le dépôt ne contient pas : le composant appelé n'est pas connu.")
     linked = {n for x in links for n in (x["source"], x["target"])}
     if alone := [p["name"] for p in view["parts"] if p["name"] not in linked and not INFRA_RE.search(p["name"])]:
         out.append(f"Aucun échange n'a été trouvé pour {_names(alone)}. Le lien peut passer par une configuration absente des dépôts.")

@@ -70,7 +70,7 @@ def _create_bare_remote_repo(base: Path) -> tuple[str, Path]:
         encoding="utf-8",
     )
     (src / "src" / "main" / "resources" / "application.yml").write_text(
-        "aws:\n  key: AKIAIOSFODNN7EXAMPLE\n",
+        "aws:\n  key: AKIAQ3EGRTVBHNMKLPZX\n",
         encoding="utf-8",
     )
     _git(src, "init")
@@ -129,7 +129,7 @@ def test_human_review_yaml_export_and_apply(tmp_path: Path) -> None:
                     "path": "src/main/resources/application.yml",
                     "start_line": 2,
                     "end_line": 2,
-                    "excerpt": "  key: AKIAIOSFODNN7EXAMPLE",
+                    "excerpt": "  key: AKIAQ3EGRTVBHNMKLPZX",
                 }
             ],
             "impact": "Compromission cloud.",

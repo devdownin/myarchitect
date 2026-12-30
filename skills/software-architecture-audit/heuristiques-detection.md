@@ -128,7 +128,7 @@ Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BA
 
 ## Preuves de conformité (`conformity`)
 
-L'audit conclut « conforme » seulement si **tous** les critères ci-dessous sont prouvés dans le dépôt et si aucun indice ne contredit l'exigence. Un critère non lu (gabarit Helm, serveur de configuration, inclusion GitLab d'un autre projet, CI autre que GitHub Actions et GitLab, langage non couvert) laisse l'exigence « non vérifiable », avec ce qui manque. La conclusion porte `origin="deterministic"` et reste à confirmer en revue. Dans un dépôt à plusieurs langages, chacun doit prouver le critère.
+L'audit conclut « conforme » seulement si **tous** les critères ci-dessous sont prouvés dans le dépôt et si aucun indice ne contredit l'exigence. Un critère non lu (gabarit Helm que l'outil ne rend pas, serveur de configuration, inclusion GitLab d'un projet qui n'est pas cloné à côté du dépôt, CI autre que GitHub Actions et GitLab, langage non couvert) laisse l'exigence « non vérifiable », avec ce qui manque. La conclusion porte `origin="deterministic"` et reste à confirmer en revue. Dans un dépôt à plusieurs langages, chacun doit prouver le critère.
 
 | Exigence | Critères, tous nécessaires | Portée |
 |---|---|---|
