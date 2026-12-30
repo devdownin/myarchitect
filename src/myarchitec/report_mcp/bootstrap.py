@@ -281,7 +281,7 @@ def _bootstrap_audit(
                     command=tex.get("command"),
                     executed=bool(tex.get("executed", False)),
                     exit_code=tex.get("exit_code"),
-                    notes="fallback Python" if tex.get("fallback_used") else None,
+                    notes="fallback Python" if tex.get("fallback_used") else tex.get("note"),
                 )
             )
         arch_rules_results = execute_architecture_rules(

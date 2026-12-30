@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import shutil
 import subprocess
 import time
 from typing import Any
 
-from myarchitec.common.redaction import redact_text
+from myarchitec.common.redaction import mask_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
 KNOWN_TOOLS: tuple[tuple[str, tuple[str, ...], str], ...] = (
@@ -98,6 +99,44 @@ def list_tools_status(
     }
 
 
+def _redact_json(node: Any) -> Any:
+    if isinstance(node, str):
+        return redact_text(node).text
+    if isinstance(node, list):
+        return [_redact_json(item) for item in node]
+    if isinstance(node, dict):
+        # La clé dit parfois seule qu'une valeur est un secret : `{"password": "…"}`.
+        return {
+            k: mask_secret(v) if isinstance(v, str) and (safe := redact_text(v).text) == v and redact_text(f'"{k}": "{v}"').redaction_count
+            else safe if isinstance(v, str) else _redact_json(v)
+            for k, v in node.items()
+        }
+    return node
+
+
+def redact_output(text: str) -> str:
+    """Masque les secrets d'une sortie d'outil. Une sortie JSON le reste.
+
+    Masquée comme du texte, `\\"password=…\\"` perd l'échappement de son guillemet : le JSON devient illisible et tous les
+    résultats du scanner disparaissent.
+    """
+    safe = redact_text(text).text
+    if safe == text or not text.lstrip().startswith(("{", "[")):
+        return safe
+    try:
+        return json.dumps(_redact_json(json.loads(text)), indent=2, ensure_ascii=False)
+    except json.JSONDecodeError:
+        pass
+    lines = []
+    for line in text.splitlines():  # JSONL
+        try:
+            lines.append(json.dumps(_redact_json(json.loads(line)), ensure_ascii=False))
+        except json.JSONDecodeError:
+            lines.append(redact_text(line).text)
+    # Un secret peut courir sur plusieurs lignes d'un texte qui n'est pas du JSON.
+    return redact_text("\n".join(lines)).text if any(not ln.startswith(("{", "[")) for ln in lines if ln.strip()) else "\n".join(lines)
+
+
 def run_command_isolated(
     cmd: list[str],
     cwd: Path,
@@ -122,7 +161,7 @@ def run_command_isolated(
         return CommandExecution(
             command=cmd_str,
             exit_code=proc.returncode,
-            stdout=redact_text(proc.stdout or "").text,
+            stdout=redact_output(proc.stdout or ""),
             stderr=redact_text(proc.stderr or "").text,
             duration_ms=elapsed,
             timed_out=False,
@@ -134,7 +173,7 @@ def run_command_isolated(
         return CommandExecution(
             command=cmd_str,
             exit_code=124,
-            stdout=redact_text(stdout_raw).text,
+            stdout=redact_output(stdout_raw),
             stderr=redact_text(stderr_raw or f"Timeout après {timeout_sec}s").text,
             duration_ms=elapsed,
             timed_out=True,
@@ -147,6 +186,6 @@ def save_tool_artifact(output_dir: Path, filename: str, content: str) -> Path:
     tools_dir = out / "evidence" / "tools"
     tools_dir.mkdir(parents=True, exist_ok=True)
     target = tools_dir / filename
-    safe_content = redact_text(content).text
+    safe_content = redact_output(content)
     target.write_text(safe_content, encoding="utf-8")
     return target

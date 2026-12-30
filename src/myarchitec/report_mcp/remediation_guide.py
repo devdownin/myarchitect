@@ -290,6 +290,12 @@ GUIDES: dict[str, Guide] = {
     "TOOL-DOCKER": Guide("conteneurs", "Corriger les écarts du Dockerfile",
                          "L'image est plus lourde, moins reproductible ou plus exposée que nécessaire.",
                          "Appliquer la règle citée par hadolint."),
+    "TOOL-CONFIG": Guide("conteneurs", "Corriger la configuration des conteneurs",
+                         "Le conteneur a plus de droits que nécessaire, ou rien ne borne ce qu'il consomme.",
+                         "Appliquer la règle citée par Trivy, ou l'écarter dans `.trivyignore` avec sa raison.", days=(0.5, 2)),
+    "TOOL-CLOUD": Guide("intrusion", "Resserrer la configuration de l'infrastructure",
+                        "Une ressource est plus ouverte ou moins protégée que nécessaire.",
+                        "Limiter les adresses et les droits, chiffrer, ou écarter la règle dans `.trivyignore` avec sa raison.", days=(0.5, 2)),
 }
 GUIDES["AST-EMPTY-CATCH"] = GUIDES["JAVA-008"]
 GUIDES["AST-ASYNC-ANTIPATTERN"] = GUIDES["DOTNET-002"]
@@ -316,6 +322,16 @@ def guide_for(rule_id: str, *, flow: bool = False) -> Guide | None:
         return GUIDES["SEC-001"]
     if rule_id.startswith(("TRIVY:vuln:", "OSV-SCANNER:vuln:")):
         return GUIDES["TOOL-VULN"]
+    if rule_id.startswith("TRIVY:fuite:"):
+        return GUIDES["SEC-001"]
+    if rule_id.startswith("TRIVY:repli:"):
+        return GUIDES["SEC-002"]
+    if rule_id.startswith("TRIVY:config:STD-019:"):
+        return GUIDES["CONTAINER-003"]
+    if rule_id.startswith("TRIVY:config:STD-020:"):
+        return GUIDES["TOOL-CLOUD"]
+    if rule_id.startswith("TRIVY:config:"):
+        return GUIDES["TOOL-CONFIG"]
     if rule_id.startswith("HADOLINT:"):
         return GUIDES["TOOL-DOCKER"]
     return GUIDES.get(rule_id)

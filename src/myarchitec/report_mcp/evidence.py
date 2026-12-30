@@ -12,7 +12,7 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root
 from myarchitec.common.models import EvidenceRecord, EvidenceType
 from myarchitec.common.pagination import paginate_items
-from myarchitec.common.redaction import redact_text
+from myarchitec.common.redaction import HIDDEN_VALUE, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
 from .spec_registry import find_spec_registry, load_spec_registry
@@ -66,6 +66,7 @@ def verify_source_slice(
                 {"path": rel_path, "start_line": start_line, "end_line": effective_end, "total_lines": len(lines)},
             )
         if excerpt is not None:
+            excerpt = excerpt.split(HIDDEN_VALUE)[0]  # la valeur masquée n'est pas comparée, ce qui la précède l'est
             actual_slice = "\n".join(lines[start_line - 1 : effective_end])
             redacted_actual = redact_text(actual_slice).text
             redacted_expected = redact_text(excerpt).text
