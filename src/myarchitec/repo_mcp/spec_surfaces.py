@@ -39,8 +39,6 @@ from .kafka_topics import (
     extract_properties_topics,
     extract_yaml_groups,
     extract_yaml_topics,
-    listener_group,
-    listener_group_constant,
     listener_message_type,
     is_application_config,
     resolve_code_topics,
@@ -50,6 +48,25 @@ from .csharp_events import CONSUMER_KIND, extract_csharp_events
 from .csharp_routes import conventional_route, extract_minimal_api, is_action, resolve_mounts
 from .db_access import is_test_path
 from .jaxrs import extract_jaxrs_endpoints
+from .kafka_config import (
+    default_destinations,
+    drop_other_binders,
+    extract_binders,
+    extract_config_values,
+    link_config_values,
+    prefer_base_profile,
+    resolve_bridges,
+    resolve_channels,
+)
+from .kafka_frameworks import (
+    annotation_body,
+    extract_class_listeners,
+    extract_dotnet_kafka_buses,
+    extract_micronaut_kafka,
+    extract_reactive_channels,
+    extract_stream_bridge,
+    listener_details,
+)
 from .python_routes import PythonRoutes
 from .topology import discover_project_topology
 
@@ -86,7 +103,6 @@ SQL_CREATE_TABLE_RE = re.compile(
     r"""CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"'\[]?([A-Za-z_][A-Za-z0-9_.]*)[`"'\]]?""",
     re.IGNORECASE,
 )
-KAFKA_TOPIC_ANN_RE = re.compile(r"""@KafkaListener\s*\(([^)]+)\)""", re.DOTALL)
 SCHEDULED_RE = re.compile(r"""@(Scheduled|Async)\s*(?:\(([^)]*)\))?""")
 CONST_LIMIT_RE = re.compile(
     r"""\b((?:MAX|MIN|DEFAULT|HARD_MAX|LIMIT|TIMEOUT|RETENTION)_[A-Z0-9_]+)\s*=\s*([^;,\n]{1,40})"""
@@ -579,8 +595,8 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                 }
                             )
 
-                        m_kafka = KAFKA_TOPIC_ANN_RE.search(m_mods)
-                        if m_kafka:
+                        listener = annotation_body(m_mods, "KafkaListener") if "@KafkaListener" in m_mods else None
+                        if listener:
                             buckets["messaging_and_events"].append(
                                 {
                                     "kind": "kafka_listener",
@@ -589,18 +605,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                     "start_line": ms,
                                     "end_line": min(me, ms + 5),
                                     "details": {
-                                        "annotation": redact_text(m_kafka.group(1)).text[:120],
-                                        # Lu sur l'annotation entière : la coupe à 120 caractères le perdrait.
-                                        **(
-                                            {"group_id": g}
-                                            if (g := listener_group(m_kafka.group(1)))
-                                            else {}
-                                        ),
-                                        **(
-                                            {"group_constant": gc}
-                                            if (gc := listener_group_constant(m_kafka.group(1)))
-                                            else {}
-                                        ),
+                                        **listener_details(listener),
                                         **(
                                             {"message_type": t}
                                             if (t := listener_message_type(text, ms))
@@ -684,6 +689,10 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
         if "@Bean" in text:
             buckets["messaging_and_events"].extend(extract_function_beans(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_legacy_bindings(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_class_listeners(text, rel))
+        buckets["messaging_and_events"].extend(extract_stream_bridge(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_micronaut_kafka(text, rel))
+        buckets["messaging_and_events"].extend(extract_reactive_channels(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1
@@ -918,6 +927,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
             }
         )
     buckets["messaging_and_events"].extend(extract_csharp_kafka(text, path.stem, rel))
+    buckets["messaging_and_events"].extend(extract_dotnet_kafka_buses(text, path.stem, rel))
     buckets["messaging_and_events"].extend(extract_csharp_options_bindings(text, path.stem, rel))
 
 
@@ -1041,11 +1051,13 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
         if path.suffix.lower() == ".properties":
             buckets["messaging_and_events"].extend(extract_properties_topics(text, rel))
             buckets["messaging_and_events"].extend(extract_properties_groups(text, rel))
+            buckets["messaging_and_events"].extend(extract_config_values(text, rel, properties=True))
             buckets["messaging_and_events"].extend(extract_function_definitions(text, rel, properties=True))
             buckets["config_properties"].extend(_properties_root_sections(text, rel))
             return
         buckets["messaging_and_events"].extend(extract_yaml_topics(text, rel))
         buckets["messaging_and_events"].extend(extract_yaml_groups(text, rel))
+        buckets["messaging_and_events"].extend(extract_config_values(text, rel))
         buckets["messaging_and_events"].extend(extract_function_definitions(text, rel))
 
     if low.startswith("application") and path.suffix.lower() in (".yml", ".yaml"):
@@ -1198,6 +1210,8 @@ def _scan_root(
             settings = f.read_text(encoding="utf-8-sig", errors="replace")
             buckets["messaging_and_events"].extend(extract_yaml_topics(settings, rel_prefixed))
             buckets["messaging_and_events"].extend(extract_yaml_groups(settings, rel_prefixed))
+            buckets["messaging_and_events"].extend(extract_config_values(settings, rel_prefixed))
+        buckets["messaging_and_events"].extend(extract_binders(f, rel_prefixed))
         if on_file is not None:
             on_file(f, rel, rel_prefixed, rel_service[rel_prefixed])
     # Le préfixe d'une route peut être posé dans un autre fichier : il faut avoir tout lu.
@@ -1273,7 +1287,11 @@ def resolve_messaging(buckets: dict[str, list[dict[str, Any]]], constants: Any =
     """
     events = buckets["messaging_and_events"]
     resolve_csharp_options(events, constants)
-    events = buckets["messaging_and_events"] = [e for e in events if e.get("kind") != "cs_options_binding"]
+    events = [e for e in events if e.get("kind") != "cs_options_binding"]
+    events += default_destinations(events)
+    events = drop_other_binders(resolve_channels(events, [e for e in events if e.get("kind") == "kafka_config_value"]))
+    events = buckets["messaging_and_events"] = prefer_base_profile(link_config_values(events))
+    resolve_bridges(events)
     by_path = {e["path"]: e.get("service", "") for e in events}
     resolve_code_topics(events, lambda p: by_path.get(p, ""))
 

@@ -8,6 +8,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **Kafka : Quarkus, Micronaut, MassTransit et KafkaFlow** entrent dans la carte des flux, avec leurs groupes de lecture.
 - **DAT : les schémas C4 de l'équipe sont repris.** Ceux écrits en Mermaid ou en C4-PlantUML dans la documentation figurent au chapitre 5, avec leur source et leurs descriptions.
 - **Spécifications : le score de l'audit suit la règle de l'audit.** Sous le seuil de couverture, elles écrivent « score non significatif » au lieu d'un chiffre.
 - **Cas d'usage nommés par une action.** « Lancer « audit » (POST /api/audit/start) » au lieu de la route seule ; la description d'un outil MCP est lue même sur plusieurs lignes, et coupée à la première phrase.
@@ -52,6 +53,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Paramétrage des clients Kafka** : une même liste de valeurs par défaut n'est écrite qu'une fois.
 
 ### Corrigé
+- **Kafka : des producteurs et des consommateurs manquaient au graphe sans être signalés.** Sont lus maintenant : `@KafkaListener` posé sur une classe ou par partitions, en-tête `KafkaHeaders.TOPIC`, topic par défaut, `StreamBridge`, constantes de Kafka Streams, `global using Confluent.Kafka`, champs et variables C#, collections `["a", "b"]`, variables Python. La clé de configuration n'a plus besoin de contenir « topic », et une valeur de profil ne rend plus le nom ambigu. Un binding RabbitMQ n'est plus pris pour un topic.
 - **Trivy : un dépôt Maven qui refuse une requête (429, réseau fermé) faisait perdre toute l'analyse.** Elle est relancée sans accès à ces dépôts, et les limites le disent.
 - **Scanners : une ligne contenant un secret entre guillemets pouvait rendre la sortie JSON illisible**, et tous les résultats disparaissaient sans message. Le masquage se fait maintenant valeur par valeur.
 - **gitleaks et trufflehog : la preuve d'un secret reprenait la ligne du fichier**, donc la valeur quand sa forme n'était pas connue de l'outil. Elle s'arrête maintenant avant la valeur.
