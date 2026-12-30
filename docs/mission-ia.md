@@ -34,9 +34,10 @@ Relancer la même commande reprend là où la mission s'est arrêtée. Une missi
 1. **Analyse** du dépôt, sans modèle.
 2. **Lecture du code** : le plan de [`lecture-du-code.md`](lecture-du-code.md), quatre sujets à la fois, avec les défauts que ces lignes montrent.
 3. **Contre-vérification des risques**, au fil de la lecture : chaque défaut signalé revient à un modèle chargé de le réfuter.
-4. **Relecture de l'audit** : constats, puis exigences sans preuve, comme dans [`instruction-audit.md`](instruction-audit.md).
+4. **Relecture de l'audit** : constats, puis exigences sans preuve, comme dans [`instruction-audit.md`](instruction-audit.md). Chaque exigence bloquante a son enquête à elle ; les autres passent par trois.
 5. **Récit** de l'application.
-6. **Documents** régénérés, sans modèle.
+6. **Test des documents** par des questions (voir plus bas).
+7. **Documents** régénérés, sans modèle.
 
 Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa réponse, deux fois au plus par étape : Argos Architect fait la recherche et montre le résultat.
 
@@ -61,6 +62,24 @@ Une fausse alerte coûte plus cher qu'elle ne rapporte. Le contradicteur voit le
 Une personne a le dernier mot : `myarchitec notes --out DOSSIER --validate ID --author NOM` remet un risque réfuté dans les documents, et un risque déjà tranché n'est plus discuté.
 
 Sans `--ai-challenger`, c'est le même modèle, sans le souvenir de sa première lecture : il peut refaire la même erreur. `mission.md` nomme le modèle qui a rendu chaque avis. Avec Argos Supervisor, un autre modèle est pris s'il en a un.
+
+## Enquête par exigence
+
+Pour chaque exigence sans preuve, Argos Architect cherche d'abord lui-même une dizaine d'indices, montre les lignes trouvées et nomme les textes absents. Le modèle part de là, lit les passages, puis conclut.
+
+Proposer « conforme » demande d'avoir aussi cherché ce qui ferait exception. Le statut reste une proposition, à confirmer par une personne.
+
+## Test des documents
+
+Un document juste peut rester inutile. La mission le vérifie pour le DAA et le DAT :
+
+1. un modèle tire huit questions du code, chacune avec sa réponse, trois réponses fausses et une preuve contrôlée ;
+2. un lecteur neuf y répond avec le seul document, en citant le passage ;
+3. Argos Architect corrige lui-même : bon choix, et passage présent dans le document.
+
+Une réponse manquée devient une lecture ordinaire, et entre dans le document à la génération suivante. `mission.md` donne le taux d'avant ces ajouts, et la liste des questions manquées. Repère : 80 %.
+
+Le DEX n'est pas testé : ce qui lui manque vient des personnes, pas du code. Si rien n'a changé depuis le dernier test, il n'est pas refait.
 
 ## Budget
 
@@ -88,6 +107,14 @@ python -m myarchitec.mission_eval --from resultat.json --challenge AUTRE_MODELE 
 ```
 
 Le contradicteur reçoit les risques trouvés, plus une fausse alerte écrite d'avance pour chacun des 10 pièges. La commande dit combien de fausses alertes il réfute, et surtout combien de vrais défauts il réfute à tort.
+
+L'enquête par exigence a son propre jeu, 12 petits dépôts :
+
+```bash
+python -m myarchitec.requirement_eval --model MODELE --out resultat-exigences.json
+```
+
+Il compte à part l'erreur grave : « conforme » là où une ligne montre le contraire.
 
 Limites : ces codes sont courts et tiennent dans un seul fichier. Une bonne note ne prouve pas la même qualité sur un grand dépôt.
 

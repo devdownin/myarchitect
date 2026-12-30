@@ -218,7 +218,7 @@ def _squash(text: str) -> str:
     return " ".join(text.split())
 
 
-def _note_id(kind: str, subject: str) -> str:
+def note_id(kind: str, subject: str) -> str:
     """Stable pour un même sujet : une nouvelle lecture remplace la précédente."""
     return f"N-{kind.upper()}-{hashlib.sha256(_squash(subject).casefold().encode('utf-8')).hexdigest()[:8]}"
 
@@ -262,7 +262,7 @@ def check_note(raw: dict[str, Any], read: Reader, *, reader: str = "", today: da
     _check_shape(note, [text for _ref, _digest_, text in found])
     if leak := contains_unredacted_secret(" ".join([note.subject, note.statement, note.quote, note.preconditions, note.errors, note.postconditions, *note.steps, *note.covers])):
         raise ValueError(f"secret en clair ({', '.join(leak)}) : le décrire sans le citer")
-    return note.model_copy(update={"id": _note_id(note.kind, note.subject), "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "quote": quote,
+    return note.model_copy(update={"id": note_id(note.kind, note.subject), "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "quote": quote,
                                    "reader": " ".join(reader.split())[:80], "recorded_on": (today or date.today()).isoformat()})
 
 
@@ -303,7 +303,7 @@ def record_notes(folder: str | Path, raws: Sequence[dict[str, Any]], read: Reade
                 if note.covers[0] not in (tables or {}):
                     raise ValueError(f"tableau `{note.covers[0]}` inconnu ; " + (f"attendu : {', '.join(tables)}" if tables else "générer d'abord le DAA dans ce dossier"))
                 # Un tableau, une phrase : l'identifiant suit le tableau, pas le titre que l'agent lui donne.
-                note = note.model_copy(update={"about": (tables or {})[note.covers[0]], "id": _note_id(note.kind, note.covers[0])})
+                note = note.model_copy(update={"about": (tables or {})[note.covers[0]], "id": note_id(note.kind, note.covers[0])})
             old = book.get(note.id)
             if old and old.review == "rejected" and old.digests == note.digests:
                 raise ValueError(f"{old.reviewer or 'un relecteur'} a rejeté cette lecture, et le code n'a pas changé depuis")
@@ -505,5 +505,5 @@ def render_notes(notes: Sequence[CodeNote], kinds: Sequence[str], *, level: int 
     return out
 
 
-__all__ = ["CONCEPTS", "DOCUMENT_KINDS", "KIND_TITLES", "NOTES_FILENAME", "QUALITIES", "READ_FIRST", "CodeNote", "check_note", "current_notes", "find_note", "folder_notes", "level_of", "load_notes", "notes_banner", "notes_table",
+__all__ = ["CONCEPTS", "DOCUMENT_KINDS", "KIND_TITLES", "NOTES_FILENAME", "QUALITIES", "READ_FIRST", "CodeNote", "check_note", "current_notes", "find_note", "folder_notes", "level_of", "load_notes", "note_id", "notes_banner", "notes_table",
            "overlaps", "parse_ref", "record_notes", "render_notes", "review_notes", "save_notes", "stale_line", "trust_of"]

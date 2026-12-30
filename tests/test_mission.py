@@ -362,3 +362,112 @@ def test_the_challenger_is_another_engine(shop: tuple[Path, Path]) -> None:
 
     done = run_with_engine(str(repo), out, reader, challenger=challenger)
     assert done["status"] == "done" and len(seen) == 1 and done["progress"]["risks"]["refuted"] == 1
+
+
+def test_what_is_accepted_at_the_second_try_is_not_set_aside(shop: tuple[Path, Path]) -> None:
+    _, out = shop
+    step, key = _to_challenge(*shop)
+    m.submit_mission_step(out, step["step_id"], {"challenges": [{"id": key, **_objection(quote="synchronized (verrou) {")}]}, usage=USAGE)
+    step = m.next_mission_step(out)
+    assert m.submit_mission_step(out, step["step_id"], {"challenges": [{"id": key, **_objection()}]}, usage=USAGE)["accepted"] == [key]
+    assert not [a for a in m.mission_status(out)["set_aside"] if a["phase"] == "challenge"]
+
+
+def test_each_blocking_requirement_has_its_own_search_done_beforehand(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    asked: list[tuple[list[str], str]] = []
+
+    def engine(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        if "examinations" in schema["properties"] and "evidence_found" in schema["properties"]["examinations"]["items"]["properties"]["verdict"]["enum"]:
+            asked.append((re.findall(r'"id": "(.*?)"', prompt), prompt))
+        return Reply({}, USAGE)
+
+    run_with_engine(str(repo), out, engine)
+    gates = {c["req_id"]: c["gate"] for c in json.loads((out / "audit-results.json").read_text(encoding="utf-8"))["compliance_matrix"]}
+    for ids, prompt in asked:
+        assert len(ids) == 1 or all(gates[i] != "blocking_cat" for i in ids)
+        assert all(f"### {i}\n" in prompt for i in ids)
+    state = next(p for ids, p in asked if ids == ["STD-018"])
+    assert f"{APP}:8: private final AtomicLong id" in state and "« preStop »" in state.partition("Absents du dépôt")[2].partition("\n")[0]
+
+
+def _asked(i: int, **changes: Any) -> dict[str, Any]:
+    note = {"kind": "data", "subject": f"Numéro de commande {i}", "statement": f"Lecture {i} : le numéro vient d'un compteur gardé en mémoire.", "evidence": [f"{APP}:12"],
+            "quote": "order.setId(id.incrementAndGet());", "certainty": "fact"}
+    return {"question": f"D'où vient le numéro d'une commande, cas {i} ?", "right": f"D'un compteur en mémoire {i}", "wrong": [f"De la base {i}", f"Du client {i}", f"De Kafka {i}"], "note": note, **changes}
+
+
+def _reader(out: Path, answer: Any, seen: list[str]) -> Any:
+    """Ne traite que le test des documents ; le reste est laissé sans réponse."""
+    def engine(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        if "questions" in schema["properties"]:
+            return Reply({"questions": [_asked(i) for i in range(6)]} if "applicative" in prompt.partition("## Matière")[0] else {}, USAGE)
+        if "answers" in schema["properties"]:
+            seen.append(prompt)
+            return Reply({"answers": [answer(q) for q in json.loads((out / "mission.json").read_text(encoding="utf-8"))["exam"]["daa"]["questions"]]}, USAGE)
+        return Reply({}, USAGE)
+    return engine
+
+
+@pytest.fixture()
+def with_daa(shop: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, list[str]]:
+    from myarchitec import cli
+
+    repo, out = shop
+    first, runs = cli.run_analyze, []
+
+    def generate(source: str, *, output_dir: Path, **options: Any) -> dict[str, Any]:
+        runs.append(source)
+        first(source, output_dir=output_dir, **options)
+        (output_dir / "daa").mkdir(exist_ok=True)
+        (output_dir / "daa" / "daa.md").write_text("| **Commande** | Son numéro vient d'un `compteur` gardé en mémoire. |\n", encoding="utf-8")
+        return {}
+
+    monkeypatch.setattr(cli, "run_analyze", generate)
+    return repo, out, runs
+
+
+def test_a_reader_sees_only_the_document_and_the_tool_marks(with_daa: tuple[Path, Path, list[str]]) -> None:
+    repo, out, runs = with_daa
+    seen: list[str] = []
+    quotes = ["Son numéro vient d'un compteur gardé en mémoire", "un passage que ce document ne contient pas"]
+
+    def answer(q: dict[str, Any]) -> dict[str, Any]:
+        i = int(q["question"][-3])
+        right = q["choices"].index(q["right"]) + 1
+        return {"id": q["id"], "choice": {4: 0, 5: right % 4 + 1}.get(i, right), "quote": quotes[i == 3]}
+
+    done = run_with_engine(str(repo), out, _reader(out, answer, seen))
+    assert len(seen) == 1 and "incrementAndGet" not in seen[0] and "Lecture 0" not in seen[0] and "`look`" not in seen[0]
+    exam = json.loads((out / "mission.json").read_text(encoding="utf-8"))["exam"]["daa"]
+    assert [exam["marks"][q["id"]] for q in exam["questions"]] == ["found", "found", "found", "unsupported", "absent", "wrong"]
+    assert done["progress"]["documents"] == [{"document": "daa", "tested": True, "found": 3, "questions": 6}, {"document": "dat", "tested": False, "found": 0, "questions": 0}]
+    # Les trois réponses manquantes entrent dans les documents, régénérés une dernière fois.
+    assert sorted(n.subject for n in load_notes(out)) == [f"Numéro de commande {i}" for i in (3, 4, 5)] and len(runs) == 3
+    report = (out / "mission.md").read_text(encoding="utf-8")
+    assert "3 sur 6 : sous le repère de 80 %" in report and "réponse fausse : D'où vient le numéro d'une commande, cas 5 ?" in report and "non testé" in report
+
+
+def test_a_document_that_answers_all_is_neither_rebuilt_nor_tested_twice(with_daa: tuple[Path, Path, list[str]]) -> None:
+    repo, out, runs = with_daa
+    seen: list[str] = []
+    engine = _reader(out, lambda q: {"id": q["id"], "choice": q["choices"].index(q["right"]) + 1, "quote": "Son numéro vient d'un compteur"}, seen)
+    run_with_engine(str(repo), out, engine)
+    assert len(runs) == 2 and not load_notes(out)
+    run_with_engine(str(repo), out, engine)
+    assert len(seen) == 1 and "6 sur 6 |" in (out / "mission.md").read_text(encoding="utf-8")
+
+
+def test_a_question_without_a_proven_answer_is_refused(tmp_path: Path) -> None:
+    from myarchitec.mission_exam import check_question, mark
+
+    read = {APP: CODE.encode()}.get
+    good = check_question(_asked(1), "daa", [], read, "essai")
+    for changes, why in (({"note": {**_asked(1)["note"], "quote": "une ligne inventée de toutes pièces"}}, "quote"), ({"wrong": ["a", "a", "b"]}, "différents"),
+                         ({"question": "D'un compteur en mémoire 1, est-ce vrai ?"}, "contient sa réponse"), ({"note": {**_asked(1)["note"], "kind": "purpose"}}, "note.kind")):
+        with pytest.raises(ValueError, match=why):
+            check_question(_asked(1, **changes), "daa", [], read, "essai")
+    with pytest.raises(ValueError, match="sans réponse"):
+        mark("texte", [good], [])
+    with pytest.raises(ValueError, match="sans réponse"):
+        mark("texte", [good], "n'importe quoi")
