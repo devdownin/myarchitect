@@ -189,6 +189,11 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["c4_container"] = by_level.get("container")
     data["c4_component"] = by_level.get("component")
 
+    data["documented"] = [{
+        "title": d.title, "source": d.source, "mermaid_code": d.mermaid_code,
+        "said": _sanitize_md_table_cells([{"name": e.name, "technology": e.technology or "–", "description": e.description} for e in d.elements if e.description]),
+    } for d in model.documented_diagrams]
+
     data["deployment_available"] = model.deployment is not None
     if model.deployment and model.deployment.success_metrics.success_rate_pct is not None:
         data["deployment_success_rate_label"] = f"{model.deployment.success_metrics.success_rate_pct:.1f} %"
@@ -262,7 +267,7 @@ def _render_offline_html(
 
     c4_svg_by_code = {
         d.mermaid_code.strip(): render_c4_svg(d)
-        for d in model.c4_diagrams
+        for d in (*model.c4_diagrams, *model.documented_diagrams)
         if d.mermaid_code.strip() and d.syntax_valid
     }
     qual_counts = (model.completeness.qualified_facts_by_status if model.completeness else {}) or {}

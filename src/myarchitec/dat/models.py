@@ -253,6 +253,7 @@ class C4DiagramSpec(DatBaseModel):
     syntax_valid: bool = True
     syntax_errors: list[str] = Field(default_factory=list)
     omitted_reason: str | None = None
+    source: str | None = None  # `fichier:ligne` d'un schéma écrit par l'équipe
 
 
 class RuntimeLink(DatBaseModel):
@@ -609,6 +610,7 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     dynamics: list[FlowScenario] = Field(default_factory=list)
     external_systems: list[ExternalSystem] = Field(default_factory=list)
     c4_diagrams: list[C4DiagramSpec] = Field(default_factory=list)
+    documented_diagrams: list[C4DiagramSpec] = Field(default_factory=list)
     security: SecurityPosture = Field(default_factory=SecurityPosture)
     kafka_clients: KafkaClientsPosture | None = None
     quality_dex: QualityDexPosture = Field(default_factory=QualityDexPosture)

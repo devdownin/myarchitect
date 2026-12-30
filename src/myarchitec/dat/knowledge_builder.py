@@ -49,6 +49,7 @@ from .code_reading import (
     strategy_facts,
     suggested_answers,
 )
+from .documented_c4 import documented_diagrams
 from .models import (
     DAT_GENERATOR_NAME,
     DAT_TEMPLATE_VERSION,
@@ -880,6 +881,8 @@ def build_architecture_knowledge(
             sec_surfaces = []
 
         runtime, runtime_diagrams = build_runtime_topology(root)
+        documented, documented_limits = documented_diagrams(root)
+        warnings += documented_limits
         support = [SupportedComponent(**row) for row in build_support_table(root)]
 
         # Identité déclarée (catalog-info.yaml) vs inférée
@@ -1384,6 +1387,7 @@ def build_architecture_knowledge(
             chapter_readings=chapter_readings(notes, block_names),
             reading=reading_state(notes, raw_containers),
             c4_diagrams=c4_diagrams,
+            documented_diagrams=documented,
             security=security,
             kafka_clients=_kafka_clients(kafka, root.name, resolved_cid),
             quality_dex=quality_dex,
