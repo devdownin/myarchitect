@@ -8,7 +8,7 @@ qui s'applique ; il n'est jamais appliqué, ni son test lancé.
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import date
 import difflib
 import hashlib
@@ -76,6 +76,7 @@ class Choice(_Text):
     why: str = Field(min_length=40, max_length=700)
     evidence: list[str] = Field(min_length=1, max_length=8)
     digests: list[str] = Field(default_factory=list)
+    since: str = ""  # premier commit connu des lignes citées
     author: str = ""
     verdict: Verdict | None = None
 
@@ -87,6 +88,7 @@ class Tradeoff(_Text):
     why: str = Field(min_length=40, max_length=600)
     evidence: list[str] = Field(min_length=1, max_length=8)
     digests: list[str] = Field(default_factory=list)
+    since: str = ""  # premier commit connu des lignes citées
 
 
 class Edit(BaseModel):
@@ -173,7 +175,7 @@ def was_judged(judgment: Judgment, basis: str) -> bool:
 
 
 def record_choices(folder: str | Path, choices: Sequence[Any], tradeoffs: Sequence[Any], read: Reader, *, known: Collection[str], basis: str, author: str = "",
-                   nothing: str = "") -> dict[str, Any]:
+                   nothing: str = "", since: Callable[[Sequence[str]], str] = lambda _refs: "") -> dict[str, Any]:
     """Remplace les propositions en attente. Ce qu'une personne a tranché reste, mot pour mot.
 
     ``basis`` : empreinte de ce que le modèle a jugé. Tant qu'une proposition refusée peut être corrigée, l'empreinte est
@@ -189,7 +191,7 @@ def record_choices(folder: str | Path, choices: Sequence[Any], tradeoffs: Sequen
     for raw in choices:
         about = str(raw.get("title") if isinstance(raw, dict) else raw)[:120]
         try:
-            c = Choice.model_validate(_given(raw, ("id", "digests", "author", "verdict")))
+            c = Choice.model_validate(_given(raw, ("id", "digests", "since", "author", "verdict")))
             if c.recommended > len(c.options):
                 raise ValueError(f"`recommended` : de 1 à {len(c.options)}")
             if len({o.name.casefold() for o in c.options}) < len(c.options):
@@ -205,12 +207,12 @@ def record_choices(folder: str | Path, choices: Sequence[Any], tradeoffs: Sequen
         except (ValueError, TypeError) as exc:
             refused.append({"about": about, "reason": _reasons(exc)})
             continue
-        fresh[key] = c.model_copy(update={"id": key, "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "author": " ".join(author.split())[:80]})
+        fresh[key] = c.model_copy(update={"id": key, "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "since": since(c.evidence), "author": " ".join(author.split())[:80]})
         accepted.append(key)
     for raw in tradeoffs:
         about = str(raw.get("decision") if isinstance(raw, dict) else raw)[:120]
         try:
-            t = Tradeoff.model_validate(_given(raw, ("digests",)))
+            t = Tradeoff.model_validate(_given(raw, ("digests", "since")))
             if odd := [q for q in (*t.favors, *t.hurts) if q not in QUALITIES]:
                 raise ValueError(f"attribut inconnu : {', '.join(odd)} ; attendu : {', '.join(QUALITIES)}")
             if set(t.favors) & set(t.hurts):
@@ -221,7 +223,7 @@ def record_choices(folder: str | Path, choices: Sequence[Any], tradeoffs: Sequen
         except (ValueError, TypeError) as exc:
             refused.append({"about": about, "reason": _reasons(exc)})
             continue
-        kept[t.decision] = t.model_copy(update={"evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found]})
+        kept[t.decision] = t.model_copy(update={"evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "since": since(t.evidence)})
         accepted.append(t.decision)
     said = len(nothing.split()) >= 5 and not choices and not refused
     if accepted or said or again:
@@ -508,6 +510,7 @@ def choices_markdown(judgment: Judgment, stale: Collection[str] = ()) -> str:
         if v := c.verdict:
             out += [f"**Retenu :** option {v.option}, par {v.by} le {v.on}." + (f" {v.reason}" if v.reason else ""), ""]
         out += [f"Traite {', '.join(f'`{a}`' for a in c.addresses)}. Preuves : {_refs(c.evidence, c.id in stale)}.", ""]
+        out += [f"Dans le code {c.since}.", ""] if c.since else []
     return "\n".join(out).rstrip()
 
 
@@ -515,7 +518,7 @@ def tradeoffs_markdown(judgment: Judgment, stale: Collection[str] = ()) -> str:
     if not judgment.tradeoffs:
         return ""
     return "\n".join(["### Compromis relevés", "", _PROPOSED, "", "| Décision | Favorise | Au détriment de | Pourquoi | Preuves |", "|---|---|---|---|---|",
-                      *(_row([f"**{t.decision}**", ", ".join(t.favors), ", ".join(t.hurts), t.why, _refs(t.evidence, t.decision in stale)]) for t in judgment.tradeoffs)])
+                      *(_row([f"**{t.decision}**", ", ".join(t.favors), ", ".join(t.hurts), t.why + (f" Dans le code {t.since}." if t.since else ""), _refs(t.evidence, t.decision in stale)]) for t in judgment.tradeoffs)])
 
 
 def fixes_markdown(judgment: Judgment, stale: Collection[str] = ()) -> str:

@@ -208,11 +208,11 @@ def test_the_dat_shows_what_waits_and_what_is_decided(repo: Path, tmp_path: Path
     assert len(got["accepted"]) == 2, got
     rid = next(a for a in got["accepted"] if "RISK" in a)
     j.record_fixes(out, [_fix(id=rid)], repo, source_reader(repo), titles={rid: "Numéros en double"})
-    key = _choices(repo, out, [_choice()], [TRADEOFF])["accepted"][0]
+    key = _choices(repo, out, [_choice()], [TRADEOFF], since=lambda refs: j.introduced(repo, refs))["accepted"][0]
     generate_dat(repo, out, formats=("md", "json"))
     text = (out / "dat.md").read_text(encoding="utf-8")
     assert "Choix d'architecture à trancher" in text and "Compromis relevés" in text and f"correctifs/{rid}.patch" in text
-    assert "**Dans le code :** depuis le 2024-03-02" in text
+    assert "**Dans le code :** depuis le 2024-03-02" in text and text.count("Dans le code depuis le 2024-03-02") == 2
     j.decide(out, key, 1, "Ada")
     review_notes(out, {rid}, "rejected", "Ada")
     generate_dat(repo, out, formats=("md", "json"))

@@ -96,7 +96,9 @@ git apply DOSSIER/correctifs/N-RISK-1a2b3c4d.patch          # depuis la racine d
 
 Un choix tranché devient une décision validée du DAT (`ADR-OPT-…`) et n'est plus reposé.
 
-**Histoire des décisions.** Pour une décision retrouvée dans le code, le DAT donne le premier commit connu des lignes citées. Les messages de commit sont aussi montrés au modèle, qui peut y trouver la raison du choix. Noms et adresses n'y figurent pas. Un dépôt distant est lu à son dernier commit : il n'a pas d'histoire.
+**Histoire des décisions.** Pour une décision retrouvée dans le code, un choix ou un compromis, le DAT donne le premier commit connu des lignes citées. Les messages de commit sont aussi montrés au modèle, qui peut y trouver la raison du choix. Noms et adresses n'y figurent pas. Un dépôt distant est lu à son dernier commit : il n'a pas d'histoire.
+
+Essai du 30 décembre 2026 sur KafkaExplorer (4,52 $, 53 min, claude-opus-5-5) : 3 choix fondés sur des lignes exactes, 6 compromis, 1 correctif sur 5 problèmes retenus. Son test échoue sans le correctif et passe avec, exécuté à part sur la classe corrigée. Deux des choix oubliaient une nuance du code (commentaire qui justifie l'exception, copie gardée en mémoire) : la consigne a été précisée depuis, sans nouvel essai. Faute de budget, 52 points d'audit et le test du DAT n'ont pas été faits.
 
 ## Test des documents
 

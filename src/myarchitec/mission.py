@@ -17,7 +17,7 @@ from typing import Any
 from uuid import uuid4
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
-from myarchitec.common.architecture_judgment import (MAX_CHANGED, MAX_CHOICES, MAX_FILES, MAX_TRADEOFFS, PATCHES_DIR, Fix, choices_basis, fix_is_current, history, load_judgment, patch_name, record_choices, record_fixes, was_judged,
+from myarchitec.common.architecture_judgment import (MAX_CHANGED, MAX_CHOICES, MAX_FILES, MAX_TRADEOFFS, PATCHES_DIR, Fix, choices_basis, fix_is_current, history, introduced, load_judgment, patch_name, record_choices, record_fixes, was_judged,
                                                      write_patches)
 from myarchitec.common.code_notes import KIND_TITLES, QUALITIES, CodeNote, current_notes, dismissed, load_notes, note_id, parse_ref, record_challenges, record_notes, without_dismissed
 from myarchitec.common.errors import AuditError, ErrorCode
@@ -510,6 +510,8 @@ def _options_step(root: Path, folder: Path, rows: Sequence[dict[str, Any]], them
     task = ("Porte un jugement d'architecte sur ce dépôt, à partir des risques et des décisions ci-dessous.\n"
             f"1. `choices` : {MAX_CHOICES} au plus, les choix d'architecture que ces problèmes rendent nécessaires. Regroupe les problèmes qui ont une même cause : le choix traite la cause, "
             "`problem` la nomme, `addresses` liste les identifiants qu'il règle. Une correction de quelques lignes n'est pas un choix : laisse-la de côté.\n"
+            "Avant d'écrire qu'une donnée est perdue ou qu'un appelant est trompé, cherche avec `look` qui appelle ce code et ce qu'il garde ailleurs. "
+            "Si un commentaire justifie la situation actuelle, `problem` le dit, puis ce que cette raison laisse ouvert.\n"
             "Chaque choix a 2 à 4 `options` vraiment différentes et faisables ici, avec les techniques déjà présentes d'abord : `change` dit ce qui change dans ce code, "
             "`gains` et `costs` ce qu'on y gagne et perd, `effort` vaut `small`, `medium` ou `large`. `if_nothing` : ce qui arrive si rien ne change. `recommended` : le numéro de l'option "
             "conseillée, à partir de 1 ; `why` : la raison, et ce qui ferait changer d'avis. Une personne tranchera. N'affirme aucun volume, coût en argent ni besoin que le dépôt ne montre pas.\n"
@@ -554,13 +556,20 @@ def _fixes_step(root: Path, rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
             "schema": _object({"fixes": {"type": "array", "items": row}, "skip": _SKIP_SCHEMA, "look": _LOOK_SCHEMA})}
 
 
-def _past(state: dict[str, Any]) -> Callable[[set[str]], list[str]]:
-    """Les commits qui ont touché des fichiers. Un dépôt distant n'est lu qu'à son dernier commit : rien à montrer."""
+def _home(state: dict[str, Any]) -> tuple[Path, str | None] | None:
+    """Le dépôt local et son commit. Un dépôt distant n'est lu qu'à son dernier commit : il n'a pas d'histoire."""
     source = resolve_source(state["source"], ref=state["ref"])
-    if source.kind != SourceKind.GIT_LOCAL or not source.resolved_root:
-        return lambda _paths: []
-    home = Path(source.resolved_root)
-    return lambda paths: history(home, paths, source.commit)
+    return (Path(source.resolved_root), source.commit) if source.kind == SourceKind.GIT_LOCAL and source.resolved_root else None
+
+
+def _since(state: dict[str, Any]) -> Callable[[Sequence[str]], str]:
+    where = _home(state)
+    return (lambda refs: introduced(where[0], refs, where[1])) if where else lambda _refs: ""
+
+
+def _past(state: dict[str, Any]) -> Callable[[set[str]], list[str]]:
+    where = _home(state)
+    return (lambda paths: history(where[0], paths, where[1])) if where else lambda _paths: []
 
 
 def _questions_step(root: Path, state: dict[str, Any], folder: Path, doc: str) -> dict[str, Any]:
@@ -837,7 +846,7 @@ def _settle(state: dict[str, Any], keys: Sequence[str], accepted: Sequence[str],
 def _skipped(state: dict[str, Any], keys: Sequence[str], answer: dict[str, Any], why: str) -> None:
     for s in answer.get("skip") or []:
         if isinstance(s, dict) and (key := next((k for k in keys if _label(k) == s.get("subject")), None)):
-            state["items"].setdefault(key, {"attempts": 0})["aside"] = f"{why} : " + " ".join(str(s.get("reason") or "sans raison").split())[:300]
+            state["items"].setdefault(key, {"attempts": 0})["aside"] = f"{why} : " + " ".join(str(s.get("reason") or "sans raison").split())[:900]
 
 
 def _record(state: dict[str, Any], folder: Path, phase: str, keys: Sequence[str], answer: dict[str, Any], model: str) -> tuple[list[str], list[dict[str, str]]]:
@@ -880,7 +889,7 @@ def _record(state: dict[str, Any], folder: Path, phase: str, keys: Sequence[str]
         with IsolatedWorkspace(resolve_source(state["source"], ref=state["ref"])) as root:
             if phase == "options":
                 got = record_choices(folder, answer.get("choices") or [], answer.get("tradeoffs") or [], source_reader(Path(root)), known={x["id"] for x in problems},
-                                     basis=_basis(problems, _themes(folder)), author=model, nothing=str(answer.get("nothing") or ""))
+                                     basis=_basis(problems, _themes(folder)), author=model, nothing=str(answer.get("nothing") or ""), since=_since(state))
                 state["items"].setdefault("options:all", {"attempts": 0})["done"] = was_judged(load_judgment(folder), _basis(problems, _themes(folder)))
             else:
                 allowed = {k.partition(":")[2] for k in keys}
