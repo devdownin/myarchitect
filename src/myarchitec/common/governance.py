@@ -55,6 +55,16 @@ def _is_active_waiver(entry: Any) -> bool:
     return exp_date >= date.today()
 
 
+def _review_status(entry: Any) -> str:
+    review = entry.get("human_review") if isinstance(entry, dict) else getattr(entry, "human_review", None)
+    return str(_field(review, "status") or "").strip().lower() if review is not None else ""
+
+
+def _waiver_end(entry: Any) -> str:
+    review = entry.get("human_review") if isinstance(entry, dict) else getattr(entry, "human_review", None)
+    return str(_field(review, "waiver_expires_at") or "").strip()[:10] if review is not None else ""
+
+
 def is_open_finding(finding: Any) -> bool:
     """Un constat compte tant qu'il n'est ni contesté en revue, ni couvert par une dérogation encore valable."""
     review = finding.get("human_review") if isinstance(finding, dict) else getattr(finding, "human_review", None)
@@ -73,6 +83,18 @@ class CatVerdict:
     partial: list[Any] = field(default_factory=list)
     not_verifiable: list[Any] = field(default_factory=list)
     waived: list[Any] = field(default_factory=list)
+    # Conformités posées par l'outil et pas encore relues par une personne.
+    unconfirmed: list[Any] = field(default_factory=list)
+    # Dérogations actives sans date de fin : elles ne se terminent jamais d'elles-mêmes.
+    undated: list[Any] = field(default_factory=list)
+    # Dérogations dont la date est passée : l'exigence compte de nouveau avec son statut.
+    expired: list[Any] = field(default_factory=list)
+
+    def reserves(self) -> list[tuple[list[Any], str, str]]:
+        """Motifs de réserve non vides : exigences, libellé au singulier, libellé au pluriel."""
+        return [r for r in ((self.partial, "en partie satisfaite", "en partie satisfaites"),
+                            (self.unconfirmed, "conforme d'après l'outil, à confirmer", "conformes d'après l'outil, à confirmer"),
+                            (self.undated, "sous dérogation sans date de fin", "sous dérogation sans date de fin")) if r[0]]
 
 
 def compute_cat_verdict(compliance_matrix: Iterable[Any]) -> CatVerdict:
@@ -81,8 +103,9 @@ def compute_cat_verdict(compliance_matrix: Iterable[Any]) -> CatVerdict:
     - `NO-GO CAT` : au moins une exigence bloquante non conforme (hors dérogation active) ;
     - `NON STATUABLE CAT` : au moins une exigence bloquante non vérifiable (preuve manquante :
       on ne peut ni accorder ni refuser le Go), ou aucune exigence bloquante dans le référentiel actif ;
-    - `GO SOUS RÉSERVE CAT` : uniquement des écarts partiels sur les exigences bloquantes ;
-    - `GO CAT` : toutes les exigences bloquantes sont conformes, non applicables ou sous dérogation active.
+    - `GO SOUS RÉSERVE CAT` : il ne reste que des écarts partiels, des conformités posées par l'outil qu'aucune personne
+      n'a confirmées, ou des dérogations sans date de fin ;
+    - `GO CAT` : toutes les exigences bloquantes sont conformes, non applicables ou sous dérogation active et datée.
     """
     entries = [e for e in compliance_matrix if _field(e, "gate") == "blocking_cat"]
     waived = [e for e in entries if _is_active_waiver(e)]
@@ -91,11 +114,15 @@ def compute_cat_verdict(compliance_matrix: Iterable[Any]) -> CatVerdict:
     nc = [e for e in active_entries if _field(e, "status") == "non_compliant"]
     partial = [e for e in active_entries if _field(e, "status") == "partially_compliant"]
     nv = [e for e in active_entries if _field(e, "status") == "not_verifiable"]
+    unconfirmed = [e for e in active_entries if _field(e, "status") == "compliant" and _field(e, "origin") == "deterministic"
+                   and _review_status(e) in ("", "pending")]
+    undated = [e for e in waived if not _waiver_end(e)]
+    expired = [e for e in active_entries if _review_status(e) == "waived"]
     if nc:
         verdict = CAT_NO_GO
     elif nv or not entries:  # sans exigence bloquante examinée, rien ne fonde un Go
         verdict = CAT_UNDETERMINED
-    elif partial:
+    elif partial or unconfirmed or undated:
         verdict = CAT_GO_WITH_RESERVES
     else:
         verdict = CAT_GO
@@ -107,6 +134,9 @@ def compute_cat_verdict(compliance_matrix: Iterable[Any]) -> CatVerdict:
         partial=partial,
         not_verifiable=nv,
         waived=waived,
+        unconfirmed=unconfirmed,
+        undated=undated,
+        expired=expired,
     )
 
 
@@ -154,6 +184,12 @@ def cat_counts_text(cat: CatVerdict) -> str:
     )
     if cat.waived:
         base += f", {len(cat.waived)} dérogation(s) active(s)"
+        if cat.undated:
+            base += f" dont {len(cat.undated)} sans date de fin"
+    if cat.expired:
+        base += f", {len(cat.expired)} dérogation(s) expirée(s)"
+    if cat.unconfirmed:
+        base += f", {len(cat.unconfirmed)} conformité(s) automatique(s) à confirmer"
     return base
 
 

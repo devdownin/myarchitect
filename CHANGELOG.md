@@ -11,14 +11,25 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Preuves de conformité lues dans le dépôt.** L'audit sait conclure « conforme » pour 14 exigences de plus : domaine, injection, erreurs, validation et format des API, migrations, chaîne de livraison, sondes et ressources Kubernetes, tests. Chaque critère doit être prouvé par un emplacement cité ; un seul critère non lu, et l'exigence reste « non vérifiable ». La conclusion reste à confirmer en revue ; la contester la retire.
 - **Ces preuves se lisent en Java, en C# et en partie en Python, avec GitHub Actions ou GitLab CI.** Dans un dépôt à plusieurs langages, chaque critère doit être prouvé dans chacun. Une inclusion GitLab venue d'un autre projet, une tâche manuelle ou qui peut échouer ne prouvent rien.
 - **Une exigence non vérifiable dit où elle en est** : ce qui est prouvé, ce qui manque et pourquoi. Pour 20 autres exigences, qui demandent un jugement, l'audit cite les éléments favorables sans conclure. Le rapport Word et `get_audit_plan` (`read_so_far`) les reprennent.
+- **Mots de passe par défaut** (`SEC-002`) : `${DB_PASSWORD:petclinic}` et ses équivalents en C#, Python et JavaScript donnent un constat et sont masqués. Ils ne comptent pas dans `--fail-on-secrets`.
+- **Règles de plus** : vérification des certificats TLS désactivée (`TLS-001`), requête SQL assemblée avec une valeur (`SQL-001`, observation), Console dans un service .NET (`DOTNET-006`), CORS ouvert en Python et Node (`CORS-001`), appels Python sans délai, désérialisation, `create_all` et mode debug (`PY-001` à `PY-004`), schéma modifié au démarrage en Node (`NODE-001`), protection d'Angular contournée (`FE-H03`, observation).
+- **Corpus annoté** : chaque règle a au moins un vrai cas et un cas à ignorer (`tests/fixtures/regles-corpus.yml`). La CI refuse un oubli ou une fausse alerte de plus, et une règle sans cas.
+- **Fin de dérogation dans le portail d'audit** : un champ date accompagne la décision « Dérogation ».
 
 ### Modifié
+- **Un GO CAT demande une personne.** Une exigence bloquante déclarée conforme par l'outil et non confirmée en revue donne « GO SOUS RÉSERVE CAT ».
+- **Une dérogation sans date de fin laisse une réserve** sur le verdict CAT. Les dérogations expirées sont signalées.
 - **Une présence n'est plus un écart.** Un client HTTP, un traitement planifié ou asynchrone, un échange de fichiers, un appel à un LLM ou un `[AllowAnonymous]` (nouvelle règle `DOTNET-005`) donne une observation à vérifier. L'exigence reste « non vérifiable » ; ni le score, ni le verdict, ni le plan ne changent. Le nombre d'exigences évaluées peut donc baisser d'une version à l'autre.
 - **Contester un constat automatique libère son exigence.** Quand tous les constats qui la motivaient sont contestés, elle redevient « non vérifiable », jamais « conforme ». Revenir sur la contestation rétablit l'écart.
 - **Pas de Go sans exigence bloquante.** Un référentiel ou un filtre qui n'en contient aucune donne « NON STATUABLE CAT » au lieu de « GO CAT ».
 - **Plus de secrets détectés** : `--fail-on-secrets` peut échouer sur un dépôt qui passait.
 
 ### Corrigé
+- **Python et TypeScript : les erreurs ignorées et le code trop complexe ou trop long étaient lus, puis perdus** avant la matrice de conformité.
+- **L'export de la fiche de revue effaçait la date de fin des dérogations.**
+- **Secrets : `XXXXXXX`, les fichiers de traduction, une phrase, une expression de code et une constante de code qui nomme un champ** ne sont plus des alertes.
+- **`sftp://` était signalé comme un transport non chiffré.**
+- **Une dérogation expirée ou un constat contesté** faussait le nombre de constats élevés dans la tendance.
 - **Audit d'une URL ou d'une branche (`--ref`) : tous les constats étaient perdus sans le dire.** Il ne restait que les points conformes, avec 100/100 dans `audit-results.json`. Les preuves sont maintenant relues dans une copie au bon commit, et un indice sans preuve relisible est signalé dans les limites.
 - **Un lien symbolique cassé ou en boucle arrêtait l'audit.**
 - **Secrets non détectés et non masqués** quand la clé porte un préfixe (`POSTGRES_PASSWORD`, `dbPassword`), est entre guillemets (JSON) ou en XML, et jetons Stripe, Slack, GitLab et Google. Les noms (`existingSecret`), libellés et expressions de code (`input.password?.trim()`) ne sont plus pris pour des secrets.

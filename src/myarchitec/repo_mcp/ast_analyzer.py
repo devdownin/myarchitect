@@ -515,7 +515,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-003",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": c_start,
@@ -535,7 +535,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-001",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "high" if comp >= complexity_threshold * 2 else "medium",
                         "path": rel_posix,
                         "start_line": m_start,
@@ -549,7 +549,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-002",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": m_start,
@@ -566,7 +566,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-005",
-                        "req_ids": ["STD-015"],
+                        "req_id": "STD-006",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": h_start,
@@ -580,7 +580,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-004",
-                        "req_ids": ["STD-015"],
+                        "req_id": "STD-006",
                         "severity": "high",
                         "path": rel_posix,
                         "start_line": h_start,
@@ -641,7 +641,6 @@ def _analyze_typescript_file(
         issues.append(
             {
                 "rule_id": "AST-TS-005",
-                "req_ids": ["STD-002"],
                 "severity": "low",
                 "path": rel_posix,
                 "start_line": 1,
@@ -658,7 +657,7 @@ def _analyze_typescript_file(
         issues.append(
             {
                 "rule_id": "AST-TS-004",
-                "req_ids": ["STD-015"],
+                "req_id": "STD-006",
                 "severity": "high",
                 "path": rel_posix,
                 "start_line": ln_no,
@@ -692,7 +691,7 @@ def _analyze_typescript_file(
                 issues.append(
                     {
                         "rule_id": "AST-TS-001",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "high" if comp >= complexity_threshold * 2 else "medium",
                         "path": rel_posix,
                         "start_line": i + 1,
@@ -706,7 +705,7 @@ def _analyze_typescript_file(
                 issues.append(
                     {
                         "rule_id": "AST-TS-002",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": i + 1,
