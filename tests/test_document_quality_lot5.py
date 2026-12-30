@@ -24,6 +24,7 @@ from myarchitec.report_mcp.html_dashboard import _img_data_uri
 from myarchitec.report_mcp.report_generator import _friendly_diagram_title
 from myarchitec.report_mcp.spec_bootstrap import build_draft_spec_data
 from myarchitec.report_mcp.spec_charts import parse_spec_metrics
+from myarchitec.report_mcp.spec_facts import collect_spec_facts
 from myarchitec.report_mcp.spec_figures import render_tech_landscape
 from myarchitec.report_mcp.spec_exporters import export_inferred_openapi
 from myarchitec.report_mcp.spec_renderer import _render_from_spec_data
@@ -260,7 +261,7 @@ def test_spec_bootstrap_no_raw_repr_dedup_uc_and_rest_domain_grouping(tmp_path: 
         "counts": {"endpoints": 3, "messaging_and_events": 2, "scheduled_and_async_jobs": 2},
     }
 
-    draft = build_draft_spec_data(topo, surfaces_res, source_path=repo)
+    draft = build_draft_spec_data(topo, surfaces_res, source_path=repo, facts=collect_spec_facts(repo))
     docs = _render_from_spec_data(draft, audit_data=None)
 
     # 1. Zéro repr() Python dans 02 et 03
@@ -283,12 +284,12 @@ def test_spec_bootstrap_no_raw_repr_dedup_uc_and_rest_domain_grouping(tmp_path: 
 
     # 4. Confiance globale en français et tests détectés (BusinessUnitTests)
     assert "**Confiance globale** : `Moyenne`" in docs["01-project-overview.md"]
-    assert draft["build_and_deployment"]["tests"] == "Présents"
+    assert draft["build_and_deployment"]["tests"] == "Présents : 1 projet de tests (BusinessUnitTests)."
 
     # 5. Stack dédupliquée (Serilog une seule fois) avec version extraite du .csproj
     serilog_rows = [s for s in draft["tech_stack"] if s["component"] == "Serilog"]
     assert len(serilog_rows) == 1
-    assert serilog_rows[0]["version"] in ("8.0.1", "3.1.1")
+    assert serilog_rows[0]["version"] in ("8.0.1 (`Serilog.AspNetCore`)", "3.1.1 (`Serilog`)")
 
 
 def test_sln_classification_nhibernate_and_calm_filtering(tmp_path: Path) -> None:

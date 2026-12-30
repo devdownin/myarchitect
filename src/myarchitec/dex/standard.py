@@ -118,6 +118,8 @@ REQUIRED_APPROVALS = ("applicatif", "exploitation", "infrastructure", "securite"
 HOSTING = {"vm-linux": "VM Linux", "vm-windows": "VM Windows Server", "kubernetes": "Kubernetes (on-premise ou cloud à préciser)",
            "kubernetes-onprem": "Kubernetes on-premise", "kubernetes-cloud": "Kubernetes managé (cloud)"}
 RUNTIMES = {"java": "Java", "dotnet": ".NET"}
+# Sans rubrique d'exploitation propre dans le standard : nommés, pas détaillés.
+LANGUAGES = {"python": "Python", "node": "Node.js", "go": "Go", "autre": ""}
 
 QUICK_DIAGNOSIS = (
     ("Service indisponible", "Processus, Pod, health check", "OS, Kubernetes, tableau de bord", "Exploitation", ""),

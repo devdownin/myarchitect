@@ -52,6 +52,9 @@ OUTBOUND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("cache_client", re.compile(r"\b(?:RedisTemplate|StringRedisTemplate|IConnectionMultiplexer|IDistributedCache|@Cacheable)\b")),
 ]
 
+# Un projet de test, ou celui qui lance les autres en local (Aspire), n'est pas un morceau de l'application.
+SIDE_MODULE_RE = re.compile(r"(?:^|[._-])[Tt]ests?(?:$|[._-])|[a-z]Tests?$|\.AppHost$")
+
 LAYER_KEYWORDS: dict[str, tuple[str, ...]] = {
     "presentation": ("controller", "controllers", "api", "web", "rest", "endpoints", "presentation"),
     "application": ("service", "services", "application", "usecase", "usecases", "handler", "handlers"),
@@ -275,8 +278,9 @@ def build_architecture_map(
     drawn_nodes, drawn_edges = _drawn_modules(inventory, module_nodes, module_edges)
 
     # Inférence prudente du style architectural
-    if len(module_nodes) > 1:
-        style_hypothesis = f"Système multi-modules ({len(module_nodes)} modules détectés)"
+    delivered = [n for n in module_nodes if not SIDE_MODULE_RE.search(n)]
+    if len(delivered) > 1:
+        style_hypothesis = f"Système multi-modules ({len(delivered)} modules, tests exclus)"
     elif any(f["name"] in ("Spring Boot", "ASP.NET Core") for f in inventory.get("frameworks", [])):
         style_hypothesis = "Service/application web en couches"
     else:

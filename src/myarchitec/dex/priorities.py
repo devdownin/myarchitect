@@ -11,6 +11,8 @@ from datetime import date
 import re
 from typing import Any
 
+from myarchitec.common.french import count as count_of
+
 from .inputs import DexInput
 from .standard import APPROVAL_DOMAINS, MISSING, PROCEDURES, REQUIRED_APPROVALS
 
@@ -23,7 +25,7 @@ _NONE = "–"
 
 
 def _some(values: Sequence[str], most: int = 4) -> str:
-    return ", ".join(values[:most]) + (f" et {len(values) - most} autres" if len(values) > most else "")
+    return ", ".join(values[:most]) + (f" et {count_of(len(values) - most, 'autre')}" if len(values) > most else "")
 
 
 def priorities(d: DexInput, quality: dict[str, Any], drafted_procedures: Collection[str] = (), drafted_incidents: Collection[str] = ()) -> list[dict[str, Any]]:
@@ -112,7 +114,7 @@ def _table(block: list[str]) -> tuple[list[str], list[str], int]:
     fields = [f"{', '.join(head[i] for i in empty)} ({len(rows)} lignes)"] if empty else []
     for r in rows:
         if r not in kept and (cols := [head[i] for i, c in enumerate(r) if MISSING in c and i not in empty]):
-            fields.append(f"{_plain(r[0]) if r[0] != MISSING else 'Ligne'} : {', '.join(cols)}")
+            fields.append(f"{_plain(r[0]) if r[0] != MISSING else 'Ligne'} ({', '.join(cols)})")
     cols = [i for i in range(len(head)) if i not in empty]
     body = [_row([r[i] if r in kept else r[i].replace(MISSING, _NONE) for i in cols]) for r in rows]
     return [_row([head[i] for i in cols]), "|" + "---|" * len(cols), *body], fields, count

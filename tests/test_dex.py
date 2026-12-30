@@ -142,7 +142,7 @@ def test_report_des_champs_vides() -> None:
             "```bash", f"echo {MISSING}", "```"]
     text, found = defer("4. Architecture", body)
     assert "| Source | Usage |" in text and "| a | x \\| y |" in text and "| b | – |" in text
-    assert found == [("4.4 Flux", ["Port (2 lignes)", "b : Usage"], 3), ("8.3 Certificats", ["Échéances"], 1)]
+    assert found == [("4.4 Flux", ["Port (2 lignes)", "b (Usage)"], 3), ("8.3 Certificats", ["Échéances"], 1)]
     assert "_À renseigner : voir l'annexe D._" in text
     assert f"Validateur : {MISSING}" in text and f"echo {MISSING}" in text
 

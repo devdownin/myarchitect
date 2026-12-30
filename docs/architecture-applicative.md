@@ -27,7 +27,11 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 
 Une section sans matière n'est pas écrite.
 
-Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+Les routes viennent de Spring MVC, ASP.NET Core (contrôleurs, API minimales et leurs groupes, gRPC), FastAPI et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+
+Les événements viennent de Kafka et des bus .NET (MassTransit, NServiceBus, Rebus, `IIntegrationEventHandler`). Pour un bus .NET, l'événement est nommé par son type C# : la file est dans la configuration du bus. Un événement est dit publié si la classe le construit et que son fichier appelle une publication.
+
+Le modèle de données est lu pour JPA et Entity Framework Core. Pour SQLModel, SQLAlchemy et Django, seules les tables sont nommées, et le dossier le dit.
 
 ### Portail HTML
 

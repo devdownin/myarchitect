@@ -8,6 +8,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **Événements d'un bus .NET.** MassTransit, NServiceBus, Rebus ou un bus maison (`IIntegrationEventHandler`) : le DAA dit qui publie et qui reçoit chaque événement, le DAT le compte dans le rôle du service, et chaque événement reçu devient un cas d'usage. Un événement traité dans le même processus (MediatR) n'est pas un échange.
+- **Méthodes gRPC, projets `.slnx` et Aspire, espaces de travail uv et npm.** Un projet `AppHost`, une bibliothèque ou un projet de tests n'est plus compté comme une application.
+- **DEX : migrations de schéma** (Entity Framework, Flyway, Liquibase, Alembic), bases et brokers par application, noms des variables des fichiers `.env` sans leur valeur, et signaux déjà émis.
+- **Tables Python annoncées.** Le DAA nomme les tables SQLModel, SQLAlchemy et Django, et dit que leurs colonnes ne sont pas analysées, au lieu d'écrire « 0 entité ».
 - **Preuves de conformité lues dans le dépôt.** L'audit sait conclure « conforme » pour 14 exigences de plus : domaine, injection, erreurs, validation et format des API, migrations, chaîne de livraison, sondes et ressources Kubernetes, tests. Chaque critère doit être prouvé par un emplacement cité ; un seul critère non lu, et l'exigence reste « non vérifiable ». La conclusion reste à confirmer en revue ; la contester la retire.
 - **Ces preuves se lisent en Java, en C# et en partie en Python, avec GitHub Actions ou GitLab CI.** Dans un dépôt à plusieurs langages, chaque critère doit être prouvé dans chacun. Une inclusion GitLab venue d'un autre projet, une tâche manuelle ou qui peut échouer ne prouvent rien.
 - **Une exigence non vérifiable dit où elle en est** : ce qui est prouvé, ce qui manque et pourquoi. Pour 20 autres exigences, qui demandent un jugement, l'audit cite les éléments favorables sans conclure. Le rapport Word et `get_audit_plan` (`read_so_far`) les reprennent.
@@ -23,6 +27,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Contester un constat automatique libère son exigence.** Quand tous les constats qui la motivaient sont contestés, elle redevient « non vérifiable », jamais « conforme ». Revenir sur la contestation rétablit l'écart.
 - **Pas de Go sans exigence bloquante.** Un référentiel ou un filtre qui n'en contient aucune donne « NON STATUABLE CAT » au lieu de « GO CAT ».
 - **Plus de secrets détectés** : `--fail-on-secrets` peut échouer sur un dépôt qui passait.
+- **Spécifications, DAA, DAT et DEX en français.** Accords (« 1 fichier », « 3 fichiers »), libellés à la place des codes internes, phrases à la place des tableaux vides. Un script qui cherche l'ancien texte est à revoir ; les JSON gardent leurs codes.
+- **DAT : le rôle d'un bloc est lu dans le code** : routes, entités, messages, appels. Le niveau 3 montre les bibliothèques partagées et leurs utilisateurs, ou n'est pas dessiné.
+- **DAA : un échange par ligne** (publié par, reçu par), règles réunies par classe, composants comptés sans les projets de tests.
 
 ### Corrigé
 - **Python et TypeScript : les erreurs ignorées et le code trop complexe ou trop long étaient lus, puis perdus** avant la matrice de conformité.
@@ -36,6 +43,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Règles aveugles** : Actuator ouvert dans un YAML en arbre, CSRF désactivé en écriture lambda, image sans version dans une étape nommée, `USER root`, manifeste Kubernetes incomplet à côté d'un manifeste complet, `runAsNonRoot: false`.
 - **Fausses alertes** : code en commentaire, projets de tests .NET (`Orders.UnitTests`), `permitAll` sur une seule route, `FROM scratch` et étapes précédentes, images non root par défaut, propriété `Result` qui n'est pas une tâche, mot « email » dans un message, `innerHTML` constant, migrations Entity Framework, accesseurs comptés comme des méthodes. `Contest.java` et `latest.ts` ne sont plus pris pour des tests.
 - **Le plafond de maturité suit la revue** : un constat critique contesté ne plafonne plus, une dérogation expirée ne protège plus.
+- **Routes fausses en C# et en Python.** Le préfixe d'un `MapGroup`, d'une route conventionnelle MVC, d'un `APIRouter` ou d'un `include_router` était perdu, même posé dans un autre fichier : `/{id}` redevient `/api/orders/{id}`, avec le vrai traitement, son contrôle d'accès, ses appels et ses entités.
+- **Faits faux dans les documents** : scénario et droits identiques pour toutes les routes, accès « authentifié » sur une route anonyme, `GetBasket` compté comme une écriture, relation Entity Framework en lecture seule perdue, cache dit mesuré par une métrique HTTP, durée de vie d'un jeton masquée comme un secret, titre coupé par le masquage (`reset-password : …`).
 
 ---
 

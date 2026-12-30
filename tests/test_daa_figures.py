@@ -95,8 +95,8 @@ def test_word_aucune_figure_ne_depasse_sa_page(tmp_path: Path) -> None:
     chain = "erDiagram\n" + "".join(f"    LongEntityName{i}\n" for i in range(7)) + "".join(
         f'    LongEntityName{i} }}o--|| LongEntityName{i + 1} : "r"\n' for i in range(6))
     md = "# T\n\n## 1. Modèle\n\n" + "".join(f"### P{i}\n\n```mermaid\n{src}```\n\n" for i, src in enumerate((chain, model(6, 9), model(12, 4))))
-    knowledge = {"project_name": "p", "generated_at": "2026-12-22", "source": {"commit": None, "branch": None}, "components": {"total": 1},
-                 "interfaces": {"endpoints": []}, "data_model": {"summary": {"entities": 1}}, "questions": []}
+    knowledge = {"project_name": "p", "generated_at": "2026-12-22", "source": {"commit": None, "branch": None}, "components": {"total": 1}, "tables_unread": [],
+                 "interfaces": {"endpoints": []}, "data_model": {"summary": {"entities": 1, "relations": 0}}, "questions": []}
     res = write_daa_docx(knowledge, md, tmp_path)
     doc = Document(res["path"])
     assert res["figures"] >= 3 and any(s.orientation == WD_ORIENT.LANDSCAPE for s in doc.sections)

@@ -1,0 +1,74 @@
+"""Ce qu'un bloc du DAT fait, d'après le code : ce qu'il expose, garde, reçoit et lance."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from pathlib import PurePosixPath
+from typing import Any
+
+from myarchitec.common.french import count
+from myarchitec.repo_mcp.csharp_events import PRODUCER_KIND
+
+LANGUAGES = {"C#", "F#", "Java", "Kotlin", "Scala", "Groovy", "Python", "JavaScript", "TypeScript", "Go", "Rust", "Ruby", "PHP", "C", "C++",
+             "Swift", "Dart", "Elixir", "Visual Basic", "COBOL", "PL/SQL"}
+_ECOSYSTEM = {".csproj": ".NET", ".fsproj": ".NET", ".vbproj": ".NET", "pom.xml": "Java (Maven)", "build.gradle": "JVM (Gradle)",
+              "build.gradle.kts": "JVM (Gradle)", "package.json": "Node.js", "pyproject.toml": "Python", "requirements.txt": "Python", "go.mod": "Go"}
+_NAMES = 4
+
+
+def names(values: Iterable[str], limit: int = _NAMES) -> str:
+    seen = list(dict.fromkeys(values))
+    return ", ".join(seen[:limit]) + (f" et {count(len(seen) - limit, 'autre')}" if len(seen) > limit else "")
+
+
+def block_technology(comp: dict[str, Any], fallback: Sequence[str], alone: bool) -> str:
+    """Un bloc sans cadriciel reconnu dit son écosystème ; il ne reprend celui des autres que s'il est seul."""
+    if own := [str(x) for x in comp.get("frameworks") or [] if str(x).strip()]:
+        return ", ".join(own[:3])
+    name = PurePosixPath(str(comp.get("entry_manifest") or "")).name
+    if eco := next((label for end, label in _ECOSYSTEM.items() if name.endswith(end)), ""):
+        return eco
+    return ", ".join(fallback[:3]) if alone and fallback else "Technologie non reconnue"
+
+
+def _inside(item: dict[str, Any], path: str) -> bool:
+    return path in ("", ".") or str(item.get("path") or "").startswith(path.rstrip("/") + "/")
+
+
+def block_role(paths: Sequence[str], surfaces: dict[str, Any], entities: Sequence[dict[str, Any]], *,
+               calls: Sequence[str] = (), brokers: Sequence[str] = ()) -> str:
+    """Une phrase de faits comptés. Le rôle métier, lui, se lit ou se déclare : il n'est pas deviné ici."""
+    path = paths[0]
+
+    def mine(key: str) -> list[dict[str, Any]]:
+        return [x for x in surfaces.get(key) or [] if isinstance(x, dict) and any(_inside(x, p) for p in paths)]
+
+    facts: list[str] = []
+    endpoints = mine("endpoints")
+    screens = [e for e in endpoints if e.get("kind") == "ui_route"]
+    endpoints = [e for e in endpoints if e.get("kind") not in ("ui_route", "frontend_api_client")]
+    grpc = [e for e in endpoints if "grpc" in str(e.get("kind"))]
+    if routes := len(endpoints) - len(grpc):
+        facts.append(f"expose {count(routes, 'route HTTP', 'routes HTTP')}")
+    if grpc:
+        facts.append(f"{'' if facts else 'expose '}{count(len(grpc), 'méthode gRPC', 'méthodes gRPC')}")
+    if screens:
+        facts.append(f"affiche {count(len(screens), 'écran', 'écrans')}")
+    if stored := [str(e["name"]) for e in entities if any(_inside(e, p) for p in paths)]:
+        facts.append(f"garde {names(stored)}")
+    events = mine("messaging_and_events")
+    sent = {str((e.get("details") or {}).get("event")) for e in events if e.get("kind") == PRODUCER_KIND}
+    if handled := [e for e in events if e.get("kind") != PRODUCER_KIND]:
+        facts.append(f"traite {count(len(handled), 'message', 'messages')}")
+    if sent:
+        facts.append(f"publie {count(len(sent), 'événement', 'événements')}")
+    if jobs := mine("scheduled_and_async_jobs"):
+        facts.append(f"lance {names(str(j.get('symbol')) for j in jobs)} en tâche de fond")
+    if calls:
+        facts.append(f"appelle {names(calls)}")
+    if brokers:
+        facts.append(f"échange par {names(brokers)}")
+    if not facts:
+        return f"Aucune route, donnée ni appel reconnu dans `{path}`."
+    text = " ; ".join(facts)
+    return text[0].upper() + text[1:] + f" (`{path}`)."

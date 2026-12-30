@@ -15,6 +15,7 @@ from myarchitec.common.application_story import story_sections
 from myarchitec.common.code_notes import DOCUMENT_KINDS, render_notes, stale_line
 from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.french import count, settle_plurals
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import contains_unredacted_secret, html_secret_error, redact_structure
@@ -22,6 +23,8 @@ from myarchitec.repo_mcp.support_table import support_notes, support_rows
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
+from .block_facts import names
+from .c4_builder import STATUS_FR
 from .code_reading import carry_read_adrs, chapter_markdown, placed_notes, proof, reading_notice
 from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
 from .models import ArchitectureKnowledgeModel
@@ -46,6 +49,39 @@ def _sanitize_md_table_cells(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {k: _sanitize_md_table_cells(v) for k, v in obj.items()}
     return obj
+
+
+# Le JSON garde les codes du modèle ; le lecteur, lui, lit des mots.
+LEVELS_FR = {"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible"}
+CATEGORIES_FR = {"git_vs_deployment": "code et déploiement", "stale_source": "source périmée", "unvalidated_mapping": "correspondance à valider",
+                 "ambiguous_mapping": "correspondance ambiguë", "missing_info": "information manquante", "security_gap": "sécurité",
+                 "dex_gap": "exploitation", "inferred_unconfirmed": "déduction à confirmer"}
+SOURCES_FR = {"directory-name": "nom du dossier", "manifestes-build": "manifestes de build", "repository_inventory": "inventaire du dépôt",
+              "dependency_graph": "graphe des dépendances", "discover_project_topology": "structure du dépôt", "non-documente": "non documenté"}
+SCENARIOS_FR = {"async": "asynchrone", "nominal": "nominal", "error": "erreur"}
+
+
+BADGES_FR = {**STATUS_FR, "UNKNOWN": "inconnu", "STALE": "périmé", "CONFLICT": "contradiction"}
+COMPLETENESS_FR = {"COMPLETE": "complet", "PARTIAL": "partiel", "NEEDS_REVIEW": "à relire"}
+
+
+def _worded(data: dict[str, Any]) -> None:
+    for key in ("facts", "constraints", "architecture_strategy"):
+        for x in data[key]:
+            source = str(x["provenance"].get("source") or "")
+            x["provenance"] = {**x["provenance"], "source": SOURCES_FR.get(source, source)}
+    for x in data["dynamics"]:
+        x["kind"], x["participants"] = SCENARIOS_FR.get(x["kind"], x["kind"]), names(x["participants"], 8)
+    for x in data["sources"]:
+        x["last_sync_at"] = str(x["last_sync_at"] or "")[:10]
+    for x in data["divergences"]:
+        gap = [f"déclaré `{x['declared_value']}`"] if x.get("declared_value") else []
+        x["gap"] = ", ".join([*gap, *([f"observé `{x['observed_value']}`"] if x.get("observed_value") else [])])
+        x["proof"] = ", ".join(f"`{e}`" for e in x["evidence_refs"][:3])
+        x["severity"], x["category"] = LEVELS_FR[x["severity"]], CATEGORIES_FR.get(x["category"], x["category"])
+    for x in data["risks"]:
+        x["criticality"], x["probability"] = LEVELS_FR[x["criticality"]], LEVELS_FR[x["probability"]]
+        x["origin"] = x["risk_id"].replace("RISK-", "DIV-")
 
 
 def _established_only(data: dict[str, Any]) -> dict[str, Any]:
@@ -119,6 +155,7 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     # Un scénario lu dans le code se raconte ; un traitement planifié tient sur une ligne.
     data["scenarios"] = [{**x, "proof": proof(x["trust"], x["evidence_refs"]), "path": ", ".join(x["participants"]), "steps": [{"n": str(i), "text": t} for i, t in enumerate(x["steps"], 1)]} for x in data["dynamics"] if x["steps"]]
     data["dynamics"] = [x for x in data["dynamics"] if not x["steps"]]
+    _worded(data)
     strategy = data["architecture_strategy"]
     data["strategy_read"] = [{**x, "proof": proof(x["provenance"]["source"], x["provenance"]["evidence_refs"])} for x in strategy if x["provenance"]["source_type"] == "ai"]
     data["architecture_strategy"] = [x for x in strategy if x["provenance"]["source_type"] != "ai"]
@@ -160,7 +197,8 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     sens_cnt = int(getattr(model.security, "sensitive_variables_detected", 0) or 0)
     red_ok = bool(getattr(model.security, "secrets_redaction_verified", True))
     data["security_redaction_summary"] = (
-        f"{sens_cnt} variable(s) sensible(s) recensée(s) en métadonnées seules, "
+        (f"{count(sens_cnt, 'variable sensible recensée', 'variables sensibles recensées')} par le nom seulement, " if sens_cnt else "")
+        +
         f"masquage anti-secrets {'vérifié' if red_ok else 'à contrôler'}"
     )
     return data
@@ -281,7 +319,7 @@ def _render_offline_html(
             ("STALE", "b-stale"),
             ("CONFLICT", "b-conf"),
         ):
-            esc = esc.replace(f"<code>{badge}</code>", f'<span class="qbadge {cls}">{badge}</span>')
+            esc = esc.replace(f"<code>{badge}</code>", f'<span class="qbadge {cls}">{BADGES_FR[badge]}</span>')
         return esc
 
     in_list = False
@@ -383,7 +421,7 @@ def _render_offline_html(
     for qk in ("CONFLICT", "STALE", "INFERRED", "UNKNOWN", "DECLARED", "OBSERVED"):
         cnt = int(qual_counts.get(qk, 0))
         filter_btns.append(
-            f'<button type="button" class="qchip" data-qfilter="{qk}">{qk} ({cnt})</button>'
+            f'<button type="button" class="qchip" data-qfilter="{qk}">{BADGES_FR[qk]} ({cnt})</button>'
         )
 
     return f"""<!DOCTYPE html>
@@ -457,7 +495,7 @@ def _render_offline_html(
     {meta_sub_html}
   </div>
   <div class="hdr-actions">
-    <span class="pill {pill_cls}">Complétude : {html.escape(status)}</span>
+    <span class="pill {pill_cls}">Complétude : {html.escape(COMPLETENESS_FR.get(status, status))}</span>
     {word_link}
     <button type="button" class="btn-hdr" id="btnDatDark" onclick="toggleDatDark()">Mode sombre</button>
     <button type="button" class="btn-hdr" onclick="window.print()">Imprimer / PDF</button>
@@ -606,7 +644,7 @@ def render_dat_outputs(
         model.contradictions = [c for c in noted if still_written(c.claim, texts)]
     rendered_md = render()
     rendered_md = re.sub(r"\n{3,}", "\n\n", rendered_md)
-    rendered_md = _with_code_notes(rendered_md, model)
+    rendered_md = settle_plurals(_with_code_notes(rendered_md, model))
     _validate_rendered_dat_markdown(rendered_md, model)
 
     generated: dict[str, str] = {}

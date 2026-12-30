@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 from typing import Any
@@ -15,11 +15,13 @@ import urllib.error
 
 from myarchitec import __version__
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.french import ROLE_FR, TOPOLOGY_FR, count
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
+from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import split_declared
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
@@ -30,8 +32,9 @@ from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
 from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.support_table import build_support_table
-from myarchitec.repo_mcp.topology import discover_project_topology
+from myarchitec.repo_mcp.topology import NOT_DEPLOYED_ROLES, discover_project_topology
 
+from .block_facts import LANGUAGES, block_role, block_technology
 from .c4_builder import build_c4_diagrams
 from .code_reading import (
     chapter_readings,
@@ -237,6 +240,7 @@ def _build_security_posture(
     by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
     deps = inventory.get("dependencies", [])
     dep_names = " ".join(str(d.get("name", "")).lower() for d in deps if isinstance(d, dict))
+    ecosystems = sorted({str(d["ecosystem"]) for d in deps if isinstance(d, dict) and d.get("ecosystem")})
     fw_names = " ".join(
         str(fw.get("name", "") if isinstance(fw, dict) else fw).lower()
         for fw in (inventory.get("frameworks") or [])
@@ -259,7 +263,10 @@ def _build_security_posture(
             if ref not in sb_refs:
                 sb_refs.append(ref)
 
-    has_oidc = any(
+    guards = list(dict.fromkeys(
+        str(rule) for sb in sec_bounds if isinstance(sb, dict) and (rule := (sb.get("details") or {}).get("rule"))
+        and not re.search(r"anonymous|permitAll", str(rule), re.IGNORECASE)))
+    has_oidc = bool(guards) or any(
         k in dep_names or k in fw_names or k in ctx_text or k in sb_text
         for k in ("oauth", "oidc", "keycloak", "jwt", "security", "auth0", "msal", "authorize", "preauthorize", "securityfilterchain")
     )
@@ -299,7 +306,8 @@ def _build_security_posture(
                 f"Mécanisme d'authentification / autorisation détecté (rôles/politiques : {', '.join(sb_roles[:6])}) — portée exacte à confirmer."
                 if sb_roles
                 else (
-                    "Mécanisme d'authentification détecté (OIDC/JWT/Security) — portée exacte à confirmer."
+                    f"Contrôle d'accès lu dans le code : {', '.join(f'`{g[:60]}`' for g in guards[:3])}. Portée exacte à confirmer." if guards
+                    else "Mécanisme d'authentification détecté (OIDC/JWT/Security) — portée exacte à confirmer."
                     if has_oidc
                     else "Aucun mécanisme d'authentification explicitement identifié dans les manifestes."
                 )
@@ -336,11 +344,12 @@ def _build_security_posture(
                 if with_secrets
                 else "Gestion et politique de rotation des secrets non documentées."
             )
-            + (f" ATTENTION : {sec_hits} alerte(s) SEC-001 dans le dépôt." if sec_hits else ""),
+            + (f" ATTENTION : {count(sec_hits, 'ligne ressemble', 'lignes ressemblent')} à un secret écrit en dur (règle SEC-001)." if sec_hits else ""),
             FactQualification.CONFLICT if sec_hits else (FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.UNKNOWN),
             ConfidenceLevel.HIGH if (sec_hits or sens_vars or with_secrets) else ConfidenceLevel.NONE,
-            refs=[w.evidence for w in with_secrets][:5],
-            gaps=(["Supprimer tout secret en dur détecté par SEC-001."] if sec_hits else [])
+            refs=([f"{e.get('path')}:{e.get('line') or 1}" for e in sorted((by_rule.get("SEC-001") or {}).get("matches") or [], key=lambda e: str(e.get("path")).startswith("."))]
+                  + [w.evidence for w in with_secrets])[:5],
+            gaps=(["Vérifier ces lignes ; retirer du code tout vrai secret et le changer."] if sec_hits else [])
             + ["Documenter le coffre de secrets (Vault/KeyVault/KMS) et la fréquence de rotation."],
         ),
         _axis(
@@ -388,7 +397,8 @@ def _build_security_posture(
         ),
         _axis(
             "Vulnérabilités & dépendances logicielles",
-            f"{len(deps)} dépendance(s) inventoriée(s) ; analyse CVE temps réel dépend de Trivy/OSV-Scanner.",
+            f"{count(len(deps), 'dépendance inventoriée', 'dépendances inventoriées')}"
+            + (f" ({', '.join(ecosystems)})" if ecosystems else "") + " ; les vulnérabilités connues demandent un scan (Trivy, OSV-Scanner).",
             FactQualification.DECLARED if deps else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if deps else ConfidenceLevel.NONE,
             gaps=["Exécuter un scan CVE (Trivy / OSV-Scanner) sur chaque release."],
@@ -484,12 +494,14 @@ def _build_quality_dex_posture(
         )
 
     ctx_text = json.dumps(context_sig, ensure_ascii=False).lower()
-    if any(k in ctx_text for k in ("prometheus", "opentelemetry", "micrometer", "actuator", "health")):
+    tools = [label for key, label in (("actuator", "Spring Boot Actuator"), ("micrometer", "Micrometer"), ("prometheus", "Prometheus"),
+                                      ("opentelemetry", "OpenTelemetry"), ("health", "contrôles de santé")) if key in ctx_text]
+    if tools:
         configs.append(
             QualityDexItem(
-                metric="Observabilité (métriques / healthchecks)",
+                metric="Observabilité (métriques, contrôles de santé)",
                 category="configuration",
-                value="Instrumentation détectée (Actuator / Prometheus / OpenTelemetry)",
+                value=f"Cité dans le dépôt : {', '.join(tools)}",
                 qualification=FactQualification.INFERRED,
                 notes="Configuration détectée dans le code ; collecte effective à confirmer en exploitation.",
             )
@@ -521,6 +533,21 @@ def _build_quality_dex_posture(
 
 # Un nom de répertoire de sources n'est pas un composant.
 _DIRECTORY_NAMES = frozenset({"src", "app", "source", "sources", "main", "code", "."})
+
+
+def _library_uses(apps: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, list[str]]:
+    """Bloc → dossiers des bibliothèques du dépôt dont il est le seul usager : leur code est le sien."""
+    paths = {str(a.get("name")): str(a.get("path") or "") for a in apps if a.get("role") == "library" and a.get("path") not in (None, "", ".")}
+    ignored = {str(a.get("name")) for a in apps if a.get("role") in ("test", "orchestrator")} | set(paths)
+    users: dict[str, set[str]] = {}
+    for e in (graph.get("module_graph") or {}).get("edges") or []:
+        if e["to"] in paths and e["from"] not in ignored:
+            users.setdefault(e["to"], set()).add(str(e["from"]))
+    out: dict[str, list[str]] = {}
+    for lib, who in users.items():
+        if len(who) == 1:
+            out.setdefault(next(iter(who)), []).append(paths[lib])
+    return out
 
 
 def reconcile_knowledge(
@@ -564,7 +591,7 @@ def reconcile_knowledge(
             )
         )
         if requires_human_validation:
-            human_validations.append(f"{title} ({category})")
+            human_validations.append(title)
 
     # 1. Identité déclarée vs inférée
     if model.identity_qualification != FactQualification.DECLARED:
@@ -574,7 +601,10 @@ def reconcile_knowledge(
     # 2. Fraîcheur des sources
     stale_sources = 0
     for src in model.sources:
-        if src.queried and src.available and src.last_sync_at:
+        if src.provider == "git" and src.available:
+            # Le dépôt vient d'être lu : un commit ancien dit l'âge du code, pas une lecture périmée.
+            src.freshness_status = FactQualification.DECLARED
+        elif src.queried and src.available and src.last_sync_at:
             days = _parse_iso_days_ago(src.last_sync_at)
             src.freshness_days = days
             if days is not None and days > stale_after_days:
@@ -589,7 +619,7 @@ def reconcile_knowledge(
                     requires_human_validation=True,
                 )
             else:
-                src.freshness_status = FactQualification.OBSERVED if src.provider != "git" else FactQualification.DECLARED
+                src.freshness_status = FactQualification.OBSERVED
         elif src.configured and not src.available:
             src.freshness_status = FactQualification.UNKNOWN
             missing_items.append(f"Source configurée mais indisponible : {src.source_name} ({src.error or 'erreur inconnue'}).")
@@ -645,7 +675,8 @@ def reconcile_knowledge(
                 "security_gap",
                 f"Conflit sécurité : {ax.axis}",
                 ax.summary,
-                "; ".join(ax.gaps) or "Corriger l'anomalie de sécurité.",
+                " ".join(ax.gaps) or "Corriger l'anomalie de sécurité.",
+                evidence_refs=ax.evidence_refs,
                 requires_human_validation=True,
             )
         elif ax.qualification == FactQualification.UNKNOWN:
@@ -676,7 +707,7 @@ def reconcile_knowledge(
             risks.append(
                 RiskItemDat(
                     risk_id=f"RISK-{idx:03d}",
-                    title=div.title,
+                    title=div.title.removeprefix("Conflit sécurité : "),
                     criticality=div.severity,
                     impact=div.description,
                     probability="high" if div.severity == "critical" else "medium",
@@ -798,6 +829,8 @@ def build_architecture_knowledge(
         nfr_specs_res = extract_nfr_specs(source_path=root)
         nfr_cand_res = propose_nfr_candidates(source_path=root)
         adrs_val, adrs_prop = _extract_adrs(root)
+        _surf_all: dict[str, Any] = {}
+        entities = extract_data_model(root)["entities"]
         try:
             _surf_all = extract_specification_surfaces(
                 source_path=root,
@@ -934,7 +967,11 @@ def build_architecture_knowledge(
         elif isinstance(raw_mods, list):
             mods_list = list(raw_mods)
         modules: list[str] = []
+        block_dirs = {str(a.get("path") or ".") for a in topo.get("applications") or [] if a.get("role") not in ("test", "library")} | {"."}
         for m in mods_list:
+            # Le manifeste d'un bloc, ou de la racine, peut porter un autre nom que lui : ce n'est pas un module de plus.
+            if isinstance(m, dict) and m.get("type") == "node" and PurePosixPath(str(m.get("path") or "")).parent.as_posix() in block_dirs:
+                continue
             mname = str(m.get("name") or m.get("path") or "").strip() if isinstance(m, dict) else str(m or "").strip()
             if mname and mname not in modules:
                 modules.append(mname)
@@ -952,9 +989,12 @@ def build_architecture_knowledge(
             fw_name = str(fw.get("name") if isinstance(fw, dict) else fw).strip()
             if fw_name and fw_name not in stacks:
                 stacks.append(fw_name)
+        for app in topo.get("applications") or []:
+            if app.get("role") not in NOT_DEPLOYED_ROLES:
+                stacks += [fw for fw in app.get("frameworks") or [] if fw not in stacks]
         for lang in inv.get("languages") or []:
             lang_name = str(lang.get("name") if isinstance(lang, dict) else lang).strip()
-            if lang_name and lang_name not in stacks:
+            if lang_name in LANGUAGES and lang_name not in stacks:
                 stacks.append(lang_name)
 
         topo_apps = [
@@ -971,7 +1011,7 @@ def build_architecture_knowledge(
                     modules.append(aname)
 
         deployable_comps = [
-            c for c in topo_apps if str(c.get("role") or "") not in ("test", "library")
+            c for c in topo_apps if str(c.get("role") or "") not in ("test", "library", "orchestrator")
         ]
         selected_comps = (
             deployable_comps
@@ -979,20 +1019,24 @@ def build_architecture_knowledge(
             or topo_apps
         )
 
+        service_links = extract_service_links(root, selected_comps)
+        uses = _library_uses(topo_apps, deps_graph)
         raw_containers: list[ContainerBlock] = []
         for comp in selected_comps[:14]:
             cname = str(comp.get("name") or comp.get("id") or resolved_cid)
             if len(selected_comps) == 1 and cname.lower() in _DIRECTORY_NAMES:
                 cname = resolved_cid
             cpath = str(comp.get("path") or ".")
-            comp_fws = [str(x) for x in (comp.get("frameworks") or []) if str(x).strip()]
-            comp_tech = ", ".join(comp_fws[:3]) if comp_fws else (", ".join(stacks[:3]) if stacks else "Application")
             raw_containers.append(
                 ContainerBlock(
                     name=cname,
-                    kind=str(comp.get("kind") or comp.get("role") or "service"),
-                    technology=comp_tech,
-                    responsibility=f"Composant détecté dans `{cpath}`.",
+                    kind="application cliente" if ".NET MAUI" in (comp.get("frameworks") or [])
+                    else "service" if comp.get("role") == "module" and len(selected_comps) > 1
+                    else ROLE_FR.get(kind := str(comp.get("kind") or comp.get("role") or "service"), kind),
+                    technology=block_technology(comp, stacks, len(selected_comps) == 1),
+                    responsibility=block_role([cpath, *uses.get(cname, [])], _surf_all, entities,
+                                              calls=[str(x["target"]) for x in service_links if x["source"] == cname],
+                                              brokers=[_broker_name(str(b)) for b in comp.get("brokers") or []]),
                     qualification=FactQualification.DECLARED if identity_declared else FactQualification.INFERRED,
                     evidence_refs=[f"{cpath}"] if cpath else [],
                 )
@@ -1106,6 +1150,8 @@ def build_architecture_knowledge(
         proven = {d for stores in read for d in stores}
         reached = [[d for d in all_ if d in got or d not in proven] for all_, got in zip(declared, read, strict=True)] or [[]]
 
+        roles = {str(c.get("name")): str(c.get("role") or "") for c in topo_apps}
+        topics = kafka.get("topics") or []
         c4_diagrams = build_c4_diagrams(
             component_id=resolved_cid,
             component_name=resolved_cid,
@@ -1117,13 +1163,14 @@ def build_architecture_knowledge(
                  "brokers": [_broker_name(str(b)) for b in used.get("brokers") or []]}
                 for c, used, stores in zip(raw_containers, selected_comps[:14] or [{}], reached, strict=False)
             ],
-            service_links=extract_service_links(root, selected_comps),
+            service_links=service_links,
             datastores=datastores,
             brokers=brokers,
             external_systems=external_links + [(x.name, "Système tiers", "INFERRED") for x in read_externals if x.name not in {*datastores, *brokers}],
             external_callers={x.name: x.callers for x in read_externals},
             has_oidc_or_ingress=has_oidc_or_ingress,
-            modules_for_components=[m for m in modules if m.lower() not in _DIRECTORY_NAMES],
+            modules_for_components=[m for m in modules if m.lower() not in _DIRECTORY_NAMES and m != resolved_cid and roles.get(m) != "orchestrator"],
+            module_links=[(str(e["from"]), str(e["to"])) for e in (deps_graph.get("module_graph") or {}).get("edges") or []],
         ) + runtime_diagrams
 
         # Scénarios dynamiques
@@ -1136,10 +1183,11 @@ def build_architecture_knowledge(
         if brokers:
             dynamics.append(
                 FlowScenario(
-                    name="Interactions asynchrones (Messaging)",
+                    name="Échanges asynchrones",
                     kind="async",
-                    description=f"Échanges via {', '.join(brokers)} ({len(kafka.get('topics') or [])} topic(s) détecté(s)).",
-                    participants=[raw_containers[0].name, *brokers],
+                    description=f"Échanges via {', '.join(brokers)}" + (f" ({count(len(topics), 'topic Kafka lu', 'topics Kafka lus')})." if topics else "."),
+                    participants=[*([c.name for c, used in zip(raw_containers, selected_comps[:14], strict=False) if used.get("brokers")]
+                                    or [raw_containers[0].name]), *brokers],
                     qualification=FactQualification.INFERRED,
                 )
             )
@@ -1165,7 +1213,7 @@ def build_architecture_knowledge(
             QualifiedFact(
                 fact_id="FACT-STACKS",
                 domain="strategy",
-                label="Stacks technologiques détectées",
+                label="Technologies détectées",
                 value=", ".join(stacks) if stacks else "Non identifiée",
                 qualification=FactQualification.DECLARED if stacks else FactQualification.UNKNOWN,
                 confidence=ConfidenceLevel.HIGH if stacks else ConfidenceLevel.NONE,
@@ -1208,7 +1256,7 @@ def build_architecture_knowledge(
                 fact_id="CONST-TECH",
                 domain="constraints",
                 label="Contraintes techniques détectées",
-                value=f"Stacks : {', '.join(stacks)}" if stacks else "Aucune contrainte technique déclarée",
+                value=", ".join(stacks) if stacks else "Aucune contrainte technique déclarée",
                 qualification=FactQualification.DECLARED if stacks else FactQualification.UNKNOWN,
                 confidence=ConfidenceLevel.MEDIUM if stacks else ConfidenceLevel.NONE,
                 provenance=Provenance(
@@ -1225,7 +1273,8 @@ def build_architecture_knowledge(
                 fact_id="STRAT-STYLE",
                 domain="strategy",
                 label="Style architectural",
-                value=f"Topologie détectée : {topo.get('mode') or topo.get('topology') or 'single-repo'} ({len(raw_containers)} bloc(s))",
+                value=(TOPOLOGY_FR.get(shape := str(topo.get("mode") or topo.get("topology") or "un dépôt"), shape)
+                       + f" ({count(len(raw_containers), 'bloc livrable', 'blocs livrables')})"),
                 qualification=FactQualification.INFERRED,
                 confidence=ConfidenceLevel.MEDIUM,
                 provenance=Provenance(
