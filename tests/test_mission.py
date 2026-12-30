@@ -196,6 +196,34 @@ def test_three_failures_in_a_row_stop_and_a_restart_tries_again(shop: tuple[Path
     assert not m.mission_status(out)["set_aside"]
 
 
+def test_a_cut_answer_comes_back_in_smaller_parts_and_is_paid(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    for name in ("Stock", "Payment"):
+        (repo / APP).with_name(f"{name}Controller.java").write_text(CODE.replace("OrderController", f"{name}Controller").replace("/orders", f"/{name.lower()}"), encoding="utf-8")
+    step = _to_model(repo, out)
+    cut = {**USAGE, "finish_reason": "max_tokens"}
+    asked = len(m.load_mission(out)["current"]["keys"])  # type: ignore[index]
+    assert asked > 1
+    while asked > 1:
+        got = m.submit_mission_step(out, step["step_id"], usage=cut, error="JSON illisible")
+        assert got["split"] and "coupée" in got["error"]
+        step = m.next_mission_step(out)
+        state = m.load_mission(out)
+        assert state and not state["items"], "un lot trop gros n'use pas un essai"
+        assert len(state["current"]["keys"]) == asked // 2
+        asked //= 2
+    calls = got["spending"]["calls"]
+    for _ in range(m.MAX_ATTEMPTS):
+        got = m.submit_mission_step(out, step["step_id"], usage=cut, error="JSON illisible")
+        assert not got["split"]
+        step = m.next_mission_step(out)
+    aside = m.mission_status(out)["set_aside"]
+    assert len(aside) == 1 and "coupée" in aside[0]["reason"]
+    assert got["spending"]["calls"] == calls + 2
+    m.start_mission(str(repo), out)
+    assert not m.mission_status(out)["set_aside"]
+
+
 def test_a_repository_can_forbid_ai(shop: tuple[Path, Path]) -> None:
     repo, out = shop
     (repo / "myarchitec.yml").write_text("version: 1\nai: false\n", encoding="utf-8")

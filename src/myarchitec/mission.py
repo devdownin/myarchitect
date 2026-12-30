@@ -36,6 +36,8 @@ DEFAULT_BUDGET_USD = 5.0
 DEFAULT_MAX_TOKENS = 1_500_000
 MAX_ATTEMPTS = 2
 MAX_LOOKS = 2
+# Ce que disent les fournisseurs quand la réponse atteint le plafond de sortie du modèle.
+_CUT = {"length", "max_tokens"}
 _BATCH = {"reading": 4, "finding": 2, "requirement": 3, "story": 3}
 _MAX_CODE = 24_000
 _MAX_LOOK = 12_000
@@ -437,6 +439,8 @@ def start_mission(source_path: str, output_dir: str | Path, *, ref: str | None =
     # Un appel en échec (panne, accès refusé) ne dit rien du code : la reprise réessaie.
     state["items"] = {k: v for k, v in state["items"].items() if not v.get("failed_call")}
     state.setdefault("analyzed", False)
+    # Le plafond de sortie du modèle a pu être relevé entre-temps.
+    state["narrow"] = {}
     state["stopped"] = ""
     _save(folder, state)
     return mission_status(folder)
@@ -477,6 +481,7 @@ def next_mission_step(output_dir: str | Path) -> dict[str, Any]:
             state["stopped"] = "budget"
         else:
             state["stopped"] = ""
+            most = state.get("narrow", {})
             plan, rows = _reading(state, folder)
             if rows:
                 phase = "reading"
@@ -486,11 +491,11 @@ def next_mission_step(output_dir: str | Path) -> dict[str, Any]:
                 phase = "audit" if todo else "story" if missing else "documents"
             with IsolatedWorkspace(resolve_source(state["source"], ref=state["ref"])) as root:
                 if phase == "reading":
-                    step = _reading_step(Path(root), plan["what_to_explain"], rows)
+                    step = _reading_step(Path(root), plan["what_to_explain"], rows[: most.get(phase)])
                 elif phase == "audit" and audit:
-                    step = _audit_step(Path(root), audit, todo)
+                    step = _audit_step(Path(root), audit, todo[: most.get(phase)])
                 elif phase == "story":
-                    step = _story_step(state, folder, missing)
+                    step = _story_step(state, folder, missing[: most.get(phase)])
     keys = step["keys"] if step else []
     current = state["current"]
     if not current or (current["phase"], current["keys"]) != (phase, keys):
@@ -562,11 +567,14 @@ def submit_mission_step(output_dir: str | Path, step_id: str, answer: dict[str, 
     charge(state, usage or {}, phase)
     accepted: list[str] = []
     refused: list[dict[str, str]] = []
-    looked = False
+    looked = split = False
     # Payé avant le contrôle : une réponse refusée a coûté, elle aussi.
     _save(folder, state)
     if not isinstance(answer, dict) or error:
         error = " ".join((error or "réponse absente ou illisible").split())[:300]
+        if str((usage or {}).get("finish_reason") or "").lower() in _CUT:
+            error = "réponse coupée : elle dépasse le nombre de jetons que le modèle peut rendre en une fois"
+            split = len(keys) > 1
     else:
         model = " ".join(str((usage or {}).get("model") or "").split())[:80]
         try:
@@ -578,14 +586,18 @@ def submit_mission_step(output_dir: str | Path, step_id: str, answer: dict[str, 
         if looked and isinstance(asked, dict):
             with IsolatedWorkspace(resolve_source(state["source"], ref=state["ref"])) as root:
                 state["looks"].append({"keys": keys, "shown": _look(state, Path(root), asked)})
-    if not looked:
+    if split:
+        # Trop demandé d'un coup : les mêmes sujets reviennent par plus petits lots, sans perdre un essai.
+        state.setdefault("narrow", {})[phase] = len(keys) // 2
+        state["looks"], current = [], None
+    elif not looked:
         _settle(state, keys, refused, error)
         state["looks"] = []
         current = None
     state["current"] = None if current is None else {**current, "step_id": uuid4().hex[:12]}
     _save(folder, state)
     write_mission_report(folder)
-    return {"status": "running", "accepted": accepted, "refused": refused, "looked": looked, **({"error": error} if error else {}), "spending": spending(state),
+    return {"status": "running", "accepted": accepted, "refused": refused, "looked": looked, "split": split, **({"error": error} if error else {}), "spending": spending(state),
             "next_step": "Demander `next_mission_step`."}
 
 

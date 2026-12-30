@@ -72,6 +72,8 @@ def read_claude(stdout: str, stderr: str = "") -> Reply:
     if "output_tokens" in used:
         usage["input_tokens"] = sum(int(used.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
         usage["output_tokens"] = int(used["output_tokens"])
+    if data.get("stop_reason"):
+        usage["finish_reason"] = str(data["stop_reason"])
     if isinstance(data.get("total_cost_usd"), int | float):
         usage["cost_usd"] = data["total_cost_usd"]
     answer = data.get("structured_output")
@@ -100,7 +102,7 @@ def run_with_engine(source: str, output_dir: str | Path, engine: Engine, *, ref:
         got = submit_mission_step(folder, step["step_id"], reply.answer, usage=reply.usage, error=reply.error)
         for r in got["refused"]:
             say(f"  refusé, {r['about'][:60]} : {r['reason'][:160]}")
-        errors = errors + 1 if reply.error else 0
+        errors = errors + 1 if reply.error and not got.get("split") else 0
         if errors >= MAX_ERRORS:
             raise AuditError(ErrorCode.TOOL_UNAVAILABLE, f"Mission arrêtée, le modèle échoue : {reply.error}. Ce qui est fait est gardé ; relancer la même commande reprend ici.")
 
