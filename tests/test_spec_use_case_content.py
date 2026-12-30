@@ -185,7 +185,7 @@ def test_brouillon_cas_d_usage_et_matrice_remplis(tmp_path: Path) -> None:
     assert "2. Appelle `OrderService.create`" in create["main_flow"]
     assert create["error_flows"] == "Relevés dans le code : `409 Commande en double`, `IllegalArgumentException`."
     assert f"`{PKG}/OrderService.java:5`" in create["evidence"]
-    assert ucs["GET /api/orders/{id}"]["actor"] == "Anonyme"
+    assert ucs["Consulter un élément de « orders » (GET /api/orders/{id})"]["actor"] == "Anonyme"
 
     actors = {a["name"] for a in draft["actors"]}
     assert {"SELLER", "ADMIN", "Lecture", "Admin", "Compta", "Anonyme"} <= actors
