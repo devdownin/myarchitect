@@ -15,6 +15,7 @@ from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.french import JOB_FR, ROLE_FR
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
+from myarchitec.repo_mcp.helm_render import chart_releases, is_subchart
 from myarchitec.dat.runtime_topology import _dict, _documents, _list, build_runtime_topology
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.db_access import is_test_path, split_declared
@@ -65,12 +66,24 @@ def _probe(raw: dict[str, Any]) -> str:
     return ", ".join([what, *limits]) if what else ""
 
 
-def _manifest_details(root: Path, evidence: Iterable[str]) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
-    """Sondes, arrêt gracieux, stratégie et noms de variables des charges Kubernetes déjà repérées par la topologie."""
-    wanted = set(evidence)
+def _detail_key(w: Any) -> str:
+    # Un gabarit Helm écrit plusieurs charges à la même ligne, et une par jeu de valeurs.
+    return f"{w.evidence}|{w.name}|{w.environment}" if w.platform == "helm" else str(w.evidence)
+
+
+def _manifest_details(root: Path, deployed: Sequence[Any]) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Sondes, arrêt gracieux, stratégie et noms de variables des charges déjà repérées par la topologie."""
+    wanted = {_detail_key(w) for w in deployed}
+    found: list[tuple[str, str, Any]] = []
+    if any(w.platform == "helm" for w in deployed):
+        charts = {f.parent.relative_to(root).as_posix() for f in iter_audit_files(root) if f.name == "Chart.yaml"}
+        for c in sorted(c for c in charts if not is_subchart(c, charts)):
+            base = "" if c == "." else f"{c}/"
+            for r in chart_releases(root / c):
+                found += [(f"{base}{rel}:{line}", f"{base}{rel}:{line}|{_dict(d.get('metadata')).get('name')}|{r.environment}", d) for rel, line, d in r.workloads()]
     details: dict[str, dict[str, Any]] = {}
     params: list[dict[str, Any]] = []
-    for rel in sorted({e.rsplit(":", 1)[0] for e in wanted}):
+    for rel in sorted({w.evidence.rsplit(":", 1)[0] for w in deployed if w.platform != "helm"}):
         path = root / rel
         if not path.is_file():
             continue
@@ -78,17 +91,18 @@ def _manifest_details(root: Path, evidence: Iterable[str]) -> tuple[dict[str, di
             docs = list(_documents(path.read_text(encoding="utf-8-sig", errors="replace")))
         except yaml.YAMLError:
             continue
-        items = [(line, d) for line, _node, doc in docs if isinstance(doc, dict)
-                 for d in (_list(doc.get("items")) if doc.get("kind") == "List" else [doc])]
-        for line, doc in items:
-            ref, spec = f"{rel}:{line}", _dict(_dict(doc).get("spec"))
+        found += [(f"{rel}:{line}", f"{rel}:{line}", d) for line, _node, doc in docs if isinstance(doc, dict)
+                  for d in (_list(doc.get("items")) if doc.get("kind") == "List" else [doc])]
+    for ref, key, doc in found:
+        if key in wanted:
+            spec = _dict(_dict(doc).get("spec"))
             tpl = _dict(_dict(spec.get("jobTemplate")).get("spec")) or spec
             pod = _dict(_dict(tpl.get("template")).get("spec"))
             containers = [_dict(c) for c in _list(pod.get("containers"))]
-            if ref not in wanted or not containers:
+            if not containers:
                 continue
             strategy = _dict(spec.get("strategy") or spec.get("updateStrategy")).get("type")
-            details[ref] = {"probes": {lbl: text for key, lbl in _PROBES.items() if (text := _probe(_dict(containers[0].get(key))))},
+            details[key] = {"probes": {lbl: text for key, lbl in _PROBES.items() if (text := _probe(_dict(containers[0].get(key))))},
                             "grace": pod.get("terminationGracePeriodSeconds"), "strategy": str(strategy) if strategy else None,
                             "pre_stop": any(_dict(c.get("lifecycle")).get("preStop") for c in containers)}
             for c in containers:
@@ -282,14 +296,14 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
     apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
     every = topo.workloads if topo else []
     deployed = [w for w in every if w.platform != "compose"]
-    details, env_params = _manifest_details(root, [w.evidence for w in deployed])
+    details, env_params = _manifest_details(root, deployed)
     workloads: dict[tuple[str, str | None], dict[str, Any]] = {}
     for w in deployed:
         # Un même composant décrit deux fois (base Kustomize et manifeste rendu) n'est listé qu'une fois.
         workloads.setdefault((w.name, w.environment), {
-            **w.model_dump(mode="json", exclude={"probes", "qualification"}), "probes": details.get(w.evidence, {}).get("probes")
-            or {p: "déclarée" for p in w.probes}, "grace": details.get(w.evidence, {}).get("grace"),
-            "strategy": details.get(w.evidence, {}).get("strategy"), "pre_stop": details.get(w.evidence, {}).get("pre_stop", False)})
+            **w.model_dump(mode="json", exclude={"probes", "qualification"}), "probes": details.get(_detail_key(w), {}).get("probes")
+            or {p: "déclarée" for p in w.probes}, "grace": details.get(_detail_key(w), {}).get("grace"),
+            "strategy": details.get(_detail_key(w), {}).get("strategy"), "pre_stop": details.get(_detail_key(w), {}).get("pre_stop", False)})
     params, limits = _parameters(files)
     migrations: dict[str, dict[str, Any]] = {}
     for rel, _f in files:

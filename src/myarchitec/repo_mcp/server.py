@@ -492,8 +492,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
     @server.tool(
         name="data_model_graph",
         description=(
-            "Modèle de données lu dans le code Java (JPA/Hibernate) et C# (EF Core : conventions, annotations, "
-            "Fluent API) : entités, attributs, clés, relations et cardinalités, avec un erDiagram Mermaid. Le modèle "
+            "Modèle de données lu dans le code Java (JPA/Hibernate), C# (EF Core : conventions, annotations, "
+            "Fluent API) et Python (SQLAlchemy, SQLModel, Django) : entités, attributs, clés, relations et cardinalités, avec un erDiagram Mermaid. Le modèle "
             "est comparé aux scripts SQL (Flyway, schema.sql) et aux ModelSnapshot EF : chaque écart cite ses deux "
             "preuves. Un nom de convention est INFERRED, un nom non résolu UNKNOWN et jamais compté comme écart."
         ),

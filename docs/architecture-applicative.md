@@ -31,7 +31,7 @@ Les routes viennent de Spring MVC, ASP.NET Core (contrôleurs, API minimales et 
 
 Les événements viennent de Kafka et des bus .NET (MassTransit, NServiceBus, Rebus, `IIntegrationEventHandler`). Pour un bus .NET, l'événement est nommé par son type C# : la file est dans la configuration du bus. Un événement est dit publié si la classe le construit et que son fichier appelle une publication.
 
-Le modèle de données est lu pour JPA et Entity Framework Core. Pour SQLModel, SQLAlchemy et Django, et pour un `CREATE TABLE` envoyé par le code en JDBC ou en ADO.NET, seules les tables sont nommées, et le dossier le dit.
+Le modèle de données est lu pour JPA, Entity Framework Core, SQLAlchemy, SQLModel et Django. Pour un `CREATE TABLE` envoyé par le code en JDBC ou en ADO.NET, seules les tables sont nommées, et le dossier le dit.
 
 ### Portail HTML
 
@@ -98,7 +98,9 @@ Aucun seuil chiffré n'est proposé : il vient des objectifs de service et des m
 |---|---|---|
 | **JPA / Hibernate** | `@Entity`, `@Table`, `@Column`, relations, `@JoinColumn`, `@JoinTable`, `@MappedSuperclass`, `@Embedded`, `@AttributeOverride`, héritage, constantes, nommage Spring Boot | mapping XML, Kotlin, stratégie de nommage propre au projet |
 | **EF Core** | `DbSet`, annotations, Fluent API, `IEntityTypeConfiguration`, conventions, clés fantômes, types embarqués, JSON, TPH/TPT/TPC | noms recalculés par une boucle, effets des extensions tierces |
-| **Schéma** | `CREATE`/`ALTER`/`DROP`/`RENAME` rejoués dans l'ordre (Flyway, `schema.sql`), vues, `ModelSnapshot` | Liquibase, procédures, SQL construit à l'exécution |
+| **SQLAlchemy, SQLModel** | classes déclaratives, `Column` et `mapped_column`, `Mapped[…]`, `Table(…)`, `relationship`, `secondary`, mélanges et `@declared_attr`, héritage | `__table__`, tables réfléchies ou créées dans une boucle, colonnes d'une base absente du dépôt |
+| **Django** | champs, `ForeignKey`, `OneToOneField`, `ManyToManyField`, `Meta`, modèles abstraits, héritage multi-tables, clé `id` implicite | champs composés d'une bibliothèque, colonnes d'une base absente du dépôt |
+| **Schéma** | `CREATE`/`ALTER`/`DROP`/`RENAME` rejoués dans l'ordre (Flyway, `schema.sql`), vues, `ModelSnapshot` | Liquibase, migrations Alembic et Django, procédures, SQL construit à l'exécution |
 
 Dapper, JDBC, MyBatis et NHibernate ne sont pas lus.
 

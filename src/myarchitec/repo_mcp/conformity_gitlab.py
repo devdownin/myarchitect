@@ -1,6 +1,6 @@
 """Lecture de ``.gitlab-ci.yml`` : tâches réellement lancées, et pour quels événements.
 
-Ce que le dépôt ne montre pas (projet, adresse ou composant inclus, règle à variables) n'est jamais supposé favorable.
+Un projet inclus est lu s'il est cloné à côté. Le reste (adresse ou composant inclus, règle à variables) n'est jamais supposé favorable.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import re
 from typing import Any
 
 import yaml
+
+from .gitlab_neighbours import ProjectReader
 
 PULL, PUSH, TAG, SCHEDULE = "pull_request", "push", "tag", "schedule"
 _ALL = frozenset({PULL, PUSH, TAG, SCHEDULE})
@@ -33,6 +35,7 @@ class Job:
     events: frozenset[str]
     optional: bool
     options: dict[str, Any] = field(default_factory=dict)
+    borrowed: str = ""  # fichier d'un autre projet qui écrit cette tâche ; ``path`` est alors celui qui l'inclut
 
 
 @dataclass
@@ -123,23 +126,38 @@ def _script(value: Any) -> list[str]:
     return [str(value)] if value is not None else []
 
 
-def read_pipeline(read: Callable[[str], str | None], start: str = ".gitlab-ci.yml") -> Pipeline | None:
-    """Tâches de la chaîne GitLab. ``read`` rend le texte d'un fichier du dépôt, ou ``None``."""
+def _files(item: dict[str, Any]) -> list[str]:
+    found = item.get("file")
+    return [str(f) for f in found] if isinstance(found, list) else [str(found)] if found else []
+
+
+def read_pipeline(read: Callable[[str], str | None], start: str = ".gitlab-ci.yml", projects: ProjectReader | None = None) -> Pipeline | None:
+    """Tâches de la chaîne GitLab.
+
+    ``read`` rend le texte d'un fichier du dépôt, ou ``None`` ; ``projects``, celui d'un projet cloné à côté.
+    """
     if read(start) is None:
         return None
     out = Pipeline()
     merged: dict[str, Any] = {}
-    origin: dict[str, str] = {}
+    origin: dict[str, tuple[str, str]] = {}
+    seen: set[tuple[str, str, str]] = set()
 
-    def include(path: str, depth: int = 0) -> None:
-        if path in out.paths:
+    def include(path: str, depth: int = 0, project: str = "", ref: str = "", by: str = "") -> None:
+        """``project`` : projet voisin d'où vient ``path`` ; ``by`` : fichier de ce dépôt qui l'inclut."""
+        if (project, ref, path) in seen:
             return
-        text = read(path)
+        seen.add((project, ref, path))
+        label = f"{project}{f'@{ref}' if ref else ''}:/{path}" if project else ""
+        text, why = projects(project, ref, path) if project and projects else (read(path), "")
+        if project and text is not None and "$[[" in text:
+            text, why = None, "paramètres `inputs` non remplacés"
         doc = _load(text) if text is not None else None
         if doc is None or depth > 20:
-            out.unread.append(path)
+            out.unread.append(f"{label} ({why or 'YAML illisible'})" if project else path)
             return
-        out.paths.append(path)
+        if not project:
+            out.paths.append(path)
         items = doc.get("include") or []
         for item in items if isinstance(items, list) else [items]:
             if isinstance(item, str):
@@ -147,7 +165,10 @@ def read_pipeline(read: Callable[[str], str | None], start: str = ".gitlab-ci.ym
             if not isinstance(item, dict):
                 out.unread.append(str(item))
             elif "local" in item and not re.search(r"[*$]", str(item["local"])) and "rules" not in item:
-                include(str(item["local"]).lstrip("/"), depth + 1)
+                include(str(item["local"]).lstrip("/"), depth + 1, project, ref, by or path)
+            elif projects and "project" in item and _files(item) and "$" not in f"{item['project']}{item.get('ref')}{_files(item)}" and not {"rules", "inputs"} & set(item):
+                for file in _files(item):
+                    include(file.lstrip("/"), depth + 1, str(item["project"]), str(item.get("ref") or ""), by or path)
             elif "template" in item:
                 out.templates.append(str(item["template"]))
             else:
@@ -155,7 +176,7 @@ def read_pipeline(read: Callable[[str], str | None], start: str = ".gitlab-ci.ym
         for key, value in doc.items():
             # Le fichier qui inclut l'emporte ; une tâche redéfinie se complète clé par clé.
             merged[key] = {**merged[key], **value} if isinstance(value, dict) and isinstance(merged.get(key), dict) else value
-            origin[str(key)] = path
+            origin[str(key)] = (by or path, label)
 
     include(start)
 
@@ -194,7 +215,7 @@ def read_pipeline(read: Callable[[str], str | None], start: str = ".gitlab-ci.ym
         optional = unclear or vague or job.get("allow_failure", False) is not False or "rules" not in job and when in ("manual", "never", "delayed") \
             or any(re.search(r"\|\|\s*(?:true|:|exit 0|echo)\b", x) for x in lines)
         run = "\n".join(x for line in lines for x in line.splitlines() if not x.lstrip().startswith("#"))
-        out.jobs.append(Job(name, origin[name], run, events & allowed, optional, job))
+        out.jobs.append(Job(name, origin[name][0], run, events & allowed, optional, job, origin[name][1]))
     return out
 
 

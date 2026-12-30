@@ -1,7 +1,7 @@
 """Tables déclarées en Python (SQLModel, SQLAlchemy, Django) : leur nom et leur place, pas leurs colonnes.
 
-Le modèle de données ne lit que JPA et EF Core. Écrire « 0 entité » pour un projet Python serait faux ; ce module dit quelles
-tables existent, pour que le dossier annonce ce qui n'a pas été analysé.
+``data_model_python`` lit leurs colonnes. Ce relevé, plus simple, sert de contrôle : une table qu'il voit et que le modèle de
+données n'a pas lue (fichier illisible, forme inconnue) est annoncée dans le dossier.
 """
 
 from __future__ import annotations

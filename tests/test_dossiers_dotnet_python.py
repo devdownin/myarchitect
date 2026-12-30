@@ -161,12 +161,12 @@ def test_le_daa_compte_ce_que_le_code_montre(daa: str) -> None:
     assert "(s)" not in daa and "dotnet_" not in daa
 
 
-def test_un_modele_python_non_analyse_est_annonce(library: Path, tmp_path: Path) -> None:
+def test_un_modele_python_est_lu_avec_ses_colonnes(library: Path, tmp_path: Path) -> None:
     assert [(t["name"], t["orm"], t["line"]) for t in python_tables(library)] == [("Book", "SQLModel", 6)]
     generate_daa(library, tmp_path)
     text = (tmp_path / "daa.md").read_text(encoding="utf-8")
-    assert "1 table repérée, sans ses colonnes" in text and "0 entité" not in text and "0 composant" not in text
-    assert "| **Book** | `app/models.py:6` |" in text
+    assert "1 entité" in text and "sans ses colonnes" not in text and "0 composant" not in text
+    assert "| **Book** | `book` |" in text and "`app/models.py:6`" in text
     assert "### `POST /api/v1/books/reset-password/`" in text, "le masquage des secrets ne doit pas avaler un titre"
 
 

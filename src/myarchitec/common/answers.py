@@ -41,6 +41,7 @@ TOPICS: dict[str, str] = {
     "donnees.moteur": "Moteur de base en production",
     "donnees.ecarts-schema": "Écarts entre le code et les scripts",
     "donnees.liquibase": "Schéma produit par Liquibase",
+    "donnees.migrations-python": "Schéma produit par Alembic ou Django",
     "exploitation.deploiement": "Cible et outil de déploiement",
     "exploitation.versions": "Version par environnement",
     "exploitation.environnements": "Différences entre environnements",

@@ -2,7 +2,7 @@
 
 Deux lectures indépendantes sont rapprochées :
 
-- le **code** : JPA/Hibernate (``data_model_jpa``) et EF Core (``data_model_efcore``) ;
+- le **code** : JPA/Hibernate (``data_model_jpa``), EF Core (``data_model_efcore``), SQLAlchemy, SQLModel et Django (``data_model_python``) ;
 - le **schéma** : scripts SQL rejoués dans l'ordre (``data_model_sql``) et ``ModelSnapshot`` EF Core.
 
 Rien n'est compilé ni exécuté. Un nom écrit est ``DECLARED``, un nom de convention ``INFERRED``, un nom non
@@ -21,6 +21,7 @@ from myarchitec.common.exclusions import iter_audit_files
 
 from .data_model_efcore import EfCoreReader
 from .data_model_jpa import JpaReader
+from .data_model_python import PythonOrmReader
 from .data_model_sql import read_sql_sets, table_key
 from .db_access import is_test_path
 from .spec_surfaces import scan_roots, service_names
@@ -35,6 +36,7 @@ TOOL_TABLES = re.compile(
     re.I,
 )
 _BUILD_FILES = ("pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml", "settings.gradle", "settings.gradle.kts")
+_PYTHON_MIGRATION_RE = re.compile(r"^\s*(?:from\s+alembic\s+import\s+op\b|class\s+Migration\s*\(\s*migrations\.Migration\b)", re.M)
 MISMATCH_LABELS = {
     "table_missing": "Table attendue par le code, absente des scripts",
     "column_missing": "Colonne attendue par le code, absente des scripts",
@@ -56,6 +58,7 @@ def _collect(source_path: str | Path, ref: str | None, extra_excludes: Sequence[
     java: list[tuple[str, str, bytes]] = []
     cs: list[tuple[str, str, bytes]] = []
     sql: list[tuple[str, str, str]] = []
+    python: list[tuple[str, str, str]] = []
     spring: dict[str, bool] = {}
     custom: set[str] = set()
     nullable_dirs: dict[str, bool] = {}
@@ -85,6 +88,13 @@ def _collect(source_path: str | Path, ref: str | None, extra_excludes: Sequence[
                                        "detail": "Stratégie de nommage Hibernate propre au projet : noms non affirmés."})
                 elif ext == ".cs":
                     cs.append((svc, rel, f.read_bytes()))
+                elif ext == ".py":
+                    text = _read(f)
+                    python.append((svc, rel, text))
+                    if svc not in unread_schema and _PYTHON_MIGRATION_RE.search(text):
+                        unread_schema[svc] = rel
+                        limits.append({"kind": "python_migrations_unread", "path": rel, "line": 1,
+                                       "detail": "Migrations Alembic ou Django non rejouées : aucune absence de table ou de colonne n'est affirmée."})
                 elif ext == ".sql":
                     sql.append((svc, rel, _read(f)))
                 elif ext in (".csproj", ".props"):
@@ -93,7 +103,7 @@ def _collect(source_path: str | Path, ref: str | None, extra_excludes: Sequence[
                         nullable_dirs[Path(rel).parent.as_posix()] = m.group(1).lower() in ("enable", "annotations")
                 elif ext in (".yml", ".yaml", ".properties", ".xml", ".json", ".kt"):
                     _side_file(f, rel, svc, ext, spring, custom, limits, unread_schema)
-        return {"topology": topology["topology"], "source": topology["source"], "java": java, "cs": cs, "sql": sql,
+        return {"topology": topology["topology"], "source": topology["source"], "java": java, "cs": cs, "sql": sql, "python": python,
                 "spring": spring, "custom": custom, "nullable": nullable_dirs, "limits": limits,
                 "unread_schema": unread_schema, "files_scanned": files_scanned}
 
@@ -379,7 +389,7 @@ def extract_data_model(
     extra_excludes: Sequence[str] = (),
     output_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Entités, relations, schéma des scripts et écarts d'un dépôt Java ou C#, sans compilation."""
+    """Entités, relations, schéma des scripts et écarts d'un dépôt Java, C# ou Python, sans compilation."""
     src = _collect(source_path, ref, extra_excludes)
     jpa = JpaReader(spring_naming=src["spring"], custom_naming=src["custom"])
     for svc, rel, raw in src["java"]:
@@ -394,6 +404,14 @@ def extract_data_model(
             ef.add(svc, rel, raw)
         ef_entities, snapshots, e_limits = ef.build()
         entities = [*entities, *ef_entities]
+
+    if src["python"]:
+        py = PythonOrmReader()
+        for svc, rel, text in src["python"]:
+            py.add(svc, rel, text)
+        py_entities, p_limits = py.build()
+        entities = [*entities, *py_entities]
+        e_limits = [*e_limits, *p_limits]
 
     sets = [*read_sql_sets(src["sql"]), *snapshots]
     expected = expected_tables(entities)
@@ -427,7 +445,7 @@ def extract_data_model(
         "coverage": {
             "files_scanned": src["files_scanned"],
             "languages": sorted({e["language"] for e in entities}),
-            "note": "Lecture statique : JPA/Hibernate et EF Core. Dapper, JDBC, MyBatis et NHibernate ne sont pas lus ; "
+            "note": "Lecture statique : JPA/Hibernate, EF Core, SQLAlchemy, SQLModel et Django. Dapper, JDBC, MyBatis et NHibernate ne sont pas lus ; "
                     "une absence dans ce relevé n'est pas une preuve d'absence.",
         },
         "diagrams": [{"title": title, "mermaid": render_mermaid(group)} for title, group in group_entities(entities)],

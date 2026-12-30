@@ -155,7 +155,7 @@ public class OrderController {
       ddl-auto: update
     open-in-view: true
 aws:
-  key: AKIAIOSFODNN7EXAMPLE
+  key: AKIAQ3EGRTVBHNMKLPZX
 """,
         encoding="utf-8",
     )
@@ -262,7 +262,7 @@ def test_java_git_repo_inventory_dependencies_architecture_and_heuristics(tmp_pa
     )
     # Le secret AWS ne doit JAMAIS apparaître en clair dans la sortie heuristique
     sec_excerpt = triggered["SEC-001"]["matches"][0]["excerpt"]
-    assert "AKIAIOSFODNN7EXAMPLE" not in sec_excerpt
+    assert "AKIAQ3EGRTVBHNMKLPZX" not in sec_excerpt
     assert "AKIA****…" in sec_excerpt
 
 

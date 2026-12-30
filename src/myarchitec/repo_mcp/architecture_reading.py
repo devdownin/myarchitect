@@ -148,7 +148,7 @@ def architecture_targets(root: Path, parts: Sequence[dict[str, Any]], ordered: S
 
 
 def charts(root: Path) -> list[Path]:
-    """Dossiers des chartes Helm : l'outil ne rend pas leurs gabarits, un LLM peut les lire."""
+    """Dossiers des chartes Helm : l'outil rend leurs gabarits, un LLM dit ce que leurs conditions veulent dire."""
     return sorted({p.parent for p in iter_audit_files(root) if p.name == "Chart.yaml" and not is_test_path(p.relative_to(root.resolve()).as_posix())})
 
 
