@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **Documents transverses : les échanges .NET entre dépôts sont lus.** Le dossier d'application et la vue système relient les clients et serveurs gRPC, les messages typés d'un bus (MassTransit, NServiceBus, Rebus, EasyNetQ) et les routes des passerelles Ocelot et YARP. Une adresse `http://localhost:5052` désigne le seul dépôt qui écoute sur ce port. Le gRPC Java, Kotlin, Python et Go et les clients HTTP Micronaut sont lus aussi. Un même message déclaré sous deux espaces de noms est signalé. Voir `docs/coherence-multi-depots.md`.
+- **Dossier d'application : « En bref » et tableaux.** Tant que le récit n'est pas écrit, le dossier s'ouvre sur la taille, l'entrée probable, le point le plus sensible et les écarts graves. Un tableau dit qui s'adresse à qui, un autre ce que touche chaque arrêt. Une messagerie configurée dont aucun message n'a pu être relié est signalée.
 - **Événements d'un bus .NET.** MassTransit, NServiceBus, Rebus ou un bus maison (`IIntegrationEventHandler`) : le DAA dit qui publie et qui reçoit chaque événement, le DAT le compte dans le rôle du service, et chaque événement reçu devient un cas d'usage. Un événement traité dans le même processus (MediatR) n'est pas un échange.
 - **Méthodes gRPC, projets `.slnx` et Aspire, espaces de travail uv et npm.** Un projet `AppHost`, une bibliothèque ou un projet de tests n'est plus compté comme une application.
 - **DEX : migrations de schéma** (Entity Framework, Flyway, Liquibase, Alembic), bases et brokers par application, noms des variables des fichiers `.env` sans leur valeur, et signaux déjà émis.
@@ -21,6 +23,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Fin de dérogation dans le portail d'audit** : un champ date accompagne la décision « Dérogation ».
 
 ### Modifié
+- **Vue système** : chaque lien porte sa preuve (`evidence` dans le JSON, colonne dans les tableaux), les appels d'une même source se regroupent dans le graphe, et les colonnes toujours vides disparaissent. Le chiffre « liens Kafka » devient « appels » et « liens par message ».
+- **Carte Kafka** : un constat identique sur plusieurs topics tient en une ligne.
 - **Un GO CAT demande une personne.** Une exigence bloquante déclarée conforme par l'outil et non confirmée en revue donne « GO SOUS RÉSERVE CAT ».
 - **Une dérogation sans date de fin laisse une réserve** sur le verdict CAT. Les dérogations expirées sont signalées.
 - **Une présence n'est plus un écart.** Un client HTTP, un traitement planifié ou asynchrone, un échange de fichiers, un appel à un LLM ou un `[AllowAnonymous]` (nouvelle règle `DOTNET-005`) donne une observation à vérifier. L'exigence reste « non vérifiable » ; ni le score, ni le verdict, ni le plan ne changent. Le nombre d'exigences évaluées peut donc baisser d'une version à l'autre.
@@ -32,6 +36,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **DAA : un échange par ligne** (publié par, reçu par), règles réunies par classe, composants comptés sans les projets de tests.
 
 ### Corrigé
+- **Dépôt .NET sans solution** : ses projets de contrat, de domaine et de tests étaient comptés comme des services, et les liens vers le vrai service se perdaient.
+- **Une origine CORS ou une adresse de redirection n'est plus prise pour un appel**, et l'émetteur de jetons n'est plus un service dont chaque appel échoue à l'arrêt.
+- **Kafka Streams** n'est plus signalé « sans groupe » : son `application.id` en tient lieu.
+- **Clé étrangère entre dépôts** : la preuve citée est celle du même moteur de base.
 - **Python et TypeScript : les erreurs ignorées et le code trop complexe ou trop long étaient lus, puis perdus** avant la matrice de conformité.
 - **L'export de la fiche de revue effaçait la date de fin des dérogations.**
 - **Secrets : `XXXXXXX`, les fichiers de traduction, une phrase, une expression de code et une constante de code qui nomme un champ** ne sont plus des alertes.

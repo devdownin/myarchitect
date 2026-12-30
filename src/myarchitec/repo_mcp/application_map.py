@@ -22,13 +22,16 @@ from .db_access import is_test_path, split_declared
 from .kafka_flow import extract_kafka_flow
 from .kafka_landscape import discover_repositories
 from .rabbit_links import extract_rabbit_links
-from .service_links import extract_service_links
+from .service_links import extract_service_links, gateway_paths
 from .spec_surfaces import extract_specification_surfaces
 from .topology import discover_project_topology
+from .typed_links import extract_typed_links, without_grpc_addresses
 
 APPLICATIONS_FILENAME = "myarchitec.applications.yml"
-KIND_FR = {"http": "appel HTTP", "kafka": "message Kafka", "rabbitmq": "message RabbitMQ", "database": "base partagée"}
-MESSAGES = frozenset({"kafka", "rabbitmq"})
+KIND_FR = {"http": "appel HTTP", "grpc": "appel gRPC", "kafka": "message Kafka", "rabbitmq": "message RabbitMQ", "message": "message .NET",
+           "database": "base partagée"}
+CALLS = frozenset({"http", "grpc"})  # l'appelant attend la réponse
+MESSAGES = frozenset({"kafka", "rabbitmq", "message"})
 INFRA_RE = re.compile(r"(?:^|[-_/])(?:config|discovery|admin|eureka|registry)[-_]?(?:server|service)?$", re.I)
 _PATH_LITERAL_RE = re.compile(r"[\"'`](?:https?://[^/\"'`]+)?(/?[\w{}$.:*-]+(?:/[\w{}$.:*-]+)+|/[\w-]+)/?(?:\?[^\"'`]*)?[\"'`]")
 
@@ -46,7 +49,7 @@ def _segments(route: str) -> list[str]:
 
 
 def _relayed(root: Path, sites: Sequence[dict[str, Any]]) -> list[str]:
-    """Préfixes qu'une passerelle Spring Cloud transmet tels quels au service, lus sous son adresse."""
+    """Chemins qu'une passerelle (Spring Cloud, Ocelot, YARP) relaie au service, lus à côté de son adresse."""
     out = []
     for s in sites:
         if re.search(r"\.ya?ml$", s["path"]):
@@ -55,12 +58,14 @@ def _relayed(root: Path, sites: Sequence[dict[str, Any]]) -> list[str]:
                 if re.match(r"\s*-\s*id:", line):
                     break
                 out += [p.strip() for m in re.finditer(r"\bPath=([^\s\"']+)", line) for p in m[1].split(",")]
+        elif s["path"].endswith(".json"):
+            out += gateway_paths((root / s["path"]).read_text(encoding="utf-8", errors="replace")).get(s["line"], [])
     return list(dict.fromkeys(out))
 
 
 def _foreign_tables(root: Path, owner: Callable[[str], str | None], extra_excludes: Sequence[str]) -> list[dict[str, Any]]:
     """Clé étrangère vers une table qu'une autre partie crée : les deux partagent une base, sans s'appeler."""
-    made: dict[str, dict[str, str]] = {}
+    made: dict[str, dict[str, list[str]]] = {}
     refers: dict[tuple[str, str], list[str]] = {}
     for path in iter_audit_files(root, extra_excludes=extra_excludes):
         rel = path.relative_to(root.resolve()).as_posix()
@@ -68,12 +73,14 @@ def _foreign_tables(root: Path, owner: Callable[[str], str | None], extra_exclud
             continue
         for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             if m := _CREATE_RE.search(line):
-                made.setdefault(m[1].casefold(), {}).setdefault(o, f"{rel}:{n}")
+                made.setdefault(m[1].casefold(), {}).setdefault(o, []).append(f"{rel}:{n}")
             for m in _REFERENCES_RE.finditer(line):
                 refers.setdefault((o, m[1].casefold()), []).append(f"{rel}:{n}")
-    return [{"source": o, "target": home, "kind": "database", "label": f"clé étrangère vers la table `{table}`", "sends": refs[:3], "receives": [ref]}
+    return [{"source": o, "target": home, "kind": "database", "label": f"clé étrangère vers la table `{table}`", "sends": refs[:3],
+             # Un même schéma écrit pour plusieurs bases : citer celui du même moteur.
+             "receives": [next((m for m in made_at if Path(m).parent.name == Path(refs[0]).parent.name), made_at[0])]}
             for (o, table), refs in sorted(refers.items()) if o not in made.get(table, {}) and len(made.get(table, {})) == 1
-            for home, ref in made[table].items()]
+            for home, made_at in made[table].items()]
 
 
 def _fallbacks(root: Path, folder: str, sites: Sequence[str], extra_excludes: Sequence[str]) -> list[str]:
@@ -97,16 +104,16 @@ def _fallbacks(root: Path, folder: str, sites: Sequence[str], extra_excludes: Se
 def outages(parts: Sequence[dict[str, Any]], links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Qui est touché quand une partie s'arrête, déduit du sens des échanges ; les arrêts les plus larges d'abord.
 
-    Un appel HTTP échoue chez l'appelant. Un consommateur de messages ne reçoit plus rien, un producteur ne remarque rien.
+    Un appel échoue chez l'appelant. Un consommateur de messages ne reçoit plus rien, un producteur ne remarque rien.
     Une base commune n'est pas arrêtée avec le dépôt qui s'en sert.
     """
     callers: dict[str, list[dict[str, Any]]] = {}
     for x in links:
-        if x["kind"] == "http":
+        if x["kind"] in CALLS:
             callers.setdefault(x["target"], []).append(x)
     out = []
     for name in (p["name"] for p in parts):
-        failing = [{"name": x["source"], "fallback": x.get("fallback") or []} for x in callers.get(name, [])]
+        failing = [{"name": x["source"], "fallback": x.get("fallback") or [], "auth": bool(x.get("auth"))} for x in callers.get(name, [])]
         starved = [{"name": x["target"], "label": x["label"]} for x in links if x["kind"] in MESSAGES and x["source"] == name]
         waiting = [x["label"] for x in links if x["kind"] in MESSAGES and x["target"] == name]
         direct = {x["name"] for x in (*failing, *starved)}
@@ -117,6 +124,14 @@ def outages(parts: Sequence[dict[str, Any]], links: Sequence[dict[str, Any]]) ->
             queue += found
         out.append({"part": name, "failing": failing, "starved": starved, "waiting": list(dict.fromkeys(waiting)), "indirect": sorted(reached - direct - {name})})
     return sorted(out, key=lambda o: (-len({x["name"] for x in (*o["failing"], *o["starved"])}), -len(o["indirect"]), o["part"]))
+
+
+def _unlabelled(x: dict[str, Any]) -> str:
+    """Ce qui se dit d'un appel dont la route n'a pas été lue."""
+    if x["auth"]:
+        return "vérification des jetons d'accès"
+    how = "adresse assemblée dans le code" if x["assembled"] else f"adresse de développement `{x['host']}`" if x["local"] else f"hôte `{x['host']}`"
+    return how if x["protocol"] == "HTTP" else f"{x['protocol']}, {how}"
 
 
 def _called(text: str, endpoints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -135,7 +150,8 @@ def _called(text: str, endpoints: Sequence[dict[str, Any]]) -> list[dict[str, An
 
 def _span(item: dict[str, Any]) -> str:
     start = max(1, int(item.get("start_line") or item.get("line") or 1))
-    return f"{item['path']}:{start}-{max(start, int(item.get('end_line') or start))}"
+    end = max(start, int(item.get("end_line") or start))
+    return f"{item['path']}:{start}-{end}" if end != start else f"{item['path']}:{start}"
 
 
 def repositories_of(source_path: str | Path) -> dict[str, bool]:
@@ -169,7 +185,7 @@ def _parts(root: Path, extra_excludes: Sequence[str], label: str, repositories: 
             name = str(a["name"]) if alone or a["name"] == base else f"{base}/{a['name']}"
             used, idle = split_declared(root / path, sorted(set(a.get("datastores") or [])), extra_excludes, libraries)
             out.append({"name": name, "path": path or ".", "repository": base or label, "stack": sorted(set(a.get("frameworks") or [])),
-                        "datastores": used, "declared_datastores": idle})
+                        "datastores": used, "declared_datastores": idle, "brokers": sorted(set(a.get("brokers") or []))})
     return out
 
 
@@ -282,7 +298,9 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
             endpoints.setdefault(o, []).append(ep)
     links: list[dict[str, Any]] = []
     folder_of = {p["name"]: p["path"] for p in parts}
-    for x in extract_service_links(root, parts, extra_excludes):
+    folder_map = {p["name"]: [root / p["path"]] for p in parts if p["path"] != "."}
+    typed = extract_typed_links(folder_map, extra_excludes, {n: f"{folder_of[n]}/" for n in folder_map})
+    for x in without_grpc_addresses(extract_service_links(root, parts, extra_excludes), typed):
         code = [s for s in x["sites"] if not re.search(r"\.(?:ya?ml|properties|json|config)$", s["path"])]
         texts = {s["path"]: (root / s["path"]).read_text(encoding="utf-8", errors="replace") for s in code}
         hits = {_span(ep): ep for t in texts.values() for ep in _called(t, endpoints.get(x["target"], []))}
@@ -290,9 +308,13 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
         labels = [f"`{ep['details'].get('route')}`" for ep in hits.values()]
         if relayed := _relayed(root, x["sites"]):
             labels.append(f"relais de {', '.join(f'`{p}`' for p in relayed)}")
-        links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or x["protocol"] + (", adresse assemblée dans le code" if x["assembled"] else ""), "relay": bool(relayed),
+        links.append({"source": x["source"], "target": x["target"], "kind": "http", "label": ", ".join(dict.fromkeys(labels)) or _unlabelled(x), "relay": bool(relayed), "auth": x["auth"],
                       "fallback": _fallbacks(root, folder_of[x["source"]], [f"{s['path']}:{s['line']}" for s in x["sites"]], extra_excludes),
                       "sends": [f"{s['path']}:{s['line']}" for s in (code or x["sites"])][:3], "receives": list(hits)[:3]})
+    for x in typed:
+        links.append({"source": x["source"], "target": x["target"], "kind": x["kind"], "label": f"{'service' if x['kind'] == 'grpc' else 'message'} `{x['name']}`",
+                      "sends": x["sends"], "receives": x["receives"], **{k: x[k] for k in ("built_only", "namespaces") if x.get(k)},
+                      **({"fallback": _fallbacks(root, folder_of[x["source"]], x["sends"], extra_excludes)} if x["kind"] == "grpc" else {})})
     sites: dict[tuple[str, str, bool], list[str]] = {}
     for ev in surfaces["messaging_and_events"]:
         det = ev.get("details") or {}
@@ -325,9 +347,8 @@ def map_root(root: Path, *, label: str = "", folders: Sequence[Path] = (), extra
     for topic in sorted(set(makes) & set(takes)):
         for a in sorted(makes[topic]):
             for b in sorted(takes[topic] - {a}):
-                links.append({"source": a, "target": b, "kind": "kafka", "label": f"topic `{topic}`", "sends": sites.get((a, topic, False), [])[:3],
-                              "receives": (sites.get((b, topic, True)) or group_sites.get((b, topic), []))[:3]})
-    folder_map = {p["name"]: [root / p["path"]] for p in parts if p["path"] != "."}
+                links.append({"source": a, "target": b, "kind": "kafka", "label": f"topic `{topic}`", "sends": list(dict.fromkeys(sites.get((a, topic, False), [])))[:3],
+                              "receives": list(dict.fromkeys(sites.get((b, topic, True)) or group_sites.get((b, topic), [])))[:3]})
     links += [{"source": x["source"], "target": x["target"], "kind": "rabbitmq", "label": f"file `{x['queue']}`", "sends": x["sends"][:3], "receives": x["receives"]}
               for x in extract_rabbit_links(folder_map, extra_excludes, {n: f"{folder_of[n]}/" for n in folder_map})]
     # Une base commune relie deux parties sans qu'aucune n'appelle l'autre : le couplage le plus facile à oublier.
@@ -365,4 +386,4 @@ def application_view(amap: dict[str, Any], name: str) -> dict[str, Any]:
             "outside": [x for x in amap["links"] if (x["source"] in inside) != (x["target"] in inside)]}
 
 
-__all__ = ["APPLICATIONS_FILENAME", "INFRA_RE", "KIND_FR", "MESSAGES", "application_view", "build_application_map", "map_root", "outages", "repositories_of", "source_label"]
+__all__ = ["APPLICATIONS_FILENAME", "CALLS", "INFRA_RE", "KIND_FR", "MESSAGES", "application_view", "build_application_map", "map_root", "outages", "repositories_of", "source_label"]

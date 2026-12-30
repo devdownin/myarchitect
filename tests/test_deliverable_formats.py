@@ -57,7 +57,7 @@ def test_un_dossier_de_regroupement_avec_manifeste_ne_masque_pas_ses_depots(tmp_
 def test_vue_systeme_montre_les_liens_kafka_en_word_et_html(portfolio: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     res = extract_system_landscape([portfolio], output_dir=out)
-    assert res["edges"] == [{"source": "orders", "target": "billing", "kind": "kafka", "detail": "topic:orders"}]
+    assert res["edges"] == [{"source": "orders", "target": "billing", "kind": "kafka", "detail": "topic:orders", "evidence": [res["edges"][0]["evidence"][0]]}]
     page = (out / "system-landscape.html").read_text(encoding="utf-8")
     assert "<svg" in page and "topic Kafka" in page and "http://" not in page.replace("http://www.w3.org/2000/svg", "")
     assert len(Document(str(out / "system-landscape.docx")).inline_shapes) == 1

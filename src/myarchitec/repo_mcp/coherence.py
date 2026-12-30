@@ -18,7 +18,7 @@ import yaml
 
 from myarchitec.common.errors import AuditError, ErrorCode
 
-from .application_map import INFRA_RE
+from .application_map import CALLS, INFRA_RE
 from .dependencies import find_cycles_tarjan
 from .eol import PRODUCTS, find_cycle, support_of
 from .frontend import FLOATING, UNSPECIFIED
@@ -174,15 +174,15 @@ def _data(root: Path, parts: Sequence[dict[str, Any]], links: Sequence[dict[str,
     entangled = {n for g in gaps for n in g["parts"]}
     measures = [{"axis": "data", "subject": "data", "name": "Données à un seul propriétaire", "compared": len(holders), "aligned": len(holders - entangled),
                  "parts": sorted(holders), "basis": "rule"}] if holders else []
-    calls = [(x["source"], x["target"]) for x in links if x["kind"] == "http" and not (INFRA_RE.search(x["source"]) or INFRA_RE.search(x["target"]))]
+    calls = [(x["source"], x["target"]) for x in links if x["kind"] in CALLS and not (INFRA_RE.search(x["source"]) or INFRA_RE.search(x["target"]))]
     loops = find_cycles_tarjan([p["name"] for p in parts], calls)
     for loop in loops:
-        inside = [x for x in links if x["kind"] == "http" and x["source"] in loop and x["target"] in loop]
+        inside = [x for x in links if x["kind"] in CALLS and x["source"] in loop and x["target"] in loop]
         gaps.append({"axis": "data", "subject": "calls", "name": "Appels en boucle", "parts": loop, "expected": "des appels sans boucle", "basis": "rule",
                      "observed": ", ".join(f"{x['source']} → {x['target']}" for x in inside), "evidence": [x["sends"][0] for x in inside if x["sends"]],
                      "severity": "moyenne", "advice": "Aucun de ces composants ne se livre ni ne s'arrête seul : remplacer un des appels par un message."})
     if calls:
-        measures.append({"axis": "data", "subject": "calls", "name": "Appels HTTP sans boucle", "compared": len(parts), "aligned": len(parts) - len({n for x in loops for n in x}),
+        measures.append({"axis": "data", "subject": "calls", "name": "Appels sans boucle", "compared": len(parts), "aligned": len(parts) - len({n for x in loops for n in x}),
                          "parts": [p["name"] for p in parts], "basis": "rule"})
     return measures, gaps
 
