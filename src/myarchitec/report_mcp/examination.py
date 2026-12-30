@@ -29,12 +29,13 @@ from .remediation_guide import rule_theme
 from .requirements import all_requirements
 from .state import _load_audit_results, _save_with_recalculated_summary
 
-VERDICT_FR = {"confirmed": "Confirmé", "nuanced": "Nuancé", "refuted": "Écarté", "nothing_found": "Rien trouvé", "not_applicable": "Sans objet proposé"}
+VERDICT_FR = {"confirmed": "Confirmé", "nuanced": "Nuancé", "refuted": "Écarté", "evidence_found": "Preuve trouvée", "nothing_found": "Rien trouvé", "not_applicable": "Sans objet proposé"}
 MIN_TEXT = 40
 _RANK = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
 _GATES = ("blocking_cat", "recommended", "advisory")
 _GRAVE = (Severity.CRITICAL, Severity.HIGH)
-_FIELDS = {"id", "verdict", "why", "scenario", "fix", "evidence", "quote", "counter_terms", "counter", "proposed_severity"}
+_FIELDS = {"id", "verdict", "why", "scenario", "fix", "evidence", "quote", "counter_terms", "counter", "proposed_severity", "proposed_status"}
+_STATUS_FR = {ComplianceStatus.COMPLIANT: "conforme", ComplianceStatus.PARTIALLY_COMPLIANT: "partiellement conforme", ComplianceStatus.NON_COMPLIANT: "non conforme"}
 
 # Thème du constat -> ce qui le contredirait. Une relecture qui ne cherche que des confirmations en trouve toujours.
 COUNTER = {
@@ -84,16 +85,19 @@ def examination_stats(results: AuditResults) -> dict[str, int]:
     done = [f.examination.verdict for f in candidates if f.examination]
     return {"findings": len(candidates), "examined": len(done), **{v: done.count(v) for v in ("confirmed", "nuanced", "refuted")},
             "searched_requirements": sum(1 for c in results.compliance_matrix if c.examination and c.examination.verdict == "nothing_found"),
+            "evidence_found": sum(1 for c in results.compliance_matrix if c.examination and c.examination.verdict == "evidence_found" and c.status == ComplianceStatus.NOT_VERIFIABLE),
             "not_applicable": len(proposed_not_applicable(results.compliance_matrix))}
 
 
 def examination_sentence(results: AuditResults) -> str:
     """La part relue, en une phrase. Vide tant que personne n'a relu : le rapport sans LLM ne change pas."""
     s = examination_stats(results)
-    if not s["examined"] and not s["searched_requirements"] and not s["not_applicable"]:
+    if not s["examined"] and not s["searched_requirements"] and not s["not_applicable"] and not s["evidence_found"]:
         return ""
     parts = [f"{s[k]} {label}" for k, label in (("confirmed", "confirmé(s)"), ("nuanced", "nuancé(s)"), ("refuted", "écarté(s)")) if s[k]]
     text = f"Un LLM a relu {s['examined']} des {s['findings']} constats automatiques dans le code" + (f" : {', '.join(parts)}." if parts else ".")
+    if s["evidence_found"]:
+        text += f" Il propose un statut, preuve citée, pour {s['evidence_found']} exigence(s)."
     if s["searched_requirements"]:
         text += f" Il a cherché sans succès la preuve de {s['searched_requirements']} exigence(s)."
     if s["not_applicable"]:
@@ -183,18 +187,18 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
     read = source_reader(root)
     verdict = str(raw.get("verdict") or "")
     finding = target if isinstance(target, Finding) else None
-    allowed = ("confirmed", "nuanced", "refuted") if finding else ("nothing_found", "not_applicable")
+    allowed = ("confirmed", "nuanced", "refuted") if finding else ("evidence_found", "nothing_found", "not_applicable")
     if verdict not in allowed:
-        raise ValueError(f"`verdict` attendu : {', '.join(allowed)}" + ("" if finding else " ; une preuve trouvée s'enregistre par `set_compliance_status`"))
+        raise ValueError(f"`verdict` attendu : {', '.join(allowed)}" + ("" if finding else " ; une preuve trouvée s'enregistre aussi par `set_compliance_status`"))
     if finding is None and isinstance(target, ComplianceEntry) and target.status != ComplianceStatus.NOT_VERIFIABLE:
         raise ValueError("cette exigence a déjà un statut")
     if verdict == "not_applicable" and applicability.strip().casefold().startswith("toujours"):
         raise ValueError("le référentiel applique cette exigence à toute application : `nothing_found` si la preuve manque")
-    why = _said(raw, "why", required=finding is not None or verdict == "not_applicable")
+    why = _said(raw, "why", required=finding is not None or verdict in ("evidence_found", "not_applicable"))
     scenario = _said(raw, "scenario", required=verdict == "confirmed")
     fix = _said(raw, "fix", required=verdict in ("confirmed", "nuanced"))
     grave = finding is not None and finding.severity in _GRAVE
-    must_search = grave or verdict != "confirmed"
+    must_search = grave or verdict not in ("confirmed", "evidence_found")
     counter = _said(raw, "counter", required=must_search)
     given = raw.get("counter_terms") or []
     if not isinstance(given, list) or not all(isinstance(t, str) and 2 <= len(t.strip()) <= 120 for t in given) or len(given) > 10:
@@ -212,8 +216,13 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
             raise ValueError("`proposed_severity` est obligatoire pour `nuanced` : critical, high, medium, low ou info") from exc
         if severity == finding.severity:
             raise ValueError("`proposed_severity` est celle du constat : utiliser `confirmed`")
+    status = None
+    if verdict == "evidence_found":
+        status = next((s for s in _STATUS_FR if s.value == raw.get("proposed_status")), None)
+        if status is None:
+            raise ValueError("`proposed_status` est obligatoire pour `evidence_found` : compliant, partially_compliant ou non_compliant")
     refs = raw.get("evidence") or []
-    if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs) or len(refs) > 8 or (finding and not refs):
+    if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs) or len(refs) > 8 or ((finding or status) and not refs):
         raise ValueError("`evidence` : de 1 à 8 passages `chemin:début-fin`")
     found = passages(refs, read)
     quote = " ".join(str(raw.get("quote") or "").split())
@@ -228,7 +237,7 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
     return Examination(
         verdict=verdict, why=why, scenario=scenario, fix=fix, counter=counter, searches=[ExaminationSearch(term=t, matches=n) for t, n in counts.items()],
         evidence=[r for r, _d, _t in found], digests=[d for _r, d, _t in found], proofs_read=_proofs_read(finding, [r for r, _d, _t in found]) if finding else 0,
-        proposed_severity=severity, examiner=" ".join(examiner.split())[:80], examined_on=date.today())
+        proposed_severity=severity, proposed_status=status, examiner=" ".join(examiner.split())[:80], examined_on=date.today())
 
 
 def _range(ref: str) -> tuple[str, int, int]:
@@ -299,6 +308,8 @@ def examination_rows(e: Examination, proofs: int = 0) -> list[tuple[str, str]]:
         head += f", criticité proposée : {SEVERITY_FR[e.proposed_severity].lower()}"
     if proofs > 1 and e.verdict != "nothing_found":
         head += f" ({e.proofs_read} preuve{'s' if e.proofs_read > 1 else ''} relue{'s' if e.proofs_read > 1 else ''} sur {proofs})"
+    if e.proposed_status:
+        head += f", statut proposé : {_STATUS_FR[e.proposed_status]}"
     who = f"LLM{f' {e.examiner}' if e.examiner else ''}" + (f", {e.examined_on.isoformat()}" if e.examined_on else "")
     rows = [("Relecture", f"{head}. {who}, à valider par une personne.")]
     rows += [(label, text) for label, text in (("Dans ce code", e.why), ("Ce qui peut arriver", e.scenario), ("Correction ici", e.fix), ("Contre-lecture", e.counter)) if text]
@@ -312,6 +323,8 @@ def examination_rows(e: Examination, proofs: int = 0) -> list[tuple[str, str]]:
 def search_sentence(c: ComplianceEntry) -> str:
     """Ce qu'un LLM a cherché pour une exigence restée sans preuve : une absence documentée vaut mieux qu'un « non vérifiable »."""
     e = c.examination
+    if e and e.verdict == "evidence_found" and e.proposed_status and c.status == ComplianceStatus.NOT_VERIFIABLE:
+        return f"Un LLM propose « {_STATUS_FR[e.proposed_status]} », à confirmer par une personne : {e.why} Preuve citée : {', '.join(f'`{r}`' for r in e.evidence)}."
     if e and e.verdict == "not_applicable" and c.status == ComplianceStatus.NOT_VERIFIABLE:
         return f"Un LLM propose « sans objet », à confirmer par une personne : {e.why} {e.counter} Textes cherchés : {_search_text(e)}."
     return f"Recherche par un LLM, sans résultat probant : {e.counter} Textes cherchés : {_search_text(e)}." if e and c.status == ComplianceStatus.NOT_VERIFIABLE else ""

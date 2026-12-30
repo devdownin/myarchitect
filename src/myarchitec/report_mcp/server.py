@@ -104,6 +104,9 @@ IMPLEMENTED_TOOLS = [
     "set_compliance_status",
     "get_audit_plan",
     "record_examination",
+    "start_mission",
+    "next_mission_step",
+    "submit_mission_step",
     "upsert_risk",
     "upsert_remediation_action",
     "set_human_review",
@@ -486,7 +489,7 @@ def register_tools(
             "Enregistre la relecture de constats et d'exigences (1 à 20). Champs : `id`, `verdict`, `why` (pourquoi c'est un problème dans ce code), `scenario` "
             "(ce qui arrive, à qui), `fix` (la correction ici), `evidence` (`chemin:début-fin` relus), `quote` (extrait exact), `counter_terms` (textes que l'outil "
             "cherche dans le code pour contredire le constat), `counter` (ce que cette recherche a donné). Verdicts d'un constat : confirmed, nuanced (avec "
-            "`proposed_severity`), refuted. D'une exigence : nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
+            "`proposed_severity`), refuted. D'une exigence : evidence_found (avec `proposed_status`), nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
             "verdict qui l'atténue. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
@@ -500,6 +503,68 @@ def register_tools(
     ) -> dict[str, Any]:
         try:
             return record_examinations(audit_results_path, source_path, examinations, examiner=examiner, ref=ref)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="start_mission",
+        description=(
+            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, relecture de l'audit, récit, puis documents. "
+            "L'agent la déroule en boucle avec `next_mission_step` et `submit_mission_step`. Budget par défaut : 5 dollars et 1 500 000 jetons, comptés d'après ce que l'agent déclare."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def start_mission_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        depth: Literal["quick", "standard", "full"] | None = None,
+        budget_usd: float | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.mission import start_mission
+
+        try:
+            return start_mission(source_path, output_dir, ref=ref, depth=depth, budget_usd=budget_usd, max_tokens=max_tokens)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="next_mission_step",
+        description=(
+            "Rend l'étape suivante d'une mission : `prompt` et `answer_schema` à donner tels quels à un modèle, sans aucun outil. `needs_model: false` : rendre l'étape sans réponse. "
+            "`status: done` : la mission est finie. Redemander rend la même étape."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def next_mission_step_tool(output_dir: str) -> dict[str, Any]:
+        from myarchitec.mission import next_mission_step
+
+        try:
+            return next_mission_step(output_dir)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="submit_mission_step",
+        description=(
+            "Rend la réponse du modèle à une étape. Citations, lignes et secrets sont contrôlés ; un refus revient une fois avec son motif, puis l'élément est mis de côté et signalé. "
+            "`usage` : `model`, `input_tokens`, `output_tokens`, `cost_usd` ; ce qui n'est pas connu s'omet. `error` : l'appel au modèle a échoué. "
+            "`status: working` : l'analyse continue, rendre la même étape un peu plus tard. Ne change ni score, ni criticité, ni verdict."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def submit_mission_step_tool(
+        output_dir: str,
+        step_id: str,
+        answer: dict[str, Any] | None = None,
+        usage: dict[str, Any] | None = None,
+        error: str = "",
+    ) -> dict[str, Any]:
+        from myarchitec.mission import submit_mission_step
+
+        try:
+            return submit_mission_step(output_dir, step_id, answer, usage=usage, error=error)
         except AuditError as exc:
             return exc.to_dict()
 

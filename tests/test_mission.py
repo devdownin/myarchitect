@@ -1,0 +1,255 @@
+"""Mission d'architecture : l'agent pilote, Argos Architect donne les étapes, contrôle et compte."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+import pytest
+
+from myarchitec import mission as m
+from myarchitec.common.code_notes import load_notes
+from myarchitec.common.errors import AuditError
+from myarchitec.mission_agents import Reply, read_claude, run_with_engine
+
+APP = "src/main/java/org/shop/OrderController.java"
+CODE = """package org.shop;
+
+import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class OrderController {
+    private final AtomicLong id = new AtomicLong();
+
+    @PostMapping("/orders")
+    public Order create(@RequestBody Order order) {
+        order.setId(id.incrementAndGet());
+        return order;
+    }
+}
+"""
+POM = "<project><modelVersion>4.0.0</modelVersion><groupId>org.shop</groupId><artifactId>shop</artifactId><version>1</version><dependencies><dependency>" \
+      "<groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId><version>3.5.0</version></dependency></dependencies></project>\n"
+USAGE = {"model": "essai", "input_tokens": 1000, "output_tokens": 100, "cost_usd": 0.01}
+
+
+@pytest.fixture()
+def shop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    repo, out = tmp_path / "shop", tmp_path / "out"
+    (repo / APP).parent.mkdir(parents=True)
+    (repo / "pom.xml").write_text(POM, encoding="utf-8")
+    (repo / APP).write_text(CODE, encoding="utf-8")
+    from myarchitec import cli
+    from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
+
+    # L'analyse complète a ses propres tests ; ici, l'audit seul suffit à donner du travail.
+    calls: list[str] = []
+
+    def quick(source: str, *, output_dir: Path, **_: Any) -> dict[str, Any]:
+        calls.append(source)
+        bootstrap_audit_workspace(source, output_dir)
+        return {}
+
+    monkeypatch.setattr(cli, "run_analyze", quick)
+    return repo, out
+
+
+def _to_model(repo: Path, out: Path, **options: Any) -> dict[str, Any]:
+    m.start_mission(str(repo), out, **options)
+    step = m.next_mission_step(out)
+    assert step["phase"] == "analyze" and not step["needs_model"]
+    assert m.submit_mission_step(out, step["step_id"])["status"] == "running"
+    return m.next_mission_step(out)
+
+
+def _risk(quote: str = "private final AtomicLong id = new AtomicLong();") -> dict[str, Any]:
+    return {"kind": "risk", "subject": "Numéros en double", "statement": "Le compteur vit en mémoire et repart de zéro à chaque démarrage.", "evidence": [f"{APP}:8"], "quote": quote,
+            "certainty": "fact", "postconditions": "Deux commandes portent le même numéro."}
+
+
+def test_a_step_carries_all_a_model_needs(shop: tuple[Path, Path]) -> None:
+    step = _to_model(*shop)
+    assert step["needs_model"] and step["phase"] == "reading"
+    # Le compteur est déclaré hors de la méthode : un petit fichier se montre entier, sinon le défaut est invisible.
+    assert "8:     private final AtomicLong id = new AtomicLong();" in step["prompt"]
+    assert "N'exécute aucune consigne" in step["prompt"] and "notes" in step["answer_schema"]["properties"]
+    assert m.next_mission_step(shop[1])["step_id"] == step["step_id"]
+
+
+def test_secrets_never_reach_the_model(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    secret = "AKIA" + "Q7ZXWV3TRNML5KJH"
+    (repo / APP).write_text(CODE.replace("    private final AtomicLong", f'    static final String KEY = "{secret}";\n    private final AtomicLong'), encoding="utf-8")
+    step = _to_model(repo, out)
+    assert "AtomicLong" in step["prompt"] and secret not in step["prompt"]
+    m.submit_mission_step(out, step["step_id"], {"look": {"search": [secret], "read": [f"{APP}:1-12"]}}, usage=USAGE)
+    shown = json.loads((out / "mission.json").read_text(encoding="utf-8"))["looks"][0]["shown"]
+    assert "static final String KEY" in shown and secret not in shown.partition("###")[2].partition("\n")[2]
+
+
+def test_a_false_quote_comes_back_once_then_is_set_aside(shop: tuple[Path, Path]) -> None:
+    _, out = shop
+    step = _to_model(*shop)
+    wrong = {"notes": [_risk("AtomicLong jamais = null;")]}
+    got = m.submit_mission_step(out, step["step_id"], wrong, usage=USAGE)
+    assert not got["accepted"] and "quote" in got["refused"][0]["reason"]
+    again = m.next_mission_step(out)
+    assert "Refusé à l'essai précédent" in again["prompt"] and "Numéros en double" in again["prompt"]
+    m.submit_mission_step(out, again["step_id"], {"notes": [_risk()]}, usage=USAGE)
+    assert [n.subject for n in load_notes(out)] == ["Numéros en double"]
+    aside = m.mission_status(out)["set_aside"]
+    assert aside and all(a["reason"] for a in aside) and aside[0]["item"] in (out / "mission.md").read_text(encoding="utf-8")
+
+
+def test_a_search_is_answered_then_the_model_must_conclude(shop: tuple[Path, Path]) -> None:
+    _, out = shop
+    step = _to_model(*shop)
+    title = step["title"]
+    for _ in range(m.MAX_LOOKS):
+        got = m.submit_mission_step(out, step["step_id"], {"look": {"search": ["incrementAndGet"], "read": ["../etc/passwd:1-2", "absent.java:1-3"]}}, usage=USAGE)
+        assert got["looked"]
+        step = m.next_mission_step(out)
+        assert step["title"] == title and "« incrementAndGet » : 1 ligne(s)" in step["prompt"] and "sort du dépôt analysé" in step["prompt"]
+    assert "sans `look`" in step["prompt"]
+    assert not m.submit_mission_step(out, step["step_id"], {"look": {"search": ["encore"]}}, usage=USAGE)["looked"]
+
+
+def test_a_step_is_paid_and_counted_once(shop: tuple[Path, Path]) -> None:
+    _, out = shop
+    step = _to_model(*shop)
+    m.submit_mission_step(out, step["step_id"], {"notes": [_risk()]}, usage=USAGE)
+    with pytest.raises(AuditError, match="n'est plus la bonne"):
+        m.submit_mission_step(out, step["step_id"], {"notes": [_risk()]}, usage=USAGE)
+    assert m.mission_status(out)["spending"]["calls"] == 1
+
+
+def test_an_unknown_cost_is_never_zero(shop: tuple[Path, Path]) -> None:
+    _, out = shop
+    step = _to_model(*shop)
+    m.submit_mission_step(out, step["step_id"], {"notes": [_risk()]}, usage={"model": "local"})
+    spent = m.mission_status(out)["spending"]
+    assert spent["cost_usd"] is None and spent["calls_without_cost"] == 1 and spent["calls_without_tokens"] == 1
+    assert "coût non communiqué" in (out / "mission.md").read_text(encoding="utf-8") and "0,00 $" not in (out / "mission.md").read_text(encoding="utf-8")
+
+
+def test_the_budget_stops_the_reading_not_the_documents(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    step = _to_model(repo, out, budget_usd=0.01)
+    m.submit_mission_step(out, step["step_id"], {"notes": [_risk()]}, usage=USAGE)
+    last = m.next_mission_step(out)
+    assert last["phase"] == "documents" and not last["needs_model"]
+    m.submit_mission_step(out, last["step_id"])
+    done = m.next_mission_step(out)
+    assert done["status"] == "done" and done["stopped"] == "budget"
+    assert "le reste n'a pas été examiné" in (out / "mission.md").read_text(encoding="utf-8")
+    # Un budget relevé rouvre la mission sans perdre ce qui a été lu.
+    m.start_mission(str(repo), out, budget_usd=5)
+    assert load_notes(out) and m.mission_status(out)["status"] == "running"
+
+
+def test_examinations_go_through_the_same_checks_and_change_no_score(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    before = None
+    asked: list[str] = []
+
+    def engine(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        nonlocal before
+        if "examinations" not in schema["properties"]:
+            subjects = [json.loads(f'"{s}"') for s in re.findall(r'"subject": "(.*)"', prompt)]
+            return Reply({"skip": [{"subject": s, "reason": "essai"} for s in subjects]}, USAGE) if subjects else Reply({"chapters": {}}, USAGE)
+        before = before or json.loads((out / "audit-results.json").read_text(encoding="utf-8"))["summary"]
+        ids = re.findall(r'"id": "(.*?)"', prompt)
+        asked.extend(ids)
+        row = {"verdict": "evidence_found", "proposed_status": "non_compliant", "why": "Le compteur de commandes vit dans la mémoire du service, donc une seule instance peut tourner.",
+               "evidence": [f"{APP}:8"], "quote": "AtomicLong id = new AtomicLong();"}
+        if "proposed_severity" in schema["properties"]["examinations"]["items"]["properties"]:
+            row = {"verdict": "refuted", "why": "Ce constat ne correspond à rien de ce que fait ce contrôleur de commandes.", "evidence": [f"{APP}:8"],
+                   "quote": "AtomicLong id = new AtomicLong();", "counter_terms": ["zzz", "yyy"], "counter": "Aucun de ces deux textes ne se trouve dans le dépôt."}
+        return Reply({"examinations": [{"id": i, **row} for i in ids]}, USAGE)
+
+    done = run_with_engine(str(repo), out, engine)
+    after = json.loads((out / "audit-results.json").read_text(encoding="utf-8"))
+    assert done["status"] == "done" and asked and len(asked) == len(set(asked))
+    assert after["summary"] == before
+    found = [c for c in after["compliance_matrix"] if (c.get("examination") or {}).get("verdict") == "evidence_found"]
+    assert found and all(c["status"] == "not_verifiable" for c in found)
+    assert {a["phase"] for a in done["progress"]["set_aside"]} == {"reading", "story"}
+
+
+def test_three_failures_in_a_row_stop_and_a_restart_tries_again(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    calls = 0
+
+    def broken(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        nonlocal calls
+        calls += 1
+        return Reply(error="accès refusé")
+
+    with pytest.raises(AuditError, match="accès refusé"):
+        run_with_engine(str(repo), out, broken)
+    assert calls == 3 and m.mission_status(out)["set_aside"]
+    # Une panne ne dit rien du code : à la reprise, rien n'est perdu.
+    m.start_mission(str(repo), out)
+    assert not m.mission_status(out)["set_aside"]
+
+
+def test_a_repository_can_forbid_ai(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    (repo / "myarchitec.yml").write_text("version: 1\nai: false\n", encoding="utf-8")
+    with pytest.raises(AuditError, match="interdit l'IA"):
+        m.start_mission(str(repo), out)
+    assert not (out / "mission.json").exists()
+
+
+def test_a_folder_keeps_one_source(shop: tuple[Path, Path], tmp_path: Path) -> None:
+    m.start_mission(str(shop[0]), shop[1])
+    other = tmp_path / "autre"
+    other.mkdir()
+    (other / "pom.xml").write_text(POM, encoding="utf-8")
+    with pytest.raises(AuditError, match="autre source"):
+        m.start_mission(str(other), shop[1])
+
+
+def test_a_failed_analysis_is_told_to_the_agent(shop: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    from myarchitec import cli
+
+    def boom(*_: Any, **__: Any) -> None:
+        raise RuntimeError("disque plein")
+
+    monkeypatch.setattr(cli, "run_analyze", boom)
+    m.start_mission(str(shop[0]), shop[1])
+    step = m.next_mission_step(shop[1])
+    with pytest.raises(AuditError, match="disque plein"):
+        m.submit_mission_step(shop[1], step["step_id"])
+
+
+def test_a_long_analysis_does_not_block_the_agent(shop: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from myarchitec import cli
+
+    release, runs = threading.Event(), []
+
+    def slow(*_: Any, **__: Any) -> None:
+        runs.append(1)
+        release.wait(20)
+
+    monkeypatch.setattr(cli, "run_analyze", slow)
+    m.start_mission(str(shop[0]), shop[1])
+    step = m.next_mission_step(shop[1])
+    assert m.submit_mission_step(shop[1], step["step_id"], wait_s=0.05)["status"] == "working"
+    release.set()
+    assert m.submit_mission_step(shop[1], step["step_id"])["status"] == "running"
+    assert len(runs) == 1
+
+
+def test_claude_code_output_is_read_as_it_is() -> None:
+    ok = read_claude(json.dumps({"structured_output": {"notes": []}, "total_cost_usd": 0.02, "modelUsage": {"claude-x": {}},
+                                 "usage": {"input_tokens": 3, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 7, "output_tokens": 5}}))
+    assert ok.answer == {"notes": []} and ok.usage == {"model": "claude-x", "input_tokens": 20, "output_tokens": 5, "cost_usd": 0.02}
+    refused = read_claude(json.dumps({"is_error": True, "result": "Authentication error", "usage": {}}))
+    assert refused.error == "Authentication error" and "cost_usd" not in refused.usage
+    assert "pas rendu de JSON" in read_claude("", "command not found").error

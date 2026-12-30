@@ -15,7 +15,7 @@
 [![Pages](https://github.com/devdownin/myarchitect/actions/workflows/static.yml/badge.svg)](https://devdownin.github.io/myarchitect/)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![GHCR](https://img.shields.io/badge/ghcr.io-myarchitect-00B4D8?logo=github&logoColor=white)](https://github.com/devdownin/myarchitect/pkgs/container/myarchitect)
-[![MCP](https://img.shields.io/badge/MCP-72_Tools_·_14_Skills-071B3A)](docs/mcp-contracts.md)
+[![MCP](https://img.shields.io/badge/MCP-75_Tools_·_14_Skills-071B3A)](docs/mcp-contracts.md)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-00B4D8.svg)](LICENSE)
 
 [Website](https://devdownin.github.io/myarchitect/) · [What you get](#what-you-get) · [Quick start](#quick-start) · [Keep it true](#keep-it-true) · [With an AI assistant](#with-an-ai-assistant) · [Under the hood](#under-the-hood) · [Documentation](#documentation) · [Français](README.fr.md)
@@ -124,7 +124,7 @@ Connect Claude, Gemini, ChatGPT, Codex or Antigravity through MCP, and ask in pl
 myarchitec setup --client all --write-instructions --target-dir .
 ```
 
-The assistant works through three servers with separate rights, joined behind one entry point. Reading is the default; running external scanners has to be allowed. In all: 72 tools, 12 Resources, 12 Prompts and 14 skills.
+The assistant works through three servers with separate rights, joined behind one entry point. Reading is the default; running external scanners has to be allowed. In all: 75 tools, 12 Resources, 12 Prompts and 14 skills.
 
 ```mermaid
 flowchart LR
@@ -143,8 +143,8 @@ flowchart LR
 |---|---|---|---|
 | **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `analyze_vap_dat`, `discover_topology`, `extract_spec_surfaces`, `kafka_flow_graph`, `kafka_landscape`, `data_model_graph`, `commit_impact`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`, `read_source_slice`, `search_code`, `get_reading_plan`, `get_story_brief`, `system_landscape`, `list_application_repositories` | Inventory & EOL, Tarjan cycles, architecture map & sequences, polyglot AST (Java/C#/Python/TS), debt hotspots, topology, spec surfaces, Kafka & enterprise landscapes, multi-repo app inventory, commit impact, NFRs & ARGOS supervision manifest |
 | **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Binary detection and isolated execution of `gitleaks` (with Python fallback), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (CycloneDX SBOM), `hadolint`, `ARCH-001..004`, and `ArchUnit` / `NetArchTest` |
-| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `run_pre_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `get_audit_plan`, `record_examination`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `get_review_queue`, `export_review_sheet`, `apply_human_review`, `apply_batch_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `import_kafka_crosscheck`, `export_remediation_issues`, `validate_and_render_specs`, `generate_spec_report`, `generate_daa`, `generate_dex`, `export_rag_corpus`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts`, `generate_dat`, `compare_dat`, `manage_dat_mapping`, `review_dat_decision`, `list_audits`, `get_audit_summary`, `get_audit_history`, `get_component_context`, `get_business_rules`, `get_documentation_impact`, `validate_dossier_consistency`, `build_architecture_graph`, `record_code_notes`, `record_application_story`, `generate_application_dossier` | Deterministic pre-audit, SARIF & Kafka crosscheck ingestion, human YAML/batch review, Jira/GitHub export, blocking QA gate, Word/HTML/Markdown generation, `argos-rag-doc/v1` RAG export, OpenAPI/Structurizr/CALM/TechDocs, Auto-DAT arc42, AKM v2 graph, PR `STALE` impact & cross-validation |
-| **`myarchitec-mcp`** *(unified server)* | `--profile read-only\|full` | All tools above (`72` unique tools, filterable via `--toolsets`) + `12` Resources & `12` Prompts | Single `mcpServers` entry point (`read-only` by default, `full` with `--allow-exec`) |
+| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `run_pre_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `get_audit_plan`, `record_examination`, `start_mission`, `next_mission_step`, `submit_mission_step`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `get_review_queue`, `export_review_sheet`, `apply_human_review`, `apply_batch_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `import_kafka_crosscheck`, `export_remediation_issues`, `validate_and_render_specs`, `generate_spec_report`, `generate_daa`, `generate_dex`, `export_rag_corpus`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts`, `generate_dat`, `compare_dat`, `manage_dat_mapping`, `review_dat_decision`, `list_audits`, `get_audit_summary`, `get_audit_history`, `get_component_context`, `get_business_rules`, `get_documentation_impact`, `validate_dossier_consistency`, `build_architecture_graph`, `record_code_notes`, `record_application_story`, `generate_application_dossier` | Deterministic pre-audit, SARIF & Kafka crosscheck ingestion, human YAML/batch review, Jira/GitHub export, blocking QA gate, Word/HTML/Markdown generation, `argos-rag-doc/v1` RAG export, OpenAPI/Structurizr/CALM/TechDocs, Auto-DAT arc42, AKM v2 graph, PR `STALE` impact & cross-validation |
+| **`myarchitec-mcp`** *(unified server)* | `--profile read-only\|full` | All tools above (`75` unique tools, filterable via `--toolsets`) + `12` Resources & `12` Prompts | Single `mcpServers` entry point (`read-only` by default, `full` with `--allow-exec`) |
 
 </details>
 
@@ -189,6 +189,7 @@ The guides are in French.
 | Start, step by step | [`docs/parcours-utilisation.md`](docs/parcours-utilisation.md) |
 | Understand each document | [`docs/architecture-applicative.md`](docs/architecture-applicative.md) · [`docs/dat-engine.md`](docs/dat-engine.md) · [`docs/dossier-exploitation.md`](docs/dossier-exploitation.md) |
 | Run an audit and review it | [`docs/audit.md`](docs/audit.md) · [`docs/instruction-audit.md`](docs/instruction-audit.md) |
+| Let an AI agent run the audit | [`docs/mission-ia.md`](docs/mission-ia.md) |
 | Recover specifications from code | [`docs/specification-discovery.md`](docs/specification-discovery.md) |
 | Work across repositories | [`docs/coherence-multi-depots.md`](docs/coherence-multi-depots.md) |
 | Answer questions and tune the output | [`docs/reglages-et-reponses.md`](docs/reglages-et-reponses.md) |

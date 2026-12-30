@@ -94,6 +94,8 @@ services:
       KEX_AGENT_TOOLS_READ_CACHE_ENABLED: ${KEX_AGENT_TOOLS_READ_CACHE_ENABLED:-true}
       SPRING_AI_MCP_CLIENT_REQUEST_TIMEOUT: ${KEX_MCP_REQUEST_TIMEOUT:-120s}
       SPRING_AI_TOOLS_LIMITS_MAX_TOTAL_TOOL_CALLS: ${KEX_MAX_TOOL_CALLS:-30}
+      # Mission d'architecture : l'agent pilote Argos Architect (docs/mission-ia.md)
+      KEX_AGENT_ARCHITECT_MISSION_ENABLED: ${KEX_AGENT_ARCHITECT_MISSION_ENABLED:-true}
       # Plafonds de jetons, réservés avant chaque appel au modèle : par jour et par demande. 0 les lève.
       KEX_AGENT_TOKENBUDGET_DAILYLIMIT: ${KEX_DAILY_TOKEN_LIMIT:-3000000}
       KEX_AGENT_TOKENBUDGET_TENANTDAILYLIMIT: ${KEX_DAILY_TOKEN_LIMIT:-3000000}

@@ -34,6 +34,13 @@ kex:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
         review_dat_decision:
           governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}
+        # Mission IA : une personne la lance depuis l'espace utilisateur ; une conversation ne l'ouvre pas seule
+        start_mission:
+          governed-only: true
+        next_mission_step:
+          governed-only: true
+        submit_mission_step:
+          governed-only: true
         # Outils optionnels du sidecar Repowise modifiant l'index ou appelant un LLM : validation explicite
         set_finding_status:
           governed-only: true
