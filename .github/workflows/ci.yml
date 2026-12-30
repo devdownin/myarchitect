@@ -251,7 +251,7 @@ jobs:
             -v "${{ github.workspace }}:/workspace:ro" \
             -v "${OUT_DIR}:/audit-output" \
             myarchitec:ci analyze /workspace --out /audit-output
-          for f in synthese.docx questions.docx dossier-index.md daa/daa.docx dat/dat.docx dex/dex.docx audit-dashboard.html; do
+          for f in synthese.html synthese.docx questions.docx dossier-index.md daa/daa.docx dat/dat.docx dex/dex.docx audit-dashboard.html; do
             test -s "$OUT_DIR/$f" || { echo "Livrable absent : $f"; exit 1; }
           done
 

@@ -25,12 +25,14 @@ from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.llm_usage import check_depth, resolve_depth
 from myarchitec.common.governance import is_open_finding
 from myarchitec.common.models import AuditResults, Severity, SourceKind
+from myarchitec.common.project import use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 from myarchitec.mission_exam import DOCUMENTS, ENOUGH, QUESTIONS, QUIZ_RULES, check_question, document_text, mark, questions_schema, questions_task, quiz_step, report_lines, results, signature
 from myarchitec.repo_mcp.callers import callers_text, find_callers
 from myarchitec.repo_mcp.reading_plan import block_names, build_reading_plan, reading_targets, record_source_notes, search_code, source_reader, whole_span
 from myarchitec.repo_mcp.storytelling import record_application_story, story_brief
+from myarchitec.report_mcp.dossier_front import write_dossier_front
 from myarchitec.report_mcp.examination import build_audit_plan, record_examinations
 from myarchitec.report_mcp.requirement_probes import probe
 from myarchitec.report_mcp.requirements import all_requirements
@@ -968,6 +970,10 @@ def submit_mission_step(output_dir: str | Path, step_id: str, answer: dict[str, 
             # Un test que le budget a coupé reprend où il en était, tant que les documents disent la même chose.
             same = state.get("exam_of") == signature(folder)
             state |= {"drafted": True, "retouched": False, "exam": (state.get("exam") or {}) if same else {}}
+        if ready:
+            # Les documents sont gardés tels quels, mais la synthèse dit ce que la mission a laissé de côté depuis.
+            with use_project(state["source"], ref=state["ref"], output_dirs=(folder,)):
+                write_dossier_front(folder)
         if phase == "documents":
             state |= {"status": "done", "exam_of": signature(folder)}
         _save(folder, state)

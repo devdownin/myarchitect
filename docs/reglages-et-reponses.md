@@ -18,7 +18,7 @@ myarchitec analyze         # analyse le dossier courant
 
 Le dossier de sortie s'ouvre par des documents courts :
 
-- **`synthese.docx`** : une page avec l'objet de l'application, l'état de l'audit, les trois risques les plus graves et les décisions attendues ;
+- **`synthese.html`** (téléphone) et **`synthese.docx`** (une page) : l'état de l'audit, les cinq problèmes les plus graves avec leur preuve et le correctif proposé, ce qui n'a pas été examiné et les décisions attendues ;
 - **`quoi-de-neuf.docx`** : ce qui a changé depuis le dossier précédent, à partir de la deuxième analyse ;
 - **`questions.docx`** : la liste unique des questions, par destinataire, sans doublon entre le DAA et le DAT.
 

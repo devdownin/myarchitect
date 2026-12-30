@@ -959,6 +959,7 @@ function galleryCard(item, mode) {
       primary.push('<button type="button" class="btn" data-dat-review="' + escHtml(p.dat_json_rel) + '">Instruire DAT</button>');
     }
     const secondary = [];
+    if (p.synthesis_html_rel) primary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.synthesis_html_rel) + '">Synthèse d’une page</a>');
     if (p.html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.html_rel) + '">' + (p.kind === 'dat' ? 'Ouvrir DAT (nouvel onglet)' : 'Portail HTML (nouvel onglet)') + '</a>');
     if (p.daa_html_rel) secondary.push('<a class="btn" target="_blank" href="/reports/' + encodeURI(p.daa_html_rel) + '">Architecture applicative</a>');
     if (p.daa_docx_rel) secondary.push('<a class="btn" href="/reports/' + encodeURI(p.daa_docx_rel) + '">Architecture applicative (.docx)</a>');
@@ -1455,6 +1456,7 @@ function openProjectHub(key) {
     btnRev.style.display = 'none';
   }
   const tabs = [{ id: 'summary', label: 'Synthèse & Téléchargements' }];
+  if (p.synthesis_html_rel) tabs.push({ id: 'synthesis', label: 'Synthèse d’une page', url: '/reports/' + encodeURI(p.synthesis_html_rel) });
   if (p.html_rel && p.kind === 'audit') tabs.push({ id: 'audit', label: 'Portail Audit', url: '/reports/' + encodeURI(p.html_rel) });
   if (p.specs_html_rel) tabs.push({ id: 'specs', label: 'Spécifications', url: '/reports/' + encodeURI(p.specs_html_rel) });
   if (p.daa_html_rel) tabs.push({ id: 'daa', label: 'Architecture applicative', url: '/reports/' + encodeURI(p.daa_html_rel) });
@@ -1486,6 +1488,7 @@ function renderHubTab(tabId) {
     return;
   }
   const dl = [];
+  if (p.synthesis_html_rel) dl.push('<a class="btn btn-primary" target="_blank" href="/reports/' + encodeURI(p.synthesis_html_rel) + '">Synthèse d’une page</a>');
   if (p.synthesis_docx_rel) dl.push('<a class="btn btn-primary" href="/reports/' + encodeURI(p.synthesis_docx_rel) + '">Synthèse d’une page (.docx)</a>');
   if (p.news_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.news_docx_rel) + '">Quoi de neuf (.docx)</a>');
   if (p.questions_docx_rel) dl.push('<a class="btn" href="/reports/' + encodeURI(p.questions_docx_rel) + '">Questions ouvertes (.docx)</a>');
@@ -2653,6 +2656,7 @@ def create_studio_app(
 
     def _artifact_links_for_dir(target_dir: Path) -> list[dict[str, str]]:
         candidates: list[tuple[Path | None, str]] = [
+            (target_dir / "synthese.html", "Synthèse d'une page"),
             (target_dir / "synthese.docx", "Synthèse d'une page (.docx)"),
             (target_dir / "quoi-de-neuf.docx", "Quoi de neuf (.docx)"),
             (target_dir / "questions.docx", "Questions ouvertes (.docx)"),

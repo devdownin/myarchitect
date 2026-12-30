@@ -29,6 +29,7 @@ from .compare import compare_audit_results
 from .cross_validator import validate_dossier_consistency as validate_dossier_consistency_impl
 from .doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from .dossier import build_project_dossier
+from .dossier_front import write_synthesis
 from .examination import build_audit_plan, record_examinations
 from .evidence import get_evidence, record_evidence
 from .graph_builder import build_unified_graph, migrate_dossier_to_graph
@@ -293,6 +294,7 @@ def register_tools(
             )
             files: dict[str, Any] = dict(boot["files"])
             files.update(rep.get("generated_files") or {})
+            files.update(write_synthesis(boot["output_dir"]))
             if review_sheet.get("review_sheet_path"):
                 files["review_sheet"] = review_sheet["review_sheet_path"]
 

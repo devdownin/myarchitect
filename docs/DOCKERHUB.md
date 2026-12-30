@@ -63,7 +63,7 @@ Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-ins
 | **1. Découvrir & Spécifier** | Domaines métier (`FEAT-*`), cas d'usage (`UC-*`), règles (`RG-*`) et contrats SI | `01/02/03-*.md`, OpenAPI 3.1, Structurizr C4, FINOS CALM, TechDocs |
 | **2. Documenter** | Architecture applicative (DAA), technique (DAT **arc42**) et exploitation (DEX) | `daa.docx`, `dat.docx`, `dex.docx`, leurs portails HTML, ADR MADR |
 | **3. Auditer & Prioriser** | Évaluation 13 axes (AST, Tarjan, hotspots, EOL), verdict **Go/No-Go CAT** | Rapport Word 13 sections (ou exécutif), `audit-dashboard.html`, `human-review.yml` |
-| **4. Unifier & Valider** | Contrôle des contradictions entre l'audit, le DAA, le DAT et le DEX | `synthese.docx`, `quoi-de-neuf.docx`, `questions.docx`, `dossier-index.md`, Argos Architect Studio |
+| **4. Unifier & Valider** | Contrôle des contradictions entre l'audit, le DAA, le DAT et le DEX | `synthese.html`, `synthese.docx`, `quoi-de-neuf.docx`, `questions.docx`, `dossier-index.md`, Argos Architect Studio |
 | **5. Gouverner les PR** | Détection déterministe **sans LLM** des dérives documentaires (`STALE`) | Rapport d'impact PR, tendances multi-audits |
 | **6. Piloter le SI & ARGOS** | Topologie multi-dépôts (Kafka SVG interactif, trace par méthode, fusion cluster, Avro/Protobuf, REST, BDD partagées) & supervision | `system-landscape`, `kafka-landscape` (HTML SVG/DOT), manifeste ARGOS signé RFC 8785 |
 
@@ -86,7 +86,7 @@ docker run --rm --network none \
   compagnonsdudev/myarchitect:latest analyze /workspace --out /audit-output
 ```
 
-Ouvrez ensuite `synthese.docx` et `dossier-index.md`. Pour l'audit seul avec les scanners embarqués, remplacez `analyze /workspace --out /audit-output` par `pre-audit /workspace --out /audit-output --allow-exec` *(aussi en une commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml))*.
+Ouvrez ensuite `synthese.html` et `dossier-index.md`. Pour l'audit seul avec les scanners embarqués, remplacez `analyze /workspace --out /audit-output` par `pre-audit /workspace --out /audit-output --allow-exec` *(aussi en une commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml))*.
 
 ### 3. Démarrer le serveur MCP Streamable HTTP (port `8090`)
 
