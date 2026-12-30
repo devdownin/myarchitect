@@ -19,6 +19,9 @@ Trois motifs se voient dans le graphe seul ; chacun devient un indice au format 
 - ``KAFKA-007`` des lectures sans groupe lu dans un service où aucun groupe n'est resté illisible (STD-013) :
   un groupe anonyme perd ses messages au redémarrage et ne se répartit pas.
 
+Une relecture (``replay`` : ``assign`` et ``seek`` sans validation des positions) restaure un état ou consulte un journal :
+elle ne compte ni pour KAFKA-003, ni pour KAFKA-005, ni pour KAFKA-007.
+
 Trois autres règles viennent du paramétrage des clients (``client_settings``), un indice par service, pour les seuls
 constats de gravité moyenne ou élevée qui ont une ligne à montrer :
 
@@ -136,7 +139,7 @@ def kafka_flow_signals(flow: dict[str, Any] | None) -> list[dict[str, Any]]:
 
     produced = {(e["service"], e["topic"]): e for e in edges if e["kind"] == "produces"}
     for e in edges:
-        if e["kind"] != "consumes" or (e["service"], e["topic"]) not in produced:
+        if e["kind"] != "consumes" or e.get("replay") or (e["service"], e["topic"]) not in produced:
             continue
         writer = produced[(e["service"], e["topic"])]
         signals.append({
@@ -172,6 +175,8 @@ def _absence_signals(flow: dict[str, Any]) -> list[dict[str, Any]]:
     reads_unresolved = _unresolved(flow, "consumes")
     caveat = (f" {reads_unresolved} lecture(s) sans nom de topic lisible pourraient en viser." if reads_unresolved else "")
 
+    replayed = {(e["service"], e["topic"]) for e in edges if e.get("replay")}
+
     for service in flow.get("services", []):
         name = service["name"]
         orphans = [t for t in service.get("produces", [])
@@ -191,7 +196,7 @@ def _absence_signals(flow: dict[str, Any]) -> list[dict[str, Any]]:
                 "matches": [_site(s, t) for t in orphans for s in sites_of[(name, t, "produces")][:2]],
             })
 
-        reads = service.get("consumes", [])
+        reads = [t for t in service.get("consumes", []) if (name, t) not in replayed]
         writes = set(service.get("produces", [])) | set(service.get("configures", []))
         dlqs = [t for t in writes if DLQ_RE.search(t)]
         retries = [t for t in writes | set(reads) if RETRY_RE.search(t)]
@@ -225,7 +230,7 @@ def _absence_signals(flow: dict[str, Any]) -> list[dict[str, Any]]:
                             for s in sites_of[(name, t, k)][:1]],
             })
 
-        groupless = [e for e in edges if e["service"] == name and e["kind"] == "consumes" and not e.get("groups")]
+        groupless = [e for e in edges if e["service"] == name and e["kind"] == "consumes" and not e.get("groups") and not e.get("replay")]
         if groupless and not _unresolved(flow, "groupe", name):
             signals.append({
                 "rule_id": "KAFKA-007",

@@ -498,6 +498,18 @@ def _consumer_sources(code: str, pos: int, arg: str) -> list[str]:
     return sources or [arg]
 
 
+def _is_replay(code: str, pos: int) -> bool:
+    """Vrai si l'``assign`` à ``pos`` relit un topic depuis une position choisie, sans rien valider.
+
+    C'est la lecture d'un topic de stockage (état restauré au démarrage, journal consulté) : il n'y a ni boucle de
+    traitement, ni message à rejeter, ni position de groupe à tenir.
+    """
+    after = code[pos:]
+    end = re.search(r"\n[ \t]{0,4}\}", after)  # fin de la méthode, selon l'indentation usuelle
+    body = after[: end.start()] if end else after
+    return bool(re.search(r"\bseek(?:ToBeginning)?\s*\(", body)) and not re.search(r"\bcommit(?:Sync|Async)\s*\(", code)
+
+
 def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
     """Les lectures Kafka d'un fichier Java : ``subscribe``/``assign`` d'un consommateur, sources Streams."""
     if not KAFKA_IMPORT_RE.search(text):
@@ -540,9 +552,12 @@ def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[
             found.append((m.start(), "ListenerContainerFactory.createContainer", src))
         container_groups[m.start()] = _container_group(code, m.start(), consts, value_fields)
     entries = _entries("kafka_consumer", found, code, text, symbol, rel, consts, value_fields)
+    replays = {text[:pos].count("\n") + 1 for pos, call, _ in found if call == "consumer.assign" and _is_replay(code, pos)}
     by_line = {text[:pos].count("\n") + 1: g for pos, g in container_groups.items() if g}
     for entry in entries:
         d = entry["details"]
+        if d["call"] == "consumer.assign" and entry["start_line"] in replays:
+            d["replay"] = True
         if d["call"] in ("ContainerProperties", "ListenerContainerFactory.createContainer"):
             group = by_line.get(entry["start_line"], {})
             if group.get("group"):

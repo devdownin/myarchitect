@@ -23,6 +23,7 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
+from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.exclusions import iter_audit_files
 
 from .db_access import is_test_path
@@ -485,7 +486,7 @@ def _scan(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str
                             m.entry, m.weak_entry = (rel, _line(text, x.start())), False
                         elif m.entry is None and ext in (".java", ".kt") and (x := _search(_MAIN, text, ext)):
                             m.entry, m.weak_entry = (rel, _line(text, x.start())), True
-                elif ext in _CONFIG_EXT or name.startswith("dockerfile") or ext in (".sh", ".env"):
+                elif ext in _CONFIG_EXT or is_dockerfile(name) or ext in (".sh", ".env"):
                     text = read(f)
                     if ext in _CONFIG_EXT:
                         config_files.append((rel, text))

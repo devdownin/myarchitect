@@ -21,6 +21,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Règles de plus** : vérification des certificats TLS désactivée (`TLS-001`), requête SQL assemblée avec une valeur (`SQL-001`, observation), Console dans un service .NET (`DOTNET-006`), CORS ouvert en Python et Node (`CORS-001`), appels Python sans délai, désérialisation, `create_all` et mode debug (`PY-001` à `PY-004`), schéma modifié au démarrage en Node (`NODE-001`), protection d'Angular contournée (`FE-H03`, observation).
 - **Corpus annoté** : chaque règle a au moins un vrai cas et un cas à ignorer (`tests/fixtures/regles-corpus.yml`). La CI refuse un oubli ou une fausse alerte de plus, et une règle sans cas.
 - **Fin de dérogation dans le portail d'audit** : un champ date accompagne la décision « Dérogation ».
+- **Tables créées par le code** (`SQL-002`) : un `CREATE TABLE` envoyé en JDBC ou en ADO.NET donne un constat sur STD-010, et le DAA nomme la table. Flink SQL et les migrations écrites en code sont écartés.
 
 ### Modifié
 - **Vue système** : chaque lien porte sa preuve (`evidence` dans le JSON, colonne dans les tableaux), les appels d'une même source se regroupent dans le graphe, et les colonnes toujours vides disparaissent. Le chiffre « liens Kafka » devient « appels » et « liens par message ».
@@ -34,12 +35,18 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Spécifications, DAA, DAT et DEX en français.** Accords (« 1 fichier », « 3 fichiers »), libellés à la place des codes internes, phrases à la place des tableaux vides. Un script qui cherche l'ancien texte est à revoir ; les JSON gardent leurs codes.
 - **DAT : le rôle d'un bloc est lu dans le code** : routes, entités, messages, appels. Le niveau 3 montre les bibliothèques partagées et leurs utilisateurs, ou n'est pas dessiné.
 - **DAA : un échange par ligne** (publié par, reçu par), règles réunies par classe, composants comptés sans les projets de tests.
+- **Une valeur de développement est un mot de passe par défaut** (`dev-only-mcp-token`, `probe-test-token`) : `SEC-002` au lieu de `SEC-001`, donc hors `--fail-on-secrets`. Elle reste masquée.
 
 ### Corrigé
 - **Dépôt .NET sans solution** : ses projets de contrat, de domaine et de tests étaient comptés comme des services, et les liens vers le vrai service se perdaient.
 - **Une origine CORS ou une adresse de redirection n'est plus prise pour un appel**, et l'émetteur de jetons n'est plus un service dont chaque appel échoue à l'arrêt.
 - **Kafka Streams** n'est plus signalé « sans groupe » : son `application.id` en tient lieu.
 - **Clé étrangère entre dépôts** : la preuve citée est celle du même moteur de base.
+- **`analyze` s'arrêtait sur son propre masque** (`SECRET_EXPOSURE_BLOCKED`) quand un mot de passe de client Kafka était affiché `•••`. Un secret placé juste après un masque dans une page est maintenant vu.
+- **DAT : authentification et rôles annoncés sur de simples mots** (« security », « policy »…). Seuls comptent les composants, règles et rôles lus dans le code ; une phrase de SECURITY.md ou du README qui dit l'absence d'authentification est citée.
+- **Relire son propre topic de stockage** (`assign` et `seek`, sans validation) n'est plus une boucle Kafka, ni une lecture sans file de rejets.
+- **`Dockerfile.dockerignore` n'est plus lu comme un Dockerfile**, et une image de développement (`Dockerfile.dev-backend`) n'est plus jugée comme une image livrée.
+- **Fausses alertes de secrets** : variable citée entre accents graves, `$$VAR` de Compose, `%s` d'un `printf`, réglage d'exemple en commentaire, composant `<Token>` d'une page.
 - **Python et TypeScript : les erreurs ignorées et le code trop complexe ou trop long étaient lus, puis perdus** avant la matrice de conformité.
 - **L'export de la fiche de revue effaçait la date de fin des dérogations.**
 - **Secrets : `XXXXXXX`, les fichiers de traduction, une phrase, une expression de code et une constante de code qui nomme un champ** ne sont plus des alertes.
