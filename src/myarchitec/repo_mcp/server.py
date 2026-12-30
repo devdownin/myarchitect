@@ -36,6 +36,7 @@ from .kafka_flow import extract_kafka_flow
 from .kafka_landscape import extract_kafka_landscape
 from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
+from .callers import find_callers
 from .reading_plan import build_reading_plan, search_code
 from .supervision_export import export_supervision_manifests
 from .storytelling import story_brief
@@ -73,6 +74,7 @@ IMPLEMENTED_TOOLS = [
     "export_supervision_manifest",
     "read_source_slice",
     "search_code",
+    "find_callers",
     "get_reading_plan",
     "get_story_brief",
     "system_landscape",
@@ -708,6 +710,30 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
         try:
             return search_code(source_path, terms, ref=ref, path_contains=path_contains, include_tests=include_tests, context=context,
                                limit=limit, cursor=cursor)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="find_callers",
+        description=(
+            "Dit qui appelle une méthode ou une classe (Java, C#, Python, TypeScript), appels à travers une interface compris, ce qu'elle appelle et ce qui l'implémente. "
+            "`symbols` : de 1 à 5 noms, `Type#methode`, `methode`, `Type` ou `chemin:ligne`. `depth` 2 ou 3 remonte aux appelants des appelants. "
+            "À appeler avant d'écrire qu'une donnée est perdue, qu'une erreur est ignorée ou qu'un code ne sert pas. "
+            "`possible_callers` et `notes` disent ce qui n'a pas pu être résolu : aucun appelant trouvé ne prouve pas qu'il n'y en a pas."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def find_callers_tool(
+        source_path: str,
+        symbols: list[str],
+        depth: int = 1,
+        include_tests: bool = False,
+        context: int = 0,
+        limit: int = 20,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return find_callers(source_path, symbols, ref=ref, depth=depth, include_tests=include_tests, context=context, limit=limit)
         except AuditError as exc:
             return exc.to_dict()
 

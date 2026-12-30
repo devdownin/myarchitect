@@ -25,7 +25,7 @@ def build_kex_compact_skill() -> dict[str, Any]:
 - Ne jamais exposer de secret en clair ni marquer `CONFORME` sans preuve vérifiée (`fichier:lignes`).
 - Avant tout constat `critical`/`high`, effectuer la passe de contre-vérification avec `analyze_context_signals` (ADR + mécanismes transverses globaux).
 
-- Trancher reste à un humain : `set_human_review`, `apply_batch_review`, `apply_human_review` et `review_dat_decision` passent par une action approuvée dans Argos Supervisor. Proposer la décision, ne pas la prendre.
+- Trancher reste à un humain : `set_human_review`, `apply_batch_review`, `apply_human_review`, `review_dat_decision` et `decide_architecture_choice` demandent une approbation dans Argos Supervisor. Proposer, ne pas décider.
 
 ## Audit déjà fait
 Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/audit-output")`, puis `get_audit_summary` et `get_review_queue(limit=10)`. Citer `score_label`, pas `score_0_100` : sous 60 % de couverture le score est `N/S`.
@@ -76,7 +76,7 @@ def build_kex_spec_skill() -> dict[str, Any]:
 ## Procédure MCP en 5 phases
 1. **Topologie :** appeler `discover_topology(source_path="/target")` (5 modes : distant, local, dossier brut, monorepo, multi-microservices).
 2. **Collecte :** appeler `extract_spec_surfaces` + `repository_inventory` + `architecture_map` (et les outils lecture seule Repowise si connectés : `get_overview`, `get_execution_flows`, `get_dead_code`).
-3. **Lecture du code :** répéter `get_reading_plan(source_path="/target", output_dir="/audit-output", limit=5)`, lire une fois les passages de `read_once[]` (`read_source_slice`, `search_code`), puis `record_code_notes` avec un extrait copié mot pour mot. Un flux porte ses étapes, préconditions, erreurs et effets. Un `usecase` réunit dans `covers` les routes d'une même intention (« Inscrire un propriétaire ») ; un `term` définit un mot du métier. S'arrêter quand `coverage` est complet ; dire ce que `budget.left_out` laisse de côté. Raconter ensuite l'application en phrases (`get_story_brief`, `record_application_story`). Puis `bootstrap_spec_workspace` : le brouillon reprend le tout.
+3. **Lecture du code :** répéter `get_reading_plan(source_path="/target", output_dir="/audit-output", limit=5)`, lire une fois les passages de `read_once[]` (`read_source_slice`, `search_code`, `find_callers`), puis `record_code_notes` avec un extrait copié mot pour mot. Un flux porte ses étapes, préconditions, erreurs et effets. Un `usecase` réunit dans `covers` les routes d'une même intention (« Inscrire un propriétaire ») ; un `term` définit un mot du métier. S'arrêter quand `coverage` est complet ; dire ce que `budget.left_out` laisse de côté. Raconter ensuite l'application en phrases (`get_story_brief`, `record_application_story`). Puis `bootstrap_spec_workspace` : le brouillon reprend le tout.
 4. **Rédaction :** compléter `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md` (ou passer `spec_data`).
 5. **QA & Livraison :** exécuter `validate_and_render_specs(..., verify_references=True, generate_docx=True)` pour produire le Word `.docx`, `specs-dashboard.html` et `spec-traceability.json`, puis `build_project_dossier` si un audit existe.""".strip()
 
@@ -120,6 +120,7 @@ KEX_DECISION_TOOLS = (
     "apply_batch_review",
     "apply_human_review",
     "review_dat_decision",
+    "decide_architecture_choice",
     "manage_dat_mapping",
 )
 KEX_EXEC_TOOLS = ("run_static_analysis", "run_architecture_rules")
@@ -350,6 +351,7 @@ def build_kex_skills_catalog(
             "architecture-diff-and-impact",
             "cross-deliverable-validation",
             "adr-lifecycle",
+            "architecture-decision-session",
             "architecture-review-brief",
             "multi-repository-mapping",
             "project-dossiers",

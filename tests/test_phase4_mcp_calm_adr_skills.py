@@ -304,6 +304,7 @@ def test_new_agent_skills_respect_frontmatter_and_kex_budget() -> None:
         "architecture-diff-and-impact",
         "cross-deliverable-validation",
         "adr-lifecycle",
+        "architecture-decision-session",
         "architecture-review-brief",
         "spec-functional-analyst",
     ):

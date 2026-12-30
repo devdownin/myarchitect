@@ -99,6 +99,16 @@ def test_missing_evidence_is_documented_not_judged(audit: tuple[Path, Path]) -> 
     assert entry["status"] == "not_verifiable" and entry["examination"]["verdict"] == "nothing_found"
 
 
+def test_a_long_text_is_shortened_not_paid_twice(audit: tuple[Path, Path]) -> None:
+    """Essai réel sur KafkaExplorer : une enquête entière refusée pour quelques caractères de trop."""
+    repo, results = audit
+    need = next(x for x in build_audit_plan(results, repo, limit=20)["next"] if x["kind"] == "requirement")["id"]
+    raw = {"id": need, "verdict": "nothing_found", "counter": "Aucun script de reprise dans ce dépôt. " * 30, "counter_terms": ["absent1", "absent2"]}
+    assert record_examinations(results, repo, [raw])["accepted"] == [need]
+    kept = next(c for c in _load(results)["compliance_matrix"] if c["req_id"] == need)["examination"]["counter"]
+    assert len(kept) <= 900 and kept.endswith("dépôt. […]")
+
+
 def test_report_explains_in_this_code(audit: tuple[Path, Path]) -> None:
     repo, results = audit
     out, fid = results.parent, _actuator(results)["finding_id"]
