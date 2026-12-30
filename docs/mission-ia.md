@@ -62,6 +62,8 @@ python -m myarchitec.mission_eval --model MODELE --out resultat.json
 
 [`evals/mission-cases.yml`](../evals/mission-cases.yml) contient 30 petits codes : 10 défauts vécus, 10 défauts introduits, 10 pièges, corrects malgré les apparences. Chacun passe par la consigne et les contrôles d'une vraie lecture. La commande dit combien de défauts sont trouvés, combien de pièges sont laissés tranquilles, et ce que cela a coûté. La lancer avant de changer de modèle ou de consigne.
 
+`resultat.json` garde le texte de chaque risque : le relire avant de conclure sur un piège raté, car le modèle a pu signaler un autre problème sur la même ligne. De même, un défaut compte comme trouvé dès que sa ligne est citée ; l'explication n'est pas notée.
+
 Limites : ces codes sont courts et tiennent dans un seul fichier. Une bonne note ne prouve pas la même qualité sur un grand dépôt.
 
 ## Écrire son propre agent

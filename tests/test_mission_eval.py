@@ -45,6 +45,13 @@ def test_silence_noise_and_accuracy_give_three_scores() -> None:
     assert _right(evaluate(cases, _engine(lambda c: {"notes": [] if c["kind"] == "trap" else [_note(c)]}))) == (10, 10, 10)
 
 
+def test_the_text_of_each_risk_is_kept_to_review_a_missed_trap() -> None:
+    trap = next(c for c in load_cases(CASES) if c["kind"] == "trap")
+    got = evaluate([trap], lambda *_: Reply({"notes": [_note(trap)]}))["cases"][0]
+    assert got["right"] is False
+    assert [(x["on_target"], x["statement"]) for x in got["risks"]] == [(True, "Ce que cette ligne provoque dans ce code précis.")]
+
+
 def test_a_false_quote_finds_nothing() -> None:
     cases = load_cases(CASES)[:3]
     got = evaluate(cases, _engine(lambda c: {"notes": [_note(c, quote="un texte absent du code")]}))

@@ -42,6 +42,7 @@ def judge(case: dict[str, Any], answer: dict[str, Any], root: Path) -> dict[str,
     read, refused = source_reader(root), 0
     on_target: list[str] = []
     elsewhere: list[str] = []
+    risks: list[dict[str, Any]] = []
     for raw in answer.get("notes") or []:
         try:
             note = check_note(raw, read)
@@ -50,8 +51,11 @@ def judge(case: dict[str, Any], answer: dict[str, Any], root: Path) -> dict[str,
             continue
         if note.kind == "risk":
             cited = {i for _path, start, end in note.ranges() for i in range(start, end + 1)}
-            (on_target if cited & lines else elsewhere).append(note.subject)
-    return {"right": bool(on_target) != (case["kind"] == "trap"), "on_target": on_target, "elsewhere": elsewhere, "refused": refused}
+            hit = bool(cited & lines)
+            (on_target if hit else elsewhere).append(note.subject)
+            # Sans le texte, un piège raté ne dit pas si le modèle a inventé ou s'il a vu autre chose sur la même ligne.
+            risks.append({"on_target": hit, "subject": note.subject, "statement": note.statement, "evidence": note.evidence, "certainty": note.certainty})
+    return {"right": bool(on_target) != (case["kind"] == "trap"), "on_target": on_target, "elsewhere": elsewhere, "refused": refused, "risks": risks}
 
 
 def evaluate(cases: Sequence[dict[str, Any]], engine: Engine, *, budget_usd: float = 5.0, say: Any = lambda _text: None) -> dict[str, Any]:
