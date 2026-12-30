@@ -41,6 +41,7 @@ Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa 
 ## Ce qui est contrôlé
 
 - Une citation absente des lignes citées est refusée. Le refus revient une fois au modèle avec son motif, puis le sujet est **mis de côté** et nommé dans `mission.md`.
+- Une réponse coupée par la limite de sortie du modèle fait revenir les mêmes sujets par lots de moitié. Un sujet seul encore coupé deux fois est mis de côté : relever alors la limite (`max-tokens` dans Argos Supervisor) et relancer.
 - Les secrets reconnus sont masqués avant l'envoi. Le reste du code montré part chez le fournisseur du modèle.
 - `ai: false` dans `myarchitec.yml` interdit toute mission sur le dépôt.
 - Aucun avis ne change le score, la criticité ou le verdict.
@@ -74,4 +75,4 @@ répéter
     submit_mission_step(output_dir, étape.step_id, réponse, usage)
 ```
 
-`status: working` : l'analyse continue, rendre la même étape un peu plus tard. Un appel au modèle qui échoue se rend avec `error`.
+`status: working` : l'analyse continue, rendre la même étape un peu plus tard. Un appel au modèle qui échoue se rend avec `error`, et toujours `usage` s'il est connu, `finish_reason` compris.

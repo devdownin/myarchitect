@@ -57,6 +57,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Paramétrage des clients Kafka** : une même liste de valeurs par défaut n'est écrite qu'une fois.
 
 ### Corrigé
+- **Mission IA : une réponse coupée par la limite de sortie du modèle** fait revenir les mêmes sujets par plus petits lots, sans user d'essai, et sa consommation est comptée.
 - **Kafka : des producteurs et des consommateurs manquaient au graphe sans être signalés.** Sont lus maintenant : `@KafkaListener` posé sur une classe ou par partitions, en-tête `KafkaHeaders.TOPIC`, topic par défaut, `StreamBridge`, constantes de Kafka Streams, `global using Confluent.Kafka`, champs et variables C#, collections `["a", "b"]`, variables Python. La clé de configuration n'a plus besoin de contenir « topic », et une valeur de profil ne rend plus le nom ambigu. Un binding RabbitMQ n'est plus pris pour un topic.
 - **Dossier d'application : routes perdues quand le projet est rangé dans un sous-dossier du dépôt**, comme `Ordering/Ordering.API`. Le code récepteur d'un appel n'était pas donné.
 - **Trivy : un dépôt Maven qui refuse une requête (429, réseau fermé) faisait perdre toute l'analyse.** Elle est relancée sans accès à ces dépôts, et les limites le disent.
