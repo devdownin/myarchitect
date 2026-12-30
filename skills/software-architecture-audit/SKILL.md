@@ -64,7 +64,7 @@ Règles strictes :
 - L'absence de preuve n'est jamais `compliant`.
 - `not_verifiable` et `not_applicable` exigent une `justification` écrite non vide.
 - `non_compliant` et `partially_compliant` dans `compliance_matrix` référencent au moins 1 `finding_id`.
-- `waived` exige un `waiver_reason` explicite.
+- `waived` exige un `waiver_reason` explicite et une date de fin `waiver_expires_at` : sans elle, une exigence bloquante laisse le verdict sous réserve ; une fois la date passée, l'exigence compte de nouveau.
 
 ### 2.4 Grille de calibrage de la criticité
 | Niveau | Critère |
@@ -91,7 +91,7 @@ Correspondance indicative priorité ↔ criticité : `critical`→`P0`, `high`�
 
 ### 2.6 Gouvernance des verdicts (règles bloquantes)
 Calculés par `common/governance.py` et `common/labels.py`, jamais à la main :
-- **Porte CAT** (exigences `gate="blocking_cat"`) : `NO-GO CAT` si au moins une est `non_compliant` ; sinon `NON STATUABLE CAT` si au moins une est `not_verifiable` ; sinon `GO SOUS RÉSERVE CAT` si au moins une est `partially_compliant` ; sinon `GO CAT`.
+- **Porte CAT** (exigences `gate="blocking_cat"`) : `NO-GO CAT` si au moins une est `non_compliant` ; sinon `NON STATUABLE CAT` si au moins une est `not_verifiable` ; sinon `GO SOUS RÉSERVE CAT` si au moins une est `partially_compliant`, conforme d'après l'outil sans confirmation humaine (`origin=deterministic`, revue `pending`) ou sous dérogation sans date de fin ; sinon `GO CAT`.
 - **Score** : affiché `N/S` (non significatif) si moins de 60 % des exigences applicables sont évaluées ; indicatif (`is_indicative`) si `not_verifiable_rate > 25 %`.
 - Interdit : passer une exigence de `not_verifiable` à `compliant` ou `not_applicable` pour débloquer la porte CAT ou rendre le score significatif ; annoncer « GO » quand le verdict est `NON STATUABLE CAT` ; citer un score chiffré quand il est `N/S`.
 - `NON STATUABLE CAT` est un résultat légitime : le restituer avec la liste des exigences bloquantes non vérifiables et la preuve qui manque pour chacune.

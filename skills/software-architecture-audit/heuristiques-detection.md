@@ -2,7 +2,7 @@
 
 Chaque pattern est un **indice**, pas une preuve : lire le contexte avant tout constat. Vérifier qu'une configuration n'est pas surchargée par profil (`application-prod.yml`, variables d'environnement, Helm values).
 
-Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BATCH-001`, `BATCH-002`, `AI-H02`, `DOTNET-005`) : le constat a le statut `observation` et l'exigence reste « non vérifiable ». Lire le code, puis poser le statut avec `set_compliance_status`.
+Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BATCH-001`, `BATCH-002`, `AI-H02`, `DOTNET-005`, `FE-H03`, `SQL-001`) : le constat a le statut `observation` et l'exigence reste « non vérifiable ». Lire le code, puis poser le statut avec `set_compliance_status`.
 
 ## Java / Spring Boot
 
@@ -48,6 +48,21 @@ Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BA
 | `AllowAnyOrigin`, `[AllowAnonymous]` large, secrets dans `appsettings*.json` | STD-019, STD-020 |
 | `EnsureCreated()` / `Database.Migrate()` au démarrage en prod sans contrôle | STD-010 |
 | Absence de `AddHealthChecks`, de `ProblemDetails`, de `ILogger` structuré | STD-022, STD-024 |
+| `DOTNET-006` : `Console.Write` dans un service ou un contrôleur (hors programme en ligne de commande) | STD-022 |
+
+## Python, Node et toutes piles
+
+| Indice | Exigences |
+|---|---|
+| `SEC-002` : mot de passe de repli, `${DB_PASSWORD:petclinic}`, `getenv("DB_PASSWORD", "x")`, `GetEnvironmentVariable("DB_PASSWORD") ?? "x"` ; un exemple dans une documentation ne compte pas | STD-019 |
+| `SQL-001` : valeur variable dans le texte d'une requête, à vérifier : vient-elle de l'extérieur ? (concaténation, `$"…{x}"`, `f"…{x}"`, `` `…${x}` ``) ; `FromSqlInterpolated`, `sql` et `Prisma.sql` ne comptent pas | STD-008 |
+| `TLS-001` : certificat non vérifié (`DangerousAcceptAnyServerCertificateValidator`, `NoopHostnameVerifier`, `verify=False`, `rejectUnauthorized: false`) | STD-020 |
+| `CORS-001` : toutes origines acceptées en Python ou Node (Java : `JAVA-007`, C# : `DOTNET-003`) | STD-020 |
+| `PY-001` : `requests`, `urllib` ou `httpx` sans délai | STD-016 |
+| `PY-002` : `pickle`, `yaml.load` sans `SafeLoader` | STD-008 |
+| `PY-003` : `create_all` (SQLAlchemy) ; `NODE-001` : `synchronize: true` (TypeORM), `sync({ force })` (Sequelize) | STD-010 |
+| `PY-004` : mode debug de Django ou Flask, hors réglages de développement | STD-020 |
+| `except: pass`, `except:` nu et `catch {}` ; fonctions et classes Python ou TypeScript trop longues ou complexes | STD-006, STD-004 |
 
 ## Conteneurs / K8s / CI
 
@@ -107,6 +122,7 @@ Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BA
 | `SC-H01` : téléchargement exécuté directement en shell (`curl ... \| sh` / `wget ... \| bash`) dans CI, shell ou Dockerfile | SC-001, SC-002 |
 | `SC-H02` : action GitHub dans `.github/workflows/*.yml` référencée par tag flottant au lieu d'un commit SHA 40 caractères | SC-002 |
 | `FE-H01` : injection DOM brute (`dangerouslySetInnerHTML`, `v-html`, `.innerHTML =`) | FE-002 |
+| `FE-H03` : protection d'Angular contournée (`bypassSecurityTrustHtml`…), à vérifier | FE-002 |
 | `FE-H02` : balise `<img ...>` sans attribut `alt` dans les templates frontend | FE-001 |
 | `ECO-H01` : Dockerfile Java dépourvu de borne mémoire conteneur (`MaxRAMPercentage`, `InitialRAMPercentage` ou `-Xmx`) | ECO-001 |
 

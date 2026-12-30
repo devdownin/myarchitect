@@ -235,7 +235,8 @@ def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], d
                    + (", ".join(t for n, t in ((len(cat.non_compliant), _sum(len(cat.non_compliant), "non conforme", "non conformes")),
                                                (len(cat.partial), _sum(len(cat.partial), "en partie satisfaite", "en partie satisfaites")),
                                                (len(cat.not_verifiable), f"{len(cat.not_verifiable)} sans preuve"),
-                                               (len(cat.waived), f"{len(cat.waived)} sous dérogation")) if n) or "toutes satisfaites") + "."]
+                                               (len(cat.waived), f"{len(cat.waived)} sous dérogation" + (f" (dont {len(cat.undated)} sans date de fin)" if cat.undated else "")),
+                                               (len(cat.unconfirmed), _sum(len(cat.unconfirmed), "conforme d'après l'outil, à confirmer", "conformes d'après l'outil, à confirmer"))) if n) or "toutes satisfaites") + "."]
                   if cat.entries else []),
                 f"{stats['evaluable']} exigences évaluées sur {stats['total'] - stats['not_applicable']}. "
                 + (f"Score : {score}." if score != "N/S" else f"{label} : aucun score n'est publié."), ""]
@@ -245,9 +246,16 @@ def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], d
             decisions.append(f"**Fournir une preuve** pour {_sum(len(cat.not_verifiable), 'exigence bloquante', 'exigences bloquantes')} ({_ids(cat.not_verifiable)}). "
                              "Sans elle, le CAT ne peut pas statuer.")
         elif cat.verdict == CAT_GO_WITH_RESERVES:
-            decisions.append(f"**Accepter les réserves** sur {_sum(len(cat.partial), 'exigence bloquante', 'exigences bloquantes')} ({_ids(cat.partial)}), ou fixer une échéance.")
+            if cat.partial:
+                decisions.append(f"**Accepter les réserves** sur {_sum(len(cat.partial), 'exigence bloquante', 'exigences bloquantes')} ({_ids(cat.partial)}), ou fixer une échéance.")
         elif cat.verdict == CAT_GO and cat.entries:
             decisions.append("**Prononcer le GO** : toutes les exigences bloquantes sont satisfaites.")
+        if cat.unconfirmed:
+            decisions.append(f"**Confirmer** {_sum(len(cat.unconfirmed), 'conformité posée', 'conformités posées')} par l'outil sur des exigences bloquantes ({_ids(cat.unconfirmed)}).")
+        if cat.undated:
+            decisions.append(f"**Dater** {_sum(len(cat.undated), 'dérogation', 'dérogations')} sans fin ({_ids(cat.undated)}).")
+        if cat.expired:
+            decisions.append(f"**Renouveler ou lever** {_sum(len(cat.expired), 'dérogation expirée', 'dérogations expirées')} ({_ids(cat.expired)}).")
     risks, total = top_risks(audit, daa, dat)
     if risks:
         title = {1: "Le risque à traiter", 2: "Les deux risques à traiter", 3: "Les trois risques à traiter"}[len(risks)]
