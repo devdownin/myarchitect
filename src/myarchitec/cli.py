@@ -448,7 +448,8 @@ def run_pre_audit(
             sec_hits += int(h.get("total_occurrences") or 0)
     static = bundle.get("static_analysis") or {}
     for nf in static.get("normalized_findings", []):
-        if nf.get("req_id") == "STD-019":
+        # Une valeur de développement n'est pas une fuite (SEC-002), un contrôle de configuration ne montre pas de secret.
+        if nf.get("req_id") == "STD-019" and nf.get("kind") not in ("default_secret", "misconfiguration"):
             sec_hits += 1
 
     diff_result: dict[str, Any] | None = None

@@ -27,8 +27,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Tables créées par le code** (`SQL-002`) : un `CREATE TABLE` envoyé en JDBC ou en ADO.NET donne un constat sur STD-010, et le DAA nomme la table. Flink SQL et les migrations écrites en code sont écartés.
 - **Tâches répétées Java** (`ScheduledExecutorService`) : lues comme les `@Scheduled`, dans les spécifications, le DAA, le DAT et le DEX.
 - **Systèmes externes nommés par la configuration.** Le DAA cite les adresses publiques de `application*.yml` et `appsettings*.json`.
+- **Trivy : les secrets trouvés entrent dans l'audit** (STD-019), sans leur valeur, et comptent dans `--fail-on-secrets`. Une valeur de développement suit `SEC-002`. Un secret déjà donné par une autre règle ou un autre scanner n'est pas répété.
+- **Trivy : ce qui n'a pas été examiné est dit** dans les limites : dépendances sans version connue, projet .NET, Gradle ou npm sans verrou, réglages du dépôt (`.trivyignore`, `trivy.yaml`).
 
 ### Modifié
+- **Trivy : une erreur de configuration n'est plus une faille de dépendance ni une « alerte SAST ».** Droits du conteneur : STD-021 ; secret passé à l'image : STD-019 ; ressources : STD-018 ; HEALTHCHECK : STD-024 ; Terraform et autres : STD-020. Les points de gravité faible forment une observation, sans effet sur le statut. Une image de développement n'est pas jugée.
 - **Vue système** : chaque lien porte sa preuve (`evidence` dans le JSON, colonne dans les tableaux), les appels d'une même source se regroupent dans le graphe, et les colonnes toujours vides disparaissent. Le chiffre « liens Kafka » devient « appels » et « liens par message ».
 - **Carte Kafka** : un constat identique sur plusieurs topics tient en une ligne.
 - **Un GO CAT demande une personne.** Une exigence bloquante déclarée conforme par l'outil et non confirmée en revue donne « GO SOUS RÉSERVE CAT ».
@@ -44,6 +47,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Paramétrage des clients Kafka** : une même liste de valeurs par défaut n'est écrite qu'une fois.
 
 ### Corrigé
+- **Trivy : un dépôt Maven qui refuse une requête (429, réseau fermé) faisait perdre toute l'analyse.** Elle est relancée sans accès à ces dépôts, et les limites le disent.
+- **Scanners : une ligne contenant un secret entre guillemets pouvait rendre la sortie JSON illisible**, et tous les résultats disparaissaient sans message. Le masquage se fait maintenant valeur par valeur.
+- **gitleaks et trufflehog : la preuve d'un secret reprenait la ligne du fichier**, donc la valeur quand sa forme n'était pas connue de l'outil. Elle s'arrête maintenant avant la valeur.
+- **Faille d'une dépendance** : la preuve mène au paquet lui-même dans `pom.xml` et `package-lock.json`, pas à la première ligne au nom proche.
 - **DAT : routes comptées au-delà de 80.** Le compte s'arrêtait là, mêlait routes, outils MCP et services voisins, et un service pouvait paraître vide.
 - **Briques attribuées à la mauvaise application** : FastAPI d'un service rangé dans le dépôt, Kafka lu dans le nom ou les liens d'un `package.json`.
 - **Contradictions entre documents** : le DAT cite le SBOM et la signature lus dans la CI, le DEX demande le Java de l'image livrée, `/health/live` compte comme route de santé.

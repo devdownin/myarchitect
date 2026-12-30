@@ -144,6 +144,17 @@ def mask_secret(value: str, prefix_len: int = 4) -> str:
     return f"{value[:keep]}****…"
 
 
+# Remplace, dans une preuve, une valeur qu'un scanner a reconnue et que `redact_text` ne reconnaît pas toujours.
+# Un masque reconnu par `MASK_RE` : un document qui le montre n'est pas bloqué.
+HIDDEN_VALUE = "•••••"
+
+
+def hide_secret(excerpt: str) -> str:
+    """Garde le début d'un extrait déjà masqué par un scanner (`GH = "****"`, `REDACTED`), jamais ce qui suit la valeur."""
+    head = re.split(r"\*{3,}|\[?REDACTED", excerpt.splitlines()[0] if excerpt else "", maxsplit=1)
+    return redact_text(head[0]).text.lstrip() + HIDDEN_VALUE if len(head) == 2 else HIDDEN_VALUE
+
+
 def _is_placeholder(candidate: str) -> bool:
     stripped = candidate.strip()
     if not stripped or "****" in stripped or MASK_RE.match(stripped):

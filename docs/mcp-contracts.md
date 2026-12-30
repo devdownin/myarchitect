@@ -90,7 +90,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 |---|---|---|---|---|
 | `server_info` | Implémenté | Aucune | Nom, version, `allow_exec`, adaptateurs (`gitleaks`, `semgrep`, `trivy`, `ArchUnit`, `NetArchTest`, `syft`, `osv-scanner`, `hadolint`, `trufflehog`) | Indique si l'exécution est autorisée |
 | `list_available_tools` | Implémenté | Aucune | Liste des binaires détectés (`git`, `gitleaks`, `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `mvn`, `gradle`, `dotnet`, `mmdc`, `soffice`) + versions et disponibilité | Lecture seule sur l'environnement hôte |
-| `run_static_analysis` | Implémenté | `source_path`, `ref?`, `output_dir`, `tools[]`, `timeout_sec?` | Alertes normalisées + SBOM CycloneDX (`syft`) + artefacts expurgés dans `evidence/tools/` | Adaptateurs : `gitleaks` (+ fallback Python), `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `trufflehog` (ou `"all"`) |
+| `run_static_analysis` | Implémenté | `source_path`, `ref?`, `output_dir`, `tools[]`, `timeout_sec?` | Alertes normalisées + SBOM CycloneDX (`syft`) + artefacts expurgés dans `evidence/tools/` | Adaptateurs : `gitleaks` (+ fallback Python), `semgrep`, `trivy`, `osv-scanner`, `syft`, `hadolint`, `trufflehog` (ou `"all"`). `trivy` : `kind` vaut `vulnerability`, `misconfiguration`, `secret` ou `default_secret` ; relancé avec `--offline-scan` si un dépôt Maven refuse (`note`) ; `limitations` cite les dépendances non examinées |
 | `run_architecture_rules` | Implémenté | `source_path`, `ref?`, `output_dir`, `stack`, `allow_build?` | Règles statiques `ARCH-001..004` + exécution `ArchUnit` / `NetArchTest`, journal commande/exit_code | L'exécution Maven/`dotnet test` exige `allow_exec` + `allow_build` |
 
 ---

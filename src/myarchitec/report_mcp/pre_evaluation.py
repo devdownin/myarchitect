@@ -17,10 +17,11 @@ Principes :
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.errors import AuditError
 from myarchitec.common.models import (
     ComplianceEntry,
@@ -33,7 +34,7 @@ from myarchitec.common.models import (
     Priority,
     Severity,
 )
-from myarchitec.common.redaction import redact_text
+from myarchitec.common.redaction import HIDDEN_VALUE, hide_secret, redact_text
 
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.heuristics import LEAD_RULES
@@ -64,8 +65,11 @@ def _cap_severity(sev: Severity, cap: Severity) -> Severity:
     return sev if _SEVERITY_ORDER.index(sev) <= _SEVERITY_ORDER.index(cap) else cap
 
 
+_FROM = "from "  # instruction d'un Dockerfile : en début de ligne, pas dans un commentaire
+
+
 def _locate_line(source_root: Path, rel_path: str, needles: Sequence[str] = ()) -> int | None:
-    """Localise la 1re ligne (1-indexée) contenant l'un des marqueurs, ou 1 si le fichier est non vide."""
+    """Localise la 1re ligne (1-indexée) du premier marqueur trouvé, ou 1 si le fichier est non vide."""
     target = source_root / rel_path
     if not target.is_file():
         return None
@@ -76,12 +80,22 @@ def _locate_line(source_root: Path, rel_path: str, needles: Sequence[str] = ()) 
     if not lines:
         return None
     low_needles = [n.lower() for n in needles if n]
-    if low_needles:
+    for needle in low_needles:
         for idx, line in enumerate(lines, start=1):
-            low = line.lower()
-            if any(n in low for n in low_needles):
+            low = line.strip().lower()
+            if low.startswith(needle) if needle == _FROM else needle in low:
                 return idx
     return 1
+
+
+def _hidden_proof(source_root: Path, path: str, line: int, excerpt: str) -> FindingProof | None:
+    for candidate in (hide_secret(excerpt) if HIDDEN_VALUE not in excerpt else excerpt, HIDDEN_VALUE):
+        try:
+            verify_source_slice(source_root, path, line, line, candidate)
+        except AuditError:
+            continue
+        return FindingProof(path=path, start_line=line, end_line=line, excerpt=candidate[-240:])
+    return None
 
 
 def _verified_proofs(
@@ -97,11 +111,22 @@ def _verified_proofs(
             continue
         start = match.get("line") or match.get("start_line")
         if not start:
-            needles = [str(match.get(k) or "") for k in ("pkg_name", "cve_id", "rule_id") if match.get(k)]
+            needles = [str(match.get(k) or "") for k in ("anchor", "pkg_name", "cve_id", "rule_id") if match.get(k)]
+            if pkg := str(match.get("pkg_name") or ""):
+                # `package-lock.json`, puis `pom.xml` : `vite` ne doit pas mener à `@vitejs/plugin-react`.
+                needles = [f'"node_modules/{pkg}"', f"<artifactId>{pkg.rsplit(':', 1)[-1]}</artifactId>", *needles]
             start = _locate_line(source_root, str(path), needles)
         if not start:
             continue
         end = match.get("end_line") or start
+        if match.get("secret"):
+            # Jamais la ligne réelle : le scanner reconnaît des secrets que `redact_text` ne masque pas.
+            hidden = _hidden_proof(source_root, str(path), int(start), str(match.get("excerpt") or ""))
+            if hidden:
+                proofs.append(hidden)
+            if len(proofs) >= MAX_PROOFS_PER_FINDING:
+                break
+            continue
         raw_excerpt = str(match.get("excerpt") or "").strip()
         excerpt = redact_text(raw_excerpt).text.strip() if raw_excerpt else ""
         if not excerpt:
@@ -216,7 +241,39 @@ def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[d
     return signals
 
 
-def _static_analysis_signals(static_analysis: dict[str, Any] | None) -> list[dict[str, Any]]:
+# Contrôle Trivy -> règle de l'outil qui dit la même chose du même fichier.
+_TRIVY_TWINS = {"DS-1": "CONTAINER-001", "DS-2": "CONTAINER-002", "DS-31": "CONTAINER-003", "KSV-12": "K8S-001"}
+
+
+def _already_reported(raw_findings: list[Any], heuristics: dict[str, Any] | None) -> Callable[[dict[str, Any]], bool]:
+    """Vrai pour un résultat Trivy qu'une règle de l'outil ou un autre scanner de secrets donne déjà au même endroit."""
+    files: set[tuple[str, str]] = set()
+    lines: set[tuple[str, int]] = set()
+    for h in (heuristics or {}).get("heuristics") or []:
+        for m in h.get("matches") or []:
+            files.add((str(h.get("rule_id")), str(m.get("path"))))
+            if h.get("rule_id") in ("SEC-001", "SEC-002"):
+                lines.add((str(m.get("path")), int(m.get("line") or 0)))
+    for f in raw_findings:
+        if isinstance(f, dict) and f.get("tool") in ("gitleaks", "trufflehog", "python-secrets-fallback"):
+            lines.add((str(f.get("path")), int(f.get("start_line") or 0)))
+
+    def check(item: dict[str, Any]) -> bool:
+        if item.get("tool") != "trivy":
+            return False
+        path = str(item.get("path"))
+        if item.get("kind") == "misconfiguration":
+            return (_TRIVY_TWINS.get(str(item.get("rule_id"))), path) in files
+        if item.get("kind") in ("secret", "default_secret"):
+            line = int(item.get("start_line") or 0)
+            # Trivy situe une clé privée à la ligne qui suit son en-tête.
+            return (path, line) in lines or item.get("rule_id") == "private-key" and (path, line - 1) in lines
+        return False
+
+    return check
+
+
+def _static_analysis_signals(static_analysis: dict[str, Any] | None, heuristics: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Regroupe `static_analysis.normalized_findings` (gitleaks, trufflehog, semgrep, trivy, osv-scanner, hadolint)."""
     if not static_analysis:
         return []
@@ -226,9 +283,10 @@ def _static_analysis_signals(static_analysis: dict[str, Any] | None) -> list[dic
 
     buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
     sev_by_name = {s.value: s for s in Severity}
+    already_reported = _already_reported(raw_findings, heuristics)
 
     for item in raw_findings:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or already_reported(item):
             continue
         tool = str(item.get("tool") or "").strip()
         req_id = str(item.get("req_id") or "").strip()
@@ -238,6 +296,7 @@ def _static_analysis_signals(static_analysis: dict[str, Any] | None) -> list[dic
         sev = sev_by_name.get(raw_sev, Severity.MEDIUM)
         kind = str(item.get("kind") or "")
         rule_id = str(item.get("rule_id") or item.get("cve_id") or tool)
+        lead = False
 
         if tool in ("trivy", "osv-scanner") and (kind == "vulnerability" or item.get("cve_id")):
             group_key = f"vuln:{sev.value}"
@@ -246,6 +305,19 @@ def _static_analysis_signals(static_analysis: dict[str, Any] | None) -> list[dic
         elif tool in ("gitleaks", "trufflehog"):
             group_key = rule_id
             title = f"Secret potentiel détecté par {tool} ({rule_id})"
+            structural = True
+        elif tool == "trivy" and kind in ("secret", "default_secret"):
+            # Pas `secret:…` : le masquage prendrait le nom de la règle pour une valeur.
+            group_key = f"{'repli' if kind == 'default_secret' else 'fuite'}:{rule_id}"
+            title = (f"Valeur de développement écrite dans la configuration ({rule_id}, trivy)" if kind == "default_secret"
+                     else f"Secret potentiel détecté par {tool} ({rule_id})")
+            structural = True
+        elif tool == "trivy" and kind == "misconfiguration":
+            # Une recommandation mineure (HEALTHCHECK, description manquante…) ne change pas le statut de l'exigence.
+            lead = sev in (Severity.LOW, Severity.INFO)
+            group_key = f"config:{req_id}:{'mineur' if lead else rule_id}"
+            title = "Points de configuration mineurs relevés par trivy" if lead else (
+                f"Configuration : {redact_text(str(item.get('message') or rule_id)).text.rstrip('.')} ({rule_id}, trivy)")
             structural = True
         elif tool == "hadolint":
             group_key = rule_id
@@ -267,9 +339,11 @@ def _static_analysis_signals(static_analysis: dict[str, Any] | None) -> list[dic
                 "occurrences": 0,
                 "matches": [],
                 "structural": structural,
+                "lead": lead,
                 "severity_cap": sev,
                 "tool": tool,
                 "samples": [],
+                "spots": set(),
             },
         )
         bucket["occurrences"] += 1
@@ -278,12 +352,19 @@ def _static_analysis_signals(static_analysis: dict[str, Any] | None) -> list[dic
         msg = redact_text(str(item.get("message") or "")).text.strip()
         if msg and msg not in bucket["samples"] and len(bucket["samples"]) < 5:
             bucket["samples"].append(msg)
+        spot = (item.get("path"), item.get("start_line"), item.get("pkg_name"))
+        if tool == "trivy" and spot in bucket["spots"]:
+            continue  # plusieurs règles sur la même ligne : une seule preuve, ``occurrences`` porte le compte
+        bucket["spots"].add(spot)
         bucket["matches"].append(
             {
                 "path": item.get("path"),
                 "start_line": item.get("start_line") or item.get("line"),
                 "end_line": item.get("end_line") or item.get("start_line") or item.get("line"),
                 "excerpt": redact_text(str(item.get("excerpt") or "")).text,
+                # Un contrôle de Dockerfile sans ligne porte sur l'image entière : son `FROM`, pas l'en-tête de licence.
+                "anchor": _FROM if kind == "misconfiguration" and is_dockerfile(str(item.get("path") or "").rsplit("/", 1)[-1]) else None,
+                "secret": tool in ("gitleaks", "trufflehog") or kind in ("secret", "default_secret"),
                 "pkg_name": item.get("pkg_name"),
                 "cve_id": item.get("cve_id"),
                 "rule_id": item.get("rule_id"),
@@ -334,7 +415,7 @@ def pre_evaluate(
         + [{**s, "flow": True} for s in kafka_flow_signals(kafka_flow)]
         + eol_signals(eol_assessment, source_root)
         + _cycle_signals(dep_graph)
-        + _static_analysis_signals(static_analysis)
+        + _static_analysis_signals(static_analysis, heuristics)
     ):
         reqs = [r for r in sig["requirements"] if r in by_req]
         if not reqs:
@@ -355,7 +436,7 @@ def pre_evaluate(
             confidence = Confidence.MEDIUM
         flow = bool(sig.get("flow"))
         # Les règles du graphe Kafka reprennent des numéros des heuristiques : seules ces dernières sont concernées.
-        lead = not flow and sig["rule_id"] in LEAD_RULES
+        lead = not flow and (sig["rule_id"] in LEAD_RULES or bool(sig.get("lead")))
         if lead:
             severity = Severity.LOW
         guide = guide_for(sig["rule_id"], flow=flow)
