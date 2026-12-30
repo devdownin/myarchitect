@@ -258,7 +258,7 @@ def _widen(root: Path, spans: Sequence[str]) -> list[str]:
 
 
 def _files(root: Path) -> str:
-    names = sorted(p.relative_to(root).as_posix() for p in iter_audit_files(root))
+    names = sorted(p.relative_to(root.resolve()).as_posix() for p in iter_audit_files(root))
     more = f"\n(et {len(names) - _MAX_FILES} autres)" if len(names) > _MAX_FILES else ""
     return "\n".join(names[:_MAX_FILES]) + more
 

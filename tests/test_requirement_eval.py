@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from myarchitec.mission import requirement_prompt
 from myarchitec.mission_agents import Reply
 from myarchitec.report_mcp.requirement_probes import PROBES, probe
 from myarchitec.report_mcp.requirements import all_requirements
@@ -52,6 +53,15 @@ def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert main([str(CASES), "--only", "E04", "--out", str(out)], engine=_engine([c for c in load_cases(CASES) if c["id"] == "E04"], lambda c: _row(c, "not_applicable"))) == 0
     assert "conclusions justes : 1/1" in capsys.readouterr().out and out.is_file()
     assert main([str(CASES), "--only", "E04"], engine=lambda *_: Reply(error="panne")) == 1
+
+
+def test_a_root_reached_by_another_name_works(tmp_path: Path) -> None:
+    # Sous Windows, le dossier temporaire porte souvent un nom court (COMPAG~1).
+    real, other = tmp_path / "vrai", tmp_path / "autre"
+    real.mkdir()
+    (real / "a.py").write_text("import requests\n", encoding="utf-8")
+    other.symlink_to(real, target_is_directory=True)
+    assert "a.py:1-1" in requirement_prompt(other, "STD-016")[0]
 
 
 def test_every_requirement_has_its_probes() -> None:
