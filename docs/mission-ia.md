@@ -81,6 +81,8 @@ Un document juste peut rester inutile. La mission le vérifie pour le DAA et le 
 
 Une réponse manquée devient une lecture ordinaire, et entre dans le document à la génération suivante. `mission.md` donne le taux d'avant ces ajouts, et la liste des questions manquées. Repère : 80 %.
 
+Le taux est un repère, pas une preuve : l'outil vérifie que le passage cité existe, pas qu'il porte toute la réponse, et c'est le même modèle qui questionne et qui lit.
+
 Le DEX n'est pas testé : ce qui lui manque vient des personnes, pas du code. Si rien n'a changé depuis le dernier test, il n'est pas refait.
 
 ## Budget
