@@ -81,7 +81,8 @@ def test_the_saved_patch_applies_and_touches_nothing(repo: Path, tmp_path: Path,
     assert (repo / APP).read_bytes() == before and not (repo / "src/test").exists()
     # Relu depuis le fichier : c'est ce patch-là qu'une personne appliquera.
     [name] = j.write_patches(out, j.load_judgment(out))
-    done = subprocess.run(["git", "apply", str(out / j.PATCHES_DIR / name)], cwd=repo, capture_output=True, text=True, check=False)
+    # Git pour Windows réécrit les fins de ligne selon ce réglage ; ici, c'est le patch qu'on vérifie.
+    done = subprocess.run(["git", "-c", "core.autocrlf=false", "apply", str(out / j.PATCHES_DIR / name)], cwd=repo, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
     after = (repo / APP).read_bytes()
     assert b"sequence.next()" in after and after.count(b"\r\n") == (after.count(b"\n") if crlf else 0)
