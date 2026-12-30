@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import STORY_FILENAME
+from myarchitec.common.architecture_judgment import load_judgment
 from myarchitec.common.code_notes import KIND_TITLES, CodeNote, Reader, check_note, dismissed, load_notes
 from myarchitec.common.redaction import contains_unredacted_secret
 
@@ -50,6 +51,9 @@ def signature(folder: Path) -> str:
     """Ce dont dépendent les documents testés, hors date de génération."""
     story = folder / STORY_FILENAME
     parts = sorted(f"{n.id}|{n.statement}|{','.join(n.digests)}" for n in load_notes(folder) if n.review != "rejected" and not dismissed(n))
+    # Sans les décisions des personnes : trancher un choix n'oblige pas à repayer le test.
+    judged = load_judgment(folder)
+    parts += [*(c.id for c in judged.choices), *(t.decision for t in judged.tradeoffs), *(f"{f.id}|{f.summary}" for f in judged.fixes)]
     return hashlib.sha256("\n".join([*parts, story.read_text(encoding="utf-8") if story.is_file() else ""]).encode()).hexdigest()[:16]
 
 

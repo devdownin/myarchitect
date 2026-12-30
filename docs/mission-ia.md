@@ -36,8 +36,9 @@ Relancer la même commande reprend là où la mission s'est arrêtée. Une missi
 3. **Contre-vérification des risques**, au fil de la lecture : chaque défaut signalé revient à un modèle chargé de le réfuter.
 4. **Relecture de l'audit** : constats, puis exigences sans preuve, comme dans [`instruction-audit.md`](instruction-audit.md). Chaque exigence bloquante a son enquête à elle ; les autres passent par trois.
 5. **Récit** de l'application.
-6. **Test des documents** par des questions (voir plus bas).
-7. **Documents** régénérés, sans modèle.
+6. **Choix d'architecture et compromis**, puis **correctifs proposés** (voir plus bas).
+7. **Test des documents** par des questions (voir plus bas).
+8. **Documents** régénérés, sans modèle.
 
 Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa réponse, deux fois au plus par étape : Argos Architect fait la recherche et montre le résultat.
 
@@ -45,7 +46,7 @@ Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa 
 
 - Une citation absente des lignes citées est refusée. Le refus revient une fois au modèle avec son motif, puis le sujet est **mis de côté** et nommé dans `mission.md`.
 - Un sujet accepté mais encore incomplet après deux essais est laissé **lu en partie**, et nommé.
-- La lecture et la contre-vérification prennent au plus 40 % du budget, avec la relecture de l'audit au plus 60 % : le reste va au récit et au test des documents. Avec un petit budget, le DAT peut rester non testé. `mission.md` compte ce qui a été laissé. Une étape dont le prix habituel dépasse ce qui reste n'est pas lancée.
+- La lecture et la contre-vérification prennent au plus 40 % du budget, avec la relecture de l'audit au plus 55 % ; choix et correctifs ne commencent pas au-delà de 80 %. Le reste va au récit et au test des documents. Avec un petit budget, le DAT peut rester non testé. `mission.md` compte ce qui a été laissé. Une étape dont le prix habituel dépasse ce qui reste n'est pas lancée.
 - Une réponse coupée par la limite de sortie du modèle fait revenir les mêmes sujets par lots de moitié. Un sujet seul encore coupé deux fois est mis de côté : relever alors la limite (`max-tokens` dans Argos Supervisor) et relancer.
 - Les secrets reconnus sont masqués avant l'envoi. Le reste du code montré part chez le fournisseur du modèle.
 - `ai: false` dans `myarchitec.yml` interdit toute mission sur le dépôt.
@@ -70,6 +71,34 @@ Sans `--ai-challenger`, c'est le même modèle, sans le souvenir de sa première
 Pour chaque exigence sans preuve, Argos Architect cherche d'abord lui-même une dizaine d'indices, montre les lignes trouvées et nomme les textes absents. Le modèle part de là, lit les passages, puis conclut.
 
 Proposer « conforme » demande d'avoir aussi cherché ce qui ferait exception. Le statut reste une proposition, à confirmer par une personne.
+
+## Choix, compromis et correctifs
+
+Un modèle propose, l'outil vérifie ce qui se vérifie, une personne tranche. Tout est gardé dans `architecture-judgment.json`.
+
+**Choix d'architecture** (DAT, chapitre 9), quatre au plus. Chacun part de la cause commune à plusieurs risques et donne deux à quatre options avec leurs gains, leurs coûts et leur effort, ce qui arrive si rien ne change, et un conseil. **Compromis** (chapitre 10) : les décisions du code qui favorisent un attribut de qualité au détriment d'un autre.
+
+**Correctifs** (chapitre 11), six au plus, les problèmes les plus graves d'abord. L'outil construit lui-même le patch, `correctifs/ID.patch`, et refuse :
+
+- un texte à remplacer introuvable, ou présent plusieurs fois ;
+- une syntaxe cassée (Java, C#, Python, JSON, YAML), plus de 5 fichiers ou de 120 lignes, un secret ;
+- un test qui écraserait un fichier existant, ou l'absence de test sans raison ;
+- un patch que Git n'applique pas.
+
+Un correctif n'est jamais appliqué, et ni le code ni son test ne sont exécutés : à relire et à lancer par une personne. Si le code change, le DAT signale que le correctif est à refaire.
+
+```bash
+myarchitec decide DOSSIER                                   # liste les propositions
+myarchitec decide DOSSIER O-1a2b3c4d --option 2 --author NOM --reason "..."
+myarchitec decide DOSSIER N-RISK-1a2b3c4d --reject --author NOM   # écarte un correctif
+git apply DOSSIER/correctifs/N-RISK-1a2b3c4d.patch          # depuis la racine du dépôt analysé
+```
+
+Un choix tranché devient une décision validée du DAT (`ADR-OPT-…`) et n'est plus reposé.
+
+**Histoire des décisions.** Pour une décision retrouvée dans le code, un choix ou un compromis, le DAT donne le premier commit connu des lignes citées. Les messages de commit sont aussi montrés au modèle, qui peut y trouver la raison du choix. Noms et adresses n'y figurent pas. Un dépôt distant est lu à son dernier commit : il n'a pas d'histoire.
+
+Essai du 30 décembre 2026 sur KafkaExplorer (4,52 $, 53 min, claude-opus-5-5) : 3 choix fondés sur des lignes exactes, 6 compromis, 1 correctif sur 5 problèmes retenus. Son test échoue sans le correctif et passe avec, exécuté à part sur la classe corrigée. Deux des choix oubliaient une nuance du code (commentaire qui justifie l'exception, copie gardée en mémoire) : la consigne a été précisée depuis, sans nouvel essai. Faute de budget, 52 points d'audit et le test du DAT n'ont pas été faits.
 
 ## Test des documents
 

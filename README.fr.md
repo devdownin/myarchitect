@@ -45,7 +45,7 @@ Une seule commande, `myarchitec analyze`, écrit l'ensemble.
 
 Ajoutez `--with-specs` pour le versant fonctionnel : cas d'usage, règles métier, permissions et scénarios. Les spécifications s'exportent aussi en OpenAPI 3.1, Structurizr, FINOS CALM et Backstage TechDocs.
 
-Ajoutez `--ai` pour confier la suite à un agent IA : il lit le code, contre-vérifie chaque risque, instruit les exigences, écrit le récit, puis teste le DAA et le DAT par des questions. Chaque avis cite le code et reste une proposition ; le budget est de 5 $ par défaut. [Comment ça marche](docs/mission-ia.md)
+Ajoutez `--ai` pour confier la suite à un agent IA : il lit le code, contre-vérifie chaque risque, instruit les exigences, écrit le récit, propose des choix d'architecture et des correctifs en patch, puis teste le DAA et le DAT par des questions. Chaque avis cite le code et reste une proposition ; le budget est de 5 $ par défaut. [Comment ça marche](docs/mission-ia.md)
 
 <details>
 <summary><strong>Voir les documents, produits à partir de vrais dépôts</strong></summary>

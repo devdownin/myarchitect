@@ -19,6 +19,7 @@ import yaml
 
 from .answers import ANSWERS_FILENAME, DEFAULT_VALIDITY_DAYS, AnswerBook, merge_books, parse_answers
 from .application_story import Story, load_story, outdated
+from .architecture_judgment import JUDGMENT_FILENAME, Judgment, load_judgment, stale_refs, without_fixes_of
 from .code_notes import CodeNote, current_notes, load_notes, without_dismissed
 from .errors import AuditError, ErrorCode
 from .evidence_links import CompositeEvidenceLinker, EvidenceLinker, build_linker
@@ -154,6 +155,9 @@ class ProjectContext:
     # Récit de l'application, et ses citations dont le code a changé.
     story: Story | None = None
     outdated: set[str] = field(default_factory=set)
+    # Choix, compromis et correctifs proposés, et ceux dont le code a changé.
+    judgment: Judgment = field(default_factory=Judgment)
+    judgment_stale: set[str] = field(default_factory=set)
     # Place du projet dans une application à plusieurs dépôts : ``{"application", "essentiel", "links", "part"}``.
     place: dict[str, Any] = field(default_factory=dict)
 
@@ -262,6 +266,9 @@ def load_project(source: str | Path, *, ref: str | None = None, output_dirs: Seq
         ctx.code_notes, ctx.stale_notes = current_notes(without_dismissed(notes), read_root)
         ctx.story = next((story for d in output_dirs if (story := load_story(d))), None)
         ctx.outdated = outdated(ctx.story, read_root) if ctx.story else set()
+        ctx.judgment = next((load_judgment(d) for d in output_dirs if (Path(d) / JUDGMENT_FILENAME).is_file()), Judgment())
+        ctx.judgment = without_fixes_of(ctx.judgment, {n.id for n in notes} - {n.id for n in without_dismissed(notes) if n.review != "rejected"})
+        ctx.judgment_stale = stale_refs(ctx.judgment, read_root)
         ctx.place = next((place for d in output_dirs if (place := _place(Path(d)))), {})
 
     if descriptor.kind == SourceKind.GIT_REMOTE:

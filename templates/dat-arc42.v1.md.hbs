@@ -406,9 +406,14 @@ Propositions écrites par un LLM à partir du code. Le code montre le choix, pas
 - **Contexte :** {{context}}
 - **Conséquences :** {{consequences}}
 {{#if considered_options}}- **Autres voies possibles :** {{options}}
+{{/if}}{{#if since}}- **Dans le code :** {{{since}}}
 {{/if}}- **Preuve :** {{trust}}, {{source_ref}}
 
 {{/each}}
+{{/if}}
+{{#if choices}}
+
+{{{choices}}}
 {{/if}}
 
 ---

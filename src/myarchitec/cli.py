@@ -1144,6 +1144,29 @@ def _code_notes_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _decide_command(args: argparse.Namespace) -> int:
+    from myarchitec.common.architecture_judgment import decide, load_judgment
+
+    folder = Path(args.output_dir).expanduser()
+    if not args.id:
+        book = load_judgment(folder)
+        for c in book.choices:
+            state = "à trancher" if not c.verdict else f"option {c.verdict.option} retenue par {c.verdict.by}" if c.verdict.option else f"écarté par {c.verdict.by}"
+            print(f"{c.id} [{state}] {c.title}")
+            for i, o in enumerate(c.options, 1):
+                print(f"    {i}. {o.name}{' (conseillée)' if i == c.recommended else ''}")
+        for f in book.fixes:
+            print(f"{f.id} [{'à relire' if not f.verdict else 'retenu' if f.verdict.option else 'écarté'}] correctif : {f.title}")
+        if not book.choices and not book.fixes:
+            print(f"Aucune proposition dans {folder}.")
+        return 0
+    if args.option is None and not args.reject:
+        raise AuditError(ErrorCode.INVALID_INPUT, "Donner `--option N` pour retenir (1 pour un correctif), ou `--reject` pour écarter.")
+    decide(folder, args.id, 0 if args.reject else args.option, args.author, args.reason)
+    print(f"{args.id} : {'écarté' if args.reject else f'option {args.option} retenue'} par {args.author}. Régénérer les documents pour les mettre à jour.")
+    return 0
+
+
 def _analyze_with_ai(args: argparse.Namespace) -> int:
     """`analyze --ai` : un agent déroule la mission, qui produit elle-même les documents."""
     from myarchitec.mission import load_mission, spending_text
@@ -1791,6 +1814,15 @@ def main(argv: list[str] | None = None) -> int:
     p_notes.add_argument("--author", default="", help="Nom de la personne qui valide ou rejette.")
     p_notes.add_argument("--ref", default=None, help="Référence Git à lire.")
     p_notes.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_decide = sub.add_parser("decide", help="Trancher un choix d'architecture ou un correctif proposé par l'IA ; sans identifiant, liste les propositions.")
+    p_decide.add_argument("output_dir", help="Dossier des livrables (contient `architecture-judgment.json`).")
+    p_decide.add_argument("id", nargs="?", default="", help="Identifiant du choix (`O-…`) ou du risque corrigé.")
+    which = p_decide.add_mutually_exclusive_group()
+    which.add_argument("--option", type=int, default=None, help="Numéro de l'option retenue ; 1 pour retenir un correctif.")
+    which.add_argument("--reject", action="store_true", help="Écarte la proposition : elle quitte les documents.")
+    p_decide.add_argument("--author", default="", help="Nom de la personne qui tranche.")
+    p_decide.add_argument("--reason", default="", help="Raison, reprise dans la décision.")
 
     p_sland = sub.add_parser(
         "system-landscape",
@@ -2621,6 +2653,12 @@ def main(argv: list[str] | None = None) -> int:
         print("Fichiers : " + ", ".join([*model["artifacts"]["mmd_files"], model["artifacts"]["json"]]))
         return 2 if failed else 0
 
+    if args.command == "decide":
+        try:
+            return _decide_command(args)
+        except AuditError as exc:
+            print(f"Erreur : {exc.message}", file=sys.stderr)
+            return 1
     if args.command == "code-notes":
         try:
             return _code_notes_command(args)
