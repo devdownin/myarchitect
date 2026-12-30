@@ -1125,16 +1125,17 @@ SECTIONS = (
 
 LIMITS = [
     "Topics rapprochés par nom exact : un nom paramétré par environnement (${env}.orders) reste distinct.",
-    "Java : KafkaTemplate, ProducerRecord, @KafkaListener, @SendTo, subscribe/assign, Kafka Streams, "
-    "Spring Cloud Stream, conteneurs déclarés en code (new ContainerProperties, fabrique.createContainer) "
+    "Java : KafkaTemplate, ProducerRecord, @KafkaListener (méthode ou classe), @SendTo, subscribe/assign, Kafka Streams, "
+    "Spring Cloud Stream (StreamBridge compris), Micronaut (@Topic), Quarkus (@Incoming, @Outgoing, @Channel), conteneurs déclarés en code (new ContainerProperties, fabrique.createContainer) "
     "avec le setGroupId de leur méthode.",
-    "C# (Confluent.Kafka) : Produce/Subscribe, GroupId ; IOptions<T> / IOptionsMonitor<T> relié à "
+    "C# (Confluent.Kafka, MassTransit, KafkaFlow) : Produce/Subscribe, GroupId, topics déclarés ; IOptions<T> / IOptionsMonitor<T> relié à "
     "appsettings*.json quand la section de T est liée en code (Configure<T>(GetSection(…)), "
     "AddOptions<T>().Bind(…), BindConfiguration, GetSection(…).Get<T>()). Une section liée hors du dépôt, "
     "par réflexion ou options nommées (Get(\"nom\")) reste non résolue, avec la raison.",
     "Non couverts : valeurs injectées seulement à l'exécution (variables d'environnement, Helm, Vault), "
-    "topics construits par concaténation, clients Kafka maison qui enveloppent le producteur, Micronaut (@Topic), "
-    "bus .NET au-dessus de Kafka (MassTransit).",
+    "topics construits par concaténation, clients Kafka maison qui enveloppent le producteur, "
+    "code Kotlin, Go et Scala, FastStream et Faust en Python.",
+    "Quand une valeur existe dans la configuration commune, celle d'un profil (application-dev.yml, appsettings.Development.json) est ignorée.",
     "Paramétrage des clients : lu dans la configuration et le code (Spring, Spring Cloud Stream, Quarkus, client Java, "
     "Confluent .NET, Python, KafkaJS). Non lus : variables SPRING_KAFKA_* des manifestes, serveur de configuration, "
     "NestJS, node-rdkafka, Go.",

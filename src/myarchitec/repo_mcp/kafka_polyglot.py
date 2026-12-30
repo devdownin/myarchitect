@@ -14,9 +14,11 @@ from typing import Any
 
 from myarchitec.common.redaction import redact_text
 
+from .kafka_frameworks import cs_assigned
 from .kafka_topics import (
     GROUP_NAME_RE,
     TOPIC_NAME_RE,
+    _is_parameter,
     blank_java_comments,
     message_type,
     split_call_args,
@@ -24,13 +26,18 @@ from .kafka_topics import (
 
 # --- C# ------------------------------------------------------------------------------------------
 
-CS_IMPORT_RE = re.compile(r"^\s*using\s+Confluent\.Kafka\s*;", re.MULTILINE)
+# Le « using » peut être global, posé par le projet, ou remplacé par l'espace de noms : le client typé suffit alors.
+CS_IMPORT_RE = re.compile(r"\bConfluent\.Kafka\b|\bI(?:Producer|Consumer)\s*<[^<>;(){}]+,[^;(){}]+>|\bnew\s+(?:Producer|Consumer)(?:Builder|Config)\b")
+CS_CLIENT_DECL_RE = re.compile(r"\bI(Producer|Consumer)\s*<[^;(){}=]*?,[^;(){}=]*?>\s*\??\s*(\w+)\s*[;=,){]")
+CS_CLIENT_BUILT_RE = re.compile(r"\b(\w+)\s*=\s*new\s+(Producer|Consumer)Builder\b")
+# Producteurs d'un cadre : leur premier argument est la clé du message, pas le topic.
+CS_KEYED_PRODUCER_RE = re.compile(r"\b(?:ITopicProducer|IMessageProducer|IProducerAccessor)\b\s*(?:<[^;(){}=]*?>)?\s*\??\s*(\w+)")
 CS_PRODUCE_RE = re.compile(r"\b(\w+)\s*\.\s*(Produce|ProduceAsync)\s*\(")
 CS_SUBSCRIBE_RE = re.compile(r"\b(\w+)\s*\.\s*(Subscribe|Assign)\s*\(")
 CS_CONST_RE = re.compile(r"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*\"([^\"]*)\"\s*;")
 CS_CONFIG_RE = re.compile(r"""\b\w*[Cc]onfig(?:uration)?\s*\[\s*"([^"]+)"\s*\]""")
 CS_GET_VALUE_RE = re.compile(r"""\bGetValue\s*<\s*string\s*>\s*\(\s*"([^"]+)"\s*\)""")
-CS_GROUP_RE = re.compile(r"\bGroupId\s*=\s*([^,;}\n]+)")
+CS_GROUP_RE = re.compile(r"\bGroupId\s*=(?![=>])\s*([^,;}\n]+)")
 CS_TYPED_RE = re.compile(r"\bI(?:Producer|Consumer)\s*<")
 CS_MESSAGE_ARGS_RE = re.compile(r"\s*new\s+Message\s*<\s*[\w.?]+\s*,\s*([\w.?]+)\s*>")
 CS_COLLECTION_RE = re.compile(r"^new\s*(?:\w+\s*)?(?:<[^>]*>\s*)?(?:\[\s*\])?\s*(?:\(\s*\))?\s*\{(.*)\}$", re.S)
@@ -197,6 +204,12 @@ def _cs_details(expr: str, consts: dict[str, str], options_vars: dict[str, str] 
         return {"topic": consts[ident], "constant": ident}
     details: dict[str, Any] = {"topic_expression": redact_text(expr).text[:120]}
     m_cfg = CS_CONFIG_RE.search(expr) or CS_GET_VALUE_RE.search(expr)
+    # « … ?? "orders" », GetValue<string>("Kafka:Topic", "orders") : le nom employé quand rien d'autre n'est donné.
+    m_def = re.search(r'\?\?\s*@?"([^"]+)"\s*$', expr) or re.search(r'GetValue\s*<\s*string\s*>\s*\([^,()]+,\s*"([^"]+)"\s*\)', expr)
+    if m_def and TOPIC_NAME_RE.match(m_def.group(1)):
+        if not m_cfg:
+            return {"topic": m_def.group(1), "default_only": True, "topic_expression": details["topic_expression"]}
+        details["default"] = m_def.group(1)
     if m_cfg:
         # « Kafka:OrdersTopic » → kafka.orders-topic : la même forme qu'une clé de appsettings.json lue à plat.
         details["property"] = m_cfg.group(1).replace(":", ".")
@@ -249,18 +262,34 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
     options_vars = _cs_options_variables(code)
     named_opts = {m.group(1): m.group(2) for m in CS_OPTIONS_GET_NAMED_RE.finditer(code)}
     out: list[dict[str, Any]] = []
+    clients: dict[str, set[str]] = {"Producer": set(), "Consumer": set()}
+    for m in CS_CLIENT_DECL_RE.finditer(code):
+        clients[m.group(1)].add(m.group(2))
+    for m in CS_CLIENT_BUILT_RE.finditer(code):
+        clients[m.group(2)].add(m.group(1))
+    keyed = {m.group(1) for m in CS_KEYED_PRODUCER_RE.finditer(code)}
 
     def add(kind: str, pos: int, details: dict[str, Any]) -> None:
         ln = text[:pos].count("\n") + 1
         out.append({"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details})
 
+    def named(expr: str, pos: int) -> dict[str, Any]:
+        """Le nom écrit, ou la seule valeur donnée à la variable ou au champ employé."""
+        details = _cs_details(expr, consts, options_vars)
+        name = expr.strip().removeprefix("this.")
+        if details.keys() & {"topic", "property", "options_member"} or not re.fullmatch(r"\w+", name) or _is_parameter(code, pos, name):
+            return details
+        given = cs_assigned(code, name)
+        hop = _cs_details(given, consts, options_vars) if given else {}
+        return {**hop, "variable": name} if hop.keys() & {"topic", "property", "options_member"} else details
+
     for m in CS_PRODUCE_RE.finditer(code):
-        if "producer" not in m.group(1).lower():
+        if m.group(1) in keyed or m.group(1) not in clients["Producer"] and "producer" not in m.group(1).lower():
             continue
         args = split_call_args(code, m.end() - 1)
         if not args or not args[0]:
             continue
-        details = {"call": f"IProducer.{m.group(2)}", **_cs_details(args[0], consts, options_vars)}
+        details = {"call": f"IProducer.{m.group(2)}", **named(args[0], m.start())}
         value = _cs_message_type(args, typed, m.group(1))
         if value:
             details["message_type"] = value
@@ -294,20 +323,22 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
             },
         )
     for m in CS_SUBSCRIBE_RE.finditer(code):
-        if "consumer" not in m.group(1).lower():
+        if m.group(1) not in clients["Consumer"] and "consumer" not in m.group(1).lower():
             continue
         args = split_call_args(code, m.end() - 1)
         if not args or not args[0]:
             continue
         arg = " ".join(args[0].split())
-        m_coll = CS_COLLECTION_RE.match(arg)
+        if re.fullmatch(r"\w+", arg) and (given := cs_assigned(code, arg)) and (CS_COLLECTION_RE.match(given) or given.startswith("[")):
+            arg = given
+        m_coll = CS_COLLECTION_RE.match(arg) or re.match(r"^\[(.*)\]$", arg)
         sources = [s for s in (split_call_args("(" + m_coll.group(1) + ")", 0) or []) if s] if m_coll else [arg]
         for src in sources:
             m_tp = CS_TOPIC_PARTITION_RE.match(src)
             if m_tp:
                 tp_args = split_call_args(src, m_tp.end() - 1)
                 src = tp_args[0] if tp_args else src
-            details = {"call": f"IConsumer.{m.group(2)}", **_cs_details(src, consts, options_vars)}
+            details = {"call": f"IConsumer.{m.group(2)}", **named(src, m.start())}
             root_var = src.split(".", 1)[0]
             if root_var in named_opts and "options_name" not in details:
                 details["options_name"] = named_opts[root_var]
@@ -337,6 +368,8 @@ def extract_csharp_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
 PY_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+(?:kafka|confluent_kafka|aiokafka)\b", re.MULTILINE)
 PY_SEND_METHODS = {"send", "send_and_wait", "produce"}
 PY_CONSUMER_CLASSES = {"KafkaConsumer", "AIOKafkaConsumer"}
+PY_CONFLUENT_CONSUMERS = {"Consumer", "DeserializingConsumer", "AvroConsumer"}
+PY_PRODUCER_CLASSES = {"KafkaProducer", "AIOKafkaProducer", "Producer", "SerializingProducer", "AvroProducer"}
 
 
 def _py_constants(tree: ast.AST) -> dict[str, str]:
@@ -386,6 +419,36 @@ def _py_details(node: ast.AST, consts: dict[str, str], name_re: re.Pattern[str],
     return details
 
 
+def _py_clients(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """Variables et attributs qui tiennent un producteur ou un consommateur, quel que soit leur nom."""
+    producers: set[str] = set()
+    consumers: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        value = node.value.value if isinstance(node.value, ast.Await) else node.value
+        if not isinstance(value, ast.Call):
+            continue
+        made = ast.unparse(value.func).rsplit(".", 1)[-1]
+        held = producers if made in PY_PRODUCER_CLASSES else consumers if made in {*PY_CONSUMER_CLASSES, *PY_CONFLUENT_CONSUMERS} else None
+        if held is not None:
+            held.update(ast.unparse(t).rsplit(".", 1)[-1] for t in (node.targets if isinstance(node, ast.Assign) else [node.target]))
+    return producers, consumers
+
+
+def _py_assigned(tree: ast.AST) -> dict[str, ast.AST]:
+    """Nom ou ``self.attribut`` → sa valeur, s'il n'en reçoit qu'une dans le fichier et n'est jamais un paramètre."""
+    given: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                given.setdefault(ast.unparse(t), []).append(node.value)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            given.setdefault(ast.unparse(node.target), []).append(node.value)
+    params = {a.arg for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) for a in (*f.args.args, *f.args.kwonlyargs)}
+    return {name: values[0] for name, values in given.items() if len(values) == 1 and name not in params}
+
+
 def _receiver(call: ast.Call) -> str:
     func = call.func
     if isinstance(func, ast.Attribute):
@@ -408,8 +471,17 @@ def extract_python_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
         ln = getattr(node, "lineno", 1)
         out.append({"kind": kind, "symbol": symbol, "path": rel, "start_line": ln, "end_line": ln, "details": details})
 
+    producers, consumers = _py_clients(tree)
+    assigned = _py_assigned(tree)
+
+    def given(node: ast.AST) -> ast.AST:
+        """La valeur d'une variable ou d'un attribut, quand elle est lisible ; sinon l'expression elle-même."""
+        value = assigned.get(ast.unparse(node)) if isinstance(node, (ast.Name, ast.Attribute)) else None
+        return value if value is not None and (isinstance(value, (ast.Constant, ast.List, ast.Tuple, ast.Set, ast.Dict)) or _py_env_key(value)) else node
+
     def topic_nodes(node: ast.AST) -> list[ast.AST]:
-        return list(node.elts) if isinstance(node, (ast.List, ast.Tuple, ast.Set)) else [node]
+        node = given(node.value if isinstance(node, ast.Starred) else node)
+        return [given(x) for x in node.elts] if isinstance(node, (ast.List, ast.Tuple, ast.Set)) else [node]
 
     def group(call: ast.Call, name: str, value: ast.AST) -> None:
         add("kafka_consumer_group", call, {"call": name, **_py_details(value, consts, GROUP_NAME_RE, "group")})
@@ -420,10 +492,11 @@ def extract_python_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
         func = node.func
         fname = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
         receiver = _receiver(node).lower()
-        if fname in PY_SEND_METHODS and "producer" in receiver and node.args:
+        sent = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "topic"), None)
+        if fname in PY_SEND_METHODS and ("producer" in receiver or _receiver(node) in producers) and sent is not None:
             add("kafka_producer", node, {"call": f"producer.{fname}",
-                                          **_py_details(node.args[0], consts, TOPIC_NAME_RE, "topic")})
-        elif fname in ("subscribe", "assign") and "consumer" in receiver:
+                                          **_py_details(given(sent), consts, TOPIC_NAME_RE, "topic")})
+        elif fname in ("subscribe", "assign") and ("consumer" in receiver or _receiver(node) in consumers):
             arg = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "topics"), None)
             for t in topic_nodes(arg) if arg is not None else []:
                 if isinstance(t, ast.Call) and ast.unparse(t.func).endswith("TopicPartition") and t.args:
@@ -431,15 +504,15 @@ def extract_python_kafka(text: str, symbol: str, rel: str) -> list[dict[str, Any
                 add("kafka_consumer", node, {"call": f"consumer.{fname}",
                                               **_py_details(t, consts, TOPIC_NAME_RE, "topic")})
         elif fname in PY_CONSUMER_CLASSES:
-            for t in node.args:
+            for t in (x for a in node.args for x in topic_nodes(a)):
                 add("kafka_consumer", node, {"call": fname, **_py_details(t, consts, TOPIC_NAME_RE, "topic")})
             for kw in node.keywords:
                 if kw.arg == "group_id":
-                    group(node, "group_id", kw.value)
-        elif fname in ("Consumer", "DeserializingConsumer") and node.args and isinstance(node.args[0], ast.Dict):
-            for k, v in zip(node.args[0].keys, node.args[0].values, strict=False):
+                    group(node, "group_id", given(kw.value))
+        elif fname in PY_CONFLUENT_CONSUMERS and node.args and isinstance(conf := given(node.args[0]), ast.Dict):
+            for k, v in zip(conf.keys, conf.values, strict=False):
                 if isinstance(k, ast.Constant) and k.value == "group.id":
-                    group(node, "group.id", v)
+                    group(node, "group.id", given(v))
     out.sort(key=lambda e: e["start_line"])
     return out
 

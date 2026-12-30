@@ -82,7 +82,7 @@ exécuter (`src/myarchitec/repo_mcp/kafka_topics.py`) :
 
 | `kind` | Source | `details` |
 |---|---|---|
-| `kafka_listener` | `@KafkaListener(...)` | `annotation`, `group_id` (`groupId`, sinon `id` tant que `idIsGroup` n'est pas faux) |
+| `kafka_listener` | `@KafkaListener(...)`, sur une méthode ou une classe | `annotation`, `group_id` (`groupId`, sinon `id` tant que `idIsGroup` n'est pas faux) |
 | `kafka_producer` | `KafkaTemplate.send(topic, …)`, `new ProducerRecord<>(topic, …)`, `setDefaultTopic`, `@SendTo`, `KStream.to` (littéral) | `call`, puis `topic` ou `topic_expression` |
 | `kafka_consumer` | `consumer.subscribe(…)` / `consumer.assign(…)` (collections, `TopicPartition`, ou la variable remontée jusqu'à `partitionsFor(…)` dans la méthode), `StreamsBuilder.stream/table/globalTable` | `call`, puis `topic`, `topic_expression` ou `topic_pattern` |
 | `kafka_topic_config` | `application*.yml\|yaml\|properties` (clé finissant par `topic`/`topics`, `bindings.*.destination`), défaut d'un champ `…Topic` d'une classe `@ConfigurationProperties` (`source: java_default`) | `property`, `topic` ou `topic_expression` |
@@ -157,6 +157,10 @@ base de données** (`db_access.py`) :
 - **arêtes** : `produit`, `consomme` (envois, lectures, `@KafkaListener` dont les `${…}` sont résolus dans
   la configuration du service), et `configure` en pointillés pour un topic seulement présent dans la
   configuration ;
+- **écritures lues** : Spring Kafka, Kafka Streams, Spring Cloud Stream (`StreamBridge` compris), Micronaut,
+  Quarkus / SmallRye, Confluent.Kafka, MassTransit, KafkaFlow, clients Python et KafkaJS. Un appel dont le
+  topic n'a pas pu être lu est compté « non résolu ». Non couverts : Kotlin, Go, Scala, Faust, FastStream,
+  clients maison ;
 - **groupes de consommateurs** : le seul lien entre un service du code et ce qu'un cluster montre.
   Chaque service liste ses `consumer_groups` (avec leurs sites), et chaque arête `consomme` porte
   `groups` : le groupe de l'écouteur s'il est écrit (`${…}` résolu dans le service), sinon celui posé
