@@ -12,6 +12,7 @@ from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.french import TOPOLOGY_FR, count, settle_plurals
+from myarchitec.common.governance import linked_score
 from myarchitec.common.labels import display_finding_title
 from myarchitec.common.models import SpecTraceability
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
@@ -563,7 +564,7 @@ def _render_from_spec_data(
 - **Source** : `{repo}` (branche `{branch}`, commit `{commit}`)
 - **Volumétrie** : {volumetry}
 - **Date d'analyse** : `{generated_at}` · **Confiance globale** : `{confidence}`
-{f"- **Audit d'architecture lié** : `{audit_data.get('audit_id')}` (score `{audit_data.get('summary', {}).get('overall_maturity', {}).get('score_0_100')}/100`)" if audit_data else ""}
+{f"- **Audit d'architecture lié** : `{audit_data.get('audit_id')}`, {linked_score(audit_data)}" if audit_data else ""}
 
 ### Inclus dans le périmètre
 {_bullets(in_scope)}

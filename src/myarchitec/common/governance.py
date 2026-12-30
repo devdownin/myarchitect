@@ -177,6 +177,15 @@ def format_score(summary: Any) -> tuple[str, str]:
     return f"{score:.1f}/100", f"Maturité : {MATURITY_LEVEL_FR[level]}"
 
 
+def linked_score(audit_data: dict[str, Any]) -> str:
+    """Le score d'un audit cité dans un autre document : la même règle que dans l'audit, qui le tait sous le seuil."""
+    summary = audit_data.get("summary") or {}
+    if (summary.get("overall_maturity") or {}).get("score_0_100") is None:
+        return "sans score"
+    value, label = format_score(summary)
+    return label[:1].lower() + label[1:] if value == "N/S" else f"score `{value}`"
+
+
 def cat_counts_text(cat: CatVerdict) -> str:
     base = (
         f"{len(cat.entries)} exigence(s) bloquante(s) CAT — {len(cat.non_compliant)} non conforme(s), "

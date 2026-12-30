@@ -145,7 +145,7 @@ def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir:
     folder = output_dir / "figures"
     for old in folder.glob("dat-*.png"):
         old.unlink()
-    specs = {d.mermaid_code.strip(): d for d in model.c4_diagrams if d.elements}
+    specs = {d.mermaid_code.strip(): d for d in (*model.c4_diagrams, *model.documented_diagrams) if d.elements}
     number, title, legend_done = 0, "", False
     for k, (kind, body) in enumerate(blocks):
         if kind == "h0":

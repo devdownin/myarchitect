@@ -36,6 +36,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
 1. **Collecte lecture seule** (`knowledge_builder.py`) :
    - Inventaire, topologie, dépendances, surfaces API/événements, flux Kafka, paramétrage des clients Kafka (§ 8.1 et 8.2 du DAT), signaux de contexte et ADR du dépôt (`IsolatedWorkspace`, zéro modification de la cible).
    - **Déploiement déclaré** (`runtime_topology.py`) : manifestes Kubernetes, surcouches Kustomize, valeurs Helm et fichiers Docker Compose (voir § 2.1).
+   - **Schémas C4 de l'équipe** (`documented_c4.py`) : Mermaid (`C4Context`, `C4Container`, `C4Component`, `C4Deployment`) dans un fichier Markdown ou `.mmd`, et C4-PlantUML. Le chapitre 5 les reprend avec leur source et leurs descriptions, six au plus, sans les comparer au code. Un `flowchart` libre et un fichier Structurizr ne sont pas lus.
    - Collecteur optionnel **Octopus Deploy** (`octopus.py`) strictement lecture seule (`GET` uniquement) pour relever les environnements, cibles, variables non sensibles et releases.
    - **Lecture du code par un LLM** (`code_reading.py`, facultative) : objet, contraintes, rôle des blocs, échanges, données, règles communes, scénarios de qualité, systèmes externes, stratégie, scénarios, ADR proposées, gabarits Helm, réponses proposées et contradictions, repris de `code-notes.json` et marqués `INFERRED`. Voir [`lecture-du-code.md`](lecture-du-code.md).
 2. **Registre de mappings validés** (`manage_dat_mapping` / `myarchitec dat mapping`) :
@@ -62,7 +63,7 @@ La section 7 du DAT montre ce que le dépôt demande : charges, images, instance
 | **Kubernetes** | Charges, CronJob, Service, Ingress, HPA, NetworkPolicy, comptes de service, noms des secrets | Ressources d'opérateurs (CRD) |
 | **Kustomize** | Namespace, réplicas et images des surcouches | Correctifs (`patches`) |
 | **Helm** | `Chart.yaml` et fichiers de valeurs, en `INFERRED` | Gabarits : la charte n'est pas rendue |
-| **Docker Compose** | Services, dépendances, ports, tests de santé | Ne prouve pas la production : aucun point d'attention n'en est tiré |
+| **Docker Compose** | Services, dépendances, ports, tests de santé. Un cadre par fichier ; les tâches ponctuelles et les outils de construction restent dans le tableau, hors du schéma | Ne prouve pas la production : aucun point d'attention n'en est tiré. Les fichiers `ci`, `test` et `demo` n'ont pas de schéma s'il en existe d'autres |
 
 - L'environnement vient du chemin du fichier (`overlays/prod`, `values-staging.yaml`). Les fichiers de test sont ignorés.
 - Une valeur de secret n'est jamais conservée : seuls le nom de la charge et celui de la variable sont cités.

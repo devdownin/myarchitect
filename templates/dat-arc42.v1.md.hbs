@@ -143,6 +143,29 @@ Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; le
 ```
 {{/if}}
 {{/if}}
+{{#if documented}}
+
+### Schémas écrits par l'équipe
+
+Repris de la documentation du dépôt. Ils disent l'intention ; l'outil ne les a pas comparés au code.
+{{#each documented}}
+
+#### {{{title}}}
+
+Source : `{{source}}`
+
+```mermaid
+{{{mermaid_code}}}
+```
+{{#if said}}
+
+| Élément | Technologie | Ce qu'en dit l'équipe |
+|---|---|---|
+{{#each said}}| {{name}} | {{technology}} | {{description}} |
+{{/each}}
+{{/if}}
+{{/each}}
+{{/if}}
 {{#if read.blocks}}
 
 {{{read.blocks}}}

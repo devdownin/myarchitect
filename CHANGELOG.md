@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **DAT : les schémas C4 de l'équipe sont repris.** Ceux écrits en Mermaid ou en C4-PlantUML dans la documentation figurent au chapitre 5, avec leur source et leurs descriptions.
+- **Spécifications : le score de l'audit suit la règle de l'audit.** Sous le seuil de couverture, elles écrivent « score non significatif » au lieu d'un chiffre.
 - **Cas d'usage nommés par une action.** « Lancer « audit » (POST /api/audit/start) » au lieu de la route seule ; la description d'un outil MCP est lue même sur plusieurs lignes, et coupée à la première phrase.
 - **Schéma Docker Compose lisible.** Un cadre par fichier ; les tâches ponctuelles, les outils de construction et les piles de démonstration ou de CI quittent le schéma et restent dans le tableau.
 - **DEX : la colonne « Valeur » dit une valeur** : par défaut, d'exemple, vide ou à fournir, au lieu de répéter l'origine.

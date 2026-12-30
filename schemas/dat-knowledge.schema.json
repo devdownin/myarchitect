@@ -215,6 +215,18 @@
           ],
           "default": null,
           "title": "Omitted Reason"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
         }
       },
       "required": [
@@ -3031,6 +3043,13 @@
         "$ref": "#/$defs/C4DiagramSpec"
       },
       "title": "C4 Diagrams",
+      "type": "array"
+    },
+    "documented_diagrams": {
+      "items": {
+        "$ref": "#/$defs/C4DiagramSpec"
+      },
+      "title": "Documented Diagrams",
       "type": "array"
     },
     "security": {

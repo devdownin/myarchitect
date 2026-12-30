@@ -16,6 +16,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.governance import linked_score
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import prepare_output_dir
 
@@ -539,8 +540,7 @@ def generate_spec_docx(
     )
     audit_fallback = "-"
     if audit_data:
-        mat_a = audit_data.get("summary", {}).get("overall_maturity", {})
-        audit_fallback = f"{audit_data.get('audit_id')} (score {mat_a.get('score_0_100')}/100)"
+        audit_fallback = f"{audit_data.get('audit_id')}, {linked_score(audit_data).replace('`', '')}"
     audit_val_extracted = _extract_meta_bullet(
         doc01,
         "Audit d'architecture associé|Audit d'architecture lié",
