@@ -28,6 +28,7 @@ from myarchitec.common.models import AuditResults, Severity, SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 from myarchitec.mission_exam import DOCUMENTS, ENOUGH, QUESTIONS, QUIZ_RULES, check_question, document_text, mark, questions_schema, questions_task, quiz_step, report_lines, results, signature
+from myarchitec.repo_mcp.callers import callers_text, find_callers
 from myarchitec.repo_mcp.reading_plan import block_names, build_reading_plan, reading_targets, record_source_notes, search_code, source_reader, whole_span
 from myarchitec.repo_mcp.storytelling import record_application_story, story_brief
 from myarchitec.report_mcp.examination import build_audit_plan, record_examinations
@@ -71,7 +72,8 @@ _RULES = (
     "- Une absence dans ces lignes ne prouve rien : demande à voir le reste avec `look` avant de conclure.\n"
     "- Ne recopie jamais un secret."
 )
-_LOOK = ("Pour chercher ou relire avant de répondre, renvoie seulement `look` : `search` (textes exacts, 10 au plus) et `read` (`chemin:début-fin`, 6 au plus). "
+_LOOK = ("Pour chercher ou relire avant de répondre, renvoie seulement `look` : `search` (textes exacts, 10 au plus), `read` (`chemin:début-fin`, 6 au plus) et `callers` "
+         "(3 au plus, `Type#methode` ou `chemin:ligne` : qui appelle ce code, à travers une interface aussi, et ce qu'il appelle). "
          "Le résultat te sera montré à l'étape suivante.")
 
 
@@ -360,6 +362,9 @@ def _look(state: dict[str, Any], root: Path, asked: dict[str, Any]) -> str:
         found = search_code(state["source"], [term], ref=state["ref"], limit=12)
         rows = "\n".join(f"{m['path']}:{m['line']}: {m['text'].strip()}" for m in found["matches"])
         out.append(f"### Recherche « {term} » : {found['total']} ligne(s) dans {found['files']} fichier(s), hors tests\n{rows}\n")
+    if symbols := [str(s).strip()[:300] for s in asked.get("callers") or [] if str(s).strip()][:3]:
+        # Le code montré à côté d'un appel dit souvent ce qui est gardé ailleurs.
+        out.append(callers_text(find_callers(state["source"], symbols, ref=state["ref"], depth=2, context=2, limit=8))[: _MAX_LOOK // 2] + "\n")
     for span in [str(s).strip().strip("`") for s in asked.get("read") or []][:6]:
         left = _MAX_LOOK - sum(map(len, out))
         if left < 300:
@@ -381,7 +386,7 @@ def _object(properties: dict[str, Any], required: Sequence[str] = ()) -> dict[st
     return {"type": "object", "additionalProperties": False, "properties": properties, "required": list(required)}
 
 
-_LOOK_SCHEMA = _object({"search": _texts(), "read": _texts()})
+_LOOK_SCHEMA = _object({"search": _texts(), "read": _texts(), "callers": _texts()})
 _SKIP_SCHEMA = {"type": "array", "items": _object({"subject": {"type": "string"}, "reason": {"type": "string"}}, ("subject", "reason"))}
 
 
@@ -488,6 +493,7 @@ def _audit_step(root: Path, plan: dict[str, Any], rows: list[dict[str, Any]]) ->
                "Une absence n'est pas une non-conformité : `non_compliant` demande une ligne qui la montre.")
     items = [{k: v for k, v in r.items() if k != "kind"} for r in batch]
     material = _code(root, [s for r in batch for s in r.get("read", [])]) if kind == "finding" else f"Indices cherchés par l'outil :\n{probe(root, [r['id'] for r in batch])}\nFichiers du dépôt :\n{_files(root)}"
+    how += "\n`why`, `scenario`, `fix` et `counter` : 600 caractères environ, jamais plus de 900."
     return {"keys": [f"audit:{r['id']}" for r in batch], "title": ", ".join(f"{r['id']} ({r['title']})" for r in batch), "task": f"{how}\n\nÀ instruire :\n{_json(items)}",
             "material": material, "schema": _examinations_schema(kind)}
 
@@ -510,7 +516,7 @@ def _options_step(root: Path, folder: Path, rows: Sequence[dict[str, Any]], them
     task = ("Porte un jugement d'architecte sur ce dépôt, à partir des risques et des décisions ci-dessous.\n"
             f"1. `choices` : {MAX_CHOICES} au plus, les choix d'architecture que ces problèmes rendent nécessaires. Regroupe les problèmes qui ont une même cause : le choix traite la cause, "
             "`problem` la nomme, `addresses` liste les identifiants qu'il règle. Une correction de quelques lignes n'est pas un choix : laisse-la de côté.\n"
-            "Avant d'écrire qu'une donnée est perdue ou qu'un appelant est trompé, cherche avec `look` qui appelle ce code et ce qu'il garde ailleurs. "
+            "Avant d'écrire qu'une donnée est perdue ou qu'un appelant est trompé, demande avec `look`, dans `callers`, qui appelle ce code et ce qu'il garde ailleurs. "
             "Si un commentaire justifie la situation actuelle, `problem` le dit, puis ce que cette raison laisse ouvert.\n"
             "Chaque choix a 2 à 4 `options` vraiment différentes et faisables ici, avec les techniques déjà présentes d'abord : `change` dit ce qui change dans ce code, "
             "`gains` et `costs` ce qu'on y gagne et perd, `effort` vaut `small`, `medium` ou `large`. `if_nothing` : ce qui arrive si rien ne change. `recommended` : le numéro de l'option "
@@ -840,6 +846,11 @@ def _settle(state: dict[str, Any], keys: Sequence[str], accepted: Sequence[str],
             why = [r["reason"] for r in refused if r["about"] == _label(key)] or [r["reason"] for r in refused][:1]
             item["aside"] = error or (why[0] if why else "aucune réponse rendue pour ce sujet")
             item["failed_call"] = bool(error)
+        # Un essai payé pour rien se dit, même si le budget coupe avant le second.
+        if _answered(key, accepted):
+            item.pop("refused", None)
+        else:
+            item["refused"] = error or next((r["reason"] for r in refused if r["about"] == _label(key)), refused[0]["reason"] if refused else "aucune réponse rendue pour ce sujet")
     state["refusals"] = [{"keys": list(keys), **r} for r in refused] + ([{"keys": list(keys), "about": "réponse", "reason": error}] if error else [])
 
 
@@ -983,7 +994,7 @@ def submit_mission_step(output_dir: str | Path, step_id: str, answer: dict[str, 
         if accepted and state.get("drafted") and (phase != "quiz" or any(q.get("added") for q in state["exam"][keys[0].partition(":")[2]]["questions"])) and phase != "questions":
             state["retouched"] = True
         asked = answer.get("look")
-        looked = not accepted and not refused and not error and isinstance(asked, dict) and bool(asked.get("search") or asked.get("read")) and len(state["looks"]) < MAX_LOOKS
+        looked = not accepted and not refused and not error and isinstance(asked, dict) and bool(asked.get("search") or asked.get("read") or asked.get("callers")) and len(state["looks"]) < MAX_LOOKS
         if looked and isinstance(asked, dict):
             with IsolatedWorkspace(resolve_source(state["source"], ref=state["ref"])) as root:
                 state["looks"].append({"keys": keys, "shown": _look(state, Path(root), asked)})
@@ -1032,6 +1043,8 @@ def write_mission_report(output_dir: str | Path) -> Path:
         lines.append(f"| {PHASES[u['phase']]} | {u['model'] or 'non communiqué'} | {u['calls']} | {tokens} | {'inconnu' if u['unpriced'] else _dollars(u['cost_usd'])} |")
     lines += ["", f"## Mis de côté ({len(aside)})", ""]
     lines += [f"- {PHASES[a['phase']]}, {a['item']} : {a['reason']}" for a in aside] or ["Rien."]
+    if lost := [(k, v["refused"]) for k, v in state["items"].items() if v.get("refused") and not v.get("aside")]:
+        lines += ["", f"## Payé sans résultat ({len(lost)})", "", *(f"- {PHASES.get(k.partition(':')[0], k)}, {_label(k)} : {why}" for k, why in lost)]
     if held := state.get("held"):
         what = {"reading": "sujet(s) de lecture", "audit": "constat(s) ou exigence(s)", "options": "étape : choix d'architecture", "fixes": "correctif(s) à proposer"}
         lines += ["", "## Laissé de côté pour garder du budget aux étapes suivantes", "", *(f"- {n} {what[k]}" for k, n in held.items()), "",

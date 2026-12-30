@@ -22,6 +22,7 @@
     { name: "extract_nfr_specs", server: "repo", toolsets: ["argos"], desc: "Lecture et validation des ENF déclarées dans argos-supervision.yaml." },
     { name: "export_supervision_manifest", server: "repo", toolsets: ["argos"], desc: "Export du manifeste de supervision Argos avec empreinte JCS vérifiable." },
     { name: "read_source_slice", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Lecture bornée (≤ 600 lignes) en lecture seule avec blocage path traversal et masquage des secrets." },
+    { name: "find_callers", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Qui appelle une méthode ou une classe, interfaces comprises, et ce qu'elle appelle (Java, C#, Python, TypeScript)." },
     { name: "search_code", server: "repo", toolsets: ["core", "audit", "specs", "dat", "kafka", "argos"], desc: "Recherche de textes exacts dans le code, paginée, secrets masqués." },
     { name: "get_reading_plan", server: "repo", toolsets: ["audit", "specs", "dat"], desc: "Passages que l'agent doit lire pour comprendre l'application, avec leurs lignes et l'avancement." },
     { name: "get_story_brief", server: "repo", toolsets: ["audit", "specs", "dat"], desc: "Matière du récit : parties de l'application, échanges, lectures enregistrées, chapitres à écrire et règles d'écriture." },
@@ -64,6 +65,8 @@
     { name: "manage_dat_mapping", server: "report", toolsets: ["dat"], desc: "Gestion gouvernée du registre de mappings Git ↔ fournisseur de déploiement (Octopus)." },
     { name: "get_review_queue", server: "report", toolsets: ["audit"], desc: "File d'instruction priorisée (bloquantes CAT, non vérifiables, indices F-AUTO-*)." },
     { name: "export_remediation_issues", server: "report", toolsets: ["audit"], desc: "Export du plan de remédiation P0–P3 vers Jira CSV, CSV générique ou GitHub Issues Markdown." },
+    { name: "get_architecture_choices", server: "report", toolsets: ["audit", "dat"], desc: "Choix d'architecture à trancher : options, coûts, conseil, correctifs proposés." },
+    { name: "decide_architecture_choice", server: "report", toolsets: ["audit", "dat"], desc: "Enregistre la décision d'une personne sur un choix ou un correctif." },
     { name: "review_dat_decision", server: "report", toolsets: ["dat"], desc: "Validation/rejet d'ADR proposée ou acquittement de divergence + régénération dat.md/dat.html." },
     { name: "list_audits", server: "report", toolsets: ["audit"], desc: "Liste paginée (cursor/limit) des audits et dossiers disponibles dans un répertoire de livrables." },
     { name: "get_audit_summary", server: "report", toolsets: ["audit"], desc: "Synthèse compacte et versionnée d'un audit-results.json (score, verdict CAT, top risques, limites)." },
@@ -96,11 +99,11 @@
     { uri: "myarchitec://schemas/myarchitec-graph", desc: "JSON Schema canonique AKM v2 (myarchitec-graph.schema.json)." },
     { uri: "myarchitec://schemas/spec-registry", desc: "JSON Schema du registre typé des spécifications (spec-registry.schema.json)." },
     { uri: "myarchitec://templates/dat-arc42", desc: "Gabarit Handlebars arc42 utilisé par generate_dat." },
-    { uri: "kex://skills", desc: "Catalogue natif Argos Supervisor Skills (14 compétences ≤ 3 000 car. + templates dynamiques)." }
+    { uri: "kex://skills", desc: "Catalogue natif Argos Supervisor Skills (15 compétences ≤ 3 000 car. + templates dynamiques)." }
   ];
 
   const MCP_RESOURCE_TEMPLATES = [
-    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 14 Agent Skills condensés Argos Supervisor (≤ 3 000 car., SHA-256)." },
+    { uri: "skill://{name}/SKILL.md", desc: "Lecture d'un des 15 Agent Skills condensés Argos Supervisor (≤ 3 000 car., SHA-256)." },
     { uri: "myarchitec://audits/{audit_id}", desc: "Lecture directe d'un audit-results.json par identifiant ou slug." },
     { uri: "myarchitec://dossiers/{dossier_id}/graph", desc: "Lecture directe du graphe canonique AKM v2 (myarchitec-graph.json)." },
     { uri: "myarchitec://dossiers/{dossier_id}/spec-registry", desc: "Lecture directe du registre typé des spécifications (spec-registry.json)." },
@@ -296,7 +299,7 @@
     { label: "Étape 6 : Piloter le SI & ARGOS (Multi-dépôts)", meta: "#etape-6", action: () => { location.hash = "#etape-6"; } },
     { label: "Section : 5 piliers fonctionnels", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
     { label: "Section : Démarrage rapide (IA, Studio, Docker)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 75 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : Explorateur des 78 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
     { label: "Section : 12 Resources (+ 5 templates) & 12 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },

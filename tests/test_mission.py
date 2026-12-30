@@ -104,6 +104,15 @@ def test_a_false_quote_comes_back_once_then_is_set_aside(shop: tuple[Path, Path]
     assert aside and all(a["reason"] for a in aside) and aside[0]["item"] in (out / "mission.md").read_text(encoding="utf-8")
 
 
+def test_a_paid_step_without_result_is_told(shop: tuple[Path, Path]) -> None:
+    _, out = shop
+    step = _to_model(*shop)
+    m.submit_mission_step(out, step["step_id"], {"notes": [_risk("AtomicLong jamais = null;")]}, usage=USAGE)
+    assert "## Payé sans résultat" in (out / "mission.md").read_text(encoding="utf-8")
+    m.submit_mission_step(out, m.next_mission_step(out)["step_id"], {"notes": [_risk()]}, usage=USAGE)
+    assert "## Payé sans résultat" not in (out / "mission.md").read_text(encoding="utf-8")
+
+
 def test_a_search_is_answered_then_the_model_must_conclude(shop: tuple[Path, Path]) -> None:
     _, out = shop
     step = _to_model(*shop)
@@ -115,6 +124,16 @@ def test_a_search_is_answered_then_the_model_must_conclude(shop: tuple[Path, Pat
         assert step["title"] == title and "« incrementAndGet » : 1 ligne(s)" in step["prompt"] and "sort du dépôt analysé" in step["prompt"]
     assert "sans `look`" in step["prompt"]
     assert not m.submit_mission_step(out, step["step_id"], {"look": {"search": ["encore"]}}, usage=USAGE)["looked"]
+
+
+def test_the_model_can_ask_who_calls_a_code(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    (repo / APP).with_name("Batch.java").write_text("package org.shop;\n\nclass Batch {\n    void run(OrderController c, Order o) {\n        c.create(o);\n    }\n}\n", encoding="utf-8")
+    step = _to_model(repo, out)
+    assert "callers" in step["answer_schema"]["properties"]["look"]["properties"]
+    assert m.submit_mission_step(out, step["step_id"], {"look": {"callers": ["OrderController#create"]}}, usage=USAGE)["looked"]
+    prompt = m.next_mission_step(out)["prompt"]
+    assert "Batch.java:5 dans `Batch#run`" in prompt and '@PostMapping("/orders")' in prompt
 
 
 def test_a_step_is_paid_and_counted_once(shop: tuple[Path, Path]) -> None:

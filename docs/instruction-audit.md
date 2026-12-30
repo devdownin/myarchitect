@@ -9,7 +9,7 @@ L'analyse statique propose des constats à partir de règles générales. Elle n
 1. **`get_audit_plan`** donne les éléments à instruire, les plus lourds d'abord : constats critiques et élevés, exigences bloquantes sans preuve, puis le reste.
    - Pour un constat : le code à relire, la question à trancher et ce qui le contredirait (un filtre, un autre profil, un réglage ailleurs).
    - Pour une exigence : ses critères et les preuves attendues.
-2. L'agent lit avec `read_source_slice` et cherche avec `search_code`.
+2. L'agent lit avec `read_source_slice` et cherche avec `search_code` et `find_callers` (qui appelle ce code).
 3. **`record_examination`** enregistre son avis.
 
 | Avis | Sens | À fournir |

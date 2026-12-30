@@ -96,9 +96,11 @@ git apply DOSSIER/correctifs/N-RISK-1a2b3c4d.patch          # depuis la racine d
 
 Un choix tranché devient une décision validée du DAT (`ADR-OPT-…`) et n'est plus reposé.
 
+**Trancher en discutant.** Dans un assistant relié en MCP, demander : « On tranche les choix de `DOSSIER` avec `architecture-decision-session` ». La compétence présente les choix un par un, vérifie dans le code ce qu'ils affirment, pose les questions que le dépôt ne tranche pas, puis enregistre votre réponse (`get_architecture_choices`, `decide_architecture_choice`). Elle ne décide jamais. Dans Argos Supervisor, l'enregistrement demande votre approbation.
+
 **Histoire des décisions.** Pour une décision retrouvée dans le code, un choix ou un compromis, le DAT donne le premier commit connu des lignes citées. Les messages de commit sont aussi montrés au modèle, qui peut y trouver la raison du choix. Noms et adresses n'y figurent pas. Un dépôt distant est lu à son dernier commit : il n'a pas d'histoire.
 
-Essai du 30 décembre 2026 sur KafkaExplorer (4,52 $, 53 min, claude-opus-5-5) : 3 choix fondés sur des lignes exactes, 6 compromis, 1 correctif sur 5 problèmes retenus. Son test échoue sans le correctif et passe avec, exécuté à part sur la classe corrigée. Deux des choix oubliaient une nuance du code (commentaire qui justifie l'exception, copie gardée en mémoire) : la consigne a été précisée depuis, sans nouvel essai. Faute de budget, 52 points d'audit et le test du DAT n'ont pas été faits.
+Essai du 30 décembre 2026 sur KafkaExplorer (4,52 $, 53 min, claude-opus-5-5) : 3 choix fondés sur des lignes exactes, 6 compromis, 1 correctif sur 5 problèmes retenus. Son test échoue sans le correctif et passe avec, exécuté à part sur la classe corrigée. Deux des choix oubliaient une nuance du code (commentaire qui justifie l'exception, copie gardée en mémoire) : la consigne a été précisée depuis, et le modèle peut maintenant demander qui appelle un code (`callers`), sans nouvel essai. La relecture de l'audit n'a rien donné : la réponse à la première exigence a été refusée parce qu'elle était trop longue, puis le budget de l'étape était épuisé. Un texte trop long est désormais raccourci. Le test du DAT n'a pas été fait non plus.
 
 ## Test des documents
 

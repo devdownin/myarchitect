@@ -522,6 +522,7 @@ def test_unified_mcp_publishes_kex_skills_catalogue_and_templates() -> None:
         "architecture-diff-and-impact",
         "cross-deliverable-validation",
         "adr-lifecycle",
+        "architecture-decision-session",
         "architecture-review-brief",
         "multi-repository-mapping",
         "project-dossiers",

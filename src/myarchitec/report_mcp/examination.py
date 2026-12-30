@@ -31,6 +31,7 @@ from .state import _load_audit_results, _save_with_recalculated_summary
 
 VERDICT_FR = {"confirmed": "Confirmé", "nuanced": "Nuancé", "refuted": "Écarté", "evidence_found": "Preuve trouvée", "nothing_found": "Rien trouvé", "not_applicable": "Sans objet proposé"}
 MIN_TEXT = 40
+MAX_TEXT = 900
 _RANK = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
 _GATES = ("blocking_cat", "recommended", "advisory")
 _GRAVE = (Severity.CRITICAL, Severity.HIGH)
@@ -160,7 +161,7 @@ def build_audit_plan(audit_results_path: str | Path, source_path: str | Path, *,
         "progress": {"findings_examined": f"{stats['examined']}/{stats['findings']}", "findings_left": len(findings), "requirements_left": len(needs),
                      "blocking_left": sum(c.gate == "blocking_cat" for c in needs)},
         "how": {
-            "finding": "Lire `read`, chercher avec `search_code` ce qui répond à `look_for_the_opposite`, puis `record_examination`. "
+            "finding": "Lire `read`, chercher avec `search_code` et `find_callers` ce qui répond à `look_for_the_opposite`, puis `record_examination`. "
                        "`why`, `scenario` et `fix` parlent de ce code : noms, valeurs, conséquences réelles. Un texte général est inutile, le rapport l'a déjà.",
             "requirement": "Preuve trouvée : `set_compliance_status`, avec un constat si elle est négative. Rien trouvé après une vraie recherche : `record_examination`, "
                            "verdict `nothing_found`, avec les textes cherchés. Une absence ne prouve pas une non-conformité. "
@@ -175,9 +176,12 @@ def _said(raw: dict[str, Any], field: str, *, required: bool) -> str:
     text = " ".join(str(raw.get(field) or "").split())
     if (required or text) and len(text) < MIN_TEXT:
         raise ValueError(f"`{field}` : {MIN_TEXT} caractères au moins, propres à ce code")
-    if len(text) > 900:
-        raise ValueError(f"`{field}` : 900 caractères au plus")
-    return text
+    if len(text) <= MAX_TEXT:
+        return text
+    # Refuser ferait payer deux fois la même enquête : le texte s'arrête à la dernière phrase entière, et le dit.
+    cut = text[: MAX_TEXT - 4]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s)", cut)]
+    return (cut[: ends[-1]] if ends and ends[-1] >= MIN_TEXT else cut.rpartition(" ")[0] or cut) + " […]"
 
 
 def _norm(text: str) -> str:

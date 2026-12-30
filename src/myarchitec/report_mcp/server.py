@@ -134,6 +134,8 @@ IMPLEMENTED_TOOLS = [
     "get_review_queue",
     "export_remediation_issues",
     "review_dat_decision",
+    "get_architecture_choices",
+    "decide_architecture_choice",
     "list_audits",
     "get_audit_summary",
     "get_component_context",
@@ -1467,6 +1469,39 @@ def register_tools(
                 ErrorCode.VALIDATION_FAILED,
                 f"Impossible de lire/valider dat-knowledge.json : {exc}",
             ).to_dict()
+
+    @server.tool(
+        name="get_architecture_choices",
+        description=(
+            "Liste les choix d'architecture d'un dossier, avec leurs options, ce qu'elles coûtent, ce qui arrive si rien ne change, et les correctifs proposés. "
+            "À présenter à la personne qui décide. Avec `source_path`, `outdated` signale ceux dont le code cité a changé."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_architecture_choices_tool(output_dir: str, source_path: str | None = None, ref: str | None = None, pending_only: bool = False) -> dict[str, Any]:
+        from myarchitec.report_mcp.choices import list_choices
+
+        try:
+            return list_choices(output_dir, source_path, ref=ref, pending_only=pending_only)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="decide_architecture_choice",
+        description=(
+            "Enregistre la décision d'une personne sur un choix d'architecture ou un correctif. À appeler seulement après sa réponse explicite, jamais de sa propre initiative. "
+            "`option` : numéro de l'option retenue (1 pour un correctif), 0 pour écarter. `decided_by` : le nom de la personne. "
+            "`reason` : sa raison, dans ses mots, vide si elle n'en a pas donné. Un choix déjà tranché demande `replace`. Aucun code n'est modifié."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def decide_architecture_choice_tool(output_dir: str, item_id: str, option: int, decided_by: str, reason: str = "", replace: bool = False) -> dict[str, Any]:
+        from myarchitec.report_mcp.choices import record_decision
+
+        try:
+            return record_decision(output_dir, item_id, option, decided_by, reason, replace=replace)
+        except AuditError as exc:
+            return exc.to_dict()
 
     @server.tool(
         name="list_audits",

@@ -89,6 +89,9 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
     dat_tools = {t.name for t in asyncio.run(dat_srv.list_tools())}
     assert dat_tools == {
         "search_code",
+        "find_callers",
+        "get_architecture_choices",
+        "decide_architecture_choice",
         "get_reading_plan",
         "record_code_notes",
         "get_story_brief",

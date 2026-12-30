@@ -78,7 +78,7 @@ flowchart TD
   ```
 - **Dossier d'architecture applicative :** `myarchitec daa ./mon-projet --out ./audit-output/daa` produit le DAA (Word, HTML, Markdown, JSON) : composants, modèle de données, versions et fins de support, interfaces, flux, métriques. Voir [`architecture-applicative.md`](./architecture-applicative.md).
 - **Dossier d'exploitation :** `myarchitec dex ./mon-projet --out ./audit-output/dex` produit le DEX (HTML, Word, Markdown, JSON). Complétez ensuite `myarchitec.dex.yml` : voir [`dossier-exploitation.md`](./dossier-exploitation.md).
-- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
+- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `get_architecture_choices`, `decide_architecture_choice`, `compare_dat`.
 - **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.docx` (même contenu, diagrammes en images), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
 - **Guide détaillé :** [`dat-engine.md`](./dat-engine.md).
 
