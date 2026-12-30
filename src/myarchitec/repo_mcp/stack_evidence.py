@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 from .db_access import is_test_path
@@ -28,6 +29,13 @@ def stack_text(rel: str, text: str) -> str:
         text = _XML_COMMENT.sub(" ", text)
         if name == "pom.xml":
             text = _POM_DEPENDENCY.sub(lambda m: " " if _POM_TEST_SCOPE.search(m.group(0)) else m.group(0), text)
+    elif name == "package.json":  # le nom du projet et ses liens (`kafka-ui`) ne sont pas des dépendances
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return text
+        if isinstance(data, dict):
+            text = json.dumps({k: v for k, v in data.items() if k.endswith("ependencies") or k in ("workspaces", "resolutions", "overrides")}, indent=1)
     elif name.endswith((".gradle", ".kts")):
         text = _GRADLE_TEST.sub("", _SLASH_COMMENT.sub(" ", text))
     elif name.endswith((".yml", ".yaml", ".properties", ".toml", ".txt")):

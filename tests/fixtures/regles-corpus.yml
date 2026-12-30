@@ -7,12 +7,12 @@ JAVA-001:
   vrai:
     - Owner.java: "@Autowired\nprivate OwnerRepository owners;"
     - Vet.java: "@Autowired private VetRepository vets;"
+    - Qualifie.java: "@Autowired\n@Qualifier(\"a\")\nOwnerRepository owners = null;"
   faux:
     - Owner.java: "@Autowired public OwnerService(OwnerRepository owners) { this.owners = owners; }"
     - Doc.java: "// @Autowired private Old old;"
-  limite:
     - Ctor.java: "@Autowired\npublic OwnerService(OwnerRepository owners) { this.owners = owners; }"
-      raison: annotation seule sur sa ligne, au-dessus d'un constructeur
+    - Setter.java: "@Autowired(required = false)\n@Lazy\nvoid setOwners(OwnerRepository owners) { this.owners = owners; }"
 JAVA-002:
   vrai:
     - Client.java: "RestTemplate rest = new RestTemplate();"

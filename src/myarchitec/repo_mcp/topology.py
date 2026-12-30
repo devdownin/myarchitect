@@ -57,7 +57,7 @@ def _detect_languages(files: list[Path], root: Path) -> list[dict[str, Any]]:
     return [{"name": k, "files": v} for k, v in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
 
 
-def _detect_frameworks_and_infra(files: list[Path], root: Path) -> tuple[list[str], list[str], list[str], bool, bool]:
+def _detect_frameworks_and_infra(files: list[Path], root: Path, nested: Sequence[Path] = ()) -> tuple[list[str], list[str], list[str], bool, bool]:
     frameworks: set[str] = set()
     datastores: set[str] = set()
     brokers: set[str] = set()
@@ -75,6 +75,8 @@ def _detect_frameworks_and_infra(files: list[Path], root: Path) -> tuple[list[st
         "application.yaml",
         "application.properties",
     }
+    if nested:
+        files = [f for f in files if not any(f.is_relative_to(n) for n in nested)]
     for f in files:
         rel = f.relative_to(root).as_posix()
         low_name = f.name.lower()
@@ -319,15 +321,18 @@ def _build_app_entry(
     role: str = "application",
     extra_excludes: Sequence[str] = (),
     identity_root: Path | None = None,
+    nested: Sequence[Path] = (),
 ) -> dict[str, Any]:
-    """``identity_root`` borne la recherche de catalog-info.yaml (défaut : ``base_root``).
+    """``nested`` : dossiers des autres applications rangées dans celle-ci, dont les briques ne sont pas les siennes.
+
+    ``identity_root`` borne la recherche de catalog-info.yaml (défaut : ``base_root``).
 
     Un service d'un espace multi-dépôts la borne à sa propre racine : un fichier du dossier parent
     déclarerait l'espace, pas ce service.
     """
     files = list(iter_audit_files(app_root, extra_excludes=extra_excludes))
     langs = _detect_languages(files, app_root)
-    fws, datastores, brokers, has_docker, has_tests = _detect_frameworks_and_infra(files, app_root)
+    fws, datastores, brokers, has_docker, has_tests = _detect_frameworks_and_infra(files, app_root, nested)
     try:
         rel_dir = app_root.resolve().relative_to(base_root.resolve()).as_posix()
         rel_dir = "." if not rel_dir else rel_dir
@@ -484,6 +489,7 @@ def _discover_monorepo_subapps(
                 manifest_rel=manifest,
                 role=role,
                 extra_excludes=extra_excludes,
+                nested=[c[1] for c in candidates if c[1] != app_dir and c[1].is_relative_to(app_dir)],
             )
         )
     return apps

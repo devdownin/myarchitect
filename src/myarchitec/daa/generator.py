@@ -31,6 +31,7 @@ from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.metrics import extract_metrics
 from myarchitec.repo_mcp.code_tables import code_tables
+from myarchitec.repo_mcp.external_hosts import external_hosts
 from myarchitec.repo_mcp.orm_tables import python_tables
 from myarchitec.repo_mcp.purpose import read_purpose
 from myarchitec.repo_mcp.service_links import extract_service_links
@@ -211,12 +212,12 @@ def _outbound(arch: dict[str, Any]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Les appels entre services, et les tables (Python, JDBC, ADO.NET) que le modèle de données ne sait pas encore lire."""
+def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Les appels entre services, les adresses publiques de la configuration, et les tables (Python, JDBC, ADO.NET) que le modèle de données ne sait pas encore lire."""
     source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
         apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
-        return extract_service_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes)
+        return extract_service_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes), external_hosts(root, extra_excludes)
 
 
 def _engines(arch: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -246,7 +247,7 @@ def _access(surfaces: dict[str, Any], http: list[dict[str, Any]]) -> dict[str, A
 
 
 # Ensembles de librairie qui mesurent déjà un traitement, selon sa nature.
-_COVERED_BY = {"tâche planifiée": ("Tâches planifiées", "Spring Batch"), "traitement de fond": (), "message": ("Kafka", "RabbitMQ", "JMS"),
+_COVERED_BY = {"tâche planifiée": ("Tâches planifiées", "Spring Batch"), "tâche répétée": (), "traitement de fond": (), "message": ("Kafka", "RabbitMQ", "JMS"),
                "appel sortant": ("HTTP sortant", "HTTP", "Clients Feign"), "accès au cache": ("Cache",)}
 
 
@@ -256,7 +257,7 @@ def _unmetered(k: dict[str, Any]) -> list[dict[str, Any]]:
     metered = {e["path"] for m in metrics["custom"] for e in m["evidence"]}
     apps = metrics["applications"]
     modules = sorted({x for a in apps for x in a["modules"]}, key=len, reverse=True)
-    nature = {"dotnet_hosted_service": "traitement de fond", "quartz_job": "traitement de fond"}
+    nature = {"dotnet_hosted_service": "traitement de fond", "quartz_job": "traitement de fond", "java_executor": "tâche répétée"}
     found = [(j["name"], nature.get(j["kind"], "tâche planifiée"), j["evidence"]) for j in i["jobs"]]
     found += [(str(x["component"]).rpartition(".")[0] or x["component"] if x["kind"] == CONSUMER_KIND else f"{x['component']} ({x['topic']})", "message", x["evidence"]) for x in i["messages"]
               if x["kind"] != PRODUCER_KIND]
@@ -389,7 +390,7 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
         "access": _access(surfaces, http),
         "layer_leaks": [x for x in arch.get("layer_leak_signals") or [] if not is_test_path(x["path"])],
     }
-    k["service_links"], k["tables_unread"] = _workspace_facts(source_path, ref, extra_excludes)
+    k["service_links"], k["tables_unread"], k["external_hosts"] = _workspace_facts(source_path, ref, extra_excludes)
     if model["entities"]:
         k["tables_unread"] = []
     by_file = {(s["path"], x["target"]) for x in k["service_links"] for s in x["sites"]}
@@ -546,8 +547,8 @@ def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
                   [[f"`{n['label']}`", n["used_by"], n["uses"], *([n["entities"] or "–"] if with_ent else [])]
                    for n in c["nodes"][: caps.components]], c["total"], key="composants")
     if c.get("package_cycles"):
-        out += [f"**{len(c['package_cycles'])} cycle(s) de dépendances entre paquets :**", "",
-                *(f"- {' ↔ '.join(f'`{x}`' for x in cyc)}" for cyc in c["package_cycles"][: caps.rows]), ""]
+        out += [f"**{count(len(c['package_cycles']), 'cycle')} de dépendances entre paquets.** Les paquets d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
+                *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["package_cycles"][: caps.rows]), ""]
     links = k.get("service_links") or []
     if links:
         names = list(dict.fromkeys(n for x in links for n in (x["source"], x["target"])))
@@ -558,8 +559,8 @@ def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         out += _table(["Appelant", "Appelé", "Protocole", "Preuve"],
                       [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`"] for x in links[: caps.long_rows]], len(links), key="appels")
     if c["cycles"]:
-        out += [f"**{len(c['cycles'])} cycle(s) de dépendances :**", "",
-                *(f"- {' → '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
+        out += [f"**{count(len(c['cycles']), 'cycle')} de dépendances.** Les éléments d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
+                *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
         if caps.rows is not None and len(c["cycles"]) > caps.rows:
             out += [f"_{caps.rows} cycles sur {len(c['cycles'])} ; la liste complète est dans `daa-knowledge.json`._", ""]
     return out
@@ -628,6 +629,7 @@ def _render_interfaces(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
                 [[f"`{j['name']}`", JOB_FR.get(j["kind"], j["kind"]), f"`{j['evidence']}`"] for j in i["jobs"][: caps.rows]], len(i["jobs"]), key="traitements")]
     ext = [[d["name"], "base de données", _few([f"`{f}`" for f in d["evidence_files"]], 3 if caps.names else None)] for d in i["datastores"]]
     ext += [[d["name"], "messagerie", _few([f"`{f}`" for f in d["evidence_files"]], 3 if caps.names else None)] for d in i.get("brokers") or []]
+    ext += [[f"`{h['host']}`", f"adresse de configuration (`{h['key']}`)", f"`{h['path']}:{h['line']}`"] for h in k.get("external_hosts") or []]
     ext += [[(", ".join(f"`{t}`" for t in o.get("targets") or []) or "cible non lue") + f", via `{o['component']}`", _OUTBOUND_FR.get(o["kind"], o["kind"].replace("_", " ")),
              f"`{o['path']}:{o['line']}`"] for o in i["outbound"]]
     if ext:

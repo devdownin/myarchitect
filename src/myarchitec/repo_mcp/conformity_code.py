@@ -527,7 +527,7 @@ def _java_engines(repo: Repo, code: Code) -> list[Part]:
         for engine, (driver, container) in _ENGINES.items():
             if not re.search(driver, own):
                 continue
-            site = next((s for f in tests if (s := f.site(rf"\bnew\s+(?:\w+\.)*(?:{container})|jdbc:tc:(?:{container})"))), None)
+            site = next((s for f in tests if (s := f.site(rf"\bnew\s+(?:\w+\.)*(?:{container})|jdbc:tc:(?:{container})|\bnew\s+(?:\w+\.)*GenericContainer\b[^;]*\"[^\"]*(?:{container}|{engine.lower()})"))), None)
             (real.append(site) if site else missing.append(f"{engine} ({module or 'racine'})"))
         if re.search(r"com\.h2database|org\.hsqldb|org\.apache\.derby|de\.flapdoodle", own):
             memory.append(f"{module or 'racine'} (base en mémoire déclarée)")

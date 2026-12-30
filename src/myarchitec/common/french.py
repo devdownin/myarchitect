@@ -19,7 +19,7 @@ CI_FR = {"github_actions": "GitHub Actions", "gitlab_ci": "GitLab CI", "jenkins"
          "azure_devops": "Azure Pipelines"}
 ECOSYSTEM_FR = {"dotnet": ".NET (dotnet)", "maven": "Maven", "gradle": "Gradle", "npm": "npm", "python": "Python (pyproject.toml)", "go": "Go",
                 "docker": "Docker"}
-JOB_FR = {"dotnet_hosted_service": "service de fond .NET", "quartz_job": "tâche Quartz", "spring_scheduled": "tâche planifiée Spring",
+JOB_FR = {"dotnet_hosted_service": "service de fond .NET", "quartz_job": "tâche Quartz", "java_executor": "tâche répétée Java", "spring_scheduled": "tâche planifiée Spring",
           "spring_async": "traitement asynchrone Spring", "spring_batch_job": "lot Spring Batch"}
 
 _CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
