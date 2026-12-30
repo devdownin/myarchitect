@@ -351,6 +351,7 @@
             "confirmed",
             "nuanced",
             "refuted",
+            "evidence_found",
             "nothing_found",
             "not_applicable"
           ],
@@ -416,6 +417,18 @@
             }
           ],
           "default": null
+        },
+        "proposed_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComplianceStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Statut proposé pour une exigence dont la preuve a été trouvée ; une personne tranche."
         },
         "examiner": {
           "default": "",

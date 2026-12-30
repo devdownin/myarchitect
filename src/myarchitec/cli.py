@@ -1144,6 +1144,47 @@ def _code_notes_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _analyze_with_ai(args: argparse.Namespace) -> int:
+    """`analyze --ai` : un agent déroule la mission, qui produit elle-même les documents."""
+    from myarchitec.mission import load_mission, spending_text
+    from myarchitec.mission_agents import claude_engine, run_with_argos, run_with_engine
+
+    ignored = [flag for flag, on in (("--profile", args.profile not in (None, "auto", "full")), ("--app", args.app), ("--applications", args.applications), ("--source", args.sources),
+                                     ("--packs", args.packs), ("--allow-exec", args.allow_exec), ("--strict", args.strict), ("--with-specs", args.with_specs), ("--answers", args.answers),
+                                     ("--previous", args.previous), ("--fresh", args.fresh), ("--audience", args.audience), ("--token-env", args.token_env),
+                                     ("--ai-model avec argos", args.ai == "argos" and args.ai_model)) if on]
+    say = None if args.json else lambda step: print(f"… {step}", file=sys.stderr, flush=True)
+    try:
+        if ignored:
+            raise AuditError(ErrorCode.INVALID_INPUT, f"`--ai` ne se combine pas avec {', '.join(ignored)} : lancer d'abord `analyze` avec ces options, puis `analyze --ai` sur le même dossier.")
+        source = args.source or "."
+        common: dict[str, Any] = {"ref": args.ref, "depth": args.ai_depth, "budget_usd": args.ai_budget, "progress": say}
+        if args.ai == "argos":
+            if not args.out:
+                raise AuditError(ErrorCode.INVALID_INPUT, "Avec `--ai argos`, préciser `--out` : le dossier de sortie tel que le voit le serveur Argos Architect de l'agent.")
+            done = run_with_argos(source, args.out, **common)
+        else:
+            out = Path(args.out) if args.out else Path("./audit-output") / inspect_source_target(source)["suggested_subdir"]
+            done = run_with_engine(source, out, claude_engine(args.ai_model), **common)
+    except AuditError as exc:
+        print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False) if args.json else f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stdout if args.json else sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(done, indent=2, ensure_ascii=False))
+        return 0
+    folder = Path(done["output_dir"])
+    print(f"Mission terminée -> {folder}")
+    if (folder / "mission.json").is_file() and (state := load_mission(folder)):
+        print(f"- IA : {spending_text(state)}")
+        if state.get("stopped") == "budget":
+            print("- Attention : budget atteint, le reste n'a pas été examiné.")
+    if aside := (done.get("progress") or {}).get("set_aside"):
+        print(f"- Mis de côté : {len(aside)} élément(s), détail dans {folder / 'mission.md'}")
+    if args.open and (page := folder / "audit-dashboard.html").is_file():
+        _open_in_browser(page)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="myarchitec",
@@ -1186,6 +1227,11 @@ def main(argv: list[str] | None = None) -> int:
     p_an.add_argument("--previous", default=None, metavar="DOSSIER",
                       help="Dossier précédent auquel comparer (défaut : celui du dossier de sortie). Utile en CI, où la sortie est vide.")
     p_an.add_argument("--fresh", action="store_true", help="Repart de zéro : ne reprend pas les saisies de l'audit précédent.")
+    p_an.add_argument("--ai", nargs="?", const="claude", choices=["claude", "argos"], default=None,
+                      help="Confie ensuite la lecture du code, la relecture de l'audit et le récit à un agent : claude (Claude Code, défaut) ou argos (Argos Supervisor). Le code est envoyé au modèle.")
+    p_an.add_argument("--ai-budget", type=float, default=None, metavar="DOLLARS", help="Dépense maximale de la mission IA (défaut : 5).")
+    p_an.add_argument("--ai-model", default=None, metavar="MODELE", help="Modèle demandé à Claude Code (défaut : le sien).")
+    p_an.add_argument("--ai-depth", choices=["quick", "standard", "full"], default=None, help="Volume de code lu par l'IA (défaut : standard, 3 000 lignes).")
     p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
     p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -1817,6 +1863,9 @@ def main(argv: list[str] | None = None) -> int:
                     ref_s = f"@{d.ref}" if d.ref else ""
                     print(f"    • {d.name} [déploiement] -> {d.source}{ref_s}")
         return 0
+
+    if args.command == "analyze" and args.ai:
+        return _analyze_with_ai(args)
 
     if args.command == "analyze":
         try:

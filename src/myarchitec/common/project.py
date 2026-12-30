@@ -50,6 +50,7 @@ class ProjectConfig:
     forge: str | None = None
     answers_validity_days: int = DEFAULT_VALIDITY_DAYS
     reading_depth: str | None = None
+    ai: bool | None = None
 
 
 CONFIG_TEMPLATE = """# Réglages d'Argos Architect pour ce dépôt. Tout est facultatif ; une option de la ligne de commande l'emporte.
@@ -76,6 +77,7 @@ version: 1
 
 # Budget de lecture du code par un LLM : quick (600 lignes), standard (3 000) ou full (tout le plan).
 # reading_depth: standard
+# ai: false                          # interdit toute mission IA sur ce dépôt (`analyze --ai`, agent Argos)
 
 # answers_validity_days: 365         # au-delà, une réponse est à reconfirmer
 """
@@ -112,9 +114,9 @@ def parse_config(text: str, name: str = CONFIG_FILENAME) -> ProjectConfig:
             if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() for i in items):
                 raise fail(f"`{key}` attend une liste de textes.")
             out[key] = tuple(i.strip() for i in items)
-        elif key == "with_specs":
+        elif key in ("with_specs", "ai"):
             if not isinstance(value, bool):
-                raise fail("`with_specs` attend `true` ou `false`.")
+                raise fail(f"`{key}` attend `true` ou `false`.")
             out[key] = value
         elif key == "answers_validity_days":
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:

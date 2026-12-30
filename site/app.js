@@ -77,6 +77,9 @@
     { name: "record_code_notes", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Enregistrement des lectures du code par l'agent, citations vérifiées, reprises dans tous les documents." },
     { name: "get_audit_plan", server: "report", toolsets: ["audit"], desc: "Plan d'instruction : constats à relire avec leur code et ce qui les contredirait, exigences sans preuve avec leurs critères." },
     { name: "record_examination", server: "report", toolsets: ["audit"], desc: "Relecture d'un constat par l'agent, citations et recherches contrôlées, sans effet sur le score ni les verdicts." },
+    { name: "start_mission", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Ouvre ou reprend une mission IA sur un dépôt : profondeur de lecture et budget, le reste est déroulé par l'agent." },
+    { name: "next_mission_step", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Étape suivante d'une mission, prête pour un modèle : consigne, code utile et format de réponse." },
+    { name: "submit_mission_step", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Réponse du modèle à une étape : citations contrôlées, coût compté, refus motivé." },
     { name: "record_application_story", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Enregistrement du récit de l'application, paragraphe par paragraphe avec ses preuves, placé en tête des documents." },
     { name: "generate_application_dossier", server: "report", toolsets: ["audit", "specs", "dat"], desc: "Dossier d'une application faite de plusieurs dépôts : récit, rôle de chacun, échanges avec le code des deux côtés." }
   ];
@@ -293,7 +296,7 @@
     { label: "Étape 6 : Piloter le SI & ARGOS (Multi-dépôts)", meta: "#etape-6", action: () => { location.hash = "#etape-6"; } },
     { label: "Section : 5 piliers fonctionnels", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
     { label: "Section : Démarrage rapide (IA, Studio, Docker)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 72 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : Explorateur des 75 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
     { label: "Section : 12 Resources (+ 5 templates) & 12 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },

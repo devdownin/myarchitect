@@ -8,6 +8,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **Mission IA : un agent pilote l'audit et les documents.** `myarchitec analyze --ai` confie à Claude Code, ou à Argos Supervisor (`--ai argos`), la lecture du code, la relecture de l'audit et le récit. Argos Architect donne chaque étape (`start_mission`, `next_mission_step`, `submit_mission_step`), contrôle les réponses, compte le coût et reprend après un arrêt. Budget par défaut : 5 dollars. `ai: false` dans `myarchitec.yml` l'interdit. Voir `docs/mission-ia.md`.
+- **Preuve trouvée par un LLM pour une exigence** (`evidence_found`) : le statut reste proposé, avec sa citation, jusqu'à ce qu'une personne tranche.
+- **Jeu d'essai de la mission** : 30 codes dont la réponse est connue, dont 10 pièges, pour mesurer un modèle (`python -m myarchitec.mission_eval`).
 - **Kafka : Quarkus, Micronaut, MassTransit et KafkaFlow** entrent dans la carte des flux, avec leurs groupes de lecture.
 - **Contrats comparés entre dépôts.** Le dossier d'application et l'audit de chaque dépôt signalent un appel HTTP ou gRPC, ou un message, qui ne correspond plus à ce que l'autre dépôt attend : chemin, verbe, champ, type, en Java, C# et Python, avec Avro et protobuf. Rien n'est signalé si un des deux côtés n'a pas été lu ; le dossier le dit. Un écart s'accepte avec `subject: contracts`. Voir `docs/coherence-multi-depots.md`.
 - **DAT : les schémas C4 de l'équipe sont repris.** Ceux écrits en Mermaid ou en C4-PlantUML dans la documentation figurent au chapitre 5, avec leur source et leurs descriptions.
