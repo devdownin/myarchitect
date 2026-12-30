@@ -219,7 +219,8 @@ def _chapters(state: dict[str, Any], folder: Path) -> list[str]:
 def _exam(state: dict[str, Any], folder: Path) -> tuple[str, str]:
     """``(phase, document)`` : ce qui reste à faire pour tester les documents, ou deux vides."""
     exam = state.get("exam") or {}
-    if exam and state.get("exam_of") == signature(folder) and not state.get("drafted"):
+    left = [d for d in DOCUMENTS if document_text(folder, d) and not (exam.get(d) or {}).get("marks")]
+    if exam and not left and state.get("exam_of") == signature(folder) and not state.get("drafted"):
         return "", ""  # rien n'a changé depuis le dernier test : le refaire paierait la même réponse
     if not state.get("drafted"):
         return "draft", ""
@@ -790,7 +791,9 @@ def submit_mission_step(output_dir: str | Path, step_id: str, answer: dict[str, 
             return {"status": "working", "retry_after_s": 10, "next_step": "L'analyse continue : rendre la même étape dans quelques secondes."}
         state["analyzed"], state["current"] = True, None
         if phase == "draft":
-            state |= {"drafted": True, "retouched": False, "exam": {}}
+            # Un test que le budget a coupé reprend où il en était, tant que les documents disent la même chose.
+            same = state.get("exam_of") == signature(folder)
+            state |= {"drafted": True, "retouched": False, "exam": (state.get("exam") or {}) if same else {}}
         if phase == "documents":
             state |= {"status": "done", "exam_of": signature(folder)}
         _save(folder, state)

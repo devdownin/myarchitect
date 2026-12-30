@@ -458,6 +458,25 @@ def test_a_document_that_answers_all_is_neither_rebuilt_nor_tested_twice(with_da
     assert len(seen) == 1 and "6 sur 6 |" in (out / "mission.md").read_text(encoding="utf-8")
 
 
+def test_an_exam_cut_by_the_budget_resumes_with_the_same_questions(with_daa: tuple[Path, Path, list[str]]) -> None:
+    repo, out, _ = with_daa
+    seen: list[str] = []
+    asked = 0
+    good = _reader(out, lambda q: {"id": q["id"], "choice": q["choices"].index(q["right"]) + 1, "quote": "Son numéro vient d'un compteur"}, seen)
+
+    def engine(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        nonlocal asked
+        asked += "questions" in schema["properties"] and "applicative" in prompt.partition("## Matière")[0]
+        if "answers" in schema["properties"] and left < 5:
+            return Reply(None, {**USAGE, "cost_usd": 5}, "error_max_budget_usd")
+        return good(prompt, schema, left)
+
+    cut = run_with_engine(str(repo), out, engine, budget_usd=5)
+    assert cut["stopped"] == "budget" and not seen
+    run_with_engine(str(repo), out, engine, budget_usd=20)
+    assert len(seen) == 1 and asked == 1 and "6 sur 6 |" in (out / "mission.md").read_text(encoding="utf-8")
+
+
 def test_a_question_without_a_proven_answer_is_refused(tmp_path: Path) -> None:
     from myarchitec.mission_exam import check_question, mark
 
