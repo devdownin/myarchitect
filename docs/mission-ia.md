@@ -32,7 +32,7 @@ Relancer la même commande reprend là où la mission s'est arrêtée. Une missi
 ## Étapes
 
 1. **Analyse** du dépôt, sans modèle.
-2. **Lecture du code** : le plan de [`lecture-du-code.md`](lecture-du-code.md), quatre sujets à la fois, avec les défauts que ces lignes montrent.
+2. **Lecture du code** : le plan de [`lecture-du-code.md`](lecture-du-code.md), quatre sujets à la fois, avec les défauts que ces lignes montrent. Les risques déjà signalés sont rappelés, pour ne pas être répétés.
 3. **Contre-vérification des risques**, au fil de la lecture : chaque défaut signalé revient à un modèle chargé de le réfuter.
 4. **Relecture de l'audit** : constats, puis exigences sans preuve, comme dans [`instruction-audit.md`](instruction-audit.md). Chaque exigence bloquante a son enquête à elle ; les autres passent par trois.
 5. **Récit** de l'application.
@@ -44,6 +44,8 @@ Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa 
 ## Ce qui est contrôlé
 
 - Une citation absente des lignes citées est refusée. Le refus revient une fois au modèle avec son motif, puis le sujet est **mis de côté** et nommé dans `mission.md`.
+- Un sujet accepté mais encore incomplet après deux essais est laissé **lu en partie**, et nommé.
+- La lecture et la contre-vérification prennent au plus la moitié du budget, avec la relecture de l'audit au plus 80 % : le récit et le test des documents ont toujours leur part. `mission.md` compte ce qui a été laissé. Une étape dont le prix habituel dépasse ce qui reste n'est pas lancée.
 - Une réponse coupée par la limite de sortie du modèle fait revenir les mêmes sujets par lots de moitié. Un sujet seul encore coupé deux fois est mis de côté : relever alors la limite (`max-tokens` dans Argos Supervisor) et relancer.
 - Les secrets reconnus sont masqués avant l'envoi. Le reste du code montré part chez le fournisseur du modèle.
 - `ai: false` dans `myarchitec.yml` interdit toute mission sur le dépôt.

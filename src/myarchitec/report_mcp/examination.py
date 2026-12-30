@@ -34,6 +34,7 @@ MIN_TEXT = 40
 _RANK = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
 _GATES = ("blocking_cat", "recommended", "advisory")
 _GRAVE = (Severity.CRITICAL, Severity.HIGH)
+MAX_TERMS = 20
 _FIELDS = {"id", "verdict", "why", "scenario", "fix", "evidence", "quote", "counter_terms", "counter", "proposed_severity", "proposed_status"}
 _STATUS_FR = {ComplianceStatus.COMPLIANT: "conforme", ComplianceStatus.PARTIALLY_COMPLIANT: "partiellement conforme", ComplianceStatus.NON_COMPLIANT: "non conforme"}
 
@@ -202,8 +203,8 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
     must_search = grave or verdict not in ("confirmed", "evidence_found") or (verdict == "evidence_found" and raw.get("proposed_status") == "compliant")
     counter = _said(raw, "counter", required=must_search)
     given = raw.get("counter_terms") or []
-    if not isinstance(given, list) or not all(isinstance(t, str) and 2 <= len(t.strip()) <= 120 for t in given) or len(given) > 10:
-        raise ValueError("`counter_terms` : 10 textes au plus, de 2 à 120 caractères")
+    if not isinstance(given, list) or not all(isinstance(t, str) and 2 <= len(t.strip()) <= 120 for t in given) or len(given) > MAX_TERMS:
+        raise ValueError(f"`counter_terms` : {MAX_TERMS} textes au plus, de 2 à 120 caractères")
     terms = list(dict.fromkeys(t.strip() for t in given))
     if must_search and len(terms) < 2:
         raise ValueError("`counter_terms` : au moins 2 textes à chercher, qui contrediraient ce constat" if finding else "`counter_terms` : au moins 2 textes cherchés, comme preuve ou comme exception")
@@ -227,7 +228,8 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
         raise ValueError("`evidence` : de 1 à 8 passages `chemin:début-fin`")
     found = passages(refs, read)
     quote = " ".join(str(raw.get("quote") or "").split())
-    if refs:
+    # « Rien trouvé » se prouve par la recherche : une ligne citée n'y est qu'un repère, sans extrait à recopier.
+    if refs and (finding or status or quote):
         if len(quote) < MIN_QUOTE or not quoted(quote, [text for _r, _d, text in found]):
             raise ValueError("`quote` ne se trouve pas dans les lignes citées : copier le texte exact")
     if leak := contains_unredacted_secret(" ".join([why, scenario, fix, counter, *terms])):

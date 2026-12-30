@@ -471,3 +471,55 @@ def test_a_question_without_a_proven_answer_is_refused(tmp_path: Path) -> None:
         mark("texte", [good], [])
     with pytest.raises(ValueError, match="sans réponse"):
         mark("texte", [good], "n'importe quoi")
+
+
+def test_a_subject_accepted_but_never_complete_does_not_loop(shop: tuple[Path, Path]) -> None:
+    """Vu sur un vrai dépôt : la même note reprise sous le titre du sujet, acceptée à chaque fois, a coûté 60 % du budget."""
+    repo, out = shop
+    asked: list[str] = []
+
+    def engine(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        if "notes" not in schema["properties"]:
+            return Reply({}, USAGE)
+        rows = json.loads(prompt.partition("\nSujets :\n")[2].partition("\n]")[0] + "\n]")
+        asked.extend(f"{t['kind']}:{t['subject']}" for t in rows)
+        note = {"statement": "Le contrôleur crée la commande et lui donne un numéro.", "evidence": [f"{APP}:8"], "quote": "AtomicLong id = new AtomicLong();", "certainty": "fact"}
+        return Reply({"notes": [{**note, "kind": t["kind"], "subject": t["subject"], "postconditions": "Rien d'autre."} for t in rows]}, USAGE)
+
+    done = run_with_engine(str(repo), out, engine)
+    assert done["status"] == "done" and asked and max(map(asked.count, asked)) == m.MAX_ATTEMPTS
+    partial = done["progress"]["read_in_part"]
+    assert partial and "## Lus en partie" in (out / "mission.md").read_text(encoding="utf-8")
+    assert not {a["item"].partition(":")[2] for a in done["progress"]["set_aside"] if a["phase"] == "reading"} & set(partial)
+
+
+def test_a_known_risk_is_shown_and_two_notes_need_two_names(shop: tuple[Path, Path]) -> None:
+    _, out = shop
+    step = _to_model(*shop)
+    got = m.submit_mission_step(out, step["step_id"], {"notes": [_risk(), {**_risk(), "statement": "Le même compteur, dit autrement et sans rien de plus."}]}, usage=USAGE)
+    assert len(got["accepted"]) == 1 and "deux notes portent ce `subject`" in got["refused"][0]["reason"]
+    prompt = m.next_mission_step(out)["prompt"]
+    assert "Risques déjà signalés" in prompt and f"Numéros en double ({APP}:8)" in prompt
+
+
+def test_reading_leaves_budget_for_what_follows(shop: tuple[Path, Path]) -> None:
+    repo, out = shop
+    phases: list[str] = []
+
+    def engine(prompt: str, schema: dict[str, Any], left: float) -> Reply:
+        phases.append(next(iter(schema["properties"])))
+        return Reply({}, {**USAGE, "cost_usd": 0.05})
+
+    done = run_with_engine(str(repo), out, engine, budget_usd=0.5)
+    spent = done["progress"]["spending"]
+    assert phases.count("notes") <= 5 and {"notes", "examinations", "chapters"} <= set(phases)
+    assert spent["known_cost_usd"] <= 0.5, "aucun appel ne part s'il doit dépasser le budget"
+    assert done["progress"]["not_examined"]["audit"] and "Laissé de côté pour garder du budget" in (out / "mission.md").read_text(encoding="utf-8")
+
+
+def test_a_call_that_would_exceed_the_budget_is_not_made() -> None:
+    row = {"phase": "reading", "model": "essai", "calls": 2, "input_tokens": 2000, "output_tokens": 0, "uncounted": 0, "cost_usd": 0.5, "unpriced": 0}
+    state = {"usage": [row], "budget": {"usd": 0.7, "tokens": 100_000}}
+    assert m._too_dear(state, "reading") and not m._too_dear(state, "story"), "le prix d'une étape jamais faite reste inconnu"
+    assert not m._too_dear({**state, "budget": {"usd": 0.8, "tokens": 100_000}}, "reading")
+    assert m._too_dear({**state, "budget": {"usd": 0.8, "tokens": 2500}}, "reading")

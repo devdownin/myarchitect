@@ -75,7 +75,8 @@ _MAY_COVER = (*(k for k, fields in _REQUIRED.items() if "covers" in fields), "de
 _MIN_STEPS = {"usecase": 1, "procedure": 2, "incident": 2, "scenario": 3}
 # Le sujet d'un cas d'usage est une intention (« Inscrire un propriétaire »), pas une route ni une méthode.
 _ROUTE_RE = re.compile(r"/|^(?:GET|POST|PUT|PATCH|DELETE)\b|\w\.\w|[{}()_]")
-_RESOURCE_RE = re.compile(r"\b(?:deployments?|deploy|statefulsets?|sts|daemonsets?|ds|services?|svc|secrets?|configmaps?|cm|ingress|jobs?|cronjobs?|pods?|po)/([a-z0-9][a-z0-9.-]*)")
+# `stock-service/docker-compose.yml` est un chemin, pas une ressource `service/…`.
+_RESOURCE_RE = re.compile(r"(?<![\w/.-])(?:deployments?|deploy|statefulsets?|sts|daemonsets?|ds|services?|svc|secrets?|configmaps?|cm|ingress|jobs?|cronjobs?|pods?|po)/([a-z0-9][a-z0-9.-]*)")
 CERTAINTY_FR = {"fact": "lu dans le code", "deduction": "déduit", "hypothesis": "hypothèse"}
 _REF_RE = re.compile(r"^(?P<path>[^:]+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
 
