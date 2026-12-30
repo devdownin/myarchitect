@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
-from myarchitec.common.code_notes import QUALITIES, CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
+from myarchitec.common.code_notes import MAX_TAKEAWAY, QUALITIES, CodeNote, current_notes, find_note, load_notes, parse_ref, passages, record_notes
 from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
@@ -76,7 +76,7 @@ _ASK = {
                   "Trois lectures au plus, `covers` : les charges ou clés nommées dans les lignes citées, `errors` : ce qui diffère de Docker Compose.",
     "answer": "Une réponse proposée à cette question ouverte, telle que le code la laisse deviner. `covers` : son identifiant (`to_cover`), `statement` : la réponse, "
               "`preconditions` : ce que son destinataire doit encore confirmer. Si les lignes ne disent rien, passer la question.",
-    "takeaway": "Une seule phrase qui dit ce que ce tableau du DAA montre et pourquoi cela compte, pour qui ne lira pas ses lignes : une concentration, une exception, un manque. `covers` : `to_cover`. "
+    "takeaway": f"Une seule phrase, de 180 caractères environ et jamais plus de {MAX_TAKEAWAY}, qui dit ce que ce tableau du DAA montre et pourquoi cela compte, pour qui ne lira pas ses lignes : une concentration, une exception, un manque. `covers` : `to_cover`. "
                 "Ne pas décrire le tableau ni répéter son titre ; recompter tout nombre dans `daa.md`. `quote` vient d'une des lignes de code que le tableau cite.",
 }
 _CROSS_CHECK = ("Relire ces phrases des dossiers contre le code cité, comme un contradicteur. N'enregistrer que les écarts, par une note `contradiction` : `preconditions` recopie la phrase du dossier, "

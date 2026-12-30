@@ -46,7 +46,8 @@ _BATCH = {"reading": 4, "challenge": 3, "finding": 2, "requirement": 3, "story":
 # Ces natures attendent plusieurs lectures sous un même titre : reprendre ce titre à chaque fois remplacerait la précédente.
 _SEVERAL = {"usecase", "term", "procedure", "incident", "external", "strategy", "decision", "scenario", "constraint", "quality", "risk", "deployment"}
 # Part du budget où chaque travail s'arrête, au plus tard : ce qui vient après doit avoir lieu, même sur un gros dépôt.
-_SHARES: dict[str, tuple[tuple[str, ...], float]] = {"reading": (("reading", "challenge"), 0.5), "audit": (("reading", "challenge", "audit"), 0.8)}
+# Mesuré sur un vrai dépôt à 5 $ : récit 0,7 $, puis 1 $ environ pour tester les deux documents.
+_SHARES: dict[str, tuple[tuple[str, ...], float]] = {"reading": (("reading", "challenge"), 0.4), "audit": (("reading", "challenge", "audit"), 0.6)}
 _MAX_KNOWN = 60
 _MAX_CODE = 24_000
 _MAX_LOOK = 12_000
@@ -126,7 +127,10 @@ def _share_used(state: dict[str, Any], phase: str) -> bool:
 
 def _too_dear(state: dict[str, Any], phase: str) -> bool:
     """Un appel de cette étape, au prix moyen des précédents, dépasserait le budget."""
-    rows = [u for u in state["usage"] if u["phase"] == phase]
+    if phase in ("draft", "documents"):
+        return False  # aucun modèle
+    # Une étape jamais faite n'a pas de prix à elle : celui des autres vaut mieux que zéro.
+    rows = [u for u in state["usage"] if u["phase"] == phase] or [u for u in state["usage"] if u["phase"] != "challenge"]
     calls = sum(u["calls"] for u in rows)
     if not calls:
         return False
@@ -341,7 +345,7 @@ def _examinations_schema(kind: str) -> dict[str, Any]:
     extra = {"proposed_severity": {"type": "string", "enum": [s.value for s in Severity]}} if kind == "finding" else {
         "proposed_status": {"type": "string", "enum": ["compliant", "partially_compliant", "non_compliant"]}}
     row = _object({"id": text, "verdict": {"type": "string", "enum": verdicts}, "why": text, "scenario": text, "fix": text, "evidence": _texts("chemin:début-fin"),
-                   "quote": text, "counter_terms": _texts("textes cherchés"), "counter": text, **extra}, ("id", "verdict"))
+                   "quote": text, "counter_terms": _texts("20 textes au plus, de 2 à 120 caractères"), "counter": text, **extra}, ("id", "verdict"))
     return _object({"examinations": {"type": "array", "items": row}, "look": _LOOK_SCHEMA})
 
 
@@ -382,7 +386,7 @@ def _reading_step(root: Path, ask_for: dict[str, str], rows: list[dict[str, Any]
                  "dans les lignes qu'il cite ; le reste (client, topic, traitement) se dit dans `steps`.")
     task = ("Explique ces passages : une note au moins par sujet, dans `notes`. Garde `kind` et reprends `subject` tel quel. "
             "Un sujet marqué `several` attend plusieurs notes : donne à chacune son propre `subject`, court et précis, jamais le titre du sujet ; deux notes au même `subject` se remplacent. "
-            "`statement` : de 20 à 900 caractères, ce que fait le code et pourquoi cela compte.\n"
+            "`statement` : 500 caractères environ, jamais plus de 900, ce que fait le code et pourquoi cela compte.\n"
             "Ajoute une note `risk` pour chaque défaut réel que ces lignes montrent (donnée perdue, doublon, erreur avalée, délai absent, accès ouvert), avec sa conséquence dans "
             "`postconditions` ; son `subject` nomme le défaut, pas le fichier ni le bloc. Un défaut, une note. N'en invente pas : un code correct n'en a aucun.\n"
             "Un sujet sur lequel ces lignes n'apprennent rien va dans `skip`, avec la raison.\n\n"

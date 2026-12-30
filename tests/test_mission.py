@@ -512,7 +512,7 @@ def test_reading_leaves_budget_for_what_follows(shop: tuple[Path, Path]) -> None
 
     done = run_with_engine(str(repo), out, engine, budget_usd=0.5)
     spent = done["progress"]["spending"]
-    assert phases.count("notes") <= 5 and {"notes", "examinations", "chapters"} <= set(phases)
+    assert phases.count("notes") <= 4 and {"notes", "examinations", "chapters"} <= set(phases)
     assert spent["known_cost_usd"] <= 0.5, "aucun appel ne part s'il doit dépasser le budget"
     assert done["progress"]["not_examined"]["audit"] and "Laissé de côté pour garder du budget" in (out / "mission.md").read_text(encoding="utf-8")
 
@@ -520,6 +520,7 @@ def test_reading_leaves_budget_for_what_follows(shop: tuple[Path, Path]) -> None
 def test_a_call_that_would_exceed_the_budget_is_not_made() -> None:
     row = {"phase": "reading", "model": "essai", "calls": 2, "input_tokens": 2000, "output_tokens": 0, "uncounted": 0, "cost_usd": 0.5, "unpriced": 0}
     state = {"usage": [row], "budget": {"usd": 0.7, "tokens": 100_000}}
-    assert m._too_dear(state, "reading") and not m._too_dear(state, "story"), "le prix d'une étape jamais faite reste inconnu"
+    assert m._too_dear(state, "reading") and m._too_dear(state, "quiz"), "une étape jamais faite est estimée au prix des autres"
+    assert not m._too_dear(state, "documents")
     assert not m._too_dear({**state, "budget": {"usd": 0.8, "tokens": 100_000}}, "reading")
     assert m._too_dear({**state, "budget": {"usd": 0.8, "tokens": 2500}}, "reading")

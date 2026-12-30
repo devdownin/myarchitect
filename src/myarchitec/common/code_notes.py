@@ -199,8 +199,10 @@ def _check_shape(note: CodeNote, texts: Sequence[str]) -> None:
     if note.kind == "takeaway":
         if len(note.covers) != 1:
             raise ValueError("`covers` d'une phrase à retenir : un seul tableau, donné dans `to_cover`")
-        if len(note.statement) > MAX_TAKEAWAY or re.search(r"[.!?…]\s+\S", note.statement):
-            raise ValueError(f"une phrase à retenir est une seule phrase, de {MAX_TAKEAWAY} caractères au plus")
+        if len(note.statement) > MAX_TAKEAWAY:
+            raise ValueError(f"une phrase à retenir compte {MAX_TAKEAWAY} caractères au plus ; celle-ci en a {len(note.statement)} : n'en garder que l'essentiel")
+        if re.search(r"[.!?…]\s+\S", note.statement):
+            raise ValueError("une phrase à retenir est une seule phrase : n'en garder qu'une")
     if note.kind in ("procedure", "incident"):
         named = {m for x in [*note.steps, note.postconditions, note.errors] for m in _RESOURCE_RE.findall(x)}
         if absent := sorted(n for n in named if not re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", cited)):

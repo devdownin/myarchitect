@@ -79,7 +79,7 @@ def test_a_sentence_sits_on_its_table_until_the_table_changes(repo: Path, tmp_pa
     ({"covers": ["inconnu"]}, "attendu : "),
     ({"covers": ["api", "domaines"]}, "un seul tableau"),
     ({"statement": "Une première phrase courte. Une seconde phrase."}, "une seule phrase"),
-    ({"statement": "Mot " * 80}, "une seule phrase"),
+    ({"statement": "Mot " * 80}, "celle-ci en a"),
     ({"about": "0123"}, "inconnu"),
 ])
 def test_refusals(repo: Path, tmp_path: Path, over: dict[str, object], why: str) -> None:

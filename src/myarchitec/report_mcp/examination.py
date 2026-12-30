@@ -203,9 +203,9 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
     must_search = grave or verdict not in ("confirmed", "evidence_found") or (verdict == "evidence_found" and raw.get("proposed_status") == "compliant")
     counter = _said(raw, "counter", required=must_search)
     given = raw.get("counter_terms") or []
-    if not isinstance(given, list) or not all(isinstance(t, str) and 2 <= len(t.strip()) <= 120 for t in given) or len(given) > MAX_TERMS:
-        raise ValueError(f"`counter_terms` : {MAX_TERMS} textes au plus, de 2 à 120 caractères")
-    terms = list(dict.fromkeys(t.strip() for t in given))
+    if not isinstance(given, list) or not all(isinstance(t, str) and 2 <= len(t.strip()) <= 120 for t in given):
+        raise ValueError("`counter_terms` : des textes de 2 à 120 caractères")
+    terms = list(dict.fromkeys(t.strip() for t in given))[:MAX_TERMS]
     if must_search and len(terms) < 2:
         raise ValueError("`counter_terms` : au moins 2 textes à chercher, qui contrediraient ce constat" if finding else "`counter_terms` : au moins 2 textes cherchés, comme preuve ou comme exception")
     if finding and any(text and _norm(text) in (_norm(finding.impact), _norm(finding.recommendation)) for text in (why, scenario, fix)):
