@@ -14,7 +14,7 @@ from myarchitec.repo_mcp.heuristics import RULES, _scan_tree
 from myarchitec.report_mcp.remediation_guide import GUIDES
 
 CORPUS = yaml.safe_load((Path(__file__).parent / "fixtures" / "regles-corpus.yml").read_text(encoding="utf-8"))
-COMPUTED = {"CONTAINER-002", "K8S-001", "SEC-001", "SEC-002", "SC-H02", "ECO-H01", "PY-001", "PY-002", "PY-003"}
+COMPUTED = {"CONTAINER-002", "K8S-001", "SEC-001", "SEC-002", "SC-H02", "ECO-H01", "PY-001", "PY-002", "PY-003", "SQL-002"}
 
 
 def _cases() -> Iterator[tuple[str, str, str, str, str]]:

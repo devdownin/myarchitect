@@ -174,7 +174,7 @@ base de données** (`db_access.py`) :
 |---|---|---|---|
 | `KAFKA-001` | STD-002 | plusieurs services pointent la même base (schéma, hôte, port, base de l'URL ; identifiants retirés) | `medium` ; `low` si une URL n'est qu'un défaut `${VAR:…}` |
 | `KAFKA-002` | STD-014 | une DLQ/DLT produite ou configurée sans lecture dans le dépôt (le consommateur peut être externe) | `low` |
-| `KAFKA-003` | STD-013 | un service consomme un topic qu'il produit (boucle à justifier, lectures idempotentes) | `medium` |
+| `KAFKA-003` | STD-013 | un service consomme un topic qu'il produit (boucle à justifier, lectures idempotentes). Une relecture (`assign` et `seek` sans validation des positions) n'en est pas une, ni pour `KAFKA-005` et `KAFKA-007` | `medium` |
 | `KAFKA-004` | STD-015 | des topics produits qu'aucun code du dépôt ne lit (contrat d'événement sans consommateur connu) | `low` |
 | `KAFKA-005` | STD-014 | un service lit sans produire ni configurer de file de rejets ou de reprise (une file implicite `.DLT` reste possible) | `low` |
 | `KAFKA-006` | STD-014 | une chaîne de reprise (`…retry…`) sans file de rejets finale dans le service | `low` |

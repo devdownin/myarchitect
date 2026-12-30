@@ -11,6 +11,7 @@ import shutil
 import tempfile
 from typing import Any
 
+from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import Confidence, EvidenceType, Severity
@@ -703,7 +704,7 @@ def execute_static_analysis(
                 dockerfiles = [
                     p
                     for p in iter_audit_files(workdir.resolve(), extra_excludes=extra_excludes)
-                    if p.name == "Dockerfile" or p.name.startswith("Dockerfile.")
+                    if is_dockerfile(p.name)
                 ]
                 if not dockerfiles:
                     executions.append(

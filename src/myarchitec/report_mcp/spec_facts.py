@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
+from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.french import CI_FR, ECOSYSTEM_FR, count
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 from myarchitec.repo_mcp.data_model import extract_data_model
@@ -157,7 +158,7 @@ def delivery(facts: dict[str, Any], apps: list[dict[str, Any]]) -> dict[str, str
         pipelines[CI_FR.get(p["kind"], p["kind"].replace("_", " "))].append(p["path"])
     cicd = [f"{name} : " + ", ".join(f"`{f}`" for f in files[:6]) + (f" et {count(len(files) - 6, 'autre')}" if len(files) > 6 else "")
             for name, files in pipelines.items()]
-    images = [d["path"] for d in inv.get("deployment") or [] if "dockerfile" in PurePosixPath(d["path"]).name.lower() and not is_test_path(d["path"])]
+    images = [d["path"] for d in inv.get("deployment") or [] if is_dockerfile(PurePosixPath(d["path"]).name) and not is_test_path(d["path"])]
     if images:
         cicd.append(f"{count(len(images), 'image de conteneur', 'images de conteneur')} : " + ", ".join(f"`{f}`" for f in images[:4]))
     else:

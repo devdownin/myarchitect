@@ -10,12 +10,14 @@ from pathlib import Path
 import re
 from typing import Any, Literal
 
+from myarchitec.common.dockerfiles import is_dev_dockerfile, is_dockerfile
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import FALLBACK_KIND, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 from myarchitec.common.scan_cache import digest, remember, tree_digest
 
+from .code_tables import created_tables
 from .db_access import is_test_path
 from .python_rules import python_hits
 
@@ -690,7 +692,7 @@ def is_audit_test_path(rel_posix: str) -> bool:
 
 def _without_comments(lines: list[str], suffix: str, name_lower: str) -> list[str]:
     """Vide les lignes de commentaire, sans changer la numérotation. Les secrets, eux, se cherchent aussi dans les commentaires."""
-    if suffix in (".yml", ".yaml", ".properties", ".sh", ".py") or name_lower.startswith("dockerfile"):
+    if suffix in (".yml", ".yaml", ".properties", ".sh", ".py") or is_dockerfile(name_lower):
         return ["" if line.lstrip().startswith("#") else line for line in lines]
     if suffix in (".xml", ".html", ".vue", ".csproj", ".props"):
         start, end, single = "<!--", "-->", None
@@ -742,7 +744,7 @@ def _incomplete_workloads(lines: list[str]) -> list[tuple[int, list[str]]]:
 def _matches_extension(path: Path, expected_exts: tuple[str, ...]) -> bool:
     name_lower = path.name.lower()
     if "dockerfile" in expected_exts and (
-        name_lower == "dockerfile" or name_lower.startswith("dockerfile.")
+        is_dockerfile(name_lower)
     ):
         return True
     return path.suffix.lower() in expected_exts
@@ -815,6 +817,7 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
         "PY-001": [],
         "PY-002": [],
         "PY-003": [],
+        "SQL-002": [],
         "SC-H02": [],
         "ECO-H01": [],
     }
@@ -854,9 +857,8 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
 
         # Dockerfile sans USER & FinOps Java sans borne mémoire conteneur
         name_lower = path.name.lower()
-        # Les Dockerfile d'environnement de développement (.devcontainer) ne sont pas des images livrées.
-        is_dev_container = rel_posix.startswith(".devcontainer/") or "/.devcontainer/" in rel_posix
-        if (name_lower == "dockerfile" or name_lower.startswith("dockerfile.")) and not is_dev_container:
+        # Une image de développement (.devcontainer, `Dockerfile.dev`) n'est pas livrée.
+        if is_dockerfile(name_lower) and not is_dev_dockerfile(rel_posix):
             if root_user := _root_container(lines):
                 extra_totals["CONTAINER-002"] += 1
                 if len(extra_findings["CONTAINER-002"]) < max_matches_per_rule:
@@ -926,6 +928,12 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
                 if len(extra_findings[rid]) < max_matches_per_rule:
                     extra_findings[rid].append({"path": rel_posix, "line": line_no, "excerpt": redact_text(lines[line_no - 1].strip()).text[:240]})
 
+        if not is_test and (created := created_tables(text, path.suffix.lower())):
+            extra_totals["SQL-002"] += len(created)
+            extra_findings["SQL-002"] += [
+                {"path": rel_posix, "line": t["line"], "excerpt": f"Table `{t['name']}` créée par le code ({t['orm']})."}
+                for t in created[: max_matches_per_rule - len(extra_findings["SQL-002"])]]
+
         # Détection de secrets (toujours masqués dans la sortie)
         if not is_test:
             code_context = path.suffix.lower() in SOURCE_CODE_EXTENSIONS
@@ -980,6 +988,7 @@ def _scan_tree(root_path: Path, stack: str, extra_excludes: Sequence[str], max_m
         "PY-001": ("python", "Appel HTTP sortant sans délai (requests, urllib, httpx)", ["STD-016"]),
         "PY-002": ("python", "Désérialisation qui peut exécuter du code (pickle, yaml.load)", ["STD-008"]),
         "PY-003": ("python", "Schéma de base créé au démarrage (SQLAlchemy create_all)", ["STD-010"]),
+        "SQL-002": ("data", "Table créée par le code, hors migration (JDBC, ADO.NET)", ["STD-010"]),
         "SC-H02": ("supply_chain", "Action GitHub Actions non épinglée par commit SHA complet", ["SC-002"]),
         "ECO-H01": ("finops", "Dockerfile Java sans borne mémoire conteneur (`MaxRAMPercentage` / `-Xmx`)", ["ECO-001"]),
     }

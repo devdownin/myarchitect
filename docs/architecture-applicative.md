@@ -31,7 +31,7 @@ Les routes viennent de Spring MVC, ASP.NET Core (contrôleurs, API minimales et 
 
 Les événements viennent de Kafka et des bus .NET (MassTransit, NServiceBus, Rebus, `IIntegrationEventHandler`). Pour un bus .NET, l'événement est nommé par son type C# : la file est dans la configuration du bus. Un événement est dit publié si la classe le construit et que son fichier appelle une publication.
 
-Le modèle de données est lu pour JPA et Entity Framework Core. Pour SQLModel, SQLAlchemy et Django, seules les tables sont nommées, et le dossier le dit.
+Le modèle de données est lu pour JPA et Entity Framework Core. Pour SQLModel, SQLAlchemy et Django, et pour un `CREATE TABLE` envoyé par le code en JDBC ou en ADO.NET, seules les tables sont nommées, et le dossier le dit.
 
 ### Portail HTML
 

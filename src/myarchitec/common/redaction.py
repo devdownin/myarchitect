@@ -67,7 +67,8 @@ SECRET_ASSIGNMENT_RE = re.compile(
     r"(?:password|passwd|pwd|(?:secret|signing|encryption)[-_]?key|secret|token|api[-_]?key|client[-_]?secret|access[-_]?key|private[-_]?key)\b"
     r"""(?:["'](?=[ \t]*:))?[ \t]*[:=][ \t]*["']?)"""
     # La valeur s'arrête à un `\n` écrit que suit une autre clé, pour que cette clé soit examinée à son tour.
-    r"""((?:(?!\\[nrt][\w.-]+[ \t]*[:=])[^\s"',;}{)\]])+)"""
+    # Une valeur déjà masquée s'arrête à la balise HTML qui la suit : la cellule d'après est examinée à son tour.
+    r"""([^\s"',;}{)\]<]*(?:\*{4}…?|•{3,})(?=<)|(?:(?!\\[nrt][\w.-]+[ \t]*[:=])[^\s"',;}{)\]])+)"""
     r"""(["']?)"""
 )
 # Élément XML : `<password>…</password>` (settings.xml, web.config…).
@@ -92,8 +93,17 @@ _FALLBACK_IN_CODE_RE = re.compile(
 CODE_CALL_EXPR_RE = re.compile(r"^!?[A-Za-z_$][A-Za-z0-9_$.?!]*(?:<[\w.<>\[\]?]*>)?\(")
 # Référence à une variable de CI ou de shell : `$Token`, `$(OCTO_KEY)`, `$env:PAT`, `%PWD_VAR%`.
 VARIABLE_REFERENCE_RE = re.compile(
-    r"^(?:\$\(?[A-Za-z_][A-Za-z0-9_]*\)?|\$env:[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%)$"
+    r"^(?:\$\$?\(?[A-Za-z_][A-Za-z0-9_]*\)?|\$env:[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%)$"
 )
+# Masque posé par l'outil (`•••`). Une balise peut suivre dans un document HTML, jamais un autre caractère de la valeur.
+MASK_RE = re.compile(r"•{3,}(?=$|[<`&|.\\])")
+# Emplacement d'un `printf` : `KEY=%s\n`.
+_FORMAT_RE = re.compile(r"%[sdqv](?:\\[nrt])*")
+# La valeur dit elle-même qu'il n'y a pas de clé : `local-llm-no-key`, `not-needed`.
+_ABSENT_KEY_RE = re.compile(r"(?i)(?:^|[-_])(?:no[-_](?:key|token|password|secret|auth)|not[-_](?:needed|used|required))$")
+# La valeur dit elle-même qu'elle ne sert qu'au développement ou aux tests : `dev-only-mcp-token`, `probe-test-token`.
+_DEV_VALUE_RE = re.compile(r"(?:[a-z]+[-_])*(?:dev|test|demo|dummy|fake|example|sample|stub|mock)[-_](?:[a-z]+[-_])*(?:key|token|password|passwd|secret)")
+_KEYWORD_VALUES = frozenset({"password", "passwd", "secret", "token", "apikey", "api_key"})
 # Annotations de type (TypeScript, Kotlin…) : un champ `pwd` ou `password` typé `string`, `any`…
 TYPE_ANNOTATION_VALUES = frozenset({"string", "number", "boolean", "any", "unknown", "object"})
 # Niveaux de permission d'un workflow GitHub (`id-token: write`) : un mot du vocabulaire, pas un secret.
@@ -126,7 +136,7 @@ def shannon_entropy(value: str) -> float:
 
 def mask_secret(value: str, prefix_len: int = 4) -> str:
     """Masque un secret en conservant au maximum `prefix_len` caractères initiaux."""
-    if "****" in value:
+    if "****" in value or MASK_RE.match(value):
         return value
     if len(value) <= 8:
         return "****…"
@@ -136,7 +146,11 @@ def mask_secret(value: str, prefix_len: int = 4) -> str:
 
 def _is_placeholder(candidate: str) -> bool:
     stripped = candidate.strip()
-    if not stripped or "****" in stripped:
+    if not stripped or "****" in stripped or MASK_RE.match(stripped):
+        return True
+    # Valeur citée entre accents graves dans une documentation (`KEY=sk-…`.) ; fin de ligne écrite en PowerShell (`n).
+    stripped = re.sub(r"`(?:[nrt]|[.:!?/*-]*)$", "", stripped) or stripped
+    if _FORMAT_RE.fullmatch(stripped) or _ABSENT_KEY_RE.search(stripped):
         return True
     if stripped.startswith(PLACEHOLDER_PREFIXES):
         return True
@@ -230,7 +244,9 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
         return mask_secret(match.group(1), prefix_len=4)
 
     def _replace_xml(match: re.Match[str]) -> str:
-        if _is_placeholder(match.group(2)):
+        value = match.group(2)
+        # `<Token>{item.skill}</Token>`, `<Token>skill://</Token>` : un composant d'interface, son contenu n'est pas un jeton.
+        if _is_placeholder(value) or value.startswith("{") or value.endswith("://"):
             return match.group(0)
         _record("secret_assignment")
         return f"{match.group(1)}{mask_secret(match.group(2), prefix_len=4)}{match.group(3)}"
@@ -260,11 +276,18 @@ def redact_text(text: str, *, code_context: bool = False) -> RedactionResult:
                 and re.match(r"[ \t]+[a-z]{2,}[ \t]+[a-z]", match.string[match.end():])):
             return match.group(0)
         # Dans du code, une constante dont la valeur est son propre mot-clé nomme un champ ; dans une configuration, c'est un mot de passe faible.
-        if code_context and quoted and value.lower() in ("password", "passwd", "secret", "token", "apikey", "api_key"):
+        if code_context and quoted and value.lower() in _KEYWORD_VALUES:
+            return match.group(0)
+        line_start = match.string[match.string.rfind("\n", 0, match.start()) + 1 : match.start()]
+        # En commentaire, un réglage dont la valeur répète le mot-clé est un exemple, que rien ne lit.
+        if re.match(r"\s*(?:#|//)", line_start) and value.lower() in _KEYWORD_VALUES:
+            return match.group(0)
+        # `ok ? 'no token' : `held…`` : les deux branches d'une condition, pas une clé et sa valeur.
+        if code_context and re.search(r"\?\s*[\"'][^\"']*$", line_start) and re.search(r"[\"'][ \t]*:", prefix):
             return match.group(0)
         if _is_placeholder(value) or len(value) < 4:
             return match.group(0)
-        _record("secret_assignment")
+        _record(FALLBACK_KIND if _DEV_VALUE_RE.fullmatch(value.rstrip("`")) else "secret_assignment")
         return f"{prefix}{mask_secret(value, prefix_len=4)}{suffix}"
 
     def _replace_default(match: re.Match[str]) -> str:

@@ -222,6 +222,27 @@ def _extract_adrs(root: Path) -> tuple[list[AdrEntry], list[AdrEntry]]:
     return validated, proposed
 
 
+_AUTH_LIBRARY_RE = re.compile(r"(?i)oauth|oidc|openid|keycloak|jwt|jose\b|spring-security|starter-security|auth0|\bmsal|passport|Microsoft\.Identity|AspNetCore\.Authentication")
+_NO_AUTH_RE = re.compile(
+    r"(?i)\b(?:no|without(?:\s+any)?)\s+(?:built-in\s+)?(?:authentication|login)\b(?!\s+(?:is\s+)?(?:required|needed|for|on|to|when|if|error|issue)\b)"
+    r"|\b(?:sans|aucune?|pas d['’])\s*(?:authentification|contrôle d['’]accès)\b(?!\s+(?:n['’]est\s+)?(?:requise?|nécessaire|pour|sur|si)\b)")
+
+
+def _declared_open(root: Path) -> dict[str, str] | None:
+    """La phrase de SECURITY.md ou du README qui dit que l'application n'authentifie pas ses utilisateurs."""
+    for name in ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md", "README.md"):
+        path = root / name
+        if not path.is_file():
+            continue
+        lines = [(n, re.sub(r"[*_`]{1,3}", "", line).strip()) for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1)]
+        found = [(n, line) for n, line in lines if _NO_AUTH_RE.search(line)]
+        # Une phrase plutôt qu'un titre.
+        for n, line in sorted(found, key=lambda x: (x[1].startswith("#"), x[0])):
+            quote = redact_text(re.sub(r"^(?:#+|[-+>]|\d+\.)\s+", "", line).rstrip(" .:")).text
+            return {"quote": quote if len(quote) <= 200 else quote[:199] + "…", "ref": f"{name}:{n}"}
+    return None
+
+
 def _build_security_posture(
     heuristics: dict[str, Any],
     context_sig: dict[str, Any],
@@ -229,7 +250,9 @@ def _build_security_posture(
     deployment: DeploymentSnapshot | None,
     security_boundaries: list[dict[str, Any]] | None = None,
     runtime: RuntimeTopology | None = None,
+    declared_open: dict[str, str] | None = None,
 ) -> SecurityPosture:
+    """``declared_open`` : la phrase de la documentation qui dit que l'application n'authentifie pas (``quote``, ``ref``)."""
     workloads = [w for w in runtime.workloads if w.platform != "compose"] if runtime else []
     accounts = sorted({w.service_account for w in workloads if w.service_account})
     with_secrets = [w for w in workloads if w.secrets]
@@ -239,15 +262,9 @@ def _build_security_posture(
     hits = heuristics.get("heuristics", [])
     by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
     deps = inventory.get("dependencies", [])
-    dep_names = " ".join(str(d.get("name", "")).lower() for d in deps if isinstance(d, dict))
     ecosystems = sorted({str(d["ecosystem"]) for d in deps if isinstance(d, dict) and d.get("ecosystem")})
-    fw_names = " ".join(
-        str(fw.get("name", "") if isinstance(fw, dict) else fw).lower()
-        for fw in (inventory.get("frameworks") or [])
-    )
     ctx_text = json.dumps(context_sig, ensure_ascii=False).lower()
     sec_bounds = security_boundaries or []
-    sb_text = json.dumps(sec_bounds, ensure_ascii=False).lower() if sec_bounds else ""
     sb_roles: list[str] = []
     sb_refs: list[str] = []
     for sb in sec_bounds:
@@ -266,14 +283,31 @@ def _build_security_posture(
     guards = list(dict.fromkeys(
         str(rule) for sb in sec_bounds if isinstance(sb, dict) and (rule := (sb.get("details") or {}).get("rule"))
         and not re.search(r"anonymous|permitAll", str(rule), re.IGNORECASE)))
-    has_oidc = bool(guards) or any(
-        k in dep_names or k in fw_names or k in ctx_text or k in sb_text
-        for k in ("oauth", "oidc", "keycloak", "jwt", "security", "auth0", "msal", "authorize", "preauthorize", "securityfilterchain")
-    )
+    # Seuls comptent les composants lus et leur emplacement : le mot « role », « jwt » ou « policy » écrit quelque part ne prouve rien.
+    components = list(dict.fromkeys(str(sb["symbol"]) for sb in sec_bounds if isinstance(sb, dict) and sb.get("symbol")
+                                    and sb.get("kind") in ("java_security_component", "dotnet_auth")))
+    mechanisms = [m for m in (context_sig.get("cross_cutting") or {}).get("mechanisms") or [] if m.get("category") == "security"]
+    sb_refs += [r for r in dict.fromkeys(f"{m['path']}:{m['line']}" for m in mechanisms) if r not in sb_refs]
+    libraries = sorted({str(d["name"]) for d in deps if isinstance(d, dict) and d.get("name") and _AUTH_LIBRARY_RE.search(str(d["name"]))})
+    has_auth = bool(sb_roles or guards or components or mechanisms)
+    has_rbac = bool(sb_roles)
+    if sb_roles:
+        auth = f"Contrôle d'accès lu dans le code (rôles ou politiques : {', '.join(sb_roles[:6])}). Portée exacte à confirmer."
+    elif guards:
+        auth = f"Contrôle d'accès lu dans le code : {', '.join(f'`{g[:60]}`' for g in guards[:3])}. Portée exacte à confirmer."
+    elif components or mechanisms:
+        named = components or list(dict.fromkeys(str(m["mechanism"]) for m in mechanisms))
+        auth = f"{'Composants' if len(named) > 1 else 'Composant'} de sécurité lu{'s' if len(named) > 1 else ''} dans le code : {', '.join(f'`{n}`' for n in named[:4])}. Les routes protégées sont à confirmer."
+    elif declared_open:
+        auth = ""
+    elif libraries:
+        auth = f"{'Bibliothèques' if len(libraries) > 1 else 'Bibliothèque'} de sécurité en dépendance ({', '.join(f'`{n}`' for n in libraries[:3])}), sans contrôle d'accès lu dans le code."
+    else:
+        auth = "Aucun mécanisme d'authentification lu dans le code ni dans les manifestes."
+    stated = f"La documentation dit : « {declared_open['quote']} » ({declared_open['ref']})." if declared_open else ""
+    open_refs = [declared_open["ref"]] if declared_open else []
+    auth_known = FactQualification.INFERRED if has_auth else FactQualification.DECLARED if declared_open else FactQualification.UNKNOWN
     has_tls = any(k in ctx_text for k in ("tls", "https", "ssl", "ingress"))
-    has_rbac = bool(sb_roles) or any(
-        k in ctx_text or k in sb_text for k in ("rbac", "role", "preauthorize", "authorize", "hasrole", "policy")
-    )
     ci_cd_entries = inventory.get("ci_cd_files") or inventory.get("ci_cd") or []
     has_sbom = any(
         "sbom" in str(p).lower() or "cyclonedx" in str(p).lower()
@@ -302,20 +336,12 @@ def _build_security_posture(
     axes = [
         _axis(
             "Authentification & autorisation",
-            (
-                f"Mécanisme d'authentification / autorisation détecté (rôles/politiques : {', '.join(sb_roles[:6])}) — portée exacte à confirmer."
-                if sb_roles
-                else (
-                    f"Contrôle d'accès lu dans le code : {', '.join(f'`{g[:60]}`' for g in guards[:3])}. Portée exacte à confirmer." if guards
-                    else "Mécanisme d'authentification détecté (OIDC/JWT/Security) — portée exacte à confirmer."
-                    if has_oidc
-                    else "Aucun mécanisme d'authentification explicitement identifié dans les manifestes."
-                )
-            ),
-            FactQualification.INFERRED if has_oidc else FactQualification.UNKNOWN,
-            ConfidenceLevel.MEDIUM if has_oidc else ConfidenceLevel.NONE,
-            refs=sb_refs[:5] if has_oidc else [],
-            gaps=[] if has_oidc else ["Documenter le protocole d'authentification (OIDC/OAuth2/SAML) et les scopes."],
+            " ".join(x for x in (auth, stated) if x),
+            auth_known,
+            ConfidenceLevel.MEDIUM if has_auth or declared_open else ConfidenceLevel.NONE,
+            refs=[*open_refs, *sb_refs][:5],
+            gaps=["Nommer ce qui reste ouvert et ce qui le protège (réseau, passerelle)."] if declared_open
+            else [] if has_auth else ["Documenter le protocole d'authentification (OIDC/OAuth2/SAML) et les scopes."],
         ),
         _axis(
             "Authentification interservices",
@@ -381,15 +407,8 @@ def _build_security_posture(
         ),
         _axis(
             "RBAC & permissions",
-            (
-                f"Contrôle d'accès par rôles / politiques détecté dans le code ({', '.join(sb_roles[:6])})."
-                if sb_roles
-                else (
-                    "Indices de contrôle d'accès par rôles (RBAC) détectés dans le code."
-                    if has_rbac
-                    else "Matrice RBAC / permissions non identifiée."
-                )
-            ),
+            f"Contrôle d'accès par rôles ou politiques lu dans le code ({', '.join(sb_roles[:6])})." if sb_roles
+            else "Aucun rôle ni politique d'accès lu dans le code.",
             FactQualification.INFERRED if has_rbac else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if has_rbac else ConfidenceLevel.NONE,
             refs=sb_refs[:5] if has_rbac else [],
@@ -831,6 +850,7 @@ def build_architecture_knowledge(
         adrs_val, adrs_prop = _extract_adrs(root)
         _surf_all: dict[str, Any] = {}
         entities = extract_data_model(root)["entities"]
+        declared_open = _declared_open(root)
         try:
             _surf_all = extract_specification_surfaces(
                 source_path=root,
@@ -1287,7 +1307,7 @@ def build_architecture_knowledge(
             *strategy_facts(notes, now),
         ]
 
-        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime)
+        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime, declared_open=declared_open)
         quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
 
         mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"

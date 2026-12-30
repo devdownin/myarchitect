@@ -30,6 +30,7 @@ from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.metrics import extract_metrics
+from myarchitec.repo_mcp.code_tables import code_tables
 from myarchitec.repo_mcp.orm_tables import python_tables
 from myarchitec.repo_mcp.purpose import read_purpose
 from myarchitec.repo_mcp.service_links import extract_service_links
@@ -211,11 +212,11 @@ def _outbound(arch: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Les appels entre services, et les tables Python que le modèle de données ne sait pas encore lire."""
+    """Les appels entre services, et les tables (Python, JDBC, ADO.NET) que le modèle de données ne sait pas encore lire."""
     source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
         apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
-        return extract_service_links(root, apps, extra_excludes), python_tables(root, extra_excludes)
+        return extract_service_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes)
 
 
 def _engines(arch: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -575,7 +576,7 @@ def _render_model(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         found = k["tables_unread"]
         if not found:
             return []
-        return [f"{count(len(found), 'table est déclarée', 'tables sont déclarées')} en Python ({_few(sorted({t['orm'] for t in found}), None)}). Leurs colonnes et leurs "
+        return [f"{count(len(found), 'table est déclarée', 'tables sont déclarées')} dans le code ({_few(sorted({t['orm'] for t in found}), None)}). Leurs colonnes et leurs "
                 "relations ne sont pas analysées par l'outil : le diagramme est à établir par l'équipe.", "",
                 *_table(["Table déclarée", "Preuve"], [[f"**{t['name']}**", f"`{t['path']}:{t['line']}`"] for t in found[: caps.long_rows]], len(found))]
     out: list[str] = []

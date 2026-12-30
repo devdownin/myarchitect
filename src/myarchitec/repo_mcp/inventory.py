@@ -12,6 +12,7 @@ import subprocess
 from typing import Any
 import xml.etree.ElementTree as ET
 
+from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.exclusions import is_excluded, iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
@@ -447,7 +448,7 @@ def _inspect_root(
         name_lower = path.name.lower()
         suffix = path.suffix.lower()
 
-        if name_lower == "dockerfile" or name_lower.startswith("dockerfile."):
+        if is_dockerfile(name_lower):
             lang = "Dockerfile"
         else:
             lang = LANGUAGE_BY_EXT.get(suffix, "Other")
@@ -508,7 +509,7 @@ def _inspect_root(
             config_files.append(rel_posix)
 
         # Déploiement & K8s
-        if name_lower == "dockerfile" or name_lower.startswith("dockerfile."):
+        if is_dockerfile(name_lower):
             deployment_files.append({"kind": "dockerfile", "path": rel_posix})
         elif re.fullmatch(r"(?:docker-)?compose(?:[.-][\w.-]+)?\.ya?ml", name_lower):
             deployment_files.append({"kind": "docker_compose", "path": rel_posix})

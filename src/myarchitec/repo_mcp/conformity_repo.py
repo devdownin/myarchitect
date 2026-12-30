@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from myarchitec.common.dockerfiles import is_dev_dockerfile, is_dockerfile
 from myarchitec.common.exclusions import iter_audit_files
 
 from .conformity_gitlab import Pipeline, read_pipeline
@@ -102,7 +103,6 @@ _WORKFLOW_RE = re.compile(r"(?:^|/)\.github/workflows/[^/]+\.ya?ml$")
 _OTHER_CI_RE = re.compile(r"(?:^|/)(?:Jenkinsfile[^/]*|azure-pipelines[^/]*\.ya?ml|bitbucket-pipelines\.yml|\.travis\.yml|\.drone\.yml)$|(?:^|/)\.circleci/config\.yml$|(?:^|/)\.teamcity/|(?:^|/)cloudbuild\.ya?ml$", re.I)
 # Azure Pipelines n'impose aucun nom de fichier : on le reconnaît à son contenu.
 _AZURE_RE = re.compile(r"^(?:trigger|pr|pool|stages|extends|resources)\s*:", re.M)
-_DOCKERFILE_RE = re.compile(r"^(?:dockerfile|containerfile)(?:[.-].*)?$|\.dockerfile$", re.I)
 _CONFIG_RE = re.compile(r"(?:^|/)(?:application|bootstrap)[\w.-]*\.(?:ya?ml|properties)$")
 # Autres langages de serveur : chaque exigence dit lesquels elle sait lire, et ne conclut pas si un autre est présent.
 _BACKEND_SUFFIXES = {".kt": "Kotlin", ".scala": "Scala", ".groovy": "Groovy", ".py": "Python", ".go": "Go", ".rb": "Ruby", ".php": "PHP",
@@ -263,7 +263,7 @@ class Repo:
 
     @cached_property
     def dockerfiles(self) -> list[SourceFile]:
-        return [f for f in self.prod if _DOCKERFILE_RE.search(f.name) and ".devcontainer" not in f.rel.split("/")]
+        return [f for f in self.prod if is_dockerfile(f.name) and not is_dev_dockerfile(f.rel)]
 
     @cached_property
     def unseen_dockerfiles(self) -> list[str]:
@@ -273,7 +273,7 @@ class Repo:
             dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "venv")]
             for n in names:
                 rel = (Path(folder) / n).relative_to(self.root).as_posix()
-                if _DOCKERFILE_RE.search(n) and rel not in seen:
+                if is_dockerfile(n) and not is_dev_dockerfile(rel) and rel not in seen:
                     out.append(rel)
         return out
 

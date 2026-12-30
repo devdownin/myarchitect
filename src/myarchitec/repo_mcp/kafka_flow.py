@@ -320,6 +320,8 @@ def build_kafka_flow(
             return sym.rsplit(".", 1)[-1]
         return None
 
+    replay_sites: set[tuple[str, str, str]] = set()
+
     def edge(service: str, topic: str, kind: str, site: str, message_type: str | None = None) -> None:
         sites = edges.setdefault((service, topic, kind), [])
         if site not in sites:
@@ -383,6 +385,8 @@ def build_kafka_flow(
                 cg = consumer_group(e) if role == "consumes" else None
                 for tname in resolved_topics:
                     edge(service, tname, role, _site(e), d.get("message_type"))
+                    if d.get("replay"):
+                        replay_sites.add((service, tname, _site(e)))
                     if m_name and e.get("path"):
                         if role == "produces":
                             method_produces.setdefault((service, e["path"], m_name), []).append((tname, _site(e)))
@@ -526,6 +530,8 @@ def build_kafka_flow(
         if k == "consumes":
             # Vide : le groupe n'a pas été lu, ce qui ne veut pas dire que la lecture n'en a pas.
             row["groups"] = sorted(edge_groups.get((s, t), set()))
+            if all((s, t, site) in replay_sites for site in sites):
+                row["replay"] = True
         edge_rows.append(row)
 
     # Liens précis au niveau méthode (élimine le faux produit cartésien sur un service multi-topics)

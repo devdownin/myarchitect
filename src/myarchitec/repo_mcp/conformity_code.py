@@ -8,6 +8,7 @@ import re
 
 from tree_sitter import Node, Parser
 
+from .code_tables import created_tables
 from .ast_analyzer import _GENERATED_RE, CSHARP_LANGUAGE, JAVA_LANGUAGE, _node_text, _walk
 from . import conformity_dotnet as dotnet, conformity_python as python
 from .conformity_repo import Check, Repo, SourceFile, Step, listed
@@ -393,7 +394,7 @@ def _std010(repo: Repo) -> list[Check]:
         limits = "réglages Spring servis d'ailleurs ou illisibles"
     owners: dict[str, str] = {}
     for f in repo.of(".java"):
-        if re.search(r"@Entity\b|\bJdbcTemplate\b|\bJdbcClient\b|\bJpaRepository\b|@Table\b|\bDSLContext\b|\bSqlSession\b|\borg\.apache\.ibatis\b", f.code):
+        if re.search(r"@Entity\b|\bJdbcTemplate\b|\bJdbcClient\b|\bJpaRepository\b|@Table\b|\bDSLContext\b|\bSqlSession\b|\borg\.apache\.ibatis\b|\bDriverManager\b|\bPreparedStatement\b", f.code):
             owners.setdefault(repo.module(f.rel), f.rel)
     versioned: dict[str, dict] = {}
     for f in repo.prod:
@@ -414,6 +415,8 @@ def _std010(repo: Repo) -> list[Check]:
     auto += [f"{f.rel} (scripts au démarrage)" for f, v in repo.setting("spring.sql.init.mode", "spring.datasource.initialization-mode") if v.lower() != "never"]
     auto += [f.rel for f in repo.of(".java") if re.search(r"hbm2ddl|setGenerateDdl\s*\(\s*true|SchemaExport|SchemaUpdate", f.code)]
     auto += [f.rel for f in repo.of(".cs") if re.search(r"\bEnsureCreated(?:Async)?\s*\(|Database\s*\.\s*Migrate(?:Async)?\s*\(|MigrateDbContext", f.code)]
+    created = {f.rel: t for f in repo.of(".java", ".cs") if (t := created_tables(f.text, f.suffix))}
+    auto += [f"{rel} (crée {', '.join(sorted({t['name'] for t in tables}))})" for rel, tables in created.items()]
     (py_sites, py_missing), (_, py_auto) = python.schema(repo, code.py_trees)
     sites, missing, auto = sites + py_sites, missing + py_missing, auto + py_auto
     explicit = [s for f, _ in repo.setting("spring.jpa.hibernate.ddl-auto") if (s := f.site(r"ddl-auto"))]
