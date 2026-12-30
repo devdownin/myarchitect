@@ -509,7 +509,7 @@ def register_tools(
     @server.tool(
         name="start_mission",
         description=(
-            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, relecture de l'audit, récit, puis documents. "
+            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, contre-vérification des risques, relecture de l'audit, récit, puis documents. "
             "L'agent la déroule en boucle avec `next_mission_step` et `submit_mission_step`. Budget par défaut : 5 dollars et 1 500 000 jetons, comptés d'après ce que l'agent déclare."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
@@ -533,6 +533,7 @@ def register_tools(
         name="next_mission_step",
         description=(
             "Rend l'étape suivante d'une mission : `prompt` et `answer_schema` à donner tels quels à un modèle, sans aucun outil. `needs_model: false` : rendre l'étape sans réponse. "
+            "`avoid_models` : modèles à éviter si un autre est disponible, car ils ont écrit ce que l'étape contre-vérifie. "
             "`status: done` : la mission est finie. Redemander rend la même étape."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,

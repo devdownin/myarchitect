@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import Sources, load_story, outdated, story_sections
-from myarchitec.common.code_notes import CodeNote, current_notes, load_notes
+from myarchitec.common.code_notes import CodeNote, current_notes, load_notes, without_dismissed
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import PLACES_FILENAME
 from myarchitec.common.redaction import html_secret_error, redact_text
@@ -494,7 +494,7 @@ def generate_application_dossiers(source_path: str | Path, output_dir: str | Pat
         found: dict[str, Any] = {}
         amap = map_root(Path(root), label=source_label(source_path), folders=[out], extra_excludes=extra_excludes,
                         repositories=None if ref else repositories_of(source_path), read=found)
-        notes = current_notes(load_notes(out), read)[0]
+        notes = current_notes(without_dismissed(load_notes(out)), read)[0]
         write_places(out, amap)
         views = [(g["name"], g["name"], application_view(amap, g["name"])) for g in amap["applications"] if len(g["parts"]) > 1]
         if not views and len(amap["parts"]) > 1 and len({p["repository"] for p in amap["parts"]}) == 1:

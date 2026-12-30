@@ -111,6 +111,10 @@ class CodeNote(BaseModel):
     review: Literal["pending", "validated", "rejected"] = "pending"
     reviewer: str = ""
     reviewed_on: str = ""
+    # Contre-vérification d'un risque par un autre modèle, qui a cherché à le réfuter.
+    challenge: Literal["", "stands", "unsure", "refuted"] = ""
+    challenge_why: str = ""
+    challenger: str = ""
 
     @field_validator("subject", "statement", "preconditions", "errors", "postconditions")
     @classmethod
@@ -305,6 +309,8 @@ def record_notes(folder: str | Path, raws: Sequence[dict[str, Any]], read: Reade
                 raise ValueError(f"{old.reviewer or 'un relecteur'} a rejeté cette lecture, et le code n'a pas changé depuis")
             if old and old.review == "validated" and (old.statement, old.digests, old.steps, old.about) == (note.statement, note.digests, note.steps, note.about):
                 note = note.model_copy(update={"review": old.review, "reviewer": old.reviewer, "reviewed_on": old.reviewed_on})
+            if old and (old.statement, old.digests) == (note.statement, note.digests):
+                note = note.model_copy(update={"challenge": old.challenge, "challenge_why": old.challenge_why, "challenger": old.challenger})
             if old is None and len(book) >= MAX_NOTES:
                 raise ValueError(f"{MAX_NOTES} lectures au plus par dossier")
         except ValueError as exc:
@@ -326,6 +332,51 @@ def review_notes(folder: str | Path, ids: Collection[str], decision: Literal["va
     done = {"review": decision, "reviewer": " ".join(reviewer.split()), "reviewed_on": date.today().isoformat()}
     save_notes(folder, [n.model_copy(update=done) if n.id in ids else n for n in notes])
     return len(set(ids))
+
+
+def dismissed(note: CodeNote) -> bool:
+    """Un risque réfuté sort des documents, sauf si une personne l'a validé : elle a le dernier mot."""
+    return note.challenge == "refuted" and note.review != "validated"
+
+
+def without_dismissed(notes: Iterable[CodeNote]) -> list[CodeNote]:
+    return [n for n in notes if not dismissed(n)]
+
+
+def record_challenges(folder: str | Path, rows: Sequence[dict[str, Any]], read: Reader, *, challenger: str = "") -> dict[str, Any]:
+    """Enregistre les avis d'un contradicteur sur des risques. Réfuter demande une citation exacte ; le doute garde le risque."""
+    book = {n.id: n for n in load_notes(folder)}
+    accepted: list[str] = []
+    refused: list[dict[str, str]] = []
+    for row in rows:
+        key = str(row.get("id") or "")
+        try:
+            note, verdict, why = book.get(key), row.get("verdict"), _squash(str(row.get("why") or ""))
+            if note is None or note.kind != "risk":
+                raise ValueError("risque inconnu")
+            if note.review != "pending":
+                raise ValueError(f"{note.reviewer or 'une personne'} a déjà tranché")
+            if verdict not in ("stands", "unsure", "refuted"):
+                raise ValueError("`verdict` attendu : stands, unsure ou refuted")
+            if not 40 <= len(why) <= 600:
+                raise ValueError("`why` : de 40 à 600 caractères, propres à ce code")
+            if verdict == "refuted":
+                quote = _squash(str(row.get("quote") or ""))
+                evidence = row.get("evidence")
+                if len(quote) < MIN_QUOTE or not isinstance(evidence, list) or not evidence:
+                    raise ValueError("réfuter demande `evidence` et `quote` : la ligne qui contredit le risque")
+                if not quoted(quote, [text for _ref, _digest_, text in passages(map(str, evidence), read)]):
+                    raise ValueError("`quote` ne se trouve pas dans les lignes citées : relire le passage et copier le texte exact")
+            if leak := contains_unredacted_secret(why):
+                raise ValueError(f"secret en clair ({', '.join(leak)}) : le décrire sans le citer")
+        except ValueError as exc:
+            refused.append({"id": key, "reason": str(exc)})
+            continue
+        book[key] = note.model_copy(update={"challenge": verdict, "challenge_why": why, "challenger": " ".join(challenger.split())[:80]})
+        accepted.append(key)
+    if accepted:
+        save_notes(folder, book.values())
+    return {"accepted": accepted, "refused": refused}
 
 
 def current_notes(notes: Sequence[CodeNote], read: Reader) -> tuple[list[CodeNote], list[CodeNote]]:
@@ -424,7 +475,7 @@ def folder_notes(folder: str | Path, source_path: str | Path | None = None) -> l
     project = current_project()
     if project is None and source_path is not None:
         project = load_project(source_path, output_dirs=(Path(folder),))
-    return project.code_notes if project else [n for n in load_notes(folder) if n.review != "rejected"]
+    return project.code_notes if project else without_dismissed(n for n in load_notes(folder) if n.review != "rejected")
 
 
 def render_notes(notes: Sequence[CodeNote], kinds: Sequence[str], *, level: int = 3, banner: bool = True) -> list[str]:

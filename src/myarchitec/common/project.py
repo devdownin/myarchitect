@@ -19,7 +19,7 @@ import yaml
 
 from .answers import ANSWERS_FILENAME, DEFAULT_VALIDITY_DAYS, AnswerBook, merge_books, parse_answers
 from .application_story import Story, load_story, outdated
-from .code_notes import CodeNote, current_notes, load_notes
+from .code_notes import CodeNote, current_notes, load_notes, without_dismissed
 from .errors import AuditError, ErrorCode
 from .evidence_links import CompositeEvidenceLinker, EvidenceLinker, build_linker
 from .exclusions import project_excludes
@@ -259,7 +259,7 @@ def load_project(source: str | Path, *, ref: str | None = None, output_dirs: Seq
         ctx.answers = merge_books([parse_answers(t, n, validity_days=ctx.config.answers_validity_days) for n, t in texts])
         read_root = _reader(root, root, at)
         notes = next((found for d in output_dirs if (found := load_notes(d))), None) or next((found for d in output_dirs if (found := _shared_notes(Path(d)))), [])
-        ctx.code_notes, ctx.stale_notes = current_notes(notes, read_root)
+        ctx.code_notes, ctx.stale_notes = current_notes(without_dismissed(notes), read_root)
         ctx.story = next((story for d in output_dirs if (story := load_story(d))), None)
         ctx.outdated = outdated(ctx.story, read_root) if ctx.story else set()
         ctx.place = next((place for d in output_dirs if (place := _place(Path(d)))), {})

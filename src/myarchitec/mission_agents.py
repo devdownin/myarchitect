@@ -83,7 +83,7 @@ def read_claude(stdout: str, stderr: str = "") -> Reply:
 
 
 def run_with_engine(source: str, output_dir: str | Path, engine: Engine, *, ref: str | None = None, depth: str | None = None, budget_usd: float | None = None,
-                    progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+                    progress: Callable[[str], None] | None = None, challenger: Engine | None = None) -> dict[str, Any]:
     """Déroule la mission jusqu'au bout, au budget, ou à la troisième panne de suite du modèle."""
     say = progress or (lambda _text: None)
     opened = start_mission(source, output_dir, ref=ref, depth=depth, budget_usd=budget_usd)
@@ -98,7 +98,8 @@ def run_with_engine(source: str, output_dir: str | Path, engine: Engine, *, ref:
             while submit_mission_step(folder, step["step_id"])["status"] == "working":
                 pass  # chaque appel attend déjà l'analyse
             continue
-        reply = engine(step["prompt"], step["answer_schema"], money["limit_usd"] - money["known_cost_usd"])
+        ask = challenger if challenger and step["phase"] == "challenge" else engine
+        reply = ask(step["prompt"], step["answer_schema"], money["limit_usd"] - money["known_cost_usd"])
         got = submit_mission_step(folder, step["step_id"], reply.answer, usage=reply.usage, error=reply.error)
         for r in got["refused"]:
             say(f"  refusé, {r['about'][:60]} : {r['reason'][:160]}")
