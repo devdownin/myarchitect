@@ -14,8 +14,10 @@ from typing import Any
 import urllib.error
 
 from myarchitec import __version__
+from myarchitec.common.architecture_judgment import decided_adrs, introduced
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.french import ROLE_FR, TOPOLOGY_FR, count
+from myarchitec.common.models import SourceKind
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
@@ -1226,7 +1228,11 @@ def build_architecture_knowledge(
                 )
             )
         dynamics += scenarios(notes)
-        adrs_prop += proposed_adrs(notes, [*adrs_val, *adrs_prop])
+        if project:
+            adrs_val += [AdrEntry(**a) for a in decided_adrs(project.judgment)]
+        # L'historique reste dans le dépôt d'origine : la copie analysée n'en a pas.
+        past = Path(source_desc.resolved_root) if source_desc.kind == SourceKind.GIT_LOCAL and source_desc.resolved_root else None
+        adrs_prop += proposed_adrs(notes, [*adrs_val, *adrs_prop], (lambda refs: introduced(past, refs, source_desc.commit)) if past else lambda _refs: "")
 
         # Faits qualifiés transverses
         facts: list[QualifiedFact] = [

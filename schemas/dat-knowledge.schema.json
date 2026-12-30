@@ -72,6 +72,11 @@
           "title": "Trust",
           "type": "string"
         },
+        "since": {
+          "default": "",
+          "title": "Since",
+          "type": "string"
+        },
         "linked_components": {
           "items": {
             "type": "string"

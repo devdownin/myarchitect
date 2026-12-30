@@ -12,6 +12,7 @@ from typing import Any, Literal
 import yaml
 
 from myarchitec.common.application_story import story_sections
+from myarchitec.common.architecture_judgment import Judgment, choices_markdown, fixes_markdown, tradeoffs_markdown
 from myarchitec.common.code_notes import DOCUMENT_KINDS, render_notes, stale_line
 from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
@@ -167,6 +168,11 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["adr_details"] = [{**a, "options": " ; ".join(a["considered_options"])} for a in (*data["adrs_validated"], *data["adrs_proposed"]) if a["trust"]]
     data["runtime_view"] = _runtime_view(model)
     data["read"] = chapter_markdown(model.chapter_readings)
+    project = current_project()
+    judged, old = (project.judgment, project.judgment_stale) if project else (Judgment(), set[str]())
+    data["choices"] = choices_markdown(judged, old)
+    for chapter, text in (("quality", tradeoffs_markdown(judged, old)), ("risks", fixes_markdown(judged, old))):
+        data["read"][chapter] = "\n\n".join(x for x in (data["read"][chapter], text) if x)
     data["reading_notice"] = reading_notice(model.reading)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
     data["suggestions"] = [q for q in data["open_questions"] if q["suggestion"]]

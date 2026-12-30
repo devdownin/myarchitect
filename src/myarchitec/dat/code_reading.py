@@ -131,11 +131,11 @@ def strategy_facts(notes: Sequence[CodeNote], now: str) -> list[QualifiedFact]:
             for n in _of(notes, "strategy")]
 
 
-def proposed_adrs(notes: Sequence[CodeNote], known: Sequence[AdrEntry]) -> list[AdrEntry]:
+def proposed_adrs(notes: Sequence[CodeNote], known: Sequence[AdrEntry], since: Callable[[Sequence[str]], str] = lambda _refs: "") -> list[AdrEntry]:
     """Propositions tirées des lectures. L'identifiant vient du sujet : il ne change pas d'une génération à l'autre."""
     titles = {a.title.casefold() for a in known}
     return [AdrEntry(adr_id=f"ADR-LLM-{n.id[-8:-4]}", title=n.subject, status="PROPOSED_TO_CONFIRM", decision=n.statement, qualification=FactQualification.INFERRED,
-                     source_ref=", ".join(n.evidence), context=n.preconditions, consequences=n.postconditions, considered_options=n.covers, trust=trust_of(n))
+                     source_ref=", ".join(n.evidence), context=n.preconditions, consequences=n.postconditions, considered_options=n.covers, trust=trust_of(n), since=since(n.evidence))
             for n in _adr_notes(notes) if n.subject.casefold() not in titles]
 
 
@@ -163,7 +163,8 @@ def carry_read_adrs(model: ArchitectureKnowledgeModel, old: ArchitectureKnowledg
     model.adrs_proposed = [a for a in model.adrs_proposed if a.adr_id not in ids]
     model.generation_warnings += [w for w in refused if w not in model.generation_warnings]
     known = {a.title for a in model.adrs_validated}
-    kept = [a for a in old.adrs_validated if a.trust and a.title not in known]
+    # Un choix tranché se relit dans `architecture-judgment.json` : le reprendre d'ici garderait une décision retirée depuis.
+    kept = [a for a in old.adrs_validated if a.trust and a.title not in known and not a.adr_id.startswith("ADR-OPT-")]
     model.adrs_proposed = [a for a in model.adrs_proposed if a.title not in {k.title for k in kept}]
     model.adrs_validated += kept
     return len(kept) + len(refused)

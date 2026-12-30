@@ -492,6 +492,7 @@ class AdrEntry(DatBaseModel):
     consequences: str = ""
     considered_options: list[str] = Field(default_factory=list)
     trust: str = ""  # renseigné quand la proposition vient d'une lecture du code par un LLM
+    since: str = ""  # premier commit connu des lignes qui portent la décision
     linked_components: list[str] = Field(default_factory=list)
     linked_findings: list[str] = Field(default_factory=list)
     linked_requirements: list[str] = Field(default_factory=list)
