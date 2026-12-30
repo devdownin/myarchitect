@@ -21,6 +21,7 @@ from myarchitec.common.workspace import prepare_output_dir
 
 from .bootstrap import _slugify
 from .docx_theme import (
+    _apply_fixed_table_layout,
     add_callout_box,
     add_cover_page,
     add_kpi_cards,
@@ -124,11 +125,13 @@ def _render_use_case_card(doc: Document, heading_text: str, block_lines: list[st
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
     set_table_borders(table)
+    # Sans grille verrouillée, les libellés prenaient la moitié de la page.
+    _apply_fixed_table_layout(table, (3.6, 13.2))
     for idx, (k, v) in enumerate(fields):
         row = table.rows[idx]
         c_key, c_val = row.cells[0], row.cells[1]
-        c_key.width = Cm(4.3)
-        c_val.width = Cm(12.5)
+        c_key.width = Cm(3.6)
+        c_val.width = Cm(13.2)
         set_cell_shading(c_key, "F1F5F9")
         set_cell_shading(c_val, "FFFFFF" if idx % 2 == 0 else "F8FAFC")
         set_cell_margins(c_key, top=65, bottom=65, left=100, right=100)
@@ -313,7 +316,10 @@ def _render_markdown_document(
             while i < len(lines) and lines[i].strip().startswith(">"):
                 bq_lines.append(re.sub(r"^>\s?", "", lines[i].strip()))
                 i += 1
-            bq_text = "\n".join(ln for ln in bq_lines if ln.strip())
+            # La barre de navigation entre fichiers Markdown n'a pas d'objet dans un document unique.
+            bq_text = "\n".join(ln for ln in bq_lines if ln.strip() and not ln.startswith("[01 Vue d'ensemble]("))
+            if not bq_text:
+                continue
             add_callout_box(
                 doc,
                 "Avertissement éditorial",

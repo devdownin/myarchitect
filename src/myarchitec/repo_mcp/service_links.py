@@ -230,7 +230,7 @@ def links_between(folders: Mapping[str, Sequence[Path]], names: Mapping[str, set
 
 def extract_service_links(root: Path, applications: Sequence[dict[str, Any]], extra_excludes: Sequence[str] = ()) -> list[dict[str, Any]]:
     """``[{source, target, host, protocol, path, line, assembled, auth, local, sites}]`` ; ``applications`` porte ``name`` et ``path`` (voir ``topology``)."""
-    apps = {str(a["name"]): str(a.get("path") or ".") for a in applications if a.get("name") and a.get("role") not in ("test", "library")}
+    apps = {str(a["name"]): str(a.get("path") or ".") for a in applications if a.get("name") and a.get("role") not in ("test", "library", "orchestrator")}
     if len(apps) < 2:
         return []
     by_path = sorted(((p, n) for n, p in apps.items() if p != "."), key=lambda x: -len(x[0]))

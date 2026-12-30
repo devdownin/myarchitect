@@ -9,6 +9,7 @@ from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import current_project
+from myarchitec.common.french import count
 from myarchitec.common.redaction import html_secret_error
 from myarchitec.daa.blocks import parse_blocks
 from myarchitec.daa.figures import render_figure
@@ -99,7 +100,7 @@ def render_dex_html(k: dict[str, Any], markdown: str, portal_file: Path | None =
                     if portal_file and portal_file.with_name(n).is_file())
     score = f"{q['score']:.1f} %".replace(".", ",")
     banner = (f'<div class="verdict {_LEVEL_CLASS[q["verdict"]]}" role="status"><strong>{_esc(q["verdict"])}</strong> · {score} · '
-              f'<a href="#s22">{len(q["blocking"])} point(s) bloquant(s), {len(q["reserves"])} réserve(s)</a> · <a href="#priorites">{len(q["priorities"])} point(s) à traiter avant la production</a></div>')
+              f'<a href="#s22">{count(len(q["blocking"]), "point bloquant", "points bloquants")}, {count(len(q["reserves"]), "réserve")}</a> · <a href="#priorites">{count(len(q["priorities"]), "point")} à traiter avant la production</a></div>')
     where = " · ".join(x for x in (f"{k['standard']['reference']} v{k['standard']['version']}", f"Statut : {STATUS[q['status']]}", f"Généré le {k['generated_at']}",
                                    f"Commit : {src['commit'][:8]}" if src["commit"] else "") if x)
     return blocks_page("Dossier d'exploitation", k["project_name"], where, banner + _link_procedures(body), toc, files=files, hint="OPS-006, MON-001, commande…",

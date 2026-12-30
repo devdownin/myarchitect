@@ -270,7 +270,8 @@ def render_functional_capability_map(metrics: dict[str, Any], output_path: Path)
     for row in metrics["feat_items"]:
         fid = _cell(row, 0, "FEAT")
         grouped[_cell(row, 1, "Domaine")].append((fid, _cell(row, 2, fid), _cell(row, 3)))
-    if not grouped:
+    # Un domaine qui porte le nom de sa seule fonctionnalité : la figure répéterait la première colonne du tableau.
+    if all(len(items) == 1 and items[0][1].casefold() == domain.replace("-", " ").casefold() for domain, items in grouped.items()):
         return None
     limit = float("inf") if output_path.suffix == ".svg" else PAGE_H[False]
     total = sum(map(len, grouped.values()))
@@ -316,7 +317,7 @@ _POSTURES = (
      ("non authentifi", "sans auth", "aucune auth", "désactivé par défaut", "no auth", "anonyme", "permitall", "allowanonymous")),
     (ComplianceStatus.NOT_VERIFIABLE, "À préciser", ("à préciser",)),
     (ComplianceStatus.COMPLIANT, "Auth / Garde-fou fort",
-     ("oauth", "jwt", "bearer", "tls", "hmac", "scope", "approbation", "preauthorize", "authorize", "hasrole", "authenticated")),
+     ("oauth", "jwt", "bearer", "tls", "hmac", "scope", "approbation", "preauthorize", "authorize", "requireauthorization", "hasrole", "authenticated")),
 )
 
 

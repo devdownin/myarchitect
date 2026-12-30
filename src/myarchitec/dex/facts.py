@@ -11,19 +11,28 @@ from typing import Any
 import yaml
 
 from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.common.french import JOB_FR, ROLE_FR
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.dat.runtime_topology import _dict, _documents, _list, build_runtime_topology
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
-from myarchitec.repo_mcp.db_access import is_test_path
+from myarchitec.repo_mcp.db_access import is_test_path, split_declared
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
+from myarchitec.repo_mcp.metrics import extract_metrics
 from myarchitec.repo_mcp.purpose import read_purpose
 from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
-from myarchitec.repo_mcp.topology import discover_project_topology
+from myarchitec.repo_mcp.topology import NOT_DEPLOYED_ROLES, discover_project_topology
 
-_SENSITIVE_RE = re.compile(r"passw|pwd|secret|token|api[-_.]?key|private[-_.]?key|credential|connectionstring", re.I)
+_SENSITIVE_RE = re.compile(r"passw|pwd|secret|token|api[-_.]?key|private[-_.]?key|credential|connectionstring|database[-_.]?url|(?:^|_)dsn$", re.I)
+# Une durée de vie de jeton se publie : le nom parle d'un secret, la valeur n'en est pas un.
+_DURATION_RE = re.compile(r"(?:lifetime|expir\w*|validity|ttl|timeout|(?:milli)?seconds?|minutes?|hours?|days?)$", re.I)
+_DOTENV_RE = re.compile(r"^\.env(?:\.(?:example|sample|template|dist))?$", re.I)
+_MIGRATIONS = ((re.compile(r"(?:^|/)Migrations/[^/]*ModelSnapshot\.cs$"), "Entity Framework Core"),
+               (re.compile(r"/db/migration/(?:.*/)?[VR]\w*__.*\.sql$"), "Flyway"),
+               (re.compile(r"(?:^|/)(?:db/)?changelog/.*\.(?:xml|ya?ml|sql)$"), "Liquibase"),
+               (re.compile(r"(?:^|/)alembic/versions/.*\.py$"), "Alembic"))
 _CONFIG_RE = re.compile(r"^(?:application|bootstrap)(?:-[\w.-]+)?\.(?:ya?ml|properties)$", re.I)
 _SETTINGS_RE = re.compile(r"^appsettings(?:\.(?!Development)[\w-]+)?\.json$", re.I)
 _PLACEHOLDER_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::([^${}]*))?\}")
@@ -33,7 +42,7 @@ _PROBES = {"startupProbe": "démarrage", "readinessProbe": "disponibilité", "li
 
 
 def is_sensitive(name: str) -> bool:
-    return bool(_SENSITIVE_RE.search(name))
+    return bool(_SENSITIVE_RE.search(name)) and not _DURATION_RE.search(name)
 
 
 def mutable_image(image: str) -> bool:
@@ -95,7 +104,11 @@ def _manifest_details(root: Path, evidence: Iterable[str]) -> tuple[dict[str, di
 def _shown_default(name: str, value: Any) -> str | None:
     """Valeur par défaut publiable : jamais celle d'un paramètre sensible, ni un texte qui ressemble à un secret."""
     text = str(value if value is not None else "").strip()
-    if not text or len(text) > 60 or is_sensitive(name) or redact_text(f"{name}={text}").redaction_count or re.search(r"://[^/]*@", text):
+    if not text or len(text) > 60 or is_sensitive(name):
+        return None
+    if _DURATION_RE.search(name) and re.fullmatch(r"\d{1,9}|\d+[smhdj]", text):
+        return text
+    if redact_text(f"{name}={text}").redaction_count or re.search(r"://[^/]*@", text):
         return None
     return text
 
@@ -122,6 +135,11 @@ def _parameters(files: Sequence[tuple[str, Path]]) -> tuple[list[dict[str, Any]]
                     secret = is_sensitive(m[1]) or is_sensitive(key)
                     out.append({"name": m[1], "value": None if secret else _shown_default(m[1], m[2]), "origin": f"clé `{key}`",
                                 "sensitive": secret, "required": m[2] is None, "evidence": f"{rel}:{n}"})
+        elif _DOTENV_RE.match(path.name):
+            for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                # Le nom seulement : la valeur d'un fichier d'environnement est celle de quelqu'un.
+                if m := re.match(r"\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=", line):
+                    out.append({"name": m[1], "value": None, "origin": f"fichier `{path.name}`", "sensitive": is_sensitive(m[1]), "evidence": f"{rel}:{n}"})
         elif _SETTINGS_RE.match(path.name):
             text = path.read_text(encoding="utf-8-sig", errors="replace")
             try:
@@ -153,7 +171,7 @@ def _merge_parameters(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(out.values(), key=lambda r: r["name"])
 
 
-def _modules(inv: dict[str, Any]) -> list[dict[str, Any]]:
+def _modules(inv: dict[str, Any], apps: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Modules livrables, à défaut de charge déployée : un agrégateur ou une bibliothèque partagée n'en est pas un."""
     m = inv["modules"]
     out = [{"name": x.get("artifact_id") or x.get("name"), "version": x.get("version"), "runtime": "java", "evidence": x["path"]}
@@ -162,7 +180,57 @@ def _modules(inv: dict[str, Any]) -> list[dict[str, Any]]:
     net = [x for x in m["dotnet_projects"] if not is_test_path(x["path"]) and not re.search(r"\.Tests?$|Tests$", str(x.get("name") or ""))]
     hosts = [x for x in net if re.search(r"\.(?:Web|Worker)\b", str(x.get("sdk") or ""))]
     out += [{"name": x.get("name"), "version": None, "runtime": "dotnet", "evidence": x["path"]} for x in hosts or net]
+    # Ce que Maven, Gradle et MSBuild ne décrivent pas (Python, Node, applications mobiles) vient de la structure du dépôt.
+    known = {str(x["name"]).casefold() for x in out}
+    dirs = {PurePosixPath(x["evidence"]).parent.as_posix() for x in out}
+    for a in deployed_apps(apps):
+        if a["name"].casefold() in known or (a.get("path") or ".") in dirs or a.get("ecosystem") in ("maven", "gradle") and out:
+            continue
+        eco = str(a.get("ecosystem") or "")
+        client = ".NET MAUI" in (a.get("frameworks") or [])
+        out.append({"name": a["name"], "version": None, "runtime": {"npm": "node"}.get(eco, eco) or "autre", "evidence": a.get("entry_manifest") or a.get("path"),
+                    "format": "Application mobile ou de bureau" if client else "Image (Dockerfile)" if a.get("has_dockerfile") else "",
+                    "type": "Application cliente" if client else None})
+    roles = {str(a["name"]).casefold(): a.get("role") for a in deployed_apps(apps)}
+    for x in out:
+        role = str(roles.get(str(x["name"]).casefold()) or "")
+        x["type"] = x.get("type") or ("Service" if role == "module" else ROLE_FR.get(role, role).capitalize()) or None
     return [x for x in out if x["name"]]
+
+
+def deployed_apps(apps: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [a for a in apps if a.get("role") not in NOT_DEPLOYED_ROLES]
+
+
+def _stores(root: Path, inv: dict[str, Any], apps: Sequence[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    """Base ou broker de chaque application, avec le fichier de cette application qui le cite."""
+    out = []
+    live = deployed_apps(apps)
+    libraries = [root / str(a.get("path") or ".") for a in apps if a.get("role") == "library"]
+    found = {a["name"]: [str(d) for d in a.get(kind) or []] for a in live}
+    # Un pilote déclaré sans accès lu ne compte pas quand une autre application y accède vraiment.
+    read = {a["name"]: split_declared(root / str(a.get("path") or "."), found[a["name"]], libraries=libraries)[0] if kind == "datastores" else found[a["name"]]
+            for a in live if a.get("path") not in (None, "", ".")}
+    proven = {d for names in read.values() for d in names}
+    for item in inv[kind]:
+        for a in live:
+            name = item["name"]
+            if name not in found[a["name"]] or a["name"] not in read or name in proven and name not in read[a["name"]]:
+                continue
+            files = [f for f in item["evidence_files"] if f.startswith(f"{a['path']}/") and not is_test_path(f)]
+            out.append({"service": a["name"], "name": name, "evidence": files[0] if files else a.get("entry_manifest")})
+    return out
+
+
+def _versions(inv: dict[str, Any]) -> list[dict[str, Any]]:
+    """``net11.0-ios`` et ``net11.0`` demandent le même runtime : une ligne, pas cinq."""
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for i in inv["eol_assessment"]["items"]:
+        version, _, target = str(i["version"]).partition("-") if re.match(r"net\d+\.\d+-", str(i["version"])) else (i["version"], "", "")
+        row = rows.setdefault((i["technology"], version), {**{k: i[k] for k in ("technology", "status", "eol_date", "evidence_path")}, "version": version, "targets": []})
+        if target:
+            row["targets"].append(re.sub(r"[\d.]+$", "", target))
+    return list(rows.values())
 
 
 def _runtimes(inv: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -201,6 +269,13 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
             or {p: "déclarée" for p in w.probes}, "grace": details.get(w.evidence, {}).get("grace"),
             "strategy": details.get(w.evidence, {}).get("strategy"), "pre_stop": details.get(w.evidence, {}).get("pre_stop", False)})
     params, limits = _parameters(files)
+    migrations: dict[str, dict[str, Any]] = {}
+    for rel, _f in files:
+        if tool := next((label for pat, label in _MIGRATIONS if pat.search(f"/{rel}")), None):
+            row = migrations.setdefault(f"{tool}|{PurePosixPath(rel).parent}", {"tool": tool, "folder": str(PurePosixPath(rel).parent), "files": 0})
+            row["files"] += 1
+    observed = [{"service": a["name"], **a["observability"], "sets": a["set_names"], "custom": a["custom"], "exposure": a["exposure"]}
+                for a in extract_metrics(root, extra_excludes=extra_excludes)["applications"]]
     runtimes, others = _runtimes(inv)
 
     health = [{"path": m[1], "evidence": f"{rel}:{text.count(chr(10), 0, m.start()) + 1}"} for rel, f in files if f.suffix == ".cs"
@@ -215,7 +290,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
     for f in topo.findings if topo else []:
         if f.title.startswith("Secret écrit en clair"):
             literals = [{"evidence": e, "compose": e in compose} for e in f.evidence]
-    jobs = [{"name": j.get("symbol"), "kind": j["kind"], "schedule": (j.get("details") or {}).get("cron") or (j.get("details") or {}).get("schedule"),
+    jobs = [{"name": j.get("symbol"), "kind": JOB_FR.get(j["kind"], j["kind"]), "schedule": (j.get("details") or {}).get("cron") or (j.get("details") or {}).get("schedule"),
              "evidence": f"{j['path']}:{j.get('start_line') or 1}"} for j in surfaces["scheduled_and_async_jobs"] if not is_test_path(j["path"])]
     jobs += [{"name": w["name"], "kind": w["kind"], "schedule": w["schedule"], "evidence": w["evidence"]}
              for w in workloads.values() if w["kind"] in ("CronJob", "Job")]
@@ -232,15 +307,16 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
         "identity": identity if identity.get("status") == "declared" else {},
         "purpose": read_purpose(root, extra_excludes=extra_excludes),
         "runtimes": runtimes, "other_languages": others, "versions": [
-            {k: i[k] for k in ("technology", "version", "status", "eol_date", "evidence_path")} for i in inv["eol_assessment"]["items"]] + [
+            *_versions(inv)] + [
             {"technology": c["name"], "version": c["version"], "status": "commercial", "eol_date": None, "evidence_path": c["evidence_files"][0]}
             for c in inv["commercial_components"]],
-        "modules": _modules(inv), "workloads": list(workloads.values()), "exposures": exposures,
+        "modules": _modules(inv, apps), "service_stores": _stores(root, inv, apps, "datastores"), "service_brokers": _stores(root, inv, apps, "brokers"),
+        "migrations": list(migrations.values()), "observed": observed, "workloads": list(workloads.values()), "exposures": exposures,
         "compose": sorted({w.name for w in every if w.platform == "compose"}),
-        "datastores": [{"name": d["name"], "evidence": files_[0]} for d in inv["datastores"]
+        "datastores": [{"name": d["name"], "evidence": min(files_, key=_own_file)} for d in inv["datastores"]
                        if (files_ := [f for f in d["evidence_files"] if not is_test_path(f) and not f.startswith(".")
                                       and (not f.endswith(".json") or "appsettings" in f.lower())])],
-        "brokers": [{"name": b["name"], "evidence": files_[0]} for b in inv["brokers"]
+        "brokers": [{"name": b["name"], "evidence": min(files_, key=_own_file)} for b in inv["brokers"]
                     if (files_ := [f for f in b["evidence_files"] if not is_test_path(f) and not f.startswith(".")])],
         "topics": [{"service": e["service"], "topic": e["topic"], "kind": e["kind"], "groups": e.get("groups") or [], "evidence": e["sites"][0]}
                    for e in kafka["edges"] if e["kind"] in ("produces", "consumes") and e.get("sites")],
@@ -249,6 +325,11 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
         "pipelines": inv["ci_cd"], "deployment_files": prod_files, "network_policies": topo.network_policies if topo else [],
         "literal_secrets": literals, "limits": [*limits, *(topo.limits if topo else [])],
     }
+
+
+def _own_file(path: str) -> bool:
+    """Un manifeste commun de la racine déclare une version ; celui d'un projet s'en sert : il passe devant."""
+    return "/" not in path
 
 
 def is_production(environment: str | None, production: str) -> bool | None:

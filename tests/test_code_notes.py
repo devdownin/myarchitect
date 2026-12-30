@@ -165,7 +165,7 @@ def test_every_document_carries_the_notes(shop: Path, tmp_path: Path) -> None:
     assert score[0] == score[1], "une lecture ne change pas la note"
     spec = read(out, "specs/02-functional-specifications.md")
     assert "Identifiant absent : IllegalArgumentException." in spec and "2. Transmet l'annulation au service." in spec
-    assert "au-delà de 50 lignes. *(non validée)* | - | deduction" in spec, "sans validation humaine, une lecture n'est pas un fait"
+    assert "au-delà de 50 lignes. *(non validée)* | - | Déduction" in spec, "sans validation humaine, une lecture n'est pas un fait"
     assert "Enregistre les commandes d'une boutique" in read(out, "synthese.md")
 
 

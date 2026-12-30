@@ -117,6 +117,7 @@ class FileContext:
     wildcards: list[str] = field(default_factory=list)  # paquets Java en .*, namespaces C# en using
     static_members: dict[str, str] = field(default_factory=dict)  # Java : membre importé en static → type
     static_types: list[str] = field(default_factory=list)  # Java import static T.* ; C# using static
+    global_wildcards: list[str] = field(default_factory=list)  # C# global using : valent pour tout le projet
 
 
 @dataclass
@@ -496,6 +497,8 @@ def _cs_container(parsed: ParsedFile, node: Node, namespace: str, outer: TypeInf
                 ctx.static_types.append(target_text)
             elif target_text:
                 ctx.wildcards.append(target_text)
+                if re.match(r"\s*global\b", text):
+                    ctx.global_wildcards.append(target_text)
         elif child.type == "namespace_declaration":
             name = _text(child.child_by_field_name("name"), src)
             full = f"{current_ns}.{name}" if current_ns else name
@@ -509,6 +512,20 @@ def _cs_container(parsed: ParsedFile, node: Node, namespace: str, outer: TypeInf
             _cs_container(parsed, child, current_ns)
         elif child.type in CS_TYPE_DECLS:
             _cs_type(parsed, child, current_ns, outer)
+    if node.type == "compilation_unit":
+        _cs_top_level(parsed, node)
+
+
+def _cs_top_level(parsed: ParsedFile, root: Node) -> None:
+    """Instructions de premier niveau d'un ``Program.cs`` : le compilateur en fait ``Program.Main``."""
+    statements = [c for c in root.named_children if c.type == "global_statement"]
+    if not statements:
+        return
+    folder = parsed.ctx.path.rpartition("/")[0].replace("/", ".")
+    info = TypeInfo(key=f"{folder}.Program" if folder else "Program", simple="Program", ctx=parsed.ctx, outer=None)
+    parsed.types.append(info)
+    for statement in statements:
+        _add_method(parsed, info, statement, "Main", None)
 
 
 def _cs_type(parsed: ParsedFile, node: Node, namespace: str, outer: TypeInfo | None) -> None:
@@ -1142,6 +1159,8 @@ class _MemberWalker:
                 if cat == "external":
                     return _Receiver("external_chain", reason="résultat d'un appel externe")
                 return _Receiver(cat, reason=reason)
+            if t == "await_expression" and n.named_children:
+                return self._cs_awaited(n.named_children[-1])
             if t == "object_creation_expression":
                 return self._type(_text(n.child_by_field_name("type"), src))
             if t in ("parenthesized_expression",) and n.named_children:
@@ -1155,6 +1174,19 @@ class _MemberWalker:
             return _Receiver("unresolved", reason=f"receveur non typé ({t})")
         finally:
             self._active_cs_nodes.discard(nid)
+
+    def _cs_awaited(self, n: Node) -> _Receiver:
+        """``await svc.GetAsync()`` : le type porté par la ``Task<T>`` rendue."""
+        if n.type != "invocation_expression":
+            return self._cs_expr(n)
+        recv, name = self._cs_callee(n)
+        cat, targets, reason = self._resolve_call(recv, name) if name else ("unresolved", [], "appel non nommé")
+        if cat != "resolved":
+            return _Receiver("external_chain" if cat == "external" else cat, reason=reason or "résultat d'un appel externe")
+        owner, _, method = targets[0].partition("#")
+        raw = (self.g.types[owner].methods.get(method) or "") if owner in self.g.types else ""
+        inner = re.match(r"(?:[\w.]+\.)?(?:Task|ValueTask)\s*<(.+)>\s*$", raw, re.S)
+        return self._type(inner.group(1), self.g.types[owner].ctx, owner) if inner else self._call_result(targets)
 
     def _cs_callee(self, n: Node) -> tuple[_Receiver | None, str | None]:
         fn = n.child_by_field_name("function")
@@ -1241,9 +1273,25 @@ def build_call_graph(files: Iterable[tuple[str, bytes]], interest_type_names: se
         if lang is None:
             continue
         graph.add_file(parse_declarations(path, src, lang))
+    _spread_global_usings(graph)
     graph.link_supertypes()
     graph.build_edges(interest_type_names)
     return graph
+
+
+def _spread_global_usings(graph: CallGraph) -> None:
+    """Un ``global using`` vaut pour tous les fichiers du projet, pas pour le seul ``GlobalUsings.cs``."""
+    declared = {p.rpartition("/")[0].removesuffix("/Properties"): f.ctx.global_wildcards
+                for p, f in graph.files.items() if f.ctx.global_wildcards}
+    if not declared:
+        return
+    seen: set[int] = set()
+    for path, parsed in graph.files.items():
+        usings = [u for folder, names in declared.items() if not folder or path.startswith(folder + "/") for u in names]
+        for ctx in (parsed.ctx, *(t.ctx for t in parsed.types), *(m.ctx for m in parsed.members)):
+            if usings and id(ctx.wildcards) not in seen:  # la liste est partagée par les contextes d'un même fichier
+                seen.add(id(ctx.wildcards))
+                ctx.wildcards.extend(u for u in dict.fromkeys(usings) if u not in ctx.wildcards)
 
 
 def innermost_spans(spans: list[Span], line: int) -> list[Span]:

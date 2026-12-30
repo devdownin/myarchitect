@@ -102,7 +102,7 @@ def test_each_reading_reaches_its_chapter(shop: Path, tmp_path: Path) -> None:
     assert "**Un service par domaine.** Les commandes" in chapter[4]
     row = next(x for x in chapter[5].splitlines() if x.startswith("| `orders-service`"))
     assert "déclenche leur paiement" in row and "`orders-service/…/OrderController.java:5-9`" in row
-    assert "Composant détecté dans `stock-service`" in chapter[5]
+    assert "Aucune route, donnée ni appel reconnu dans `stock-service`" in chapter[5]
     assert "### Passer une commande" in chapter[6] and "- **Étape 3.** Il l'enregistre." in chapter[6] and "Sans paiement" in chapter[6]
     assert "PROPOSED_TO_CONFIRM" in chapter[9] and "Un paiement peut rester sans commande." in chapter[9] and "Enregistrer d'abord, puis payer" in chapter[9]
     assert "## Lecture du code par un LLM" not in text, "tout est déjà dit dans les chapitres"

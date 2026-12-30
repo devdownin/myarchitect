@@ -11,11 +11,14 @@ import re
 from typing import Any
 
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.french import TOPOLOGY_FR, count, settle_plurals
+from myarchitec.common.labels import display_finding_title
 from myarchitec.common.models import SpecTraceability
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 from myarchitec.repo_mcp.spec_surfaces import scan_roots
 
+from .docx_theme import translate_spec_token_fr
 from .evidence import verify_source_slice
 from .spec_docx_generator import generate_spec_docx
 from .spec_registry import build_spec_registry_from_draft, load_spec_registry, save_spec_registry
@@ -230,7 +233,7 @@ def apply_draft_banner(md_text: str, markers: int) -> str:
         del lines[2]
     if markers:
         banner = (
-            f"{DRAFT_BANNER_PREFIX} : {markers} point(s) restent à instruire hors des zones d'ombre. "
+            f"{DRAFT_BANNER_PREFIX} : {count(markers, 'point reste', 'points restent')} à instruire hors des zones d'ombre. "
             "Ce document ne vaut pas spécification validée."
         )
         insert_at = 1 if lines and lines[0].startswith("# ") else 0
@@ -359,6 +362,20 @@ def coverage_warning(coverage: dict[str, Any] | None) -> str | None:
     return "Couverture partielle du brouillon (retenus/trouvés) : " + ", ".join(parts) + "."
 
 
+def _steps(flow: Any) -> str:
+    """Étapes numérotées en sous-liste : sans retrait, la première restait collée au libellé."""
+    lines = [ln.strip() for ln in str(flow or "-").splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return " ".join(lines) or "-"
+    return "\n".join(["", *(f"  {ln}" for ln in lines)]) if re.match(r"1\.\s", lines[0]) else "\n".join([lines[0], *(f"  {ln}" for ln in lines[1:])])
+
+
+def _clause(text: Any) -> str:
+    """Une phrase saisie ou lue ailleurs, pliée dans « Étant donné …, quand …, alors … »."""
+    raw = str(text or "-").strip().rstrip(".")
+    return raw[:1].lower() + raw[1:] if re.match(r"(?:Un|Une|Le|La|Les|L'|Aucun|Aucune|Il|Elle)\b", raw) else raw
+
+
 def _md_cell(value: Any) -> str:
     """Assainit une cellule de tableau Markdown (échappe `|` et supprime les retours à la ligne)."""
     raw = "-" if value is None else str(value)
@@ -452,6 +469,7 @@ def _render_from_spec_data(
     branch = str(spec_data.get("branch") or "N/A")
     commit_raw = str(spec_data.get("commit") or "N/A")
     commit = commit_raw[:8] if re.fullmatch(r"[0-9a-fA-F]{16,64}", commit_raw) else commit_raw
+    topology = TOPOLOGY_FR.get(topology, topology)
     generated_at = str(spec_data.get("generated_at") or date.today().isoformat())
     # Sans indication, rien n'autorise « high » : la confiance se déclare, elle ne se présume pas.
     _conf_map = {"high": "Élevée", "medium": "Moyenne", "low": "Faible"}
@@ -530,7 +548,9 @@ def _render_from_spec_data(
         for g in glossary
     )
 
-    volumetry = f"{len(applications)} application(s) · {len(domains)} FEAT · {len(use_cases)} UC · {len(business_rules)} RG · {len(interfaces)} interface(s)"
+    volumetry = " · ".join([count(len(applications), "application"), count(len(domains), "domaine fonctionnel", "domaines fonctionnels"),
+                            count(len(use_cases), "cas d'usage", "cas d'usage"), count(len(business_rules), "règle métier", "règles métier"),
+                            count(len(interfaces), "interface")])
 
     doc01 = f"""# 01 — Vue d'ensemble du projet : {project_name}
 
@@ -613,11 +633,12 @@ def _render_from_spec_data(
         badge = _status_suffix(uc, "hypothesis", feminine=False)
         uc_blocks.append(
             f"""### {uc.get('id', 'UC-001')} — {uc.get('title', 'Cas d’usage')}{badge}
-{feature_line}- **Niveau d'information** : `{uc.get('info_level') or 'hypothesis'}` · **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
+{feature_line}- **Niveau d'information** : {translate_spec_token_fr(uc.get('info_level') or 'hypothesis')}
+- **Preuves** : {', '.join(uc.get('evidence', [])) or '-'}
 - **Acteurs** : {uc.get('actor', '-')}
 - **Déclencheur** : {uc.get('trigger', '-')}
 - **Préconditions** : {uc.get('preconditions', '-')}
-- **Flux nominal** : {uc.get('main_flow', '-')}
+- **Flux nominal** : {_steps(uc.get('main_flow', '-'))}
 - **Flux alternatifs / erreurs** : {uc.get('error_flows', '-')}
 - **Postconditions** : {uc.get('postconditions', '-')}"""
         )
@@ -628,7 +649,7 @@ def _render_from_spec_data(
             r.get("id", "-"),
             f"{r.get('rule', '-')}{_status_suffix(r, 'hypothesis', feminine=True)}",
             r.get("values", "-"),
-            r.get("info_level") or "hypothesis",
+            translate_spec_token_fr(r.get("info_level") or "hypothesis"),
             r.get("evidence", "-"),
         )
         for r in business_rules
@@ -642,7 +663,7 @@ def _render_from_spec_data(
             _md_row(
                 s.get("id", "-"),
                 s.get("title", "-"),
-                f"Étant donné {s.get('given', '-')} / Quand {s.get('when', '-')} / Alors {s.get('then', '-')}",
+                f"**Étant donné** {_clause(s.get('given'))}, **quand** {_clause(s.get('when'))}, **alors** {_clause(s.get('then'))}.",
                 s.get("evidence", "-"),
             )
             for s in gwt_scenarios
@@ -713,7 +734,7 @@ def _render_from_spec_data(
         for m in data_models
     )
     risk_rows = "\n".join(
-        _md_row(r.get("id", "-"), r.get("severity", "-"), r.get("title", "-"), r.get("impact", "-"))
+        _md_row(r.get("id", "-"), translate_spec_token_fr(str(r.get("severity") or "-")), display_finding_title(str(r.get("title") or "-")), r.get("impact", "-"))
         for r in tech_risks
     )
 
@@ -754,11 +775,8 @@ def _render_from_spec_data(
 {_table("| ID | Sévérité | Constat / Dette | Impact |", risk_rows, "Aucune dette ou risque technique renseigné.")}
 """
 
-    return {
-        "01-project-overview.md": doc01,
-        "02-functional-specifications.md": doc02,
-        "03-technical-specifications.md": doc03,
-    }
+    return {name: settle_plurals(text) for name, text in (
+        ("01-project-overview.md", doc01), ("02-functional-specifications.md", doc02), ("03-technical-specifications.md", doc03))}
 
 
 def _build_source_roots(source_path: str | Path) -> tuple[dict[str, Path], list[Any]]:

@@ -181,6 +181,7 @@ def build_c4_diagrams(
     external_systems: list[tuple[str, str, str]],  # (name, tech, status)
     has_oidc_or_ingress: bool,
     modules_for_components: list[str],
+    module_links: Sequence[tuple[str, str]] = (),
     service_links: Sequence[dict[str, Any]] = (),
     external_callers: Mapping[str, Sequence[str]] | None = None,
 ) -> list[C4DiagramSpec]:
@@ -339,34 +340,31 @@ def build_c4_diagrams(
     cnt_spec.syntax_valid = len(cnt_spec.syntax_errors) == 0
     diagrams.append(cnt_spec)
 
-    # 3. C4 Component — uniquement si la structure du code permet une décomposition fiable (>= 2 modules distincts)
-    unique_mods = sorted({m.strip() for m in modules_for_components if m and m.strip()})
-    if len(unique_mods) >= 2:
+    # 3. C4 Component : les modules partagés et les blocs qui les utilisent. Un bloc déjà au niveau 2 n'y revient que comme usager.
+    modules = sorted({m.strip() for m in modules_for_components if m and m.strip()})
+    blocks = {str(c.get("name")) for c in raw_containers[:14]}
+    shared = [m for m in modules if m not in blocks]
+    links = [(a, b) for a, b in module_links if b in shared[:15] and (a in blocks or a in shared[:15])]
+    if len(shared) >= 2 or links:
         cmp_used: set[str] = set()
-        cmp_elements: list[C4Element] = []
-        for mod in unique_mods[:15]:
-            mid = sanitize_mermaid_id(f"cmp_{mod}", cmp_used)
-            cmp_elements.append(
-                C4Element(
-                    id=mid,
-                    name=mod,
-                    kind="component",
-                    technology="Module interne",
-                    boundary=f"Conteneur {component_name}",
-                    status="DECLARED",
-                )
-            )
+        # Un module que rien ne relie n'apprend rien à côté de ceux qui le sont.
+        drawn = [m for m in shared[:15] if not links or any(m in x for x in links)]
+        users = [m for m in dict.fromkeys(a for a, _b in links) if m in blocks]
+        ids = {m: sanitize_mermaid_id(f"cmp_{m}", cmp_used) for m in [*users, *drawn]}
         cmp_spec = C4DiagramSpec(
             level="component",
             title="C4 Niveau 3 — Composants internes",
-            elements=cmp_elements,
-            relations=[],
+            elements=[C4Element(id=ids[m], name=m, kind="container" if m in blocks else "component",
+                                technology="Bloc livrable" if m in blocks else "Bibliothèque du dépôt" if links else "Module interne",
+                                boundary=f"Conteneur {component_name}", status="DECLARED") for m in ids],
+            relations=[C4Relation(source_id=ids[a], target_id=ids[b], label="Utilise", status="DECLARED") for a, b in dict.fromkeys(links)],
         )
         cmp_spec.mermaid_code = render_c4_mermaid(cmp_spec)
         cmp_spec.syntax_errors = validate_mermaid_diagram(cmp_spec.mermaid_code)
         cmp_spec.syntax_valid = len(cmp_spec.syntax_errors) == 0
         diagrams.append(cmp_spec)
     else:
+        why = ("Chaque module du dépôt est déjà un bloc du niveau 2." if len(modules) >= 2 else "Moins de 2 modules de build distincts.")
         diagrams.append(
             C4DiagramSpec(
                 level="component",
@@ -375,10 +373,7 @@ def build_c4_diagrams(
                 relations=[],
                 mermaid_code="",
                 syntax_valid=True,
-                omitted_reason=(
-                    "Moins de 2 modules de build distincts. Les composants internes (paquets, dépendances) "
-                    "sont dans le dossier d'architecture applicative (DAA)."
-                ),
+                omitted_reason=f"{why} Les composants internes (paquets, dépendances) sont dans le dossier d'architecture applicative (DAA).",
             )
         )
 
@@ -404,7 +399,7 @@ def c4_drawing(spec: C4DiagramSpec) -> tuple[list[Any], list[Any], str]:
     prefix = shared_prefix(e.name for e in services)
     label = {e.id: e.name.removeprefix(prefix) if e in services else e.name for e in spec.elements}
     relations = [r for r in spec.relations if {r.source_id, r.target_id} <= known]
-    hubs = shared_services([e.id for e in services], [(r.source_id, r.target_id) for r in relations]) if spec.level == "container" else {}
+    hubs = shared_services([e.id for e in services], [(r.source_id, r.target_id) for r in relations]) if spec.level != "context" else {}
     statuses = {e.status for e in spec.elements}
     common = next(iter(statuses)) if len(statuses) == 1 and len(spec.elements) > 1 else None
     nodes = []

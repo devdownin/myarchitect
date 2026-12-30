@@ -245,7 +245,7 @@ def test_calm_export_and_pattern_validation_and_madr_and_gwt(tmp_path: Path) -> 
         "surfaces": {
             "endpoints": [{"kind": "spring_http", "symbol": "OrderController.get", "path": "OrderController.java", "start_line": 10, "end_line": 12, "details": {"method": "GET", "route": "/api/orders"}}],
             "security_boundaries": [{"kind": "spring_security", "symbol": "SecurityConfig", "path": "SecurityConfig.java", "start_line": 1, "end_line": 5, "details": {}}],
-            "business_rules_hints": [{"kind": "constant", "symbol": "MAX_ITEMS", "path": "OrderPolicy.java", "start_line": 3, "end_line": 3, "details": {"value": "50"}}],
+            "business_rules_hints": [{"kind": "threshold_constant", "symbol": "MAX_ITEMS", "path": "OrderPolicy.java", "start_line": 3, "end_line": 3, "details": {"value": "50"}}],
         }
     }
 

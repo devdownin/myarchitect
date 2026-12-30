@@ -10,6 +10,7 @@ from docx import Document
 from docx.enum.text import WD_COLOR_INDEX
 from docx.shared import Pt
 
+from myarchitec.common.french import count
 from myarchitec.common.redaction import redact_text
 from myarchitec.daa.blocks import parse_blocks
 from myarchitec.daa.docx import PAGE_CM, column_widths
@@ -71,7 +72,7 @@ def write_dex_docx(k: dict[str, Any], markdown: str, output_dir: Path) -> dict[s
         ["Champs à renseigner", f"{q['missing_fields']}, dont {q['deferred_fields']} secondaires (annexe D)"]])
     border, fill = COLORS[q["verdict"]]
     add_callout_box(doc, f"{q['verdict']} : {score}",
-                    f"{len(q['blocking'])} point(s) bloquant(s) et {len(q['reserves'])} réserve(s), détaillés au chapitre 22.", border_hex=border, fill_hex=fill)
+                    f"{count(len(q['blocking']), 'point bloquant', 'points bloquants')} et {count(len(q['reserves']), 'réserve')}, détaillés au chapitre 22.", border_hex=border, fill_hex=fill)
 
     blocks = parse_blocks(markdown)
     figures_dir = output_dir / "figures"
