@@ -72,6 +72,19 @@ def _yes(value: bool | None) -> str:
     return "" if value is None else "Oui" if value else "Non"
 
 
+def _parameter_value(p: dict[str, Any]) -> str:
+    """Ce que l'exploitant trouvera s'il ne fait rien ; la provenance est déjà dans la colonne d'à côté."""
+    if p["value"]:
+        return f"défaut : `{p['value']}`"
+    if p.get("example"):
+        return f"exemple : `{p['example']}`"
+    if p.get("empty"):
+        return "vide par défaut"
+    if p["origin"] == "manifeste" or p["origin"].startswith("ConfigMap"):
+        return "dans le manifeste" if p["origin"] == "manifeste" else p["origin"]
+    return "à fournir" if p.get("required") else "voir la preuve"
+
+
 def _fr(day: date | None) -> str:
     return day.isoformat() if day else ""
 
@@ -351,7 +364,7 @@ class _Doc:
             secret = p["sensitive"] or bool(x and x.sensitive)
             ref = vault.get(p["name"])
             value = ((ref.vault_ref if ref else None) or p["origin"] if secret and (ref or p["origin"].startswith("Secret")) else "" if secret
-                     else (x and x.value) or (f"défaut : `{p['value']}`" if p["value"] else "dans le manifeste" if p["origin"] == "manifeste" else p["origin"]))
+                     else (x and x.value) or _parameter_value(p))
             rows.append((f"`{p['name']}`", (x.description if x else None) or p["origin"], _yes(x.required if x and x.required is not None else p.get("required")) or NONE,
                          value, "Oui" if secret else "Non", _yes(x.restart if x else None) or NONE, _ev(p["evidence"])))
         rows += [(f"`{x.name}`", x.description, _yes(x.required) or NONE, x.value, _yes(x.sensitive) or "Non", _yes(x.restart) or NONE, NONE) for x in said.values()]

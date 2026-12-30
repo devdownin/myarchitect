@@ -137,12 +137,16 @@ def _parameters(files: Sequence[tuple[str, Path]]) -> tuple[list[dict[str, Any]]
                 for m in _PLACEHOLDER_RE.finditer(line):
                     secret = is_sensitive(m[1]) or is_sensitive(key)
                     out.append({"name": m[1], "value": None if secret else _shown_default(m[1], m[2]), "origin": f"clé `{key}`",
+                                "empty": m[2] is not None and not m[2].strip(),
                                 "sensitive": secret, "required": m[2] is None, "evidence": f"{rel}:{n}"})
         elif _DOTENV_RE.match(path.name):
             for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                # Le nom seulement : la valeur d'un fichier d'environnement est celle de quelqu'un.
-                if m := re.match(r"\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=", line):
-                    out.append({"name": m[1], "value": None, "origin": f"fichier `{path.name}`", "sensitive": is_sensitive(m[1]), "evidence": f"{rel}:{n}"})
+                # La valeur d'un `.env` est celle de quelqu'un ; celle d'un modèle est écrite pour être lue.
+                if m := re.match(r"\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=(.*)", line):
+                    model = path.name.lower() != ".env"
+                    text = re.sub(r"(?:^|\s)#.*$", "", m[2]).strip().strip("\"'")
+                    out.append({"name": m[1], "value": None, "example": _shown_default(m[1], text) if model else None, "empty": model and not text,
+                                "origin": f"fichier `{path.name}`", "sensitive": is_sensitive(m[1]), "evidence": f"{rel}:{n}"})
         elif _SETTINGS_RE.match(path.name):
             text = path.read_text(encoding="utf-8-sig", errors="replace")
             try:
@@ -168,7 +172,11 @@ def _merge_parameters(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         kept = out.setdefault(r["name"], r)
         if kept is not r:
             kept["sensitive"] = kept["sensitive"] or r["sensitive"]
-            kept["value"] = None if kept["sensitive"] else kept["value"] or r["value"]
+            for key in ("value", "example"):
+                kept[key] = None if kept["sensitive"] else kept.get(key) or r.get(key)
+            kept["empty"] = bool(kept.get("empty") or r.get("empty"))
+            if kept.get("required") is None:
+                kept["required"] = r.get("required")
             if r["origin"].startswith("Secret"):
                 kept["origin"] = r["origin"]  # le Secret de la plateforme dit où est la valeur
     return sorted(out.values(), key=lambda r: r["name"])

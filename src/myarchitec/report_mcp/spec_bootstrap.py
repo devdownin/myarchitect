@@ -21,6 +21,7 @@ from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
 
 from . import spec_facts
+from .case_titles import http_title, job_title, tool_title
 from .spec_registry import build_spec_registry_from_draft, load_spec_registry, save_spec_registry
 from .spec_renderer import validate_and_render_spec_bundle
 
@@ -373,23 +374,9 @@ def _merge_required(hints: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _action_name(symbol: str) -> str:
-    """`OrdersApi.CancelOrderAsync` → « Cancel order » ; `Index` ou `lambda` ne disent rien."""
-    name = re.sub(r"(?:Async|V\d+|Action)+$", "", symbol.rsplit(".", 1)[-1]) if "." in symbol else ""
-    words = re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)).split()
-    return " ".join(w if w.isupper() and len(w) > 1 else w.lower() for w in words) if len(words) > 1 else ""
-
-
 def _reached(det: dict[str, Any]) -> str:
     names = [f"`{e}`" for e in det.get("entities") or []]
     return f"Entités lues ou écrites : {', '.join(names)}." if names else ""
-
-
-def _titled(det: dict[str, Any], fallback: str, symbol: str = "") -> str:
-    """Le titre écrit par les développeurs (`@Operation`, `<summary>`, Javadoc), sinon le nom du traitement, sinon la route."""
-    summary = str(det.get("summary") or "").strip().rstrip(".") or _action_name(symbol)
-    summary = summary[:1].upper() + summary[1:]
-    return f"{summary} ({fallback})" if summary else fallback
 
 
 def _ref(path: str, line: int) -> str:
@@ -536,7 +523,7 @@ def _collect_triggers(
             method = str(det.get("method") or "ACTION")
             route = str(det.get("route") or "/")
             add(
-                ep, family="http", domain="", label=f"{method} {route}", title=_titled(det, f"{method} {route}", sym),
+                ep, family="http", domain="", label=f"{method} {route}", title=http_title(det, method, route, sym),
                 entry=f"Réception sur `{route}`.",
                 actor="Client / Opérateur", trigger=f"Invocation `{method} {route}` (`{sym}`)",
                 main_flow=f"1. Réception sur `{route}`.\n2. Traitement par `{sym}`, sans appel relevé vers une autre méthode du dépôt (à détailler).",
@@ -547,7 +534,7 @@ def _collect_triggers(
             tool = str(det.get("tool_name") or sym)
             # Un domaine par classe d'outils : chaque outil formait sinon son propre domaine.
             add(
-                ep, family="mcp", domain=_owner(sym), label=tool, title=_titled(det, f"Outil MCP {tool}"),
+                ep, family="mcp", domain=_owner(sym), label=tool, title=tool_title(det, tool, sym),
                 entry=f"Appel de `{tool}`.",
                 actor="Agent / client MCP", trigger=f"Appel de l'outil `{tool}` (`{sym}`)",
                 main_flow=f"1. Appel de `{tool}`.\n2. Traitement par `{sym}` (à détailler).",
@@ -560,7 +547,7 @@ def _collect_triggers(
             domain = re.sub(r"^I(?=[A-Z])", "", contract).removesuffix("Service").removesuffix("Contract") or contract
             add(
                 ep, family="wcf", domain=domain, label=f"{contract}.{op}",
-                title=_titled(det, f"Opération WCF {contract}.{op}"), entry=f"Réception de `{op}`.",
+                title=http_title(det, "Opération WCF", f"{contract}.{op}", f"{contract}.{op}"), entry=f"Réception de `{op}`.",
                 actor="Client SOAP", trigger=f"Appel de l'opération `{op}` du contrat `{contract}`",
                 main_flow=f"1. Réception de `{op}`.\n2. Traitement par l'implémentation de `{contract}` (à détailler).",
                 error_flows="Fautes SOAP (`FaultContract`) à vérifier dans l'implémentation.",
@@ -651,7 +638,7 @@ def _collect_triggers(
         else:
             actor, how = "Hôte .NET", "démarrage du service hébergé"
         add(
-            job, family="job", domain="Traitements planifiés", label=sym, title=f"Tâche {sym}",
+            job, family="job", domain="Traitements planifiés", label=sym, title=job_title(sym),
             entry=f"Déclenchement de `{sym}`.",
             actor=actor, trigger=f"{how[0].upper()}{how[1:]} (`{sym}`)",
             main_flow=f"1. Déclenchement de `{sym}`.\n2. Traitement (à détailler).",
