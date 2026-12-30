@@ -45,7 +45,7 @@ Le modèle n'a aucun outil. S'il veut chercher ou relire, il le demande dans sa 
 
 - Une citation absente des lignes citées est refusée. Le refus revient une fois au modèle avec son motif, puis le sujet est **mis de côté** et nommé dans `mission.md`.
 - Un sujet accepté mais encore incomplet après deux essais est laissé **lu en partie**, et nommé.
-- La lecture et la contre-vérification prennent au plus 40 % du budget, avec la relecture de l'audit au plus 60 % : le récit et le test des documents ont toujours leur part. `mission.md` compte ce qui a été laissé. Une étape dont le prix habituel dépasse ce qui reste n'est pas lancée.
+- La lecture et la contre-vérification prennent au plus 40 % du budget, avec la relecture de l'audit au plus 60 % : le reste va au récit et au test des documents. Avec un petit budget, le DAT peut rester non testé. `mission.md` compte ce qui a été laissé. Une étape dont le prix habituel dépasse ce qui reste n'est pas lancée.
 - Une réponse coupée par la limite de sortie du modèle fait revenir les mêmes sujets par lots de moitié. Un sujet seul encore coupé deux fois est mis de côté : relever alors la limite (`max-tokens` dans Argos Supervisor) et relancer.
 - Les secrets reconnus sont masqués avant l'envoi. Le reste du code montré part chez le fournisseur du modèle.
 - `ai: false` dans `myarchitec.yml` interdit toute mission sur le dépôt.
