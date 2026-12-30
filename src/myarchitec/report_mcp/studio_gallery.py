@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score
+from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score, is_open_finding
 from myarchitec.common.project import PLACES_FILENAME, PROJECTS_DIR
 from myarchitec.common.visual_theme import app_icon_uri, font_face_css
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
@@ -560,7 +560,7 @@ def build_project_history(
             for f in (data.get("findings") or [])
             if isinstance(f, dict)
             and f.get("severity") in ("critical", "high")
-            and ((f.get("human_review") or {}).get("status") != "waived")
+            and is_open_finding(f)
         )
         proj_dir = res_file.parent.resolve()
         rel_dir = "." if proj_dir == root else proj_dir.relative_to(root).as_posix()

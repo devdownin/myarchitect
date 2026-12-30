@@ -208,6 +208,11 @@ def validate_results(
             f"Porte CAT non statuable : {len(cat.not_verifiable)} exigence(s) bloquante(s) non vérifiable(s) "
             f"({', '.join(e.req_id for e in cat.not_verifiable[:8])}{'…' if len(cat.not_verifiable) > 8 else ''})."
         )
+    for entries, text in ((cat.unconfirmed, "conformité(s) automatique(s) sur une exigence bloquante, à confirmer par une personne"),
+                          (cat.undated, "dérogation(s) sans date de fin sur une exigence bloquante"),
+                          (cat.expired, "dérogation(s) expirée(s) sur une exigence bloquante")):
+        if entries:
+            warnings.append(f"Porte CAT : {len(entries)} {text} ({', '.join(e.req_id for e in entries[:8])}{'…' if len(entries) > 8 else ''}).")
     if not is_score_significant(comp.not_verifiable_rate, comp.compliance_stats.evaluable):
         coverage = evaluated_coverage(comp.not_verifiable_rate, comp.compliance_stats.evaluable)
         warnings.append(

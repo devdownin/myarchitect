@@ -535,7 +535,8 @@ def register_tools(
         name="set_human_review",
         description=(
             "Enregistre la décision de revue contradictoire humaine (validated, contested, waived) "
-            "sur un constat ou une exigence et recalcule le plafond de maturité."
+            "sur un constat ou une exigence et recalcule le plafond de maturité. Une dérogation (waived) demande "
+            "`waiver_reason` et `waiver_expires_at` (AAAA-MM-JJ) : sans date de fin, le verdict CAT reste sous réserve."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -1460,6 +1461,7 @@ def register_tools(
                 "not_verifiable_rate": parsed.summary.not_verifiable_rate,
                 "cat_verdict": cat.verdict,
                 "cat_blocking_count": len(cat.entries),
+                "cat_reserves": [{"reason": plural, "requirements": [e.req_id for e in entries]} for entries, _, plural in cat.reserves()],
                 "top_risks": [r.model_dump(mode="json") for r in parsed.risks[:5]],
                 "limitations": list(parsed.metadata.limitations),
             }
