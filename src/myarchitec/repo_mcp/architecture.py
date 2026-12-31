@@ -17,6 +17,8 @@ from myarchitec.common.models import SourceDescriptor, SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 from myarchitec.common.scan_cache import digest, remember, tree_digest
 
+from .aspire import read_app_host
+from .db_access import split_declared
 from .dependencies import extract_dependency_graph
 from .diagram_renderer import (
     render_containers_diagram,
@@ -198,7 +200,11 @@ def _drawn_modules(inventory: dict[str, Any], nodes: list[str], edges: list[dict
             first.setdefault(folder, name)
     alias = {n: first.get(dirs.get(n, ""), n) for n in nodes}
     pairs = dict.fromkeys((alias[e["from"]], alias[e["to"]]) for e in edges if e["from"] in alias and e["to"] in alias)
-    return list(dict.fromkeys(alias.values())), [{"from": a, "to": b} for a, b in pairs if a != b]
+    # Un POM parent réunit les modules sans rien exécuter : sans lien, sa boîte se lirait comme un service de plus.
+    gathers = {str(m.get("artifact_id") or m.get("name")) for m in (inventory.get("modules") or {}).get("maven") or [] if m.get("submodules")}
+    linked = {n for p in pairs for n in p}
+    drawn = [n for n in dict.fromkeys(alias.values()) if n not in gathers or n in linked]
+    return drawn or list(dict.fromkeys(alias.values())), [{"from": a, "to": b} for a, b in pairs if a != b]
 
 
 def _module_owners(inventory: dict[str, Any], modules: list[str]) -> dict[str, list[str]]:
@@ -221,6 +227,35 @@ def _module_owners(inventory: dict[str, Any], modules: list[str]) -> dict[str, l
         if parents and users <= parents:
             users = set()  # fichier commun (Compose, Helm) : il ne dit pas quel module s'en sert
         out[item["name"]] = [m for m in modules if m in users] if len(modules) > 1 else modules[:1] or ["app"]
+    return out
+
+
+def _proven_owners(root: Path, inventory: dict[str, Any], owners: dict[str, list[str]], edges: list[dict[str, str]],
+                   extra_excludes: Sequence[str]) -> dict[str, list[str]]:
+    """Retire les modules qui déclarent une base sans s'en servir, quand un autre s'en sert vraiment : un pilote laissé dans un manifeste,
+    ou l'AppHost Aspire, qui lance la base pour les autres. Même règle que le DAT et le DEX."""
+    dirs = _module_dirs(inventory)
+    needs: dict[str, set[str]] = {}
+    for e in edges:
+        needs.setdefault(e["from"], set()).add(e["to"])
+
+    def libraries(module: str) -> list[Path]:
+        seen: set[str] = set()
+        todo = [module]
+        while todo:
+            todo += (new := needs.get(todo.pop(), set()) - seen - {module})
+            seen |= new
+        return [root / dirs[m] for m in sorted(seen) if m in dirs]
+
+    host = read_app_host(root, None, extra_excludes) if any(len(v) > 1 for v in owners.values()) else None
+    launcher = {m for m, d in dirs.items() if host and str(host["path"]).startswith(f"{d}/")}
+    stores = {str(d["name"]) for d in inventory.get("datastores", [])}
+    out = {}
+    for name, users in owners.items():
+        kept = [m for m in users if m not in launcher] or users
+        if name in stores and len(kept) > 1 and all(dirs.get(m) not in (None, ".") for m in kept):
+            kept = [m for m in kept if split_declared(root / dirs[m], [name], extra_excludes, libraries(m))[0]] or kept
+        out[name] = kept
     return out
 
 
@@ -270,12 +305,11 @@ def build_architecture_map(
             digest("layers", content), lambda: _scan_layers(root_path, extra_excludes))
         critical_flows = remember(digest("critical-sequences", content),
                                   lambda: extract_critical_sequences(root_path, extra_excludes=extra_excludes))
-
-    module_graph = dep_graph.get("module_graph", {})
-    module_nodes: list[str] = module_graph.get("nodes", [])
-    module_edges: list[dict[str, str]] = module_graph.get("edges", [])
-
-    drawn_nodes, drawn_edges = _drawn_modules(inventory, module_nodes, module_edges)
+        module_graph = dep_graph.get("module_graph", {})
+        module_nodes: list[str] = module_graph.get("nodes", [])
+        module_edges: list[dict[str, str]] = module_graph.get("edges", [])
+        drawn_nodes, drawn_edges = _drawn_modules(inventory, module_nodes, module_edges)
+        owners = _proven_owners(root_path, inventory, _module_owners(inventory, drawn_nodes), drawn_edges, extra_excludes)
 
     # Inférence prudente du style architectural
     delivered = [n for n in module_nodes if not SIDE_MODULE_RE.search(n)]
@@ -316,7 +350,6 @@ def build_architecture_map(
     else:
         cnt_lines.append(f'    app["{project_label}"]')
 
-    owners = _module_owners(inventory, drawn_nodes)
     for ds in inventory.get("datastores", []):
         ds_id = _safe_id(f"ds_{ds['name']}")
         cnt_lines.append(f'    {ds_id}[("{ds["name"]}")]')

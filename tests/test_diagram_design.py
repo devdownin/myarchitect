@@ -101,7 +101,7 @@ def test_c4_ne_perd_ni_nom_ni_lien() -> None:
 def test_couleur_par_role_et_mode_sombre() -> None:
     specs = build_c4_diagrams(component_id="x", component_name="X", system_name=None, identity_declared=True,
                               containers=[{"name": "x", "status": "DECLARED", "datastores": ["MySQL"]}], datastores=["MySQL"], brokers=["Kafka"],
-                              external_systems=[], has_oidc_or_ingress=False, modules_for_components=[])
+                              external_systems=[], modules_for_components=[])
     svg = render_c4_svg(next(d for d in specs if d.level == "container"))
     colors = set(re.findall(r'(?:fill|stroke)="([^"]+)"', svg)) - {"none"}
     # Toute couleur passe par une variable : le mode sombre peut la changer.

@@ -1112,7 +1112,7 @@ def build_draft_spec_data(
     if len(live) > 20:
         in_scope_list.append(count(len(live) - 20, "autre application", "autres applications"))
     shown_ids = {id(a) for a in live}
-    for role, one, many in (("library", "bibliothèque interne", "bibliothèques internes"), ("orchestrator", "projet de lancement local", "projets de lancement local"),
+    for role, one, many in (("library", "bibliothèque interne", "bibliothèques internes"), ("orchestrator", "projet d'orchestration Aspire", "projets d'orchestration Aspire"),
                             ("test", "projet de tests", "projets de tests")):
         if mine := [a for a in apps if a.get("role") == role and id(a) not in shown_ids]:
             in_scope_list.append(f"{count(len(mine), one, many)} : {_named(mine, 6)}")

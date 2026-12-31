@@ -40,7 +40,7 @@ from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.heuristics import LEAD_RULES
 
 from .contract_findings import contract_signals
-from .eol_findings import eol_signals, std034_status
+from .eol_findings import eol_signals, std034_status, unfixed_versions
 from .evidence import verify_source_slice
 from .kafka_findings import kafka_flow_signals
 from .remediation_guide import GENERIC_FIX, GENERIC_IMPACT, acceptance, guide_for, recommendation
@@ -513,7 +513,7 @@ def pre_evaluate(
                 origin="deterministic",
             )
             strengths.append("Aucune dépendance circulaire entre modules ni entre packages (algorithme de Tarjan).")
-        elif entry.req_id == "STD-034" and (eol_status := std034_status(eol_assessment)):
+        elif entry.req_id == "STD-034" and (eol_status := std034_status(eol_assessment, unfixed_versions(source_root))):
             status, justification = eol_status
             data.update(
                 status=status,

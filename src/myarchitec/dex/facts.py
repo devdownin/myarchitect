@@ -16,7 +16,7 @@ from myarchitec.common.french import JOB_FR, ROLE_FR
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.repo_mcp.helm_render import chart_releases, is_subchart
-from myarchitec.dat.runtime_topology import _dict, _documents, _list, build_runtime_topology
+from myarchitec.dat.runtime_topology import DEV_PLATFORMS, _dict, _documents, _list, build_runtime_topology
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.db_access import is_test_path, split_declared
 from myarchitec.repo_mcp.eol import EOL_CATALOG_DATE, classify
@@ -24,7 +24,9 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.repo_mcp.metrics import extract_metrics
 from myarchitec.repo_mcp.purpose import read_purpose
-from myarchitec.repo_mcp.service_links import extract_service_links
+from myarchitec.repo_mcp.aspire import databases, read_app_host
+from myarchitec.repo_mcp.csharp_env import development_only
+from myarchitec.repo_mcp.block_links import extract_block_links, named_root
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.support_table import JAVA_PRODUCTS, build_support_table
 from myarchitec.repo_mcp.topology import NOT_DEPLOYED_ROLES, discover_project_topology
@@ -41,6 +43,8 @@ _CONFIG_RE = re.compile(r"^(?:application|bootstrap)(?:-[\w.-]+)?\.(?:ya?ml|prop
 _SETTINGS_RE = re.compile(r"^appsettings(?:\.(?!Development)[\w-]+)?\.json$", re.I)
 _PLACEHOLDER_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::([^${}]*))?\}")
 _HEALTH_RE = re.compile(r"\.MapHealthChecks\(\s*\"([^\"]+)\"")
+# Un Compose lance un poste ; un AppHost Aspire n'est pas un manifeste : ses charges n'ont ni sonde ni instance à lire ici.
+_NOT_MANIFESTS = frozenset({"compose", "aspire", "aspire-local"})
 _NON_PROD = frozenset({"dev", "local", "test", "ci", "int", "demo"})
 _PROBES = {"startupProbe": "démarrage", "readinessProbe": "disponibilité", "livenessProbe": "vivacité"}
 
@@ -247,6 +251,17 @@ def _stores(root: Path, inv: dict[str, Any], apps: Sequence[dict[str, Any]], kin
     return out
 
 
+def _named_stores(rows: list[dict[str, Any]], host: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Une base que l'AppHost nomme porte son nom : quatre bases sur un serveur ne sont pas une seule base commune."""
+    declared = databases(host) if host else []
+    said = {(u, d["engine"]) for d in declared for u in d["users"]}
+    out = [r for r in rows if (r["service"], r["name"]) not in said]
+    for d in declared:
+        name = d["engine"] if str(d["engine"]).casefold() == str(d["name"]).casefold() else f"{d['name']} ({d['engine']})"
+        out += [{"service": u, "name": name, "engine": d["engine"], "evidence": f"{host['path']}:{d['line']}"} for u in d["users"]] if host else []
+    return out
+
+
 def _with_run_java(rows: list[dict[str, Any]], root: Path, extra_excludes: Sequence[str]) -> list[dict[str, Any]]:
     """L'exploitation a besoin du Java de l'image livrée, pas de celui que vise la compilation."""
     image = next((r for r in build_support_table(root, extra_excludes) if r["product"] in JAVA_PRODUCTS and r["note"].startswith("code compilé pour Java")), None)
@@ -281,10 +296,10 @@ def collect_facts(source_path: str | Path, ref: str | None = None, extra_exclude
     with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
         return {"project_name": infer_project_name(source, fallback=root.name),
                 "source": {"location": source.location, "branch": source.branch, "tag": source.tag, "commit": source.commit},
-                **_collect(root, extra_excludes)}
+                **_collect(root, extra_excludes, infer_project_name(source, fallback=root.name))}
 
 
-def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
+def _collect(root: Path, extra_excludes: Sequence[str], project: str) -> dict[str, Any]:
     root = root.resolve()
     inv = collect_repository_inventory(root, extra_excludes=extra_excludes, include_git_hotspots=False)
     topo, _diagrams = build_runtime_topology(root)
@@ -293,9 +308,10 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
     files = [(rel, f) for f in iter_audit_files(root, extra_excludes=extra_excludes)
              if not is_test_path(rel := f.relative_to(root).as_posix())]
 
-    apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
+    apps = named_root(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], project)
+    host = read_app_host(root, apps, extra_excludes)
     every = topo.workloads if topo else []
-    deployed = [w for w in every if w.platform != "compose"]
+    deployed = [w for w in every if w.platform not in _NOT_MANIFESTS]
     details, env_params = _manifest_details(root, deployed)
     workloads: dict[tuple[str, str | None], dict[str, Any]] = {}
     for w in deployed:
@@ -314,7 +330,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
                 for a in extract_metrics(root, extra_excludes=extra_excludes)["applications"]]
     runtimes, others = _runtimes(inv)
 
-    health = [{"path": m[1], "evidence": f"{rel}:{text.count(chr(10), 0, m.start()) + 1}"} for rel, f in files if f.suffix == ".cs"
+    health = [{"path": m[1], "development_only": development_only(text, m.start()), "evidence": f"{rel}:{text.count(chr(10), 0, m.start()) + 1}"} for rel, f in files if f.suffix == ".cs"
               for text in [f.read_text(encoding="utf-8", errors="replace")] for m in _HEALTH_RE.finditer(text)]
     actuator = next((d["module"] for d in inv["dependencies"] if "spring-boot-starter-actuator" in str(d.get("artifact_id") or d.get("name"))), None)
     if actuator:
@@ -322,7 +338,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
             (m["path"] for m in [*inv["modules"]["maven"], *inv["modules"]["gradle"]] if m.get("name") == actuator), "pom.xml")})
 
     literals = []
-    compose = {w.evidence for w in every if w.platform == "compose"}
+    compose = {w.evidence for w in every if w.platform in DEV_PLATFORMS}
     for f in topo.findings if topo else []:
         if f.title.startswith("Secret écrit en clair"):
             literals = [{"evidence": e, "compose": e in compose} for e in f.evidence]
@@ -334,7 +350,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
     exposures = []
     for e in topo.exposures if topo else []:
         key = (e.name, e.kind, e.environment)
-        if e.platform != "compose" and key not in seen:
+        if e.platform not in DEV_PLATFORMS and key not in seen:
             seen.add(key)
             exposures.append(e.model_dump(mode="json"))
     identity = IdentityResolver(root).identity_of(root)
@@ -346,8 +362,9 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
             *_with_run_java(_versions(inv), root, extra_excludes)] + [
             {"technology": c["name"], "version": c["version"], "status": "commercial", "eol_date": None, "evidence_path": c["evidence_files"][0]}
             for c in inv["commercial_components"]],
-        "modules": _modules(inv, apps), "service_stores": _stores(root, inv, apps, "datastores"), "service_brokers": _stores(root, inv, apps, "brokers"),
+        "modules": _modules(inv, apps), "service_stores": _named_stores(_stores(root, inv, apps, "datastores"), host), "service_brokers": _stores(root, inv, apps, "brokers"),
         "migrations": list(migrations.values()), "observed": observed, "workloads": list(workloads.values()), "exposures": exposures,
+        "app_host": {"path": host["path"], "hosting": host["hosting"], "resources": len(host["resources"])} if host else None,
         "compose": sorted({w.name for w in every if w.platform == "compose"}),
         "datastores": [{"name": d["name"], "evidence": min(files_, key=_own_file)} for d in inv["datastores"]
                        if (files_ := [f for f in d["evidence_files"] if not is_test_path(f) and not f.startswith(".")
@@ -356,7 +373,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> dict[str, Any]:
                     if (files_ := [f for f in b["evidence_files"] if not is_test_path(f) and not f.startswith(".")])],
         "topics": [{"service": e["service"], "topic": e["topic"], "kind": e["kind"], "groups": e.get("groups") or [], "evidence": e["sites"][0]}
                    for e in kafka["edges"] if e["kind"] in ("produces", "consumes") and e.get("sites")],
-        "service_links": extract_service_links(root, apps, extra_excludes), "charts": topo.unrendered_charts if topo else [],
+        "service_links": extract_block_links(root, apps, extra_excludes), "charts": topo.unrendered_charts if topo else [],
         "jobs": jobs, "health": health, "parameters": _merge_parameters([*params, *env_params]),
         "pipelines": inv["ci_cd"], "deployment_files": prod_files, "network_policies": topo.network_policies if topo else [],
         "literal_secrets": literals, "limits": [*limits, *(topo.limits if topo else [])],

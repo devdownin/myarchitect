@@ -37,6 +37,14 @@ def _inside(item: dict[str, Any], path: str) -> bool:
     return path in ("", ".") or str(item.get("path") or "").startswith(path.rstrip("/") + "/")
 
 
+def exchanges(paths: Sequence[str], surfaces: dict[str, Any], nested: Sequence[str] = ()) -> str:
+    """``Publie``, ``Consomme``, les deux, ou ``""`` quand aucun message n'est lu : le sens n'est alors pas supposé."""
+    kinds = [e.get("kind") for e in surfaces.get("messaging_and_events") or [] if any(_inside(e, p) for p in paths) and not any(_inside(e, n) for n in nested)]
+    said = ["Publie"] if any(k in (PRODUCER_KIND, "kafka_producer") for k in kinds) else []
+    said += ["Consomme"] if any(k not in _NOT_RECEIVED for k in kinds) else []
+    return " / ".join(said)
+
+
 def block_role(paths: Sequence[str], surfaces: dict[str, Any], entities: Sequence[dict[str, Any]], *,
                calls: Sequence[str] = (), brokers: Sequence[str] = (), nested: Sequence[str] = ()) -> str:
     """Une phrase de faits comptés. Le rôle métier, lui, se lit ou se déclare : il n'est pas deviné ici.

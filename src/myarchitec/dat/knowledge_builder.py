@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -21,23 +22,25 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
+from myarchitec.repo_mcp.aspire import databases as aspire_databases, read_app_host
+from myarchitec.repo_mcp.block_links import DIRECTORY_NAMES, extract_block_links, named_root
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.conformity import delivery_proofs
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import split_declared
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.external_hosts import external_hosts
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow, kafka_client_tables
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
-from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.support_table import build_support_table
 from myarchitec.repo_mcp.topology import NOT_DEPLOYED_ROLES, discover_project_topology
 
-from .block_facts import LANGUAGES, block_role, block_technology
+from .block_facts import LANGUAGES, block_role, block_technology, exchanges
 from .c4_builder import build_c4_diagrams
 from .code_reading import (
     chapter_readings,
@@ -51,6 +54,7 @@ from .code_reading import (
     strategy_facts,
     suggested_answers,
 )
+from .declared_views import compose_links, disabled_engines, entrance, identity_provider, neighbours, undeployed
 from .documented_c4 import documented_diagrams
 from .models import (
     DAT_GENERATOR_NAME,
@@ -93,7 +97,7 @@ from .octopus import (
     load_deployment_snapshot,
     resolve_component_mapping,
 )
-from .runtime_topology import build_runtime_topology
+from .runtime_topology import DEV_PLATFORMS, build_runtime_topology
 
 
 def _now_iso() -> str:
@@ -251,6 +255,10 @@ def _declared_open(root: Path) -> dict[str, str] | None:
     return None
 
 
+def _names(names: Sequence[str]) -> str:
+    return ", ".join(f"`{n}`" for n in dict.fromkeys(names))
+
+
 def _build_security_posture(
     heuristics: dict[str, Any],
     context_sig: dict[str, Any],
@@ -260,13 +268,16 @@ def _build_security_posture(
     runtime: RuntimeTopology | None = None,
     declared_open: dict[str, str] | None = None,
     delivery: tuple[list[Any], list[Any]] = ([], []),
+    token_links: Sequence[dict[str, Any]] = (),
 ) -> SecurityPosture:
     """``declared_open`` : la phrase de la documentation qui dit que l'application n'authentifie pas (``quote``, ``ref``)."""
-    workloads = [w for w in runtime.workloads if w.platform != "compose"] if runtime else []
+    workloads = [w for w in runtime.workloads if w.platform not in DEV_PLATFORMS] if runtime else []
     accounts = sorted({w.service_account for w in workloads if w.service_account})
     with_secrets = [w for w in workloads if w.secrets]
     exposed = [e for e in runtime.exposures if e.external] if runtime else []
-    with_tls = [e for e in exposed if e.tls]
+    # Un AppHost ouvre une ressource sans dire où TLS est terminé : il ne répond pas à la question.
+    judged = [e for e in exposed if e.platform not in ("aspire", "aspire-local")]
+    with_tls = [e for e in judged if e.tls]
     policies = runtime.network_policies if runtime else []
     hits = heuristics.get("heuristics", [])
     by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
@@ -354,9 +365,12 @@ def _build_security_posture(
         ),
         _axis(
             "Authentification interservices",
-            "Mode d'authentification interservices (mTLS, client credentials, API key) non prouvé par le code seul.",
-            FactQualification.UNKNOWN,
-            ConfidenceLevel.NONE,
+            f"{_names([str(x['source']) for x in token_links])} {'reçoivent' if len({x['source'] for x in token_links}) > 1 else 'reçoit'} l'adresse de "
+            f"{_names([str(x['target']) for x in token_links])}, qui délivre les jetons. Les appels qui exigent un jeton sont à confirmer." if token_links
+            else "Mode d'authentification interservices (mTLS, client credentials, API key) non prouvé par le code seul.",
+            FactQualification.INFERRED if token_links else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if token_links else ConfidenceLevel.NONE,
+            refs=list(dict.fromkeys(f"{x['path']}:{x['line']}" for x in token_links))[:5],
             gaps=["Préciser le mécanisme d'authentification entre microservices et vers les systèmes externes."],
         ),
         _axis(
@@ -396,17 +410,17 @@ def _build_security_posture(
         ),
         _axis(
             "Chiffrement au repos et en transit",
-            f"TLS déclaré sur {len(with_tls)} exposition(s) externe(s) sur {len(exposed)} ; chiffrement au repos non vérifiable ici." if exposed
+            f"TLS déclaré sur {len(with_tls)} exposition(s) externe(s) sur {len(judged)} ; chiffrement au repos non vérifiable ici." if judged
             else "Indices TLS/HTTPS détectés en transit ; chiffrement au repos non vérifiable par analyse statique." if has_tls
             else "Chiffrement en transit et au repos non prouvé.",
-            FactQualification.DECLARED if exposed else FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
-            ConfidenceLevel.MEDIUM if exposed else ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
-            refs=[e.evidence for e in exposed][:5],
+            FactQualification.DECLARED if judged else FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if judged else ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            refs=[e.evidence for e in judged][:5],
             gaps=["Confirmer TLS 1.2+/1.3 sur tous les flux et le chiffrement au repos des stockages."],
         ),
         _axis(
             "Exposition réseau & segmentation",
-            f"Exposé hors du cluster : {', '.join(f'{e.name} ({e.kind})' for e in exposed[:6]) or 'rien de déclaré'} ; "
+            f"{'Exposé hors du cluster' if judged or not exposed else 'Ouvert par AppHost Aspire'} : {', '.join(f'{e.name} ({e.kind})' for e in exposed[:6]) or 'rien de déclaré'} ; "
             f"{len(policies)} NetworkPolicy déclarée(s)." if exposed or policies
             else "Exposition réseau et règles de filtrage non déclarées dans le dépôt.",
             FactQualification.DECLARED if exposed or policies else FactQualification.UNKNOWN,
@@ -562,7 +576,7 @@ def _build_quality_dex_posture(
 
 
 # Un nom de répertoire de sources n'est pas un composant.
-_DIRECTORY_NAMES = frozenset({"src", "app", "source", "sources", "main", "code", "."})
+_DIRECTORY_NAMES = DIRECTORY_NAMES
 
 
 def _library_uses(apps: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, list[str]]:
@@ -1036,6 +1050,7 @@ def build_architecture_knowledge(
             c for c in (topo.get("components") or topo.get("applications") or [])
             if isinstance(c, dict)
         ]
+        topo_apps = named_root(root, topo_apps, infer_project_name(source_desc, fallback=root.name))
         # Compléter les modules C4 Niveau 3 avec les sous-projets non-tests si l'inventaire n'a pas déjà >= 2 modules
         if len(modules) < 2:
             for app in topo_apps:
@@ -1054,14 +1069,18 @@ def build_architecture_knowledge(
             or topo_apps
         )
 
-        service_links = extract_service_links(root, selected_comps)
+        service_links = extract_block_links(root, topo_apps)
+        app_host = read_app_host(root, topo_apps)
         uses = _library_uses(topo_apps, deps_graph)
         raw_containers: list[ContainerBlock] = []
+        ways: list[str] = []
         for comp in selected_comps[:14]:
             cname = str(comp.get("name") or comp.get("id") or resolved_cid)
             if len(selected_comps) == 1 and cname.lower() in _DIRECTORY_NAMES:
                 cname = resolved_cid
             cpath = str(comp.get("path") or ".")
+            inner = [p for c in selected_comps if (p := str(c.get("path") or ".")) != cpath and _nested_in(p, cpath)]
+            ways.append(exchanges([cpath, *uses.get(cname, [])], _surf_all, inner))
             raw_containers.append(
                 ContainerBlock(
                     name=cname,
@@ -1072,11 +1091,19 @@ def build_architecture_knowledge(
                     responsibility=block_role([cpath, *uses.get(cname, [])], _surf_all, entities,
                                               calls=[str(x["target"]) for x in service_links if x["source"] == cname],
                                               brokers=[_broker_name(str(b)) for b in comp.get("brokers") or []],
-                                              nested=[p for c in selected_comps if (p := str(c.get("path") or ".")) != cpath and _nested_in(p, cpath)]),
+                                              nested=inner),
                     qualification=FactQualification.DECLARED if identity_declared else FactQualification.INFERRED,
                     evidence_refs=[f"{cpath}"] if cpath else [],
                 )
             )
+        described = [{"name": c.name, "kind": c.kind, "path": str(comp.get("path") or ".")} for c, comp in zip(raw_containers, selected_comps[:14], strict=True)]
+        for gate, row in (app_host["resources"] if app_host else {}).items():
+            if row["kind"] == "gateway" and not row["optional"]:
+                relayed = [str(x["target"]) for x in service_links if x["source"] == gate]
+                raw_containers.append(ContainerBlock(
+                    name=gate, kind="passerelle", technology=row["engine"],
+                    responsibility=(f"Relaie vers {', '.join(relayed)}" if relayed else "Passerelle") + f". Déclarée dans l'AppHost, sans projet (`{app_host['path']}:{row['line']}`).",
+                    qualification=FactQualification.DECLARED, evidence_refs=[f"{app_host['path']}:{row['line']}"]))
         if not raw_containers:
             raw_containers.append(
                 ContainerBlock(
@@ -1133,12 +1160,17 @@ def build_architecture_knowledge(
                 _add_ds(label)
 
         # Un cluster qui déploie un moteur relationnel tranche entre ceux que le code sait utiliser.
-        deployed = {engine for w in (runtime.workloads if runtime else []) if w.platform != "compose" for i in w.images
+        deployed = {engine for w in (runtime.workloads if runtime else []) if w.platform not in DEV_PLATFORMS for i in w.images
                     for token, engine in (("postgres", "PostgreSQL"), ("mysql", "MySQL"), ("mariadb", "MySQL"),
                                           ("mssql", "SQL Server"), ("oracle", "Oracle DB")) if token in i.lower()}
         if deployed & set(datastores):
             relational = {"PostgreSQL", "MySQL", "SQL Server", "Oracle DB", "H2"}
             datastores = [d for d in datastores if d not in relational or d in deployed]
+
+        # Un AppHost nomme les bases : cinq services sur un moteur ne partagent pas une base pour autant.
+        named_bases = aspire_databases(app_host) if app_host else []
+        engines = [*datastores, *(b["engine"] for b in named_bases if b["engine"] not in datastores)]
+        datastores = [d for d in datastores if d not in {b["engine"] for b in named_bases}]
 
         brokers: list[str] = []
 
@@ -1174,8 +1206,27 @@ def build_architecture_knowledge(
                 if topic:
                     external_links.append((f"Topic {topic}", "Kafka", "INFERRED"))
 
-        ctx_dump = json.dumps(ctx_sig, ensure_ascii=False).lower()
-        has_oidc_or_ingress = any(k in dep_names_low or k in ctx_dump for k in ("oidc", "oauth", "keycloak", "ingress"))
+        hosts, deps = external_hosts(root), [d for d in inv.get("dependencies") or [] if isinstance(d, dict)]
+        issuer, provider = identity_provider(service_links, hosts, deps, runtime)
+        found, found_callers = neighbours(hosts, deps, described or [{"name": raw_containers[0].name, "path": "."}],
+                                          [*(x.name for x in read_externals), *datastores, *brokers])
+        operated = {str(b) for w in (runtime.workloads if runtime else []) if w.platform not in DEV_PLATFORMS and w.role == "broker" for b in (_broker_name(w.images[0]), _broker_name(w.name))}
+        context_notes = []
+        if issuer:
+            context_notes.append(f"L'identité est gérée dans le périmètre, par `{issuer}` : aucun fournisseur tiers n'est lu.")
+        if not entrance(runtime):
+            open_ = [e.name for e in runtime.exposures if e.external and e.platform == "aspire"] if runtime else []
+            context_notes.append(f"L'AppHost Aspire ouvre {', '.join(f'`{n}`' for n in open_)} à l'extérieur ; ce qui les protège (pare-feu, proxy) n'est pas dans le dépôt." if open_
+                                 else "Aucun point d'entrée réseau (Ingress, passerelle externe) n'est déclaré dans le dépôt.")
+        gone, off = undeployed(runtime, described), disabled_engines(root)
+        container_notes = []
+        if gone:
+            container_notes.append(f"Ce schéma est celui du code. {gone['where'][0].upper()}{gone['where'][1:]} ne lance pas {', '.join(f'`{n}`' for n in gone['names'])} (`{gone['evidence']}`)"
+                                   + (" ; Docker Compose les lance" + ("." if gone["compose"] == gone["names"] else f" en partie : {', '.join(f'`{n}`' for n in gone['compose'])}.") if gone["compose"] else "."))
+        off = {e: ref for e, ref in off.items() if e in datastores}
+        container_notes += [f"La charte Helm coupe {e} par défaut (`{ref}`) : les blocs qui s'y relient utilisent alors une autre base." for e, ref in off.items()]
+        if gone or off:
+            container_notes.append("Ces éléments et leurs liens sont dessinés en pointillés.")
 
         libraries = [root / str(c.get("path") or ".") for c in topo_apps if str(c.get("role") or "") == "library"]
 
@@ -1188,6 +1239,7 @@ def build_architecture_knowledge(
 
         roles = {str(c.get("name")): str(c.get("role") or "") for c in topo_apps}
         topics = kafka.get("topics") or []
+        drawn_links = [*service_links, *compose_links(runtime, described, {(str(x["source"]), str(x["target"])) for x in service_links})]
         c4_diagrams = build_c4_diagrams(
             component_id=resolved_cid,
             component_name=resolved_cid,
@@ -1196,15 +1248,21 @@ def build_architecture_knowledge(
             containers=[
                 {"name": c.name, "technology": c.technology or "Service", "status": c.qualification.value,
                  "datastores": [ds_norm_map.get(str(d).strip().lower(), str(d).strip()) for d in stores],
-                 "brokers": [_broker_name(str(b)) for b in used.get("brokers") or []]}
-                for c, used, stores in zip(raw_containers, selected_comps[:14] or [{}], reached, strict=False)
-            ],
-            service_links=service_links,
+                 "brokers": [_broker_name(str(b)) for b in used.get("brokers") or []], "exchanges": way}
+                for c, used, stores, way in zip(raw_containers, selected_comps[:14] or [{}], reached, ways or [""], strict=False)
+            ] + [{"name": c.name, "technology": c.technology, "status": c.qualification.value} for c in raw_containers if c.kind == "passerelle"],
+            service_links=drawn_links,
+            databases=named_bases,
+            absent={*gone.get("names", []), *off},
             datastores=datastores,
             brokers=brokers,
-            external_systems=external_links + [(x.name, "Système tiers", "INFERRED") for x in read_externals if x.name not in {*datastores, *brokers}],
-            external_callers={x.name: x.callers for x in read_externals},
-            has_oidc_or_ingress=has_oidc_or_ingress,
+            external_systems=external_links + [(x.name, "Système tiers", "INFERRED") for x in read_externals if x.name not in {*engines, *brokers}] + found,
+            external_callers={**found_callers, **{x.name: x.callers for x in read_externals}},
+            ingress=entrance(runtime),
+            identity_provider=provider,
+            shared_brokers=[b for b in brokers if b not in operated],
+            context_notes=context_notes,
+            container_notes=container_notes,
             modules_for_components=[m for m in modules if m.lower() not in _DIRECTORY_NAMES and m != resolved_cid and roles.get(m) != "orchestrator"],
             module_links=[(str(e["from"]), str(e["to"])) for e in (deps_graph.get("module_graph") or {}).get("edges") or []],
         ) + runtime_diagrams
@@ -1328,7 +1386,7 @@ def build_architecture_knowledge(
         ]
 
         security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime, declared_open=declared_open,
-                                           delivery=delivery)
+                                           delivery=delivery, token_links=[x for x in service_links if x.get("auth")])
         quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
 
         mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"

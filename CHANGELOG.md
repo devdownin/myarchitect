@@ -8,6 +8,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **Schémas : l'AppHost .NET Aspire est lu.** Le DAT, le DEX et le DAA y trouvent les bases nommées et qui s'en sert, la passerelle YARP, les points d'accès externes et la plateforme visée (Azure Container Apps, par exemple).
+- **Schémas : liens gRPC, liens de l'AppHost et écran servi par son application**, les mêmes dans chaque document. Sans hôte écrit dans le code, ces liens manquaient.
+- **Schémas : l'écart entre le code et la charte Helm est montré.** Un bloc ou une base que les valeurs par défaut ne lancent pas est dessiné en pointillés, avec la ligne qui le dit.
 - **Mission IA : un agent pilote l'audit et les documents.** `myarchitec analyze --ai` confie à Claude Code, ou à Argos Supervisor (`--ai argos`), la lecture du code, la relecture de l'audit et le récit. Argos Architect donne chaque étape (`start_mission`, `next_mission_step`, `submit_mission_step`), contrôle les réponses, compte le coût et reprend après un arrêt. Budget par défaut : 5 dollars. `ai: false` dans `myarchitec.yml` l'interdit. Voir `docs/mission-ia.md`.
 - **Preuve trouvée par un LLM pour une exigence** (`evidence_found`) : le statut reste proposé, avec sa citation, jusqu'à ce qu'une personne tranche.
 - **Chaque risque signalé par l'IA est contre-vérifié.** Un modèle, un autre si possible (`--ai-challenger`), tente de le réfuter. Réfuté avec une citation exacte, le risque quitte les documents et reste listé avec sa raison dans `mission.md` ; dans le doute, il reste. Une personne peut le remettre (`notes --validate`). Le jeu d'essai mesure cette étape (`--challenge`).
@@ -66,6 +69,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Paramétrage des clients Kafka** : une même liste de valeurs par défaut n'est écrite qu'une fois.
 
 ### Corrigé
+- **DAT : la boîte « Passerelle Ingress / IdP OIDC » n'est plus dessinée d'office.** Un point d'entrée ou un fournisseur d'identité figure au schéma seulement s'il est lu dans le dépôt.
+- **Contrôle de santé : une route servie sous `IsDevelopment()` ne compte plus.** Le DEX et le DAA disent « en développement seulement », et le DAA propose de la servir en production.
+- **Ordre des étapes d'un cas d'usage.** Les appels suivent l'ordre d'exécution : une commande MediatR enveloppée passe par le traitement de l'enveloppe avant le sien.
+- **STD-034 n'est plus « conforme » quand une base ou un composant n'a pas de version fixée** ; il est nommé.
+- **Audit, schéma des conteneurs :** le POM parent, l'AppHost et un pilote de base laissé sans usage ne sont plus dessinés comme des utilisateurs de la base.
+- **Preuves décalées d'une ou deux lignes** pour des appels précédés d'un commentaire.
+- **Application rangée à la racine d'un dépôt cloné dans `src` :** elle porte le nom du projet dans tous les documents.
 - **Mission IA : un sujet accepté au second essai n'est plus listé « mis de côté »** dans `mission.md`.
 - **Mission IA : une réponse coupée par la limite de sortie du modèle** fait revenir les mêmes sujets par plus petits lots, sans user d'essai, et sa consommation est comptée.
 - **Kafka : des producteurs et des consommateurs manquaient au graphe sans être signalés.** Sont lus maintenant : `@KafkaListener` posé sur une classe ou par partitions, en-tête `KafkaHeaders.TOPIC`, topic par défaut, `StreamBridge`, constantes de Kafka Streams, `global using Confluent.Kafka`, champs et variables C#, collections `["a", "b"]`, variables Python. La clé de configuration n'a plus besoin de contenir « topic », et une valeur de profil ne rend plus le nom ambigu. Un binding RabbitMQ n'est plus pris pour un topic.

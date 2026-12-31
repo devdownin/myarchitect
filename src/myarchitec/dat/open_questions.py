@@ -7,6 +7,7 @@ from myarchitec.repo_mcp.frontend import COMMERCIAL
 from myarchitec.repo_mcp.support_table import support_name
 
 from .code_reading import proof
+from .runtime_topology import DEV_PLATFORMS
 from .models import (
     AnsweredQuestion,
     ArchitectureKnowledgeModel,
@@ -40,7 +41,7 @@ _SECURITY = {
 def build_open_questions(model: ArchitectureKnowledgeModel) -> list[OpenQuestion]:
     q: list[tuple[str, str, str, str]] = []
     runtime = model.runtime
-    clustered = [w for w in runtime.workloads if w.platform != "compose"] if runtime else []
+    clustered = [w for w in runtime.workloads if w.platform not in DEV_PLATFORMS] if runtime else []
     if model.deployment is None:
         if not clustered:
             q.append(("exploitation.deploiement", "Où l'application est-elle déployée, et par quel outil ?", "Exploitation",
@@ -52,7 +53,8 @@ def build_open_questions(model: ArchitectureKnowledgeModel) -> list[OpenQuestion
             if not any(w.environment for w in clustered):
                 q.append(("exploitation.environnements", "Qu'est-ce qui change d'un environnement à l'autre ?", "Exploitation",
                           "Les manifestes ne distinguent aucun environnement."))
-    engines = [e.name for d in model.c4_diagrams if d.level == "container" for e in d.elements if e.kind == "database"]
+    # Une base nommée dit son moteur dans sa technologie.
+    engines = list(dict.fromkeys(e.name if e.technology == "Stockage" else str(e.technology) for d in model.c4_diagrams if d.level == "container" for e in d.elements if e.kind == "database"))
     if len(engines) > 1 and "H2" in engines or len(set(engines) & {"PostgreSQL", "MySQL", "SQL Server", "Oracle DB"}) > 1:
         q.append(("donnees.moteur", f"Quel moteur de base sert en production, parmi {', '.join(engines)} ?", "Exploitation",
                   "Le code sait en utiliser plusieurs."))
@@ -62,7 +64,8 @@ def build_open_questions(model: ArchitectureKnowledgeModel) -> list[OpenQuestion
     for ax in model.security.axes:
         if ax.qualification == FactQualification.UNKNOWN and ax.axis in _SECURITY:
             topic, question, who = _SECURITY[ax.axis]
-            q.append((topic, question, who, "Le dépôt n'en dit rien."))
+            read = topic == "acces.roles" and any(a.axis == "Authentification & autorisation" and a.qualification == FactQualification.INFERRED for a in model.security.axes)
+            q.append((topic, question, who, "Une authentification est lue dans le code, mais aucun rôle." if read else "Le dépôt n'en dit rien."))
     if not model.quality_dex.declared_objectives:
         q.append(("exploitation.objectifs", "Quels objectifs de disponibilité et de temps de réponse sont attendus ?", "Responsable applicatif",
                   "Aucun objectif n'est déclaré ; un réglage technique n'en est pas un."))

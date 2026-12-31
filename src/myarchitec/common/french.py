@@ -8,7 +8,7 @@ import re
 ROLE_FR = {
     "app": "application", "application": "application", "backend": "application serveur", "frontend": "interface web", "service": "service",
     "microservice": "service", "module": "module", "component": "composant", "library": "bibliothèque", "test": "tests",
-    "orchestrator": "lancement local (Aspire)",
+    "orchestrator": "orchestration (AppHost Aspire)",
 }
 TOPOLOGY_FR = {
     "monorepo": "un dépôt, plusieurs applications", "single_repo_local": "un dépôt, une application",

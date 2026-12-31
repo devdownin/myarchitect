@@ -1357,11 +1357,14 @@ _MEDIATOR_HANDLER_RE = re.compile(r"\bI(?:Request|Command|Query|Notification)Han
 _MEDIATOR_SEND_RE = re.compile(r"\.\s*(?:Send|SendAsync|Publish)\s*(?:<[^()]*>)?\s*\(")
 
 
-def _mediator_targets(graph: Any) -> dict[str, list[tuple[str, int]]]:
+def _mediator_targets(graph: Any) -> tuple[dict[str, list[tuple[str, int]]], dict[tuple[str, str], list[tuple[str, int]]]]:
     """``mediator.Send(new CreateOrderCommand(…))`` va au ``Handle`` de cette commande.
 
     Le compilateur ne relie pas les deux : c'est le type de la commande qui choisit le traitement. Seul un type cité
     dans la méthode qui envoie, et traité par une seule classe du dépôt, est suivi.
+
+    Le second résultat, ``{(émetteur, enveloppe): [(traitement, ligne)]}``, dit la commande qu'une enveloppe porte :
+    ``new IdentifiedCommand<CreateOrderCommand, bool>(…)`` va au traitement de l'enveloppe, qui envoie la commande à son tour.
     """
     handlers: dict[str, set[str]] = {}
     for parsed in graph.files.values():
@@ -1374,16 +1377,26 @@ def _mediator_targets(graph: Any) -> dict[str, list[tuple[str, int]]]:
                     handlers.setdefault(request, set()).add(target)
     single = {request: next(iter(found)) for request, found in handlers.items() if len(found) == 1}
     out: dict[str, list[tuple[str, int]]] = {}
+    wrapped: dict[tuple[str, str], list[tuple[str, int]]] = {}
+    sends = {m.key: m.node.start_point[0] + 1 + body[: at.start()].count("\n") for parsed in graph.files.values() if single and parsed.ctx.lang == "csharp"
+             for m in parsed.members if m.key in set(single.values()) and (at := _MEDIATOR_SEND_RE.search(body := _node_text(m.node, m.src)))}
     for parsed in graph.files.values() if single else ():
         for member in parsed.members if parsed.ctx.lang == "csharp" else ():
             body = _node_text(member.node, member.src)
             if not (sent := _MEDIATOR_SEND_RE.search(body)):
                 continue
             line = member.node.start_point[0] + 1 + body[: sent.start()].count("\n")
-            found = [(single[w], line) for w in dict.fromkeys(re.findall(r"\b[A-Z]\w+", body)) if w in single and single[w] != member.key]
+            inside: set[str] = set()
+            for wrapper, args in re.findall(r"\bnew\s+(?:\w+\.)*(\w+)\s*<([^<>()]+)>\s*\(", body):
+                target = single.get(wrapper)
+                if target in sends and target != member.key:
+                    carried = [w for w in re.findall(r"\w+", args) if w in single and single[w] not in (target, member.key)]
+                    inside |= set(carried)
+                    wrapped.setdefault((member.key, target), []).extend((single[w], sends[target]) for w in carried)
+            found = [(single[w], line) for w in dict.fromkeys(re.findall(r"\b[A-Z]\w+", body)) if w in single and single[w] != member.key and w not in inside]
             if found and member.key in graph.symbol_loc:
                 out.setdefault(member.key, []).extend(found)
-    return out
+    return out, wrapped
 
 
 # `interface VetRepository extends JpaRepository<Vet, Integer>`
@@ -1464,6 +1477,13 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
             if edge.kind == "call":
                 by_source.setdefault(edge.source, []).append((edge.line, target))
                 sites.setdefault(edge.source, []).append((edge.file, edge.line, target))
+    direct, wrapped = _mediator_targets(graph)
+    envelopes = {key for _source, key in wrapped}
+    for source, targets in direct.items():
+        if source in envelopes:  # l'enveloppe envoie ce qu'on lui confie, pas les commandes qu'elle cite
+            continue
+        by_source.setdefault(source, []).extend((ln, t) for t, ln in targets)
+        sites.setdefault(source, []).extend((graph.symbol_loc[source][0], ln, t) for t, ln in targets)
     forward = {src: list(dict.fromkeys(t for _ln, t in sorted(pairs))) for src, pairs in by_source.items()}
     spans_by_path = {path: [sp for sp in parsed.spans if sp.kind == "method"] for path, parsed in graph.files.items()}
     type_spans = {path: [sp for sp in parsed.spans if sp.kind == "type"] for path, parsed in graph.files.items()}
@@ -1509,10 +1529,25 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
         owner, _, name = key.partition("#")
         return f"{owner.rsplit('.', 1)[-1]}.{name}"
 
+    def carried_by(source: str, key: str) -> list[str]:
+        """Appels de ``key`` quand ``source`` lui confie une commande : celle-ci prend sa place, à la ligne où l'enveloppe l'envoie."""
+        pairs = [*by_source.get(key, []), *((ln, t) for t, ln in wrapped[source, key])]
+        return list(dict.fromkeys(t for _ln, t in sorted(pairs)))
+
+    def in_order(calls: list[dict[str, Any]], roots: Sequence[str]) -> list[dict[str, Any]]:
+        """L'ordre d'exécution lu dans le code : les appels d'une méthode suivent l'appel qui y entre."""
+        children: dict[str, list[dict[str, Any]]] = {}
+        for c in calls:
+            children.setdefault(c["from"], []).append(c)
+        out: list[dict[str, Any]] = []
+        stack = [c for r in reversed(list(dict.fromkeys(roots))) for c in reversed(children.pop(r, []))]
+        while stack:
+            c = stack.pop()
+            out.append(c)
+            stack += reversed(children.pop(c["symbol"], []))
+        return [*out, *(c for c in calls if c not in out)]
+
     data = _EntityUse(graph)
-    for source, targets in _mediator_targets(graph).items():
-        forward[source] = list(dict.fromkeys([*forward.get(source, []), *(t for t, _ln in targets)]))
-        sites.setdefault(source, []).extend((graph.symbol_loc[source][0], ln, t) for t, ln in targets)
 
     items = [it for bucket in ("endpoints", "messaging_and_events", "scheduled_and_async_jobs")
              for it in buckets[bucket] if it.get("kind") in CALL_TRACED_KINDS]
@@ -1521,19 +1556,26 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
         seen = set(starts)
         frontier = list(starts)
         calls: list[dict[str, Any]] = []
-        for depth in range(CALL_DEPTH):
+        entered: dict[str, str] = {}  # méthode -> celle qui l'appelle
+        through = any(source in seen for source, _key in wrapped)  # une enveloppe est un relais : elle ne compte pas comme un niveau
+        for depth in range(CALL_DEPTH + through):
             nxt: list[str] = []
             for key in frontier:
-                for target in forward.get(key, []) if depth else own_targets(item, key):
+                if not depth:
+                    targets = own_targets(item, key)
+                else:
+                    targets = carried_by(entered[key], key) if (entered.get(key, ""), key) in wrapped else forward.get(key, [])
+                for target in targets:
                     if target in seen or target.endswith("#" + CONSTRUCTOR) or target not in graph.symbol_loc:
                         continue
                     seen.add(target)
                     nxt.append(target)
+                    entered[target] = key
                     t_path, t_start, _t_end, _kind = graph.symbol_loc[target]
                     calls.append({"symbol": short(target), "path": t_path, "line": t_start, "from": short(key)})
             frontier = nxt
         if calls:
-            item.setdefault("details", {})["calls"] = calls[:MAX_CALLS]
+            item.setdefault("details", {})["calls"] = in_order(calls[:MAX_CALLS + 3 * through], [short(k) for k in starts])
         if used := data.of(item, starts, seen):
             item.setdefault("details", {})["entities"] = used
 

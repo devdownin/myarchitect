@@ -64,12 +64,19 @@ La section 7 du DAT montre ce que le dépôt demande : charges, images, instance
 | **Kustomize** | Namespace, réplicas et images des surcouches | Correctifs (`patches`) |
 | **Helm** | Charte rendue par l'outil (`helm_render.py`, sans Helm ni réseau) avec `values.yaml`, puis avec chaque `values-<environnement>.yaml` ou `environments/<environnement>/…`, en `INFERRED`. Si un environnement d'exploitation est décrit, lui seul est jugé | Valeurs données au déploiement (`--set`), dépendances absentes du dépôt (`charts/*.tgz` compris), fonctions rares (`genCA`) : nommées dans les limites. Si aucune charge n'est rendue, seules les valeurs sont lues |
 | **Docker Compose** | Services, dépendances, ports, tests de santé. Un cadre par fichier ; les tâches ponctuelles et les outils de construction restent dans le tableau, hors du schéma | Ne prouve pas la production : aucun point d'attention n'en est tiré. Les fichiers `ci`, `test` et `demo` n'ont pas de schéma s'il en existe d'autres |
+| **.NET Aspire** | AppHost lu dans le code (`aspire.py`) : projets, bases nommées et leurs utilisateurs, passerelle YARP, points d'accès externes, plateforme de publication | Instances et sondes « non lues ». Sans plateforme de publication, l'AppHost est traité comme un Compose : un lancement local |
 
 - L'environnement vient du chemin du fichier (`overlays/prod`, `values-staging.yaml`). Les fichiers de test sont ignorés.
 - Une valeur de secret n'est jamais conservée : seuls le nom de la charge et celui de la variable sont cités.
 - Les lignes `UNKNOWN` ne sont plus écrites dans `dat.md`, `dat.docx` et `dat.html`. Elles deviennent des questions avec destinataire (§ 11.3 du DAT) et restent entières dans `dat-knowledge.json`.
 
 ---
+
+### 2.2 Ce que montrent les schémas C4
+
+- **Liens** (`block_links.py`) : adresses du code et de la configuration, clients gRPC typés, liens de l'AppHost, écran servi par son application. Le DAA, le DEX, le DAT et les spécifications lisent la même liste ; un branchement vu dans le seul Docker Compose n'est dessiné que dans le DAT, et le dit.
+- **Voisins** (`declared_views.py`) : point d'entrée réseau, fournisseur d'identité et systèmes tiers ne sont dessinés que s'ils sont lus. Une bibliothèque OIDC sans émetteur donne « Fournisseur d'identité, à nommer », à confirmer.
+- **Écart entre le code et le déploiement** : un bloc ou une base que la charte Helm ne lance pas par défaut reste dessiné, en pointillés, avec une note qui cite la ligne.
 
 ## 3. Commandes CLI (`myarchitec dat`)
 

@@ -253,6 +253,7 @@ class C4DiagramSpec(DatBaseModel):
     syntax_valid: bool = True
     syntax_errors: list[str] = Field(default_factory=list)
     omitted_reason: str | None = None
+    notes: list[str] = Field(default_factory=list)  # ce que le schéma ne montre pas ou montre sous réserve
     source: str | None = None  # `fichier:ligne` d'un schéma écrit par l'équipe
 
 
@@ -267,7 +268,7 @@ class RuntimeWorkload(DatBaseModel):
 
     name: str
     kind: str
-    platform: Literal["kubernetes", "helm", "compose"]
+    platform: Literal["kubernetes", "helm", "compose", "aspire", "aspire-local"]
     environment: str | None = None
     namespace: str | None = None
     role: Literal["application", "database", "broker", "platform"] = "application"
@@ -290,7 +291,7 @@ class RuntimeWorkload(DatBaseModel):
 class RuntimeExposure(DatBaseModel):
     name: str
     kind: str
-    platform: Literal["kubernetes", "helm", "compose"]
+    platform: Literal["kubernetes", "helm", "compose", "aspire", "aspire-local"]
     environment: str | None = None
     namespace: str | None = None
     hosts: list[str] = Field(default_factory=list)
