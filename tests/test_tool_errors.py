@@ -94,3 +94,13 @@ def test_kex_workspace_is_written_in_its_persistent_volume() -> None:
     kex = services["kex-anharness"]
     assert kex["environment"]["KEX_AGENT_WORKSPACE_STORAGE_DIRECTORY"].startswith("/var/lib/kex/")
     assert "kex_agent_state:/var/lib/kex" in kex["volumes"]
+
+
+def test_audit_compose_is_offline_unless_the_online_overlay_is_added() -> None:
+    audit = yaml.safe_load((ROOT / "docker-compose.audit.yml").read_text(encoding="utf-8"))["services"]
+    online = yaml.safe_load((ROOT / "compose" / "audit-online.yml").read_text(encoding="utf-8"))["services"]
+    assert audit["myarchitec-pre-audit"]["network_mode"] == "none"
+    # Racine en lecture seule : sans HOME inscriptible, semgrep s'arrête avant même de chercher ses règles.
+    assert online == {"myarchitec-pre-audit": {"network_mode": "bridge", "environment": {"HOME": "/tmp"}}}
+    for service in audit.values():
+        assert "${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output" in service["volumes"]

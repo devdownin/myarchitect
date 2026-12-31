@@ -287,9 +287,26 @@ jobs:
       - name: Validate Docker Compose manifests
         run: |
           docker compose -f docker-compose.audit.yml config --quiet
+          docker compose -f docker-compose.audit.yml -f compose/audit-online.yml config --quiet
           docker compose -f docker-compose.kex-anharness.yml config --quiet
           OPENROUTER_API_KEY=ci docker compose -f docker-compose.openrouter.yml config --quiet
           REPOWISE_ACCEPT_AGPL_LICENSE=true docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml config --quiet
+
+      - name: Run the online audit overlay (semgrep and trivy need their rules and database)
+        env:
+          MYARCHITEC_IMAGE: myarchitec:ci
+          AUDIT_TARGET: ./tests/fixtures/heuristics-corpus
+          AUDIT_OUTPUT_DIR: ${{ runner.temp }}/myarchitec-ci-online
+        run: |
+          docker compose -f docker-compose.audit.yml -f compose/audit-online.yml up --exit-code-from myarchitec-pre-audit
+          python3 - "$AUDIT_OUTPUT_DIR/audit-results.json" <<'EOF'
+          import json, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          codes = {t["name"]: t.get("exit_code") for t in data["metadata"]["tools_executed"]}
+          assert codes.get("semgrep") == 0 and codes.get("trivy") == 0, f"Scanners connectés en échec : {codes}"
+          print("Codes de sortie :", codes)
+          EOF
 
   docker-publish:
     needs: [version, test-linux, test-windows, docker-validate, reference-facts]

@@ -1,3 +1,9 @@
+# Audit isolé : réseau coupé, dépôt en lecture seule.
+#
+#   AUDIT_TARGET=/chemin/du/depot docker compose -f docker-compose.audit.yml up
+#
+# Sans réseau, semgrep (règles) et trivy (base de vulnérabilités) ne rendent rien : le rapport le dit.
+# Pour les avoir, ajouter la variante connectée : -f compose/audit-online.yml
 services:
   # Sous Linux, Docker crée au nom de root le dossier de sortie qui n'existe pas : Argos Architect (utilisateur
   # `auditor`) ne pouvait rien y écrire. Cette étape le lui donne, puis s'arrête. Un dossier qui appartient
@@ -7,7 +13,7 @@ services:
     user: "0:0"
     network_mode: none
     volumes:
-      - ./audit-output:/audit-output
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -26,9 +32,9 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      # Remplacer ./sample-target par le chemin local du dépôt à auditer (monté en lecture seule)
+      # AUDIT_TARGET : chemin local du dépôt à auditer (monté en lecture seule)
       - ${AUDIT_TARGET:-.}:/target:ro
-      - ./audit-output:/audit-output
+      - ${AUDIT_OUTPUT_DIR:-./audit-output}:/audit-output
     command:
       - pre-audit
       - /target

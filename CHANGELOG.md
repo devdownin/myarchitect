@@ -5,6 +5,16 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
+## [0.10.1] — Non publié
+
+### Ajouté
+- **Audit Docker connecté** : `compose/audit-online.yml` rend le réseau à `docker-compose.audit.yml` pour semgrep et trivy, qui téléchargent leurs règles et leur base. L'audit reste isolé par défaut.
+
+### Corrigé
+- **Sidecar Repowise** : sans `REPOWISE_API_KEY`, il répondait 401 à tous les appels.
+- **`docker-compose.audit.yml`** respecte `AUDIT_OUTPUT_DIR`.
+- **Fichiers d'exemple Kex** (`.env`, `.cmd`) : ils retiraient les outils Argos et Kafka que la pile active par défaut.
+
 ## [0.10.0] — 2026-12-31
 
 ### Ajouté

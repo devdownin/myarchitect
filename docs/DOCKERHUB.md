@@ -86,7 +86,7 @@ docker run --rm --network none \
   compagnonsdudev/myarchitect:latest analyze /workspace --out /audit-output
 ```
 
-Ouvrez ensuite `synthese.html` et `dossier-index.md`. Pour l'audit seul avec les scanners embarqués, remplacez `analyze /workspace --out /audit-output` par `pre-audit /workspace --out /audit-output --allow-exec` *(aussi en une commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml))*.
+Ouvrez ensuite `synthese.html` et `dossier-index.md`. Pour l'audit seul avec les scanners embarqués, remplacez `analyze /workspace --out /audit-output` par `pre-audit /workspace --out /audit-output --allow-exec` *(aussi en une commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml))*. Avec `--network none`, semgrep et trivy ne rendent rien : ils téléchargent leurs règles et leur base.
 
 ### 3. Démarrer le serveur MCP Streamable HTTP (port `8090`)
 
