@@ -135,6 +135,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
+## [0.9.1] — 2026-12-31
+
+Tag posé sur `main` alors que le code annonçait déjà 0.10.0 : le contrôle de version a arrêté la publication de l'image Docker 0.9.1. Le contenu est celui de la section 0.10.0 ci-dessus, sans la sécurité du serveur MCP en HTTP ni le profil `strict-read-only`.
+
+---
+
 ## [0.9.0] — 2026-12-29
 
 ### Ajouté
