@@ -205,7 +205,8 @@ FACTS: dict[str, list[tuple[str, Check]]] = {
             (d.finding("Application sans authentification") or {}).get("severity") in ("high", "critical")
             and "Application sans authentification" in d.synthesis and bool(re.search(r"\| élevée \|[^\n]*Application sans authentification", d.dat))),
         ("10. webapp-ui, timesfm et llama-cpp sont reliés à l'application", lambda d:
-            {("webapp-ui", "kafkaexplorer"), ("kafkaexplorer", "timesfm"), ("kafkaexplorer", "llama-cpp")} <= d.links()),
+            # L'application porte le nom du dossier cloné : elle est celle que l'écran appelle.
+            any({(app, "timesfm"), (app, "llama-cpp")} <= d.links() for screen, app in d.links() if screen == "webapp-ui")),
     ],
 }
 
