@@ -23,7 +23,7 @@ RISKS = {
     "cascade": "La lenteur ou la panne d'un service tiers bloque l'application, puis ses appelants.",
     "messages": "Des messages sont perdus, rejoués ou bloqués sans que l'exploitation le voie.",
     "contrats": "Un échange entre deux applications échoue ou perd des données, car l'une a changé sans l'autre.",
-    "donnees": "Des données sont perdues ou incohérentes après un changement de schéma ou une transaction inefficace.",
+    "donnees": "Des données sont perdues ou incohérentes après un changement de schéma, une écriture rejouée ou une transaction inefficace.",
     "lenteur": "Les temps de réponse se dégradent quand le volume ou le trafic augmente.",
     "obsolescence": "Un composant hors support ne reçoit plus de correctif de sécurité et bloque les montées de version.",
     "evolution": "Chaque évolution coûte plus cher et provoque plus de régressions, car le code est difficile à isoler et à tester.",
@@ -72,6 +72,26 @@ GUIDES: dict[str, Guide] = {
     "CONTAINER-003": Guide("secrets", "Sortir les secrets des images",
                            "Une valeur passée par ENV ou ARG reste lisible dans les couches de l'image (`docker history`).",
                            "La fournir à l'exécution, ou par un secret de construction.", "RUN --mount=type=secret,id=token ./build.sh"),
+    "ARCH-001": Guide("intrusion", "Contrôler l'accès aux routes d'écriture",
+                      "Toute personne qui atteint l'application peut créer, modifier ou supprimer ces données.",
+                      "Exiger une identité et un droit sur chaque route d'écriture, ou écrire quel composant en amont s'en charge.",
+                      "api.MapPut(\"/items\", Update).RequireAuthorization()", (1, 5)),
+    "ARCH-002": Guide("intrusion", "Dire ce qui protège l'application, ou l'authentifier",
+                      "Toute personne qui atteint l'application peut tout y faire : la sécurité repose entièrement sur le réseau.",
+                      "Placer l'application derrière un composant qui authentifie et l'écrire dans le dossier, ou ajouter une authentification.", days=(1, 10)),
+    "ARCH-003": Guide("donnees", "Ne pas rejouer les écritures dans la passerelle",
+                      "Une écriture faite deux fois crée un doublon, que l'utilisateur ou l'exploitant découvre plus tard.",
+                      "Limiter le rejeu aux lectures, ou donner à chaque écriture une clé que le service reconnaît.", "methods: GET", (0.5, 2)),
+    "ARCH-004": Guide("donnees", "Ne pas rejouer les écritures dans le client HTTP",
+                      "Une écriture faite deux fois crée un doublon si le service appelé ne reconnaît pas la répétition.",
+                      "Écarter les écritures du rejeu, ou vérifier que chaque service appelé reconnaît une répétition.",
+                      "http.AddStandardResilienceHandler(o => o.Retry.DisableForUnsafeHttpMethods())", (0.5, 2)),
+    "ARCH-005": Guide("contrats", "Nommer le propriétaire de la base partagée",
+                      "Une application modifie le schéma et l'autre tombe en erreur, car rien ne les oblige à être livrées ensemble.",
+                      "Nommer l'application qui possède le schéma, puis faire passer l'autre par une API ou une vue stable, ou accepter la livraison groupée.", days=(1, 10)),
+    "ARCH-006": Guide("donnees", "Sortir la migration du démarrage",
+                      "Une migration qui échoue empêche l'application de démarrer, et son compte garde le droit de modifier le schéma.",
+                      "Jouer la migration dans une étape de déploiement, avec un compte à part.", "dotnet ef migrations bundle", (1, 3)),
     "JAVA-007": Guide("intrusion", "Resserrer la configuration de sécurité Spring",
                       "Des routes répondent sans authentification, ou acceptent des requêtes venues d'autres sites.",
                       "Exiger l'authentification par défaut et n'ouvrir que les routes publiques nommées. Désactiver CSRF seulement pour une API sans cookie.",
@@ -365,6 +385,11 @@ def _level(likelihood: Severity, impact: Severity) -> Severity:
     return _LEVELS[0 if total <= 1 else 1 if total == 2 else 2 if total <= 4 else 3]
 
 
+def _bounded(level: Severity, impact: Severity) -> Severity:
+    """Un risque n'est jamais plus grave que le plus grave de ses constats."""
+    return min(level, impact, key=_LEVELS.index)
+
+
 def _open(finding: Finding) -> bool:
     """Une simple présence à vérifier (« observation » automatique) n'est pas un écart : ni risque, ni action."""
     return finding.status != FindingStatus.OBSERVATION and is_open_finding(finding)
@@ -407,7 +432,7 @@ def propose_risks_and_plan(findings: Sequence[Finding], risks: Sequence[RiskItem
         impact = _LEVELS[max(_LEVELS.index(f.severity) if f.severity in _LEVELS else 0 for f in found)]
         likelihood = Severity.HIGH if any(f.info_level == "fact" and f.confidence != Confidence.LOW for f in found) else Severity.MEDIUM
         new_risks.append(RiskItem(risk_id=f"R-{theme.upper()}", description=RISKS[theme], likelihood=likelihood, impact=impact,
-                                  level=_level(likelihood, impact), related_findings=_ordered_ids(found), origin="deterministic"))
+                                  level=_bounded(_level(likelihood, impact), impact), related_findings=_ordered_ids(found), origin="deterministic"))
     new_risks.sort(key=lambda r: (-_LEVELS.index(r.level), -_LEVELS.index(r.impact), r.risk_id))
 
     new_plan = []

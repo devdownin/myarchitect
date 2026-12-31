@@ -28,7 +28,7 @@ from .block_facts import names
 from .c4_builder import STATUS_FR
 from .code_reading import carry_read_adrs, chapter_markdown, placed_notes, proof, reading_notice
 from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
-from .models import ArchitectureKnowledgeModel, RuntimeWorkload
+from .models import ArchitectureKnowledgeModel, RiskItemDat, RuntimeWorkload
 from .runtime_topology import DEV_PLATFORMS, ONE_SHOT, PLATFORMS_FR, TOOLCHAIN
 from .template_engine import render_dat_template
 
@@ -83,7 +83,9 @@ def _worded(data: dict[str, Any]) -> None:
         x["severity"], x["category"] = LEVELS_FR[x["severity"]], CATEGORIES_FR.get(x["category"], x["category"])
     for x in data["risks"]:
         x["criticality"], x["probability"] = LEVELS_FR[x["criticality"]], LEVELS_FR[x["probability"]]
-        x["origin"] = x["risk_id"].replace("RISK-", "DIV-")
+        proof = ", ".join(f"`{e}`" for e in x["evidence_refs"][:3])
+        x["told"] = (f"{x['impact']} {x['recommendation']}" + (f" Preuve : {proof}." if proof else "") if x["source"] == "audit"
+                     else f"voir `{x['risk_id'].replace('RISK-', 'DIV-')}` au § 11.1")
 
 
 def _established_only(data: dict[str, Any]) -> dict[str, Any]:
@@ -749,6 +751,38 @@ def carry_dat_decisions(model: ArchitectureKnowledgeModel, previous: Path) -> in
     return count
 
 
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def audit_risks(audit: dict[str, Any]) -> list[RiskItemDat]:
+    """Les risques de l'audit, avec leur identifiant et leur niveau : le DAT et l'audit parlent du même registre."""
+    from myarchitec.report_mcp.remediation_guide import RISK_NAMES
+
+    findings = {f["finding_id"]: f for f in audit.get("findings") or []}
+    out = []
+    for r in audit.get("risks") or []:
+        linked = sorted((findings[i] for i in r.get("related_findings") or [] if i in findings), key=lambda f: _SEVERITY_RANK.get(f["severity"], 4))
+        refs = [f"{p['path']}:{p['start_line']}" if p.get("start_line") else p["path"] for f in linked for p in f.get("proofs") or []]
+        titles = [f["title"].removeprefix("[Indice automatique] ").rstrip(" .") for f in linked]
+        out.append(RiskItemDat(
+            risk_id=r["risk_id"], title=RISK_NAMES.get(r["risk_id"].removeprefix("R-").lower(), r["risk_id"]), criticality=_level(r["level"]), probability=_level(r["likelihood"]),
+            impact=r["description"], recommendation=f"D'après l'audit : {' ; '.join(titles[:3])}{f' et {len(titles) - 3} de plus' if len(titles) > 3 else ''}." if titles else "",
+            evidence_refs=list(dict.fromkeys(refs))[:5], source="audit"))
+    return out
+
+
+def _level(value: str) -> Any:
+    return "low" if value == "info" else value
+
+
+def _read_audit(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def generate_dat(
     source_path: str | Path,
     output_dir: str | Path,
@@ -766,8 +800,12 @@ def generate_dat(
     stale_after_days: int = 7,
     strict_mode: bool = False,
     formats: Sequence[Literal["md", "html", "json", "docx"]] = DAT_FORMATS,
+    audit_results_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé."""
+    """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé.
+
+    ``audit_results_path`` : l'audit du même code, dont le § 11.2 reprend les risques.
+    """
     out = Path(output_dir).expanduser()
     with use_project(source_path, ref=ref, output_dirs=(out, out.parent)):
         model = build_architecture_knowledge(
@@ -784,5 +822,7 @@ def generate_dat(
             stale_after_days=stale_after_days,
             strict_mode=strict_mode,
         )
+        if audit_results_path and (audit := _read_audit(Path(audit_results_path))):
+            model.risks = [*audit_risks(audit), *(r for r in model.risks if r.source != "audit")]
         carry_dat_decisions(model, out / "dat-knowledge.json")
         return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)

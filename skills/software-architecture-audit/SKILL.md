@@ -61,6 +61,7 @@ Interdit : inventer un fichier, une ligne, une dépendance, une métrique, une s
 | **Revue humaine** | `pending` · `validated` · `contested` · `waived` | `À valider` · `Validé` · `Contesté` · `Dérogation accordée` |
 
 Règles strictes :
+- `partially_compliant` posé par l'outil et pas encore relu s'affiche `INDICE À VÉRIFIER` : ce n'est pas un écart établi.
 - L'absence de preuve n'est jamais `compliant`.
 - `not_verifiable` et `not_applicable` exigent une `justification` écrite non vide.
 - `non_compliant` et `partially_compliant` dans `compliance_matrix` référencent au moins 1 `finding_id`.

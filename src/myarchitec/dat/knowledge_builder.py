@@ -22,13 +22,14 @@ from myarchitec.common.models import SourceKind
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
+from myarchitec.repo_mcp.architecture_risks import declared_open as find_declared_open
 from myarchitec.repo_mcp.aspire import databases as aspire_databases, read_app_host
 from myarchitec.repo_mcp.block_links import DIRECTORY_NAMES, extract_block_links, named_root
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.conformity import delivery_proofs
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.data_model import extract_data_model
-from myarchitec.repo_mcp.db_access import split_declared
+from myarchitec.repo_mcp.db_access import is_sample_path, split_declared
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.external_hosts import external_hosts
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
@@ -231,32 +232,28 @@ def _extract_adrs(root: Path) -> tuple[list[AdrEntry], list[AdrEntry]]:
 
 
 _AUTH_LIBRARY_RE = re.compile(r"(?i)oauth|oidc|openid|keycloak|jwt|jose\b|spring-security|starter-security|auth0|\bmsal|passport|Microsoft\.Identity|AspNetCore\.Authentication")
-_NO_AUTH_RE = re.compile(
-    r"(?i)\b(?:no|without(?:\s+any)?)\s+(?:built-in\s+)?(?:authentication|login)\b(?!\s+(?:is\s+)?(?:required|needed|for|on|to|when|if|error|issue)\b)"
-    r"|\b(?:sans|aucune?|pas d['’])\s*(?:authentification|contrôle d['’]accès)\b(?!\s+(?:n['’]est\s+)?(?:requise?|nécessaire|pour|sur|si)\b)")
 
 
 def _nested_in(path: str, parent: str) -> bool:
     return path not in ("", ".") and (parent in ("", ".") or path.startswith(parent.rstrip("/") + "/"))
 
 
-def _declared_open(root: Path) -> dict[str, str] | None:
-    """La phrase de SECURITY.md ou du README qui dit que l'application n'authentifie pas ses utilisateurs."""
-    for name in ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md", "README.md"):
-        path = root / name
-        if not path.is_file():
-            continue
-        lines = [(n, re.sub(r"[*_`]{1,3}", "", line).strip()) for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1)]
-        found = [(n, line) for n, line in lines if _NO_AUTH_RE.search(line)]
-        # Une phrase plutôt qu'un titre.
-        for n, line in sorted(found, key=lambda x: (x[1].startswith("#"), x[0])):
-            quote = redact_text(re.sub(r"^(?:#+|[-+>]|\d+\.)\s+", "", line).rstrip(" .:")).text
-            return {"quote": quote if len(quote) <= 200 else quote[:199] + "…", "ref": f"{name}:{n}"}
-    return None
-
-
 def _names(names: Sequence[str]) -> str:
     return ", ".join(f"`{n}`" for n in dict.fromkeys(names))
+
+
+def _secret_risks(heuristics: dict[str, Any]) -> list[RiskItemDat]:
+    """Le risque ``R-SECRETS`` d'un DAT produit sans audit ; avec un audit, ceux de l'audit le remplacent."""
+    hits = next((h for h in heuristics.get("heuristics") or [] if h.get("rule_id") == "SEC-001"), None)
+    if not hits or not hits.get("total_occurrences"):
+        return []
+    matches = sorted(hits.get("matches") or [], key=lambda m: is_sample_path(str(m.get("path"))))
+    level: Any = "medium" if int(hits["total_occurrences"]) <= len(matches) and all(is_sample_path(str(m.get("path"))) for m in matches) else "high"
+    return [RiskItemDat(
+        risk_id="R-SECRETS", title="Secrets exposés", criticality=level, probability=level,
+        impact=f"{count(int(hits['total_occurrences']), 'ligne ressemble', 'lignes ressemblent')} à un secret écrit dans le dépôt.",
+        recommendation="Vérifier ces lignes ; retirer du code tout vrai secret et le changer.",
+        evidence_refs=[f"{m.get('path')}:{m.get('line') or 1}" for m in matches[:5]], source="audit")]
 
 
 def _build_security_posture(
@@ -394,9 +391,10 @@ def _build_security_posture(
                 else "Gestion et politique de rotation des secrets non documentées."
             )
             + (f" ATTENTION : {count(sec_hits, 'ligne ressemble', 'lignes ressemblent')} à un secret écrit en dur (règle SEC-001)." if sec_hits else ""),
-            FactQualification.CONFLICT if sec_hits else (FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.UNKNOWN),
-            ConfidenceLevel.HIGH if (sec_hits or sens_vars or with_secrets) else ConfidenceLevel.NONE,
-            refs=([f"{e.get('path')}:{e.get('line') or 1}" for e in sorted((by_rule.get("SEC-001") or {}).get("matches") or [], key=lambda e: str(e.get("path")).startswith("."))]
+            # Un secret à vérifier est un risque de l'audit (R-SECRETS), pas une contradiction entre deux sources.
+            FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.INFERRED if sec_hits else FactQualification.UNKNOWN,
+            ConfidenceLevel.HIGH if sens_vars or with_secrets else ConfidenceLevel.LOW if sec_hits else ConfidenceLevel.NONE,
+            refs=([f"{e.get('path')}:{e.get('line') or 1}" for e in sorted((by_rule.get("SEC-001") or {}).get("matches") or [], key=lambda e: is_sample_path(str(e.get("path"))))]
                   + [w.evidence for w in with_secrets])[:5],
             gaps=(["Vérifier ces lignes ; retirer du code tout vrai secret et le changer."] if sec_hits else [])
             + ["Documenter le coffre de secrets (Vault/KeyVault/KMS) et la fréquence de rotation."],
@@ -744,8 +742,8 @@ def reconcile_knowledge(
 
     model.divergences = divergences
 
-    # Générer les risques architecturaux consolidés à partir des divergences critiques/élevées
-    risks: list[RiskItemDat] = []
+    # Un seul registre : les risques de l'audit, sous leur identifiant, puis les divergences critiques ou élevées.
+    risks: list[RiskItemDat] = [r for r in model.risks if r.source == "audit"]
     for idx, div in enumerate(divergences, start=1):
         if div.severity in ("critical", "high"):
             risks.append(
@@ -875,7 +873,7 @@ def build_architecture_knowledge(
         adrs_val, adrs_prop = _extract_adrs(root)
         _surf_all: dict[str, Any] = {}
         entities = extract_data_model(root)["entities"]
-        declared_open = _declared_open(root)
+        declared_open = find_declared_open(root)
         home = source_desc.git_root or source_desc.resolved_root
         delivery = delivery_proofs(root, Path(home) if home else None)
         try:
@@ -1459,6 +1457,7 @@ def build_architecture_knowledge(
             adrs_validated=adrs_val,
             adrs_proposed=adrs_prop,
             glossary=glossary,
+            risks=_secret_risks(heur),
             generation_warnings=warnings,
         )
 

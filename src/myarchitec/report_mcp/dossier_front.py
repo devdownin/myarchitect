@@ -16,7 +16,7 @@ from typing import Any
 from myarchitec import __version__
 from myarchitec.common.answers import ANSWERS_FILENAME, TOPIC_REQUIREMENTS, TOPICS, AnswerBook, write_answers_template
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.governance import CAT_GO, CAT_GO_WITH_RESERVES, CAT_NO_GO, CAT_UNDETERMINED, compute_cat_verdict, format_score
+from myarchitec.common.governance import CAT_GO, CAT_GO_WITH_RESERVES, CAT_NO_GO, CAT_UNDETERMINED, compute_cat_verdict, format_score, is_unconfirmed_hint
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret
 
@@ -133,12 +133,24 @@ def _ref(path: str, line: Any = None) -> str:
     return f"`{path}{f':{line}' if line else ''}`"
 
 
+# À gravité égale : ce qui touche à l'architecture ou à la sécurité, puis le reste, puis le style du code et la chaîne de livraison.
+_FIRST_THEMES = frozenset({"secrets", "intrusion", "rgpd", "cascade", "messages", "contrats", "donnees"})
+_LAST_THEMES = frozenset({"evolution"})
+
+
+def _weight(theme: str, proofs: Sequence[dict[str, Any]]) -> int:
+    if theme in _LAST_THEMES or all(p["path"].startswith((".github/", ".gitlab", "scripts/", "build/")) for p in proofs):
+        return 2
+    return int(theme not in _FIRST_THEMES)
+
+
 def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], limit: int = 3) -> tuple[list[dict[str, str]], int]:
     """Risques les plus graves, sur des sujets différents, et le nombre total de risques élevés ou critiques."""
-    rows: list[tuple[tuple[int, int, int], str, dict[str, str]]] = []
+    rows: list[tuple[tuple[int, int, int, int], str, dict[str, str]]] = []
     # Ce qui motive un NO-GO passe avant le reste.
     blocking = {i for e in compute_cat_verdict(audit.get("compliance_matrix") or []).non_compliant for i in e.get("finding_ids") or []}
     today = date.today().isoformat()
+    register = {i: r["risk_id"] for r in audit.get("risks") or [] for i in r.get("related_findings") or []}
     for f in audit.get("findings") or []:
         review = f.get("human_review") or {}
         if review.get("status") == "contested" or review.get("status") == "waived" and (review.get("waiver_expires_at") or "9999") >= today:
@@ -156,23 +168,25 @@ def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], l
             action = read["fix"]
         elif read:
             action = f"Trancher : la relecture par un LLM {'écarte' if read['verdict'] == 'refuted' else 'nuance'} ce constat."
-        rows.append(((-1 if f["finding_id"] in blocking else _RANK[f["severity"]] + 2 * aside, int(f.get("confidence") == "low"), -(f.get("occurrences") or 1)), f["domain"], {
+        risk_id = register.get(f["finding_id"], "")
+        theme = risk_id.removeprefix("R-").lower()
+        rows.append(((-1 if f["finding_id"] in blocking else _RANK[f["severity"]] + 2 * aside, _weight(theme, f["proofs"]), int(f.get("confidence") == "low"), -(f.get("occurrences") or 1)), risk_id or f["domain"], {
             "title": f["title"].removeprefix("[Indice automatique] ") + (" (à confirmer)" if pending and f.get("confidence") == "low" and not read else ""),
-            "severity": f["severity"], "evidence": _ref(proof["path"], proof.get("start_line")), "action": action}))
+            "severity": f["severity"], "evidence": _ref(proof["path"], proof.get("start_line")), "action": action, "risk_id": risk_id}))
     high = [m for m in (daa.get("data_model") or {}).get("mismatches") or [] if m["severity"] == "high"]
     if high:
-        rows.append(((1, 0, -len(high)), "schema", {
+        rows.append(((1, 0, 0, -len(high)), "schema", {
             "title": f"{len(high)} écart{'s' if len(high) > 1 else ''} entre le code et le schéma. {high[0]['detail']}", "severity": "high",
             "evidence": f"`{high[0].get('code_evidence') or high[0].get('schema_evidence') or '–'}`",
             "action": "Ajouter la migration manquante, ou corriger le modèle."}))
     for x in (dat.get("runtime") or {}).get("findings") or []:
         if x.get("severity") == "high":
             ev = (x.get("evidence") or ["–"])[0]
-            rows.append(((1, 0, -1), f"runtime:{x['title']}", {
+            rows.append(((1, 0, 0, -1), f"runtime:{x['title']}", {
                 "title": f"{x['title']} : {x['detail']}", "severity": "high",
                 "evidence": f"`{ev}`", "action": x["advice"]}))
     rows.sort(key=lambda r: r[0])
-    chosen: list[tuple[tuple[int, int, int], str, dict[str, str]]] = []
+    chosen: list[tuple[tuple[int, int, int, int], str, dict[str, str]]] = []
     for fresh in (True, False):  # d'abord un risque par sujet, puis les suivants
         for r in rows:
             if len(chosen) < limit and r not in chosen and (not fresh or r[1] not in {c[1] for c in chosen}) and r[0][0] <= 2:
@@ -228,12 +242,14 @@ def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], d
     decisions: list[str] = []
     if audit:
         cat = compute_cat_verdict(audit.get("compliance_matrix") or [])
+        hints = sum(map(is_unconfirmed_hint, cat.partial))
         stats = audit["summary"]["compliance_stats"]
         score, label = format_score(audit["summary"])
         out += ["## Où en est l'audit", "",
                 *([f"**{cat.verdict}** : sur {_sum(len(cat.entries), 'exigence bloquante', 'exigences bloquantes')}, "
                    + (", ".join(t for n, t in ((len(cat.non_compliant), _sum(len(cat.non_compliant), "non conforme", "non conformes")),
-                                               (len(cat.partial), _sum(len(cat.partial), "en partie satisfaite", "en partie satisfaites")),
+                                               (hints, f"{hints} avec un indice à vérifier"),
+                                               (len(cat.partial) - hints, _sum(len(cat.partial) - hints, "en partie satisfaite", "en partie satisfaites")),
                                                (len(cat.not_verifiable), f"{len(cat.not_verifiable)} sans preuve"),
                                                (len(cat.waived), f"{len(cat.waived)} sous dérogation" + (f" (dont {len(cat.undated)} sans date de fin)" if cat.undated else "")),
                                                (len(cat.unconfirmed), _sum(len(cat.unconfirmed), "conforme d'après l'outil, à confirmer", "conformes d'après l'outil, à confirmer"))) if n) or "toutes satisfaites") + "."]
@@ -260,7 +276,7 @@ def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], d
     if risks:
         title = {1: "Le risque à traiter", 2: "Les deux risques à traiter", 3: "Les trois risques à traiter"}[len(risks)]
         out += [f"## {title}", "", *_table(["Risque", "Gravité", "Preuve", "Action"],
-                [[_short(r["title"], 190), _SEVERITY[r["severity"]], r["evidence"], _short(r["action"], 110)] for r in risks])]
+                [[_short(r["title"], 190) + (f" (`{r['risk_id']}`)" if r.get("risk_id") else ""), _SEVERITY[r["severity"]], r["evidence"], _short(r["action"], 110)] for r in risks])]
         if total > 1:
             decisions.append(f"**Dater la correction** des {total} risques élevés ou critiques, ou accorder une dérogation.")
         elif total == 1:

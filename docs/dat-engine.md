@@ -43,6 +43,7 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
    - Associe de façon explicite un `component_id` Git à un espace/projet externe (ex. Octopus Deploy) avec traçabilité de l'acteur et des notes.
 3. **Réconciliation & détection de divergences** (`reconcile_knowledge`) :
    - Croise les faits observés, déclarés et de déploiement pour faire ressortir les divergences (`divergences[]`), les ADR proposées (`adrs_proposed[]`) et les avertissements (`generation_warnings[]`).
+   - Registre des risques (§ 11.2) : ceux de l'audit du même code (`R-*`, même niveau), puis les divergences critiques ou élevées (`RISK-*`). Sans audit, seul `R-SECRETS` est repris du scan.
 4. **Rendu multi-formats** (`template_engine.py`, `c4_builder.py`, `generator.py`) :
    - Gabarit Handlebars `arc42` (exposé aussi en Resource MCP `myarchitec://templates/dat-arc42`).
    - Diagrammes **C4** (Contexte, Conteneurs, Déploiement) en Mermaid et SVG interactif.

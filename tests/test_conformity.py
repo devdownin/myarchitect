@@ -313,7 +313,9 @@ def test_the_audit_cites_its_proofs_and_stays_to_review(tmp_path: Path) -> None:
     assert entry.status == "compliant" and entry.origin == "deterministic" and entry.confidence == "medium"
     assert entry.human_review.status == "pending" and "src/main/resources/application.yml:4" in entry.evidence_refs
     # Ce qui demande un jugement reste à instruire, même dans un dépôt exemplaire.
-    assert matrix["STD-019"].status == matrix["STD-020"].status == "not_verifiable"
+    assert matrix["STD-019"].status == "not_verifiable"
+    # Sa route d'écriture ne montre aucun contrôle d'accès : l'outil le signale, une personne tranche.
+    assert matrix["STD-020"].status == "partially_compliant" and "ARCH-001" in matrix["STD-020"].justification
     assert validate_results(path, source_path=repo, rewrite_summary=False)["valid"]
 
 
