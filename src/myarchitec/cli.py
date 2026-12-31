@@ -48,7 +48,7 @@ from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.cross_validator import validate_dossier_consistency
 from myarchitec.report_mcp.doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from myarchitec.report_mcp.dossier import build_project_dossier
-from myarchitec.report_mcp.dossier_front import write_dossier_front
+from myarchitec.report_mcp.dossier_front import synthesis_lines, write_dossier_front, write_synthesis
 from myarchitec.report_mcp.graph_builder import build_unified_graph, migrate_dossier_to_graph
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
@@ -493,6 +493,7 @@ def run_pre_audit(
             audience=audience,
         )
         files.update(report_result.get("generated_files") or {})
+        files.update(write_synthesis(boot["output_dir"]))
         limitations.extend(report_result.get("limitations") or [])
 
     summary = {
@@ -794,8 +795,8 @@ def run_analyze(
                 "primary_html": suite["primary_html"],
                 "notes": [],
             }
-            if open_browser and res_single.get("primary_html"):
-                _open_in_browser(Path(res_single["primary_html"]))
+            if open_browser and (page := suite["artifacts"].get("synthesis_html") or res_single.get("primary_html")):
+                _open_in_browser(Path(page))
             return res_single
 
         out = Path(output_dir).expanduser().resolve() if output_dir is not None else (Path("./audit-output") / "_applications").resolve()
@@ -1050,8 +1051,8 @@ def _analyze(
     if stale_specs and effective_profile in ("full", "docs"):
         result["notes"] += ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
                            "Relancez avec --with-specs pour la mettre à jour."]
-    if open_browser and result.get("primary_html"):
-        _open_in_browser(Path(result["primary_html"]))
+    if open_browser and (page := result["artifacts"].get("synthesis_html") or result.get("primary_html")):
+        _open_in_browser(Path(page))
     return result
 
 
@@ -1205,7 +1206,8 @@ def _analyze_with_ai(args: argparse.Namespace) -> int:
             print("- Attention : budget atteint, le reste n'a pas été examiné.")
     if aside := (done.get("progress") or {}).get("set_aside"):
         print(f"- Mis de côté : {len(aside)} élément(s), détail dans {folder / 'mission.md'}")
-    if args.open and (page := folder / "audit-dashboard.html").is_file():
+    print("\n".join(synthesis_lines(folder)))
+    if args.open and (page := next((p for n in ("synthese.html", "audit-dashboard.html") if (p := folder / n).is_file()), None)):
         _open_in_browser(page)
     return 0
 
@@ -1960,13 +1962,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- Application consolidée : {app['title']} ({len(app['services'])} dépôt(s)) -> 1 DAA, 1 DAT, 1 DEX")
             elif res_an["profile"] == "applications":
                 print(f"- Applications consolidées : {len(res_an.get('application_docs') or [])} -> {Path(res_an['output_dir']) / 'applications'}")
-            if synthesis := res_an["artifacts"].get("synthesis_docx"):
-                print(f"- Synthèse d'une page : {synthesis}")
             if answers := res_an["artifacts"].get("answers"):
                 print(f"- Questions à compléter : {answers}")
             for note in res_an.get("notes") or []:
                 print(f"- Attention : {note}")
             print(f"- Ouvrir dans Studio : myarchitec ui --reports-dir \"{Path(res_an['output_dir']).parent}\" --open")
+            if res_an["artifacts"].get("synthesis_html"):
+                print("\n".join(synthesis_lines(res_an["output_dir"])))
         return 0
 
     if args.command == "system-landscape":
@@ -2899,7 +2901,7 @@ def main(argv: list[str] | None = None) -> int:
 
         fill_toc_page_numbers((summary.get("files") or {}).values())
         if args.open:
-            html_out = summary.get("files", {}).get("html")
+            html_out = summary.get("files", {}).get("synthesis_html") or summary.get("files", {}).get("html")
             open_target = Path(html_out) if html_out and Path(html_out).is_file() else Path(summary["output_dir"])
             _open_in_browser(open_target)
 
@@ -2929,6 +2931,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"- Portes qualité : {'OK' if summary['gates_passed'] else 'ÉCHEC: ' + '; '.join(summary['gate_failures'])}"
                 f"{deliverable_lines}"
             )
+            if files_out.get("synthesis_html"):
+                print("\n".join(synthesis_lines(summary["output_dir"])))
         return 0 if summary["gates_passed"] else 2
 
     res = run_setup(
