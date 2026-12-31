@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from myarchitec.daa.figures import DiagramEdge, DiagramNode, render_overview, render_split
+from myarchitec.daa.figures import DiagramEdge, DiagramNode, render_figure, render_overview, render_split
 from myarchitec.dat.generator import generate_dat
 from myarchitec.repo_mcp.event_flows import event_flows
 from myarchitec.report_mcp import spec_bootstrap as spec
@@ -120,3 +120,13 @@ def test_un_schema_partage_garde_une_vue_d_ensemble(tmp_path: Path) -> None:
     parts = render_split(nodes, edges, tmp_path, "vue", landscape=False)
     whole = render_overview(nodes, edges, tmp_path / "vue-00.png")
     assert len(parts) > 1 and whole and whole.path.is_file()
+
+
+def test_le_schema_d_un_flux_dessine_chaque_evenement(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    job = {"label": "Traitement Orders", "evidence": "Orders/Orders.cs:2", "kind": "job"}
+    [flow] = event_flows(_repo(repo), MESSAGES, [job], APPS)["flows"]
+    [figure] = render_figure(flow["mermaid"], tmp_path / "flux.svg")
+    drawn = figure.path.read_text(encoding="utf-8")
+    assert all(text in drawn for text in ("Traitement Orders", "OrderPlaced", "StockReserved"))

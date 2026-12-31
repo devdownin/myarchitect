@@ -829,7 +829,10 @@ def _entity_parts(order: list[str], rows: dict[str, list[tuple[str, str]]], edge
 
 def _sequence(src: str, path: Path) -> RenderedFigure:
     names = dict(re.findall(r'^\s*participant (\w+) as "(.*)"\s*$', src, re.M))
-    return draw_sequence(names, [(a, b, m.strip(), False) for a, b, m in re.findall(r"^\s*(\w+)->>(\w+): (.*)$", src, re.M)], path)
+    # ``-)`` : un message envoyé sans attendre la réponse. Une note ouvre la suite, comme un traitement qui se déclenche seul.
+    steps = [(m[1], m[1], m[2].strip(), False) if m[1] else (m[3], m[5], m[6].strip(), m[4] == "-)")
+             for m in re.finditer(r"^\s*(?:Note over (\w+): (.*)|(\w+)(->>|-\))(\w+): (.*))$", src, re.M)]
+    return draw_sequence(names, steps, path)
 
 
 def draw_sequence(names: dict[str, str], messages: list[tuple[str, str, str, bool]], path: Path, first: int = 1) -> RenderedFigure:
