@@ -45,6 +45,8 @@ Chaque fait du modèle canonique **`ArchitectureKnowledgeModel`** (conforme au s
    - Croise les faits observés, déclarés et de déploiement pour faire ressortir les divergences (`divergences[]`), les ADR proposées (`adrs_proposed[]`) et les avertissements (`generation_warnings[]`).
    - Registre des risques (§ 11.2) : ceux de l'audit du même code (`R-*`, même niveau), puis les divergences critiques ou élevées (`RISK-*`). Sans audit, seul `R-SECRETS` est repris du scan.
 4. **Rendu multi-formats** (`template_engine.py`, `c4_builder.py`, `generator.py`) :
+   - **Chapitres couverts** : un chapitre ne compte que s'il a un contenu propre. Un gabarit vide, le glossaire du dossier lui-même, une liste déjà donnée ailleurs ou une lecture par LLM ne comptent pas. L'annexe A nomme les autres.
+   - **Vue d'ensemble** : dans Word, un schéma partagé en plusieurs figures commence par une page qui montre tout, noms seuls.
    - Gabarit Handlebars `arc42` (exposé aussi en Resource MCP `myarchitec://templates/dat-arc42`).
    - Diagrammes **C4** (Contexte, Conteneurs, Déploiement) en Mermaid et SVG interactif.
    - Livrables produits :

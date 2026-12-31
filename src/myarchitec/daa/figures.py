@@ -41,6 +41,7 @@ PX = 1.45  # pixels par point à l'écran : le texte y fait 13 px
 FONT = 9.0
 NOTE = 8.4
 MIN_SCALE = 0.96  # soit 8 pt imprimés au plus petit
+OVERVIEW_SCALE = 0.72  # vue d'ensemble : les noms restent à 6,5 pt, le détail suit dans les figures partagées
 LINE = 1.45
 LABEL_W = 96.0  # largeur du texte d'un lien avant retour à la ligne
 MAX_ARROWS = 28  # au-delà, des flèches ne se suivent plus à l'œil : matrice
@@ -413,7 +414,8 @@ def _ports(nodes: dict[str, _Node], edges: list[_Edge], tracks: dict[_Edge, list
 
 
 def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, gap_x: float, only_landscape: bool = False,
-                  screen: bool = False, force: bool = False, only_portrait: bool = False, legend: str = "", labels: bool = False) -> RenderedFigure | None:
+                  screen: bool = False, force: bool = False, only_portrait: bool = False, legend: str = "", labels: bool = False,
+                  min_scale: float = MIN_SCALE) -> RenderedFigure | None:
     """Dessine le schéma si une orientation l'accueille sans descendre sous la taille lisible ; sans ``path``, vérifie seulement.
 
     À l'écran, la figure garde sa taille ; ``force`` accepte celle qui dépasse la zone prévue. ``labels`` écrit le texte des liens.
@@ -435,7 +437,7 @@ def _draw_layered(nodes: list[_Node], edges: list[_Edge], path: Path | None, *, 
     if screen:
         landscape = False
         fits[landscape] = 1.0 if force or full[0] <= SCREEN[0] and full[1] <= SCREEN[1] else 0.0
-    if fits[landscape] < MIN_SCALE and not force:
+    if fits[landscape] < min_scale and not force:
         return None
     if path is None:
         return RenderedFigure(Path(), landscape)
@@ -670,6 +672,18 @@ def render_whole(nodes: list[DiagramNode], edges: list[DiagramEdge], path: Path,
         return None
     fig = _draw_layered(_boxes(nodes), _links(edges), path, gap_x=60, screen=_is_screen(path), legend=legend, force=_is_screen(path))
     return fig.path if fig else None
+
+
+def render_overview(nodes: list[DiagramNode], edges: list[DiagramEdge], path: Path, *, landscape: bool = False, legend: str = "") -> RenderedFigure | None:
+    """Le graphe entier sur une page, noms seuls ; rien si même les noms n'y seraient pas lisibles."""
+    bare = [replace(n, note="") for n in nodes]
+    plain = [replace(e, label="") for e in edges]
+    for gap in (60, 40, 26):
+        fig = _draw_layered(_boxes(bare), _links(plain), path, gap_x=gap, legend=legend, only_landscape=landscape, only_portrait=not landscape,
+                            min_scale=OVERVIEW_SCALE)
+        if fig:
+            return fig
+    return None
 
 
 def render_split(nodes: list[DiagramNode], edges: list[DiagramEdge], folder: Path, prefix: str, *, landscape: bool | None = True,
