@@ -5,7 +5,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.10.0] — Non publié
+## [0.10.0] — 2026-12-31
 
 ### Ajouté
 - **Serveur MCP en HTTP : refus par défaut.** Hors loopback, il ne démarre plus sans jeton, OIDC ou `--allow-unauthenticated`. Une requête d'un navigateur dont l'origine n'est pas autorisée reçoit 403, et chaque appelant a un quota (120 requêtes par minute par défaut).
