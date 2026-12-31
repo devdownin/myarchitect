@@ -65,6 +65,8 @@ class FileChange:
     status: str  # added | modified | deleted | renamed | binary
     new_lines: set[int] = field(default_factory=set)
     old_lines: set[int] = field(default_factory=set)
+    # Première ligne nouvelle, nombre de lignes nouvelles, lignes retirées. Sans ligne nouvelle, le retrait suit cette première ligne.
+    hunks: list[tuple[int, int, list[str]]] = field(default_factory=list)
 
 
 def _git(root: Path, args: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
@@ -91,8 +93,18 @@ def parse_unified_diff(text: str) -> list[FileChange]:
     """Fichiers et lignes touchés d'un ``git diff --unified=0``, des deux côtés."""
     changes: list[FileChange] = []
     current: FileChange | None = None
-    for line in text.splitlines():
+    left = 0
+    # Pas `splitlines` : il coupe aussi sur des caractères qu'une ligne de code peut contenir, et fausserait le compte.
+    for line in text.split("\n"):
+        if left and current is not None and line[:1] in ("+", "-", " "):
+            # Le corps d'un bloc : un commentaire SQL retiré (`-- x`) s'y écrit `--- x`, comme un en-tête.
+            left -= 2 if line[0] == " " else 1
+            if line[0] == "-":
+                current.hunks[-1][2].append(line[1:].rstrip("\r"))
+            continue
+        line = line.rstrip("\r")
         if line.startswith("diff --git "):
+            left = 0
             header = line[len("diff --git "):]
             a, _, b = header.rpartition(" b/")
             current = FileChange(path=_unquote(b), old_path=_unquote(a).removeprefix("a/"), status="modified")
@@ -121,6 +133,8 @@ def parse_unified_diff(text: str) -> list[FileChange]:
             new_start, new_count = int(m.group(3)), int(m.group(4) or 1)
             current.old_lines.update(range(old_start, old_start + old_count))
             current.new_lines.update(range(new_start, new_start + new_count))
+            current.hunks.append((new_start, new_count, []))
+            left = old_count + new_count
     for c in changes:
         if c.status == "deleted":
             c.path = c.old_path or c.path

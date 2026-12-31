@@ -62,7 +62,7 @@ Une fausse alerte coûte plus cher qu'elle ne rapporte. Le contradicteur voit le
 | Réfuté, avec la ligne exacte qui le contredit | Il quitte les documents, et figure avec sa raison dans `mission.md` |
 | Réfuté sans citation exacte | L'avis est refusé ; après un second refus, le risque reste, compté comme non contre-vérifié |
 
-Une personne a le dernier mot : `myarchitec notes --out DOSSIER --validate ID --author NOM` remet un risque réfuté dans les documents, et un risque déjà tranché n'est plus discuté.
+Une personne a le dernier mot : `myarchitec code-notes DOSSIER --validate ID --author NOM`, ou le Studio, remet un risque réfuté dans les documents, et un risque déjà tranché n'est plus discuté.
 
 Sans `--ai-challenger`, c'est le même modèle, sans le souvenir de sa première lecture : il peut refaire la même erreur. `mission.md` nomme le modèle qui a rendu chaque avis. Avec Argos Supervisor, un autre modèle est pris s'il en a un.
 
@@ -96,6 +96,8 @@ git apply DOSSIER/correctifs/N-RISK-1a2b3c4d.patch          # depuis la racine d
 
 Un choix tranché devient une décision validée du DAT (`ADR-OPT-…`) et n'est plus reposé.
 
+**Trancher dans le Studio.** `myarchitec ui`, ouvrir le projet, onglet « Propositions de l'IA » : les choix avec leurs options, les correctifs avec leur patch, les risques (réfutés compris) et les autres lectures. Chaque décision est signée et datée, et « Revenir dessus » permet d'en changer. Elle entre dans les documents à la prochaine mise à jour du dossier. Les constats et exigences de l'audit relus par l'IA restent dans l'onglet « Instruction ».
+
 **Trancher en discutant.** Dans un assistant relié en MCP, demander : « On tranche les choix de `DOSSIER` avec `architecture-decision-session` ». La compétence présente les choix un par un, vérifie dans le code ce qu'ils affirment, pose les questions que le dépôt ne tranche pas, puis enregistre votre réponse (`get_architecture_choices`, `decide_architecture_choice`). Elle ne décide jamais. Dans Argos Supervisor, l'enregistrement demande votre approbation.
 
 **Histoire des décisions.** Pour une décision retrouvée dans le code, un choix ou un compromis, le DAT donne le premier commit connu des lignes citées. Les messages de commit sont aussi montrés au modèle, qui peut y trouver la raison du choix. Noms et adresses n'y figurent pas. Un dépôt distant est lu à son dernier commit : il n'a pas d'histoire.
@@ -115,6 +117,24 @@ Une réponse manquée devient une lecture ordinaire, et entre dans le document �
 Le taux est un repère, pas une preuve : l'outil vérifie que le passage cité existe, pas qu'il porte toute la réponse, et c'est le même modèle qui questionne et qui lit.
 
 Le DEX n'est pas testé : ce qui lui manque vient des personnes, pas du code. Si rien n'a changé depuis le dernier test, il n'est pas refait.
+
+## Avis sur une pull request
+
+`impact-pr` dit, sans modèle, quels documents une PR rend faux. `review-pr` ajoute l'avis d'un modèle sur le code qu'elle change :
+
+```bash
+myarchitec review-pr . --base origin/main --out ./pr-review
+myarchitec review-pr . --base origin/main --out ./pr-review --known ./audit-output/mon-projet --ai-budget 2
+```
+
+- **Ce qui est lu** : les lignes changées, la méthode qui les entoure et ce qui a été retiré. Le modèle peut demander à voir un appelant. Les tests, les documents et les verrous de dépendances ne sont pas relus.
+- **Ce qui est gardé** : un défaut qui cite mot pour mot au moins une ligne changée. Chacun est ensuite contre-vérifié, et sort de la liste s'il est réfuté.
+- **Ce qui est dit** : les fichiers non relus et la raison, le coût, les points écartés. Une PR sans remarque n'est pas déclarée bonne.
+- **Budget** : 1 dollar par passage. Relancée sur le même dossier de sortie, la commande ne relit que les fichiers changés depuis.
+- **Sans effet sur la fusion** : l'avis n'approuve et ne bloque rien. Le code de retour ne vaut 1 que si la relecture n'a pas eu lieu.
+- `ai: false`, sur la branche de destination ou dans la PR, l'interdit.
+
+Modèles prêts à copier pour GitHub et GitLab : [`ci-templates`](ci-templates/README.md#5-avis-de-lia-sur-le-code-de-la-pr). Seul Claude Code peut servir de moteur, pas encore Argos Supervisor. La commande n'a pas encore été mesurée avec un vrai modèle : ni le taux de fausses alertes ni le coût moyen par PR ne sont connus.
 
 ## Budget
 

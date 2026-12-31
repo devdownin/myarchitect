@@ -1,0 +1,80 @@
+# Template GitLab CI — Avis de l'IA sur chaque merge request (`myarchitec review-pr`)
+# Copiez ce bloc dans votre `.gitlab-ci.yml` ou incluez-le via `include: local:`.
+# Variables CI masquées : ANTHROPIC_API_KEY, et GITLAB_MR_COMMENT_TOKEN (jeton de projet, portée `api`) pour le commentaire.
+# Le code changé est envoyé au modèle. L'avis ne bloque aucune fusion.
+
+stages:
+  - governance
+
+myarchitec:review-pr:
+  stage: governance
+  image: node:22-bookworm
+  allow_failure: true
+  interruptible: true
+  timeout: 30 minutes
+  variables:
+    GIT_DEPTH: "0"
+    # À remplacer par une version publiée (0.10.0 ou plus) : `main` change sans prévenir.
+    MYARCHITEC_REF: "main"
+    CLAUDE_CODE_VERSION: "2.1.358"
+    MYARCHITEC_AI_BUDGET: "1"
+    MYARCHITEC_OUT_DIR: "$CI_PROJECT_DIR/audit-output/pr-review"
+    # Dossier d'analyse de la branche principale, s'il est versionné : ses risques déjà connus ne sont pas répétés.
+    MYARCHITEC_KNOWN_DIR: "$CI_PROJECT_DIR/docs/architecture/baseline"
+  rules:
+    # Une MR de fork n'a pas accès aux variables : rien à lancer.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID && $ANTHROPIC_API_KEY'
+  # Le passage précédent sur cette MR : un fichier inchangé n'est pas relu, ni repayé.
+  cache:
+    key: "myarchitec-review-$CI_MERGE_REQUEST_IID"
+    paths:
+      - audit-output/pr-review/
+    when: always
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - git fetch origin "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    # Installés hors du dépôt : rien de ce que contient la MR n'est exécuté.
+    - cd /tmp
+    - apt-get update -qq && apt-get install -y -qq python3-venv
+    - python3 -m venv /tmp/argos && /tmp/argos/bin/pip install -q "git+https://github.com/devdownin/myarchitect@$MYARCHITEC_REF"
+    - npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+    - |
+      set +e
+      /tmp/argos/bin/myarchitec review-pr "$CI_PROJECT_DIR" \
+        --base "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" \
+        --head "$CI_COMMIT_SHA" \
+        --out "$MYARCHITEC_OUT_DIR" \
+        --known "$MYARCHITEC_KNOWN_DIR" \
+        --ai-budget "$MYARCHITEC_AI_BUDGET"
+      REVIEW_RC=$?
+      set -e
+    - |
+      if [ -n "${GITLAB_MR_COMMENT_TOKEN:-}" ] && [ -f "$MYARCHITEC_OUT_DIR/pr-review.md" ]; then
+        python3 - <<'PY'
+      import json, os, urllib.request
+      out = os.environ["MYARCHITEC_OUT_DIR"]
+      body = open(f"{out}/pr-review.md", encoding="utf-8").read()[:60000]
+      # Un avis repris du cache décrit un autre commit : ne pas le republier.
+      if json.load(open(f"{out}/pr-review.json", encoding="utf-8"))["head"] != os.environ["CI_COMMIT_SHA"]:
+          raise SystemExit("Aucun avis pour ce commit.")
+      notes = f"{os.environ['CI_API_V4_URL']}/projects/{os.environ['CI_PROJECT_ID']}/merge_requests/{os.environ['CI_MERGE_REQUEST_IID']}/notes"
+      def call(method, url, data=None):
+          req = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data else None,
+                                       headers={"PRIVATE-TOKEN": os.environ["GITLAB_MR_COMMENT_TOKEN"], "Content-Type": "application/json"})
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              return json.load(resp)
+      me = call("GET", f"{os.environ['CI_API_V4_URL']}/user")["id"]
+      mine, page = None, 1
+      while mine is None and (found := call("GET", f"{notes}?per_page=100&page={page}")):
+          mine = next((n["id"] for n in found if n["author"]["id"] == me and n["body"].startswith("<!-- myarchitec-pr-review -->")), None)
+          page += 1
+      call("PUT" if mine else "POST", f"{notes}/{mine}" if mine else notes, {"body": body})
+      PY
+      fi
+    - exit "$REVIEW_RC"
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - audit-output/pr-review/pr-review.md
+      - audit-output/pr-review/pr-review.json
