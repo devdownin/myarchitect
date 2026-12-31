@@ -148,6 +148,13 @@ Portal = Literal["audit", "specs", "daa", "dat", "dex", "kafka"]
 _NAV_RE = re.compile(r"<!--portal-nav:(audit|specs|daa|dat|dex|kafka)-->.*?<!--/portal-nav-->", re.DOTALL)
 
 
+def portal_links(page: Path) -> list[tuple[str, str]]:
+    """Documents HTML présents dans le dossier de ``page`` : libellé et adresse relative."""
+    rows = (("Audit", "audit-dashboard.html"), ("Architecture applicative", "daa/daa.html"), ("Architecture technique", "dat/dat.html"),
+            ("Exploitation", "dex/dex.html"), ("Spécifications", "specs/specs-dashboard.html"), ("Flux Kafka", "kafka-flow.html"))
+    return [(label, rel) for label, rel in rows if (page.parent / rel).is_file()]
+
+
 def render_portal_cross_nav(
     current_portal: Portal,
     portal_file: Path,
@@ -178,6 +185,7 @@ def refresh_portal_navs(output_dir: Path) -> list[Path]:
 def _nav_links(current_portal: Portal, portal_file: Path) -> str:
     base_dir = portal_file.parent
     candidates: list[tuple[str, str, list[Path]]] = [
+        ("synthesis", "Synthèse", [base_dir / "synthese.html", base_dir.parent / "synthese.html"]),
         ("audit", "Portail Audit", [base_dir / "audit-dashboard.html", base_dir.parent / "audit-dashboard.html"]),
         ("specs", "Portail Spécifications", [base_dir / "specs-dashboard.html", base_dir / "specs" / "specs-dashboard.html", base_dir.parent / "specs" / "specs-dashboard.html"]),
         ("daa", "Architecture applicative", [base_dir / "daa.html", base_dir / "daa" / "daa.html", base_dir.parent / "daa" / "daa.html"]),

@@ -126,7 +126,7 @@ flowchart TD
   myarchitec ui --reports-dir ./audit-output --open
   ```
 - **Outils MCP équivalents (`--toolsets audit,specs,dat`) :** `build_architecture_graph`, `validate_dossier_consistency`, `build_project_dossier`, `get_component_context`.
-- **À lire d'abord :** `synthese.docx` (une page), `quoi-de-neuf.docx` (ce qui a changé depuis le dossier précédent) et `questions.docx`. Répondez dans le Studio, onglet « Questions et réponses », ou dans `myarchitec.answers.yml` : voir [`reglages-et-reponses.md`](./reglages-et-reponses.md).
+- **À lire d'abord :** `synthese.html` (lisible sur téléphone) ou `synthese.docx` (une page) : cinq problèmes, leur preuve, le correctif et ce qui n'a pas été examiné, `quoi-de-neuf.docx` (ce qui a changé depuis le dossier précédent) et `questions.docx`. Répondez dans le Studio, onglet « Questions et réponses », ou dans `myarchitec.answers.yml` : voir [`reglages-et-reponses.md`](./reglages-et-reponses.md).
 - **Livrables produits :** `myarchitec-graph.json`, `dossier-index.md`, `audit-executive-<projet>-<date>.docx`, `audit-dashboard.html` à onglets unifiés (Audit + Spécifications + DAT).
 
 ---
