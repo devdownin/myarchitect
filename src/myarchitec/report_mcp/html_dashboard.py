@@ -20,13 +20,13 @@ from myarchitec.common.governance import (
     format_score,
 )
 from myarchitec.common.labels import (
-    COMPLIANCE_STATUS_FR,
     CONFIDENCE_FR,
-    FINDING_STATUS_FR,
     HUMAN_REVIEW_FR,
     SEVERITY_FR,
+    compliance_label,
+    finding_label,
 )
-from myarchitec.common.models import AuditResults, ComplianceStatus, Finding
+from myarchitec.common.models import AuditResults, ComplianceStatus, Finding, HumanReview
 from myarchitec.common.project import current_project
 from myarchitec.common.redaction import contains_unredacted_secret_in_html
 from myarchitec.common.visual_theme import page_svg
@@ -477,7 +477,7 @@ _BASE_CSS = """
   .filters input, .filters select {{ padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.88rem; }}
   .review-bar {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 12px; background: var(--even); border: 1px solid var(--border); border-radius: 8px; }}
   .review-controls {{ margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
-  .review-select, .review-note {{ padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; font-size: 0.78rem; }}
+  .review-select, .review-note, .review-until {{ padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; font-size: 0.78rem; }}
   .review-note {{ min-width: 160px; flex: 1; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 0.86rem; }}
   th {{ background: #1B365D; color: #fff; text-align: left; padding: 8px 10px; position: sticky; top: 0; }}
@@ -848,6 +848,15 @@ function _reviewStorageKey() {{
   const meta = window.__MYARCHITEC_AUDIT_META__ || {{}};
   return 'myarchitec-review-' + (meta.audit_id || 'default');
 }}
+function _untilInput(type, id) {{
+  return document.querySelector('.review-until[data-target-type="' + type + '"][data-target-id="' + id + '"]');
+}}
+function syncWaiverDates() {{
+  document.querySelectorAll('.review-select').forEach(sel => {{
+    const el = _untilInput(sel.dataset.targetType, sel.dataset.targetId);
+    if (el) el.hidden = sel.value !== 'waived';
+  }});
+}}
 function _readReviewState() {{
   const state = {{ reviewer: '', items: {{}} }};
   const rEl = document.getElementById('reviewerName');
@@ -857,12 +866,14 @@ function _readReviewState() {{
     const noteEl = document.querySelector('.review-note[data-target-type="' + sel.dataset.targetType + '"][data-target-id="' + sel.dataset.targetId + '"]');
     state.items[key] = {{
       status: sel.value,
-      note: noteEl ? noteEl.value.trim() : ''
+      note: noteEl ? noteEl.value.trim() : '',
+      until: (_untilInput(sel.dataset.targetType, sel.dataset.targetId) || {{}}).value || ''
     }};
   }});
   return state;
 }}
 function updateReviewCounter() {{
+  syncWaiverDates();
   let modified = 0;
   document.querySelectorAll('.review-select').forEach(sel => {{
     if (sel.value !== sel.dataset.initialStatus) modified += 1;
@@ -879,6 +890,7 @@ function exportReviewYaml() {{
   const rEl = document.getElementById('reviewerName');
   const reviewer = rEl ? rEl.value.trim() : '';
   const missingWaivers = [];
+  const undatedWaivers = [];
   const findings = [];
   const requirements = [];
 
@@ -890,7 +902,9 @@ function exportReviewYaml() {{
     const status = sel.value || 'pending';
     const note = noteEl ? noteEl.value.trim() : '';
     const isWaived = status === 'waived';
+    const until = isWaived ? (_untilInput('finding', fid) || {{}}).value || '' : '';
     if (isWaived && !note) missingWaivers.push(fid);
+    if (isWaived && !until) undatedWaivers.push(fid);
     findings.push({{
       finding_id: fid,
       title: card.dataset.title || '',
@@ -900,7 +914,7 @@ function exportReviewYaml() {{
       reviewer,
       comment: isWaived ? '' : note,
       waiver_reason: isWaived ? note : '',
-      waiver_expires_at: ''
+      waiver_expires_at: until
     }});
   }});
 
@@ -913,7 +927,9 @@ function exportReviewYaml() {{
     const note = noteEl ? noteEl.value.trim() : '';
     if (status === tr.dataset.initialReview && !note && tr.dataset.status !== 'not_verifiable') return;
     const isWaived = status === 'waived';
+    const until = isWaived ? (_untilInput('requirement', rid) || {{}}).value || '' : '';
     if (isWaived && !note) missingWaivers.push(rid);
+    if (isWaived && !until) undatedWaivers.push(rid);
     requirements.push({{
       req_id: rid,
       domain: tr.dataset.domain || '',
@@ -923,12 +939,16 @@ function exportReviewYaml() {{
       reviewer,
       comment: isWaived ? '' : note,
       waiver_reason: isWaived ? note : '',
-      waiver_expires_at: ''
+      waiver_expires_at: until
     }});
   }});
 
   if (missingWaivers.length) {{
     alert('Renseignez un motif de dérogation pour : ' + missingWaivers.join(', '));
+    return;
+  }}
+  if (undatedWaivers.length) {{
+    alert('Renseignez la date de fin de la dérogation pour : ' + undatedWaivers.join(', '));
     return;
   }}
 
@@ -989,6 +1009,8 @@ window.addEventListener('DOMContentLoaded', () => {{
           const noteEl = document.querySelector('.review-note[data-target-type="' + tType + '"][data-target-id="' + tId + '"]');
           if (sel && parsed.items[k].status) sel.value = parsed.items[k].status;
           if (noteEl && typeof parsed.items[k].note === 'string') noteEl.value = parsed.items[k].note;
+          const untilEl = _untilInput(tType, tId);
+          if (untilEl && parsed.items[k].until) untilEl.value = parsed.items[k].until;
         }});
       }}
     }}
@@ -1045,6 +1067,15 @@ def _build_next_steps_html(results: AuditResults, cat: Any, score_is_ns: bool) -
             f"— le verdict CAT en dépend</span>"
             f'<button type="button" class="btn-cta" onclick="focusMatrix(\'nv-cat\')">Instruire</button></div>'
         )
+    if cat.unconfirmed:
+        rows.append(
+            f'<div class="next-row"><span><strong>{len(cat.unconfirmed)}</strong> conformité(s) automatique(s) sur une exigence bloquante CAT '
+            f"— un GO demande qu'une personne les confirme</span>"
+            f'<button type="button" class="btn-cta" onclick="focusMatrix(\'auto\')">Confirmer</button></div>'
+        )
+    for entries, text in ((cat.undated, "dérogation(s) CAT sans date de fin"), (cat.expired, "dérogation(s) CAT expirée(s)")):
+        if entries:
+            rows.append(f'<div class="next-row"><span><strong>{len(entries)}</strong> {text} : {_esc(", ".join(e.req_id for e in entries))}</span></div>')
     if stats.not_verifiable:
         rows.append(
             f'<div class="next-row"><span><strong>{stats.not_verifiable}</strong> exigence(s) à instruire au total</span>'
@@ -1070,7 +1101,7 @@ def _build_next_steps_html(results: AuditResults, cat: Any, score_is_ns: bool) -
 
     segs = [
         ("seg-c", stats.compliant, "conforme(s)"),
-        ("seg-p", stats.partially_compliant, "partielle(s)"),
+        ("seg-p", stats.partially_compliant, "avec un indice ou un écart partiel"),
         ("seg-n", stats.non_compliant, "non conforme(s)"),
         ("seg-a", stats.not_applicable, "N/A"),
         ("seg-v", stats.not_verifiable, "à instruire"),
@@ -1111,6 +1142,14 @@ def _review_select_options(current_val: str) -> str:
         f'<option value="{val}"' + (" selected" if val == current_val else "") + f">{lbl}</option>"
         for val, lbl in labels
     )
+
+
+def _waiver_date_input(kind: str, target: str, review: HumanReview) -> str:
+    """Fin de la dérogation : visible seulement quand la décision est une dérogation."""
+    end = review.waiver_expires_at.isoformat() if review.waiver_expires_at else ""
+    hidden = "" if review.status.value == "waived" else " hidden"
+    return (f'<input type="date" class="review-until" data-target-type="{kind}" data-target-id="{_esc(target)}" value="{end}"{hidden} '
+            f'title="Fin de la dérogation" aria-label="Fin de la dérogation {_esc(target)}" onchange="onReviewChange()" />')
 
 
 def _analysis_html(f: Finding) -> str:
@@ -1268,7 +1307,7 @@ def build_html_dashboard(
 
     matrix_rows: list[str] = []
     for c in results.compliance_matrix:
-        st_fr = COMPLIANCE_STATUS_FR[c.status]
+        st_fr = compliance_label(c)
         sev_fr = SEVERITY_FR[c.severity]
         conf_fr = CONFIDENCE_FR[c.confidence]
         rev_fr = HUMAN_REVIEW_FR[c.human_review.status]
@@ -1301,6 +1340,7 @@ def build_html_dashboard(
             f'<input type="text" class="review-note" data-target-type="requirement" data-target-id="{_esc(c.req_id)}" '
             f'value="{req_note}" placeholder="Commentaire / dérogation..." oninput="onReviewChange()" '
             f'aria-label="Commentaire de revue {_esc(c.req_id)}" />'
+            f"{_waiver_date_input('requirement', c.req_id, c.human_review)}"
             "</div>"
         )
         findings_txt = ", ".join(c.finding_ids) or "-"
@@ -1336,7 +1376,7 @@ def build_html_dashboard(
     finding_cards: list[str] = []
     for f in results.findings:
         sev_fr = SEVERITY_FR[f.severity]
-        st_fr = FINDING_STATUS_FR[f.status]
+        st_fr = finding_label(f)
         rev_fr = HUMAN_REVIEW_FR[f.human_review.status]
         is_new_f = baseline_results is not None and (
             f.title.strip().lower(),
@@ -1365,6 +1405,7 @@ def build_html_dashboard(
             f"{_review_select_options(f.human_review.status.value)}</select>"
             f'<input type="text" class="review-note" data-target-type="finding" data-target-id="{_esc(f.finding_id)}" '
             f'value="{f_note}" placeholder="Commentaire / motif dérogation..." oninput="onReviewChange()" />'
+            f"{_waiver_date_input('finding', f.finding_id, f.human_review)}"
             '<button type="button" class="btn-copy" onclick="copyFindingIssue(this)">Copier ticket MD</button>'
             "</div>"
         )
@@ -1597,7 +1638,7 @@ def build_html_dashboard(
         <select id="matrixStatus" onchange="filterMatrix()">
           <option value="">Tous statuts</option>
           <option value="compliant">CONFORME</option>
-          <option value="partially_compliant">PARTIELLEMENT CONFORME</option>
+          <option value="partially_compliant">INDICE OU ÉCART PARTIEL</option>
           <option value="non_compliant">NON CONFORME</option>
           <option value="not_verifiable">NON VÉRIFIABLE</option>
           <option value="not_applicable">NON APPLICABLE</option>

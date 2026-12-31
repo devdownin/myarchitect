@@ -19,7 +19,7 @@ from myarchitec.daa import generate_daa
 from myarchitec.dat import generate_dat
 from myarchitec.repo_mcp.purpose import readme_purpose
 from myarchitec.report_mcp.bootstrap import bootstrap_audit_workspace
-from myarchitec.report_mcp.dossier_front import render_synthesis, top_risks
+from myarchitec.report_mcp.dossier_front import build_synthesis, render_synthesis, top_risks
 
 TODAY = date.today().isoformat()
 
@@ -189,8 +189,8 @@ def test_reponses_d_audit(repo: Path, tmp_path: Path) -> None:
     bad = _req(data, "STD-011")
     assert bad["status"] == "non_compliant" and bad["finding_ids"] == ["F-DECL-STD-011"]
     assert _req(data, "STD-013")["human_review"]["status"] == "waived"
-    # Le code contredit la déclaration : la preuve reste, la contradiction est dite.
-    assert _req(data, "STD-005")["status"] == "partially_compliant"
+    # Le seul constat est contesté : plus d'écart, mais la déclaration ne vaut pas conformité ; la contradiction est dite.
+    assert _req(data, "STD-005")["status"] == "not_verifiable"
     assert any("STD-005" in n and "override" in n for n in notes)
     rule = next(f for f in data["findings"] if "JAVA-001" in f["acceptance_criteria"])
     assert rule["human_review"]["status"] == "contested"
@@ -399,9 +399,9 @@ def test_risques_graves_varies_sans_ceux_qui_sont_ecartes() -> None:
     audit = {"findings": [finding(1, "A", "high"), finding(2, "A", "high"), finding(3, "B", "medium"), finding(4, "C", "critical", status="contested"),
                           finding(5, "C", "critical", status="waived", waiver_expires_at="2000-01-01"), finding(6, "D", "low")]}
     risks, total = top_risks(audit, {}, {})
-    assert [r["title"] for r in risks] == ["R5", "R1", "R3"] and total == 3
+    assert [r["title"] for r in risks] == ["R5", "R1", "R2", "R3"] and total == 3
     # La cause d'un NO-GO passe en tête, quelle que soit sa gravité.
     audit["compliance_matrix"] = [{"req_id": "SC-001", "gate": "blocking_cat", "status": "non_compliant", "finding_ids": ["F-6"]}]
     assert top_risks(audit, {}, {})[0][0]["title"] == "R6"
-    text = render_synthesis("X", {}, {}, {}, {"questions": [], "stale": [], "requirements": []})
-    assert "Aucun risque" in text and "L'application" not in text
+    text = render_synthesis(build_synthesis("X", {}, {}, {}, {"questions": [], "stale": [], "requirements": []}))
+    assert "Le reste n'a pas été audité" in text and "L'application" not in text

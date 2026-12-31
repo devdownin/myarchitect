@@ -33,6 +33,10 @@ _PLACEHOLDER_DUMMY_VALUES = frozenset({"change_me", "replace_me", "todo", "tbd",
 
 KAFKA_IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?org\.(?:apache|springframework)\.kafka\.", re.MULTILINE)
 PRODUCER_RECORD_RE = re.compile(r"\bnew\s+(?:[\w.]+\.)?ProducerRecord\s*(?:<[^()]*?>)?\s*\(")
+TEMPLATE_DECL_RE = re.compile(r"\b\w*Kafka(?:Template|Operations|ProducerTemplate)\s*(?:<[^;(){}=]*?>)?\s+(\w+)\s*[;=,)]")
+CONSUMER_DECL_RE = re.compile(r"\b(?:Kafka)?Consumer\s*<[^;(){}=]*?,[^;(){}=]*?>\s+(\w+)\s*[;=,)]")
+_OTHER_TEMPLATE_RE = re.compile(r"rabbit|jms|rest|simp|messaging|mail|amqp|stomp|sqs|sns|pubsub", re.I)
+HEADER_TOPIC_RE = re.compile(r"\b(?:setHeader(?:IfAbsent)?|put|of|entry|RecordHeader)\s*(\()\s*KafkaHeaders\s*\.\s*TOPIC\s*,")
 SEND_CALL_RE = re.compile(r"\b(\w+)\s*(?:\(\s*\))?\s*\.\s*send\s*\(")
 SET_DEFAULT_TOPIC_RE = re.compile(r"\.\s*setDefaultTopic\s*\(")
 SEND_TO_RE = re.compile(r"@SendTo\s*\(([^)]*)\)")
@@ -40,7 +44,7 @@ STRING_CONST_RE = re.compile(
     r"\b(?:static\s+final|final\s+static)\s+String\s+(\w+)\s*=\s*\"((?:[^\"\\]|\\.)*)\"\s*;"
 )
 VALUE_FIELD_RE = re.compile(
-    r"@Value\s*\(\s*\"\$\{([^}:]+)(?::[^}]*)?\}\"\s*\)\s*(?:(?:private|protected|public|final)\s+)*String\s+(\w+)"
+    r"@Value\s*\(\s*\"\$\{([^}]+)\}\"\s*\)\s*(?:(?:private|protected|public|final)\s+)*String\s+(\w+)"
 )
 CONFIG_PREFIX_RE = re.compile(r'@ConfigurationProperties\s*\(\s*(?:(?:prefix|value)\s*=\s*)?"([^"]+)"')
 TOPIC_FIELD_DEFAULT_RE = re.compile(
@@ -65,6 +69,10 @@ CREATE_CONTAINER_RE = re.compile(r"\b(\w+)\s*(?:\(\s*\))?\s*\.\s*createContainer
 PARTITIONS_FOR_RE = re.compile(r"\.\s*partitionsFor\s*\(")
 IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
+
+# Envoi sans topic : Spring prend celui du modèle, donné par la configuration ou par setDefaultTopic.
+DEFAULT_TOPIC = "topic par défaut du KafkaTemplate"
+DEFAULT_TOPIC_PROPERTY = "spring.kafka.template.default-topic"
 
 MAX_ARGS_SCAN = 4000
 # Chaînes d'abord : un « // » dans une chaîne n'ouvre pas un commentaire. Quantificateurs possessifs, sans retour arrière.
@@ -159,8 +167,29 @@ def normalize_property(name: str) -> str:
     return re.sub(r"[-_]", "", name).lower()
 
 
+def value_reference(raw: str) -> dict[str, Any]:
+    """``app.topic:orders`` (dans ``${…}``) → la clé, et le nom employé quand rien ne la définit."""
+    prop, _, default = raw.partition(":")
+    return {"property": prop.strip(), **({"default": default.strip()} if TOPIC_NAME_RE.match(default.strip()) else {})}
+
+
+def _field_value(code: str, name: str) -> str | None:
+    """Ce qu'une classe Java donne à un champ, si elle ne le donne qu'une fois (déclaration ou ``this.x = …``)."""
+    field_re = rf"(?:\bthis\s*\.\s*|\b(?:private|protected|public|final|static)\s+(?:[\w.]+\s+)*?String\s+){re.escape(name)}\s*=(?!=)\s*([^;]+);"
+    values = {" ".join(m.group(1).split()) for m in re.finditer(field_re, code)}
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _is_parameter(code: str, pos: int, name: str) -> bool:
+    """Vrai si ``name`` est un paramètre de la méthode qui contient ``pos`` : il masque le champ du même nom."""
+    header = re.split(r"[;{}]", code[max(0, (start := method_start(code, pos)) - 1000):start])[-1]
+    return bool(re.search(rf"\bstring\s+{re.escape(name)}\b", header, re.I))
+
+
 def _topic_details(expr: str, consts: dict[str, str], value_fields: dict[str, str]) -> dict[str, Any]:
     expr = " ".join(expr.split())
+    if expr == DEFAULT_TOPIC:
+        return {"topic_expression": expr, "property": DEFAULT_TOPIC_PROPERTY}
     m_lit = LITERAL_RE.match(expr)
     if m_lit:
         value = m_lit.group(1)
@@ -172,7 +201,7 @@ def _topic_details(expr: str, consts: dict[str, str], value_fields: dict[str, st
         return {"topic": consts[ident], "constant": ident}
     details: dict[str, Any] = {"topic_expression": redact_text(expr).text[:120]}
     if ident and ident in value_fields:
-        details["property"] = value_fields[ident]
+        details.update(value_reference(value_fields[ident]))
     else:
         m_get = GETTER_TOPIC_RE.search(expr)
         if m_get:
@@ -254,13 +283,21 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
                     **({"partition_key": redact_text(k_expr).text[:80]} if k_expr != "null" else {}),
                 }
 
+    templates = {m.group(1) for m in TEMPLATE_DECL_RE.finditer(code)}
+    headers = [(m.start(), args[1]) for m in HEADER_TOPIC_RE.finditer(code) if len(args := split_call_args(code, m.start(1)) or []) > 1]
+    found += [(pos, "KafkaHeaders.TOPIC", expr) for pos, expr in headers]
+    for m in re.finditer(r"\b(\w+)\s*\.\s*sendDefault\s*\(", code):
+        if m.group(1) in templates and not SET_DEFAULT_TOPIC_RE.search(code):
+            found.append((m.start(), "KafkaTemplate.sendDefault", DEFAULT_TOPIC))
     for m in SEND_CALL_RE.finditer(code):
         receiver = m.group(1)
         # KafkaTemplate.send(topic, …) a le topic en tête ; KafkaProducer.send(record[, callback])
         # jamais. Un récepteur nommé « producer » est donc lu par son ProducerRecord, pas ici.
-        if not (re.search(r"template", receiver, re.I) or (re.search(r"kafka", receiver, re.I) and not re.search(r"producer", receiver, re.I))):
+        if receiver not in templates and (_OTHER_TEMPLATE_RE.search(receiver) or not (re.search(r"template", receiver, re.I) or (re.search(r"kafka", receiver, re.I) and not re.search(r"producer", receiver, re.I)))):
             continue
         args = split_call_args(code, m.end() - 1)
+        if args and len(args) == 1 and args[0] and receiver in templates and not (headers or "ProducerRecord" in code or SET_DEFAULT_TOPIC_RE.search(code)):
+            found.append((m.start(), "KafkaTemplate.send", DEFAULT_TOPIC))
         if not args or len(args) < 2 or args[0].startswith(("new ", "MessageBuilder")):
             continue
         found.append((m.start(), "KafkaTemplate.send", args[0]))
@@ -292,7 +329,8 @@ def extract_java_producer_topics(text: str, symbol: str, rel: str) -> list[dict[
     if STREAMS_IMPORT_RE.search(code):
         for m in STREAMS_SINK_RE.finditer(code):
             args = split_call_args(code, m.end() - 1)
-            if args and LITERAL_RE.match(args[0]):
+            # Un nom, une constante ou « Topics.X.name() » : seul le littéral était lu, le reste se perdait sans être dit.
+            if args and (LITERAL_RE.match(args[0]) or m.group(1) != "repartition" and re.fullmatch(r"[\w.]+(?:\(\s*\))?", args[0]) and not args[0].endswith(".class")):
                 found.append((m.start(), f"KStream.{m.group(1)}", args[0]))
 
     return _entries("kafka_producer", found, code, text, symbol, rel, consts, value_fields, extra_by_pos=extra_by_pos)
@@ -447,6 +485,13 @@ def _entries(
         else:
             resolved, variable = _local_hop(code, method_start(code, pos), pos, expr)
             details = {"call": call, **_topic_details(resolved, consts, value_fields)}
+            name = resolved.removeprefix("this.")
+            if "topic" not in details and "property" not in details and IDENT_RE.match(name) and not _is_parameter(code, pos, name):
+                given = _field_value(code, name)
+                hop = _topic_details(given, consts, value_fields) if given and given != name else {}
+                if hop.keys() & {"topic", "property", "property_hint"}:
+                    details = {"call": call, **hop}
+                    variable, resolved = name, given or name
             if variable and resolved != variable:
                 details["variable"] = variable
         value_type = _call_message_type(code, pos, typed)
@@ -498,6 +543,18 @@ def _consumer_sources(code: str, pos: int, arg: str) -> list[str]:
     return sources or [arg]
 
 
+def _is_replay(code: str, pos: int) -> bool:
+    """Vrai si l'``assign`` à ``pos`` relit un topic depuis une position choisie, sans rien valider.
+
+    C'est la lecture d'un topic de stockage (état restauré au démarrage, journal consulté) : il n'y a ni boucle de
+    traitement, ni message à rejeter, ni position de groupe à tenir.
+    """
+    after = code[pos:]
+    end = re.search(r"\n[ \t]{0,4}\}", after)  # fin de la méthode, selon l'indentation usuelle
+    body = after[: end.start()] if end else after
+    return bool(re.search(r"\bseek(?:ToBeginning)?\s*\(", body)) and not re.search(r"\bcommit(?:Sync|Async)\s*\(", code)
+
+
 def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
     """Les lectures Kafka d'un fichier Java : ``subscribe``/``assign`` d'un consommateur, sources Streams."""
     if not KAFKA_IMPORT_RE.search(text):
@@ -506,9 +563,10 @@ def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[
     consts = {m.group(1): m.group(2) for m in STRING_CONST_RE.finditer(code)}
     value_fields = {m.group(2): m.group(1) for m in VALUE_FIELD_RE.finditer(code)}
     found: list[tuple[int, str, str]] = []
+    declared = {m.group(1) for m in CONSUMER_DECL_RE.finditer(code)}
     for m in CONSUMER_CALL_RE.finditer(code):
         # Flux.subscribe, Observable.subscribe… : seul un récepteur nommé consommateur est lu.
-        if not re.search(r"consumer", m.group(1), re.I):
+        if not re.search(r"consumer", m.group(1), re.I) and m.group(1) not in declared:
             continue
         args = split_call_args(code, m.end() - 1)
         if not args or not args[0]:
@@ -517,7 +575,7 @@ def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[
             found.append((m.start(), f"consumer.{m.group(2)}", src))
     if STREAMS_IMPORT_RE.search(code):
         for m in STREAMS_SOURCE_RE.finditer(code):
-            if not re.search(r"builder", m.group(1), re.I):
+            if not re.search(r"builder", m.group(1), re.I) and not re.search(rf"\bStreamsBuilder\s+{m.group(1)}\b", code):
                 continue
             args = split_call_args(code, m.end() - 1)
             if args and args[0]:
@@ -540,9 +598,12 @@ def extract_java_consumer_topics(text: str, symbol: str, rel: str) -> list[dict[
             found.append((m.start(), "ListenerContainerFactory.createContainer", src))
         container_groups[m.start()] = _container_group(code, m.start(), consts, value_fields)
     entries = _entries("kafka_consumer", found, code, text, symbol, rel, consts, value_fields)
+    replays = {text[:pos].count("\n") + 1 for pos, call, _ in found if call == "consumer.assign" and _is_replay(code, pos)}
     by_line = {text[:pos].count("\n") + 1: g for pos, g in container_groups.items() if g}
     for entry in entries:
         d = entry["details"]
+        if d["call"] == "consumer.assign" and entry["start_line"] in replays:
+            d["replay"] = True
         if d["call"] in ("ContainerProperties", "ListenerContainerFactory.createContainer"):
             group = by_line.get(entry["start_line"], {})
             if group.get("group"):
@@ -659,6 +720,8 @@ _NON_TOPIC_PARENT_LEAVES = frozenset({
 
 
 def _is_topic_key(path: list[str]) -> bool:
+    # Une clé YAML peut porter des points (``spring.cloud.stream.bindings:``) : elle est redécoupée.
+    path = [q for p in path for q in p.split(".") if q]
     if not path:
         return False
     leaf = path[-1].lower()
@@ -914,6 +977,8 @@ def resolve_code_topics(entries: list[dict[str, Any]], service_of: Callable[[str
                 d["resolved_via"] = f"indexed_config_list:{idx_prefix} ({len(topics)} topics)"
             else:
                 d["candidates"] = topics
+        elif d.get("default"):
+            d["topic"], d["default_only"] = d["default"], True
 
 
 def is_application_config(path: Path) -> bool:
@@ -970,7 +1035,7 @@ def _group_details(expr: str, consts: dict[str, str], value_fields: dict[str, st
         return {"group": consts[ident], "constant": ident}
     details: dict[str, Any] = {"group_expression": redact_text(expr).text[:120]}
     if ident and ident in value_fields:
-        details["property"] = value_fields[ident]
+        details["property"] = value_reference(value_fields[ident])["property"]
     return details
 
 

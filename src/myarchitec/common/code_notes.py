@@ -75,7 +75,8 @@ _MAY_COVER = (*(k for k, fields in _REQUIRED.items() if "covers" in fields), "de
 _MIN_STEPS = {"usecase": 1, "procedure": 2, "incident": 2, "scenario": 3}
 # Le sujet d'un cas d'usage est une intention (« Inscrire un propriétaire »), pas une route ni une méthode.
 _ROUTE_RE = re.compile(r"/|^(?:GET|POST|PUT|PATCH|DELETE)\b|\w\.\w|[{}()_]")
-_RESOURCE_RE = re.compile(r"\b(?:deployments?|deploy|statefulsets?|sts|daemonsets?|ds|services?|svc|secrets?|configmaps?|cm|ingress|jobs?|cronjobs?|pods?|po)/([a-z0-9][a-z0-9.-]*)")
+# `stock-service/docker-compose.yml` est un chemin, pas une ressource `service/…`.
+_RESOURCE_RE = re.compile(r"(?<![\w/.-])(?:deployments?|deploy|statefulsets?|sts|daemonsets?|ds|services?|svc|secrets?|configmaps?|cm|ingress|jobs?|cronjobs?|pods?|po)/([a-z0-9][a-z0-9.-]*)")
 CERTAINTY_FR = {"fact": "lu dans le code", "deduction": "déduit", "hypothesis": "hypothèse"}
 _REF_RE = re.compile(r"^(?P<path>[^:]+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
 
@@ -111,6 +112,10 @@ class CodeNote(BaseModel):
     review: Literal["pending", "validated", "rejected"] = "pending"
     reviewer: str = ""
     reviewed_on: str = ""
+    # Contre-vérification d'un risque par un autre modèle, qui a cherché à le réfuter.
+    challenge: Literal["", "stands", "unsure", "refuted"] = ""
+    challenge_why: str = ""
+    challenger: str = ""
 
     @field_validator("subject", "statement", "preconditions", "errors", "postconditions")
     @classmethod
@@ -194,8 +199,10 @@ def _check_shape(note: CodeNote, texts: Sequence[str]) -> None:
     if note.kind == "takeaway":
         if len(note.covers) != 1:
             raise ValueError("`covers` d'une phrase à retenir : un seul tableau, donné dans `to_cover`")
-        if len(note.statement) > MAX_TAKEAWAY or re.search(r"[.!?…]\s+\S", note.statement):
-            raise ValueError(f"une phrase à retenir est une seule phrase, de {MAX_TAKEAWAY} caractères au plus")
+        if len(note.statement) > MAX_TAKEAWAY:
+            raise ValueError(f"une phrase à retenir compte {MAX_TAKEAWAY} caractères au plus ; celle-ci en a {len(note.statement)} : n'en garder que l'essentiel")
+        if re.search(r"[.!?…]\s+\S", note.statement):
+            raise ValueError("une phrase à retenir est une seule phrase : n'en garder qu'une")
     if note.kind in ("procedure", "incident"):
         named = {m for x in [*note.steps, note.postconditions, note.errors] for m in _RESOURCE_RE.findall(x)}
         if absent := sorted(n for n in named if not re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", cited)):
@@ -214,7 +221,7 @@ def _squash(text: str) -> str:
     return " ".join(text.split())
 
 
-def _note_id(kind: str, subject: str) -> str:
+def note_id(kind: str, subject: str) -> str:
     """Stable pour un même sujet : une nouvelle lecture remplace la précédente."""
     return f"N-{kind.upper()}-{hashlib.sha256(_squash(subject).casefold().encode('utf-8')).hexdigest()[:8]}"
 
@@ -258,7 +265,7 @@ def check_note(raw: dict[str, Any], read: Reader, *, reader: str = "", today: da
     _check_shape(note, [text for _ref, _digest_, text in found])
     if leak := contains_unredacted_secret(" ".join([note.subject, note.statement, note.quote, note.preconditions, note.errors, note.postconditions, *note.steps, *note.covers])):
         raise ValueError(f"secret en clair ({', '.join(leak)}) : le décrire sans le citer")
-    return note.model_copy(update={"id": _note_id(note.kind, note.subject), "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "quote": quote,
+    return note.model_copy(update={"id": note_id(note.kind, note.subject), "evidence": [r for r, _d, _t in found], "digests": [d for _r, d, _t in found], "quote": quote,
                                    "reader": " ".join(reader.split())[:80], "recorded_on": (today or date.today()).isoformat()})
 
 
@@ -299,12 +306,14 @@ def record_notes(folder: str | Path, raws: Sequence[dict[str, Any]], read: Reade
                 if note.covers[0] not in (tables or {}):
                     raise ValueError(f"tableau `{note.covers[0]}` inconnu ; " + (f"attendu : {', '.join(tables)}" if tables else "générer d'abord le DAA dans ce dossier"))
                 # Un tableau, une phrase : l'identifiant suit le tableau, pas le titre que l'agent lui donne.
-                note = note.model_copy(update={"about": (tables or {})[note.covers[0]], "id": _note_id(note.kind, note.covers[0])})
+                note = note.model_copy(update={"about": (tables or {})[note.covers[0]], "id": note_id(note.kind, note.covers[0])})
             old = book.get(note.id)
             if old and old.review == "rejected" and old.digests == note.digests:
                 raise ValueError(f"{old.reviewer or 'un relecteur'} a rejeté cette lecture, et le code n'a pas changé depuis")
             if old and old.review == "validated" and (old.statement, old.digests, old.steps, old.about) == (note.statement, note.digests, note.steps, note.about):
                 note = note.model_copy(update={"review": old.review, "reviewer": old.reviewer, "reviewed_on": old.reviewed_on})
+            if old and (old.statement, old.digests) == (note.statement, note.digests):
+                note = note.model_copy(update={"challenge": old.challenge, "challenge_why": old.challenge_why, "challenger": old.challenger})
             if old is None and len(book) >= MAX_NOTES:
                 raise ValueError(f"{MAX_NOTES} lectures au plus par dossier")
         except ValueError as exc:
@@ -326,6 +335,51 @@ def review_notes(folder: str | Path, ids: Collection[str], decision: Literal["va
     done = {"review": decision, "reviewer": " ".join(reviewer.split()), "reviewed_on": date.today().isoformat()}
     save_notes(folder, [n.model_copy(update=done) if n.id in ids else n for n in notes])
     return len(set(ids))
+
+
+def dismissed(note: CodeNote) -> bool:
+    """Un risque réfuté sort des documents, sauf si une personne l'a validé : elle a le dernier mot."""
+    return note.challenge == "refuted" and note.review != "validated"
+
+
+def without_dismissed(notes: Iterable[CodeNote]) -> list[CodeNote]:
+    return [n for n in notes if not dismissed(n)]
+
+
+def record_challenges(folder: str | Path, rows: Sequence[dict[str, Any]], read: Reader, *, challenger: str = "") -> dict[str, Any]:
+    """Enregistre les avis d'un contradicteur sur des risques. Réfuter demande une citation exacte ; le doute garde le risque."""
+    book = {n.id: n for n in load_notes(folder)}
+    accepted: list[str] = []
+    refused: list[dict[str, str]] = []
+    for row in rows:
+        key = str(row.get("id") or "")
+        try:
+            note, verdict, why = book.get(key), row.get("verdict"), _squash(str(row.get("why") or ""))
+            if note is None or note.kind != "risk":
+                raise ValueError("risque inconnu")
+            if note.review != "pending":
+                raise ValueError(f"{note.reviewer or 'une personne'} a déjà tranché")
+            if verdict not in ("stands", "unsure", "refuted"):
+                raise ValueError("`verdict` attendu : stands, unsure ou refuted")
+            if not 40 <= len(why) <= 600:
+                raise ValueError("`why` : de 40 à 600 caractères, propres à ce code")
+            if verdict == "refuted":
+                quote = _squash(str(row.get("quote") or ""))
+                evidence = row.get("evidence")
+                if len(quote) < MIN_QUOTE or not isinstance(evidence, list) or not evidence:
+                    raise ValueError("réfuter demande `evidence` et `quote` : la ligne qui contredit le risque")
+                if not quoted(quote, [text for _ref, _digest_, text in passages(map(str, evidence), read)]):
+                    raise ValueError("`quote` ne se trouve pas dans les lignes citées : relire le passage et copier le texte exact")
+            if leak := contains_unredacted_secret(why):
+                raise ValueError(f"secret en clair ({', '.join(leak)}) : le décrire sans le citer")
+        except ValueError as exc:
+            refused.append({"id": key, "reason": str(exc)})
+            continue
+        book[key] = note.model_copy(update={"challenge": verdict, "challenge_why": why, "challenger": " ".join(challenger.split())[:80]})
+        accepted.append(key)
+    if accepted:
+        save_notes(folder, book.values())
+    return {"accepted": accepted, "refused": refused}
 
 
 def current_notes(notes: Sequence[CodeNote], read: Reader) -> tuple[list[CodeNote], list[CodeNote]]:
@@ -424,7 +478,7 @@ def folder_notes(folder: str | Path, source_path: str | Path | None = None) -> l
     project = current_project()
     if project is None and source_path is not None:
         project = load_project(source_path, output_dirs=(Path(folder),))
-    return project.code_notes if project else [n for n in load_notes(folder) if n.review != "rejected"]
+    return project.code_notes if project else without_dismissed(n for n in load_notes(folder) if n.review != "rejected")
 
 
 def render_notes(notes: Sequence[CodeNote], kinds: Sequence[str], *, level: int = 3, banner: bool = True) -> list[str]:
@@ -454,5 +508,5 @@ def render_notes(notes: Sequence[CodeNote], kinds: Sequence[str], *, level: int 
     return out
 
 
-__all__ = ["CONCEPTS", "DOCUMENT_KINDS", "KIND_TITLES", "NOTES_FILENAME", "QUALITIES", "READ_FIRST", "CodeNote", "check_note", "current_notes", "find_note", "folder_notes", "level_of", "load_notes", "notes_banner", "notes_table",
+__all__ = ["CONCEPTS", "DOCUMENT_KINDS", "KIND_TITLES", "NOTES_FILENAME", "QUALITIES", "READ_FIRST", "CodeNote", "check_note", "current_notes", "find_note", "folder_notes", "level_of", "load_notes", "note_id", "notes_banner", "notes_table",
            "overlaps", "parse_ref", "record_notes", "render_notes", "review_notes", "save_notes", "stale_line", "trust_of"]

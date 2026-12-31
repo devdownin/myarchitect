@@ -157,17 +157,17 @@ def test_c4_builder_rules_oidc_legend_unique_ids_and_validation() -> None:
         datastores=["PostgreSQL"],
         brokers=["Apache Kafka"],
         external_systems=[("Payment API", "HTTPS", "DECLARED")],
-        has_oidc_or_ingress=True,
+        identity_provider=("Entra ID", "DECLARED"),
         modules_for_components=["api", "domain", "infra"],
     )
     by_level = {d.level: d for d in diagrams}
     assert set(by_level) == {"context", "container", "component"}
 
-    # Règle OIDC/Ingress : acteurs métier marqués TO_CONFIRM, passerelle technique séparée
+    # Acteurs métier marqués TO_CONFIRM ; le fournisseur d'identité n'est dessiné que s'il est lu
     ctx = by_level["context"]
     assert ctx.syntax_valid is True, ctx.syntax_errors
     assert "Acteurs métier (à confirmer)" in ctx.mermaid_code
-    assert "Passerelle Ingress / IdP OIDC" in ctx.mermaid_code
+    assert "Entra ID" in ctx.mermaid_code
     assert "sg_legend" in ctx.mermaid_code
     assert "-.->" in ctx.mermaid_code and "-->" in ctx.mermaid_code
 
@@ -185,7 +185,6 @@ def test_c4_builder_rules_oidc_legend_unique_ids_and_validation() -> None:
         datastores=[],
         brokers=[],
         external_systems=[],
-        has_oidc_or_ingress=False,
         modules_for_components=["single"],
     )
     comp_small = next(d for d in small if d.level == "component")

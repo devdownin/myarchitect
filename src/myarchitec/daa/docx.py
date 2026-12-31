@@ -25,7 +25,7 @@ from myarchitec.report_mcp.docx_theme import (
 )
 from myarchitec.report_mcp.template_builder import build_default_template, default_template_path
 
-from .generator import _origin
+from .generator import _origin, size_line
 
 from .blocks import parse_blocks
 from .figures import LANDSCAPE, RenderedFigure, render_figure
@@ -68,12 +68,12 @@ def column_widths(head: list[str], rows: list[list[str]], total: float) -> tuple
 def write_daa_docx(knowledge: dict[str, Any], markdown: str, output_dir: Path) -> dict[str, Any]:
     """Écrit ``daa.docx`` et ses figures (``figures/``) ; ``markdown`` est le contenu de ``daa.md``."""
     project = knowledge["project_name"]
-    src, comp, model = knowledge["source"], knowledge["components"], knowledge["data_model"]["summary"]
+    src = knowledge["source"]
     origin = _origin(knowledge)
     meta = [["Projet", f"`{project}`"], ["Date", knowledge["generated_at"]]]
     if src["commit"]:
         meta.append(["Version analysée", f"`{src['commit'][:8]}`" + (f" (branche `{src['branch']}`)" if src["branch"] else "")])
-    meta += [["Taille", f"{comp['total']} composants, {len(knowledge['interfaces']['endpoints'])} points d'entrée HTTP, {model['entities']} entités"],
+    meta += [["Taille", size_line(knowledge)],
              ["Origine", f"{origin[0].upper()}{origin[1:]}. Chaque ligne cite sa preuve."],
              ["Questions ouvertes", str(len(knowledge["questions"]))]]
     return write_blocks_docx(markdown, output_dir / "daa.docx", title=DOC_TITLE, header="Architecture applicative", project=project, meta=meta,

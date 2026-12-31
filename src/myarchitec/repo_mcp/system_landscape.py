@@ -22,6 +22,7 @@ from .rabbit_links import extract_rabbit_links
 from .service_links import _declared_names, links_between
 from .shared_data import database_addresses, shared_databases
 from .topology import discover_project_topology
+from .typed_links import extract_typed_links, without_grpc_addresses
 
 _SAFE_MMD_RE = re.compile(r"[^A-Za-z0-9_]+")
 
@@ -169,7 +170,7 @@ def extract_system_landscape(
             }
         )
         app_by_repo[unique_label(rp.name, seen_labels)] = app_name
-        for alias in _spring_names(rp, extra_excludes) | {str(a["name"]) for a in topo.get("applications") or [] if a.get("role") not in ("test", "library")}:
+        for alias in _spring_names(rp, extra_excludes) | {str(a["name"]) for a in topo.get("applications") or [] if a.get("role") not in ("test", "library", "orchestrator")}:
             aliases[_norm_name(alias)].add(app_name)
         app_by_norm[_norm_name(app_name)] = app_name
         app_by_norm[_norm_name(rp.name)] = app_name
@@ -193,13 +194,13 @@ def extract_system_landscape(
             findings.append({"code": "SL-REPO-UNREAD", "severity": "moyenne", "subject": app["name"],
                              "message": f"Dépôt '{app['name']}' non lu : {reason}"})
 
-    def _add_edge(src: str, dst: str, kind: str, detail: str = "") -> None:
+    def _add_edge(src: str, dst: str, kind: str, detail: str = "", evidence: Sequence[str] = ()) -> None:
         if src == dst:
             return
         key = (src, dst, kind, detail)
         if key not in seen_edges:
             seen_edges.add(key)
-            edges.append({"source": src, "target": dst, "kind": kind, "detail": detail})
+            edges.append({"source": src, "target": dst, "kind": kind, "detail": detail, "evidence": list(evidence)[:3]})
 
     # La même lecture que le dossier d'application : les deux vues ne peuvent pas se contredire.
     names: dict[str, set[str]] = {name: {name, *(rp.name for rp in found)} for name, found in folders.items()}
@@ -207,6 +208,8 @@ def extract_system_landscape(
         if len(owners) == 1:
             names[next(iter(owners))].add(alias)
     links, hosts = links_between(folders, names, extra_excludes)
+    typed = extract_typed_links(folders, extra_excludes)
+    links = without_grpc_addresses(links, typed)
     for app in apps:
         app["http_targets_raw"] = sorted(hosts.get(app["name"], ()))
         src = app["name"]
@@ -217,14 +220,20 @@ def extract_system_landscape(
 
         for link in (x for x in links if x["source"] == src):
             target = link["target"]
-            _add_edge(src, target, "http", f"HTTP/REST → {link['host']}")
+            _add_edge(src, target, "http", f"{'jetons' if link['auth'] else 'HTTP/REST'} → {link['host']}", [f"{x['path']}:{x['line']}" for x in link["sites"]])
+        for link in (x for x in typed if x["source"] == src):
+            _add_edge(src, link["target"], link["kind"], f"{'service' if link['kind'] == 'grpc' else 'type'}:{link['name']}", link["sends"])
+
+        # Ce que l'application appelle, quelle que soit la façon : un appel gRPC non déclaré manque autant qu'un appel HTTP.
+        called = {x["target"]: "HTTP" for x in links if x["source"] == src} | {x["target"]: "gRPC" for x in typed if x["source"] == src and x["kind"] == "grpc"}
+        for target, nature in called.items():
             if app["backstage_depends_on"] and _norm_name(target) not in declared_deps:
                 findings.append(
                     {
                         "code": "SL-UNDECLARED-DEP",
                         "severity": "moyenne",
                         "subject": f"{src} -> {target}",
-                        "message": f"Appel HTTP observé de '{src}' vers '{target}' absent de `spec.dependsOn` dans catalog-info.yaml.",
+                        "message": f"Appel {nature} observé de '{src}' vers '{target}' absent de `spec.dependsOn` dans catalog-info.yaml.",
                     }
                 )
 
@@ -234,10 +243,10 @@ def extract_system_landscape(
         # Cette vue compte une application par dépôt : les services d'un même dépôt sont dans la vue Kafka.
         for p in topic.get("producers") or []:
             for c in topic.get("consumers") or []:
-                _add_edge(app_by_repo[p["repository"]], app_by_repo[c["repository"]], "kafka", f"topic:{tname}")
+                _add_edge(app_by_repo[p["repository"]], app_by_repo[c["repository"]], "kafka", f"topic:{tname}", p.get("sites") or [])
 
     for x in extract_rabbit_links(folders, extra_excludes):
-        _add_edge(x["source"], x["target"], "rabbitmq", f"queue:{x['queue']}")
+        _add_edge(x["source"], x["target"], "rabbitmq", f"queue:{x['queue']}", x["sends"])
 
     for kf in kafka_data.get("findings") or []:
         findings.append(dict(kf))
@@ -251,7 +260,8 @@ def extract_system_landscape(
     for d in shared_datastores:
         db, sharing_apps, shared, blind = d["datastore"], d["applications"], d["tables"], d["applications_without_tables_read"]
         for app_name in sharing_apps:
-            _add_edge(app_name, f"db:{db}", "shared_db", db)
+            seen_at = databases[app_name].get(db.partition(" (")[0], {}).get("evidence")
+            _add_edge(app_name, f"db:{db}", "shared_db", db, [seen_at] if seen_at else [])
         message = f"Base/schéma '{db}' partagé directement par {len(sharing_apps)} applications : {', '.join(sharing_apps)}."
         if shared:
             message += f" {len(shared)} table(s) commune(s) : {', '.join(t['table'] for t in shared[:8])}{'…' if len(shared) > 8 else ''}."
@@ -276,6 +286,8 @@ def extract_system_landscape(
         )
 
     # 4. Diagramme Mermaid consolidé
+    from .system_landscape_render import KIND_FR, edge_detail, system_sections
+
     mmd_lines = ["flowchart LR"]
     for app in apps:
         mmd_lines.append(f'    {_mmd_id(app["name"])}["{app["name"]}"]')
@@ -285,8 +297,8 @@ def extract_system_landscape(
     for e in edges:
         s_id = _mmd_id(e["source"])
         t_id = _mmd_id("db_" + e["target"].removeprefix("db:")) if e["target"].startswith("db:") else _mmd_id(e["target"])
-        lbl = f"{e['kind']}: {e['detail']}" if e["detail"] else e["kind"]
-        mmd_lines.append(f'    {s_id} -->|"{lbl[:40]}"| {t_id}')
+        lbl = KIND_FR.get(e["kind"], e["kind"]) + ("" if e["kind"] in ("shared_db", "backstage_depends_on") else f" : {edge_detail(e)}")
+        mmd_lines.append(f'    {s_id} -->|"{lbl[:60]}"| {t_id}')
     mermaid = "\n".join(mmd_lines) + "\n"
 
     summary = {
@@ -320,6 +332,9 @@ def extract_system_landscape(
                 mermaid.strip(),
                 "```",
             ]
+            title, head, rows, _empty = system_sections({"summary": summary, "applications": apps, "edges": edges, "shared_datastores": shared_datastores, "findings": findings})[0]
+            if rows:
+                md_lines.extend(["", f"## {title}", "", f"| {' | '.join(head)} |", "|" + "---|" * len(head), *(f"| {' | '.join(c.replace('|', '/') for c in row)} |" for row in rows)])
             if findings:
                 md_lines.extend(["", "## Constats transverses", ""])
                 for fl in findings:

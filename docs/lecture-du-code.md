@@ -1,6 +1,6 @@
 # Lecture du code par un LLM
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
+> Guide d'[Argos Architect](../README.fr.md), de la [suite ARGOS](https://devdownin.github.io/Argos/).
 
 L'analyse statique d'Argos Architect relève des faits : routes, entités, appels, contraintes, versions. Elle ne dit pas ce que fait un traitement ni pourquoi une règle existe. L'agent connecté (Claude, Codex, Argos Supervisor…) lit le code pour le dire, et ses lectures entrent dans tous les documents.
 
@@ -9,7 +9,7 @@ Argos Architect n'appelle lui-même aucun LLM. Sans lecture enregistrée, les do
 ## Comment ça marche
 
 1. **`get_reading_plan`** donne les passages à lire, les plus utiles d'abord : objet de l'application, règles, traitements, erreurs, sécurité, exploitation. Chaque entrée porte ses lignes exactes. L'outil compte aussi ce qui est déjà expliqué et liste les exigences d'audit sans preuve.
-2. L'agent lit avec **`read_source_slice`** et suit un appel ou une constante avec **`search_code`**.
+2. L'agent lit avec **`read_source_slice`** et suit un appel avec **`find_callers`**, une constante avec **`search_code`**.
 3. **`record_code_notes`** enregistre ses explications dans `code-notes.json`, à la racine du dossier des livrables. Les documents rangés dans ses sous-dossiers (`daa/`, `dat/`, `dex/`, `specs/`) les y trouvent.
 4. La génération des documents les reprend.
 

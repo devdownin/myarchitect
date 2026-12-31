@@ -74,6 +74,10 @@ _Rien d'établi par le dépôt : voir les questions ouvertes (§ 11.3)._
 ```mermaid
 {{{c4_context.mermaid_code}}}
 ```
+{{#each c4_context.notes}}
+
+{{this}}
+{{/each}}
 {{else}}
 _Diagramme de contexte non disponible (`UNKNOWN`)._
 {{/if}}
@@ -130,6 +134,10 @@ Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; le
 ```mermaid
 {{{c4_container.mermaid_code}}}
 ```
+{{#each c4_container.notes}}
+
+{{this}}
+{{/each}}
 {{/if}}
 
 {{#if c4_component}}
@@ -143,6 +151,29 @@ Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; le
 ```
 {{/if}}
 {{/if}}
+{{#if documented}}
+
+### Schémas écrits par l'équipe
+
+Repris de la documentation du dépôt. Ils disent l'intention ; l'outil ne les a pas comparés au code.
+{{#each documented}}
+
+#### {{{title}}}
+
+Source : `{{source}}`
+
+```mermaid
+{{{mermaid_code}}}
+```
+{{#if said}}
+
+| Élément | Technologie | Ce qu'en dit l'équipe |
+|---|---|---|
+{{#each said}}| {{name}} | {{technology}} | {{description}} |
+{{/each}}
+{{/if}}
+{{/each}}
+{{/if}}
 {{#if read.blocks}}
 
 {{{read.blocks}}}
@@ -152,7 +183,7 @@ Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; le
 
 ## 6. Vue dynamique et flux
 
-Les flux applicatifs, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
+Les schémas des flux, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
 
 {{#if scenarios}}
 _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste à valider par une personne._
@@ -172,7 +203,7 @@ _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste 
 {{#if dynamics}}
 | Scénario | Type | Participants | Description | Qualification |
 |---|---|---|---|---|
-{{#each dynamics}}| {{name}} | `{{kind}}` | {{participants}} | {{description}} | `{{qualification}}` |
+{{#each dynamics}}| {{name}} | {{kind}} | {{participants}} | {{description}} | `{{qualification}}` |
 {{/each}}
 {{/if}}
 
@@ -184,10 +215,10 @@ _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste 
 
 {{#if runtime_view}}
 {{#if runtime_view.charts}}
-Le dépôt contient une charte Helm ({{runtime_view.charts}}) pour Kubernetes. L'outil ne la rend pas : ses charges ne sont pas détaillées ici.{{#if runtime_view.compose_only}} Seul Docker Compose l'est.{{/if}}
+Le dépôt contient une charte Helm ({{runtime_view.charts}}) pour Kubernetes. L'outil ne la rend pas : ses charges ne sont pas détaillées ici.{{#if runtime_view.dev_only}} Seul {{runtime_view.dev_only}} l'est.{{/if}}
 {{else}}
-{{#if runtime_view.compose_only}}
-Le dépôt ne décrit qu'un environnement Docker Compose. Rien ne prouve qu'il serve en production.
+{{#if runtime_view.dev_only}}
+Le dépôt ne décrit qu'un environnement {{runtime_view.dev_only}}. Rien ne prouve qu'il serve en production.
 {{else}}
 Ce que les manifestes demandent, pas ce qui tourne réellement.
 {{/if}}
@@ -230,7 +261,7 @@ _{{runtime_view.more}} charge(s) de plus dans `dat-knowledge.json`._
 {{/if}}
 
 {{#if runtime_view.dev_summary}}
-Docker Compose décrit par ailleurs {{runtime_view.dev_summary}}
+{{runtime_view.dev_name}} décrit par ailleurs {{runtime_view.dev_summary}}
 {{/if}}
 
 {{#if deployment_readings}}
@@ -253,7 +284,7 @@ _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste 
 {{/each}}
 {{/if}}
 {{else}}
-_Aucun manifeste Kubernetes, Helm ou Docker Compose dans le dépôt : voir les questions ouvertes (§ 11.3)._
+_Aucun manifeste Kubernetes, Helm ou Docker Compose, ni AppHost Aspire, dans le dépôt : voir les questions ouvertes (§ 11.3)._
 {{/if}}
 
 ### 7.1 Mapping Git ↔ Fournisseur de déploiement
@@ -352,19 +383,25 @@ Les axes absents ne sont pas établis par le dépôt : ils figurent dans les que
 
 ### 9.1 Décisions validées
 
+{{#if adrs_validated}}
 | ID | Titre | Décision | Qualification | Source |
 |---|---|---|---|---|
 {{#each adrs_validated}}| `{{adr_id}}` | {{title}} | {{decision}} | `{{qualification}}` | {{source_ref}} |
-{{else}}| — | Aucune ADR validée détectée dans le dépôt | — | — | — |
 {{/each}}
+{{else}}
+_Aucune décision validée dans le dépôt : la question est posée au § 11.3._
+{{/if}}
 
 ### 9.2 Propositions de décisions à confirmer
 
+{{#if adrs_proposed}}
 | ID | Titre | Proposition | Statut | Source |
 |---|---|---|---|---|
 {{#each adrs_proposed}}| `{{adr_id}}` | {{title}} | {{decision}} | `{{status}}` | {{#if trust}}code lu par un LLM, détail au § 9.3{{else}}{{source_ref}}{{/if}} |
-{{else}}| — | Aucune proposition d'ADR en attente | — | — | — |
 {{/each}}
+{{else}}
+_Aucune proposition en attente._
+{{/if}}
 {{#if adr_details}}
 
 ### 9.3 Motifs et conséquences
@@ -377,9 +414,14 @@ Propositions écrites par un LLM à partir du code. Le code montre le choix, pas
 - **Contexte :** {{context}}
 - **Conséquences :** {{consequences}}
 {{#if considered_options}}- **Autres voies possibles :** {{options}}
+{{/if}}{{#if since}}- **Dans le code :** {{{since}}}
 {{/if}}- **Preuve :** {{trust}}, {{source_ref}}
 
 {{/each}}
+{{/if}}
+{{#if choices}}
+
+{{{choices}}}
 {{/if}}
 
 ---
@@ -390,19 +432,25 @@ Propositions écrites par un LLM à partir du code. Le code montre le choix, pas
 
 ### 10.1 Objectifs déclarés (SLI/SLO, disponibilité, RTO/RPO)
 
+{{#if quality_dex.declared_objectives}}
 | Métrique / ENF | Objectif | Qualification | Preuves | Notes |
 |---|---|---|---|---|
 {{#each quality_dex.declared_objectives}}| {{metric}} | `{{value}}` | `{{qualification}}` | {{evidence_refs}} | {{notes}} |
-{{else}}| — | Aucun objectif déclaré, voir § 11.3 | — | — | — |
 {{/each}}
+{{else}}
+_Aucun objectif déclaré : voir les questions ouvertes (§ 11.3)._
+{{/if}}
 
 ### 10.2 Configurations d'exploitation déclarées / inférées
 
+{{#if quality_dex.declared_configurations}}
 | Paramètre / Capacité | Valeur / État | Qualification | Notes |
 |---|---|---|---|
 {{#each quality_dex.declared_configurations}}| {{metric}} | {{value}} | `{{qualification}}` | {{notes}} |
-{{else}}| — | Aucune configuration d'exploitation détectée | — | — |
 {{/each}}
+{{else}}
+_Aucune configuration d'exploitation détectée._
+{{/if}}
 
 ### 10.3 Observations d'exploitation
 
@@ -420,11 +468,14 @@ Propositions écrites par un LLM à partir du code. Le code montre le choix, pas
 
 ### 11.1 Divergences détectées (Réconciliation)
 
-| ID | Sévérité | Catégorie | Constat | Déclaré vs Observé | Recommandation |
-|---|---|---|---|---|---|
-{{#each divergences}}| `{{divergence_id}}` | `{{severity}}` | `{{category}}` | **{{title}}** — {{description}} | {{#if declared_value}}`{{declared_value}}`{{else}}—{{/if}} / {{#if observed_value}}`{{observed_value}}`{{else}}—{{/if}} | {{recommendation}} |
-{{else}}| — | — | — | Aucune divergence détectée | — | — |
+{{#if divergences}}
+| ID | Sévérité | Catégorie | Constat | Recommandation |
+|---|---|---|---|---|
+{{#each divergences}}| `{{divergence_id}}` | {{severity}} | {{category}} | **{{title}}** : {{description}}{{#if gap}} ({{{gap}}}){{/if}}{{#if proof}} Preuve : {{{proof}}}.{{/if}} | {{recommendation}} |
 {{/each}}
+{{else}}
+_Aucune divergence détectée._
+{{/if}}
 
 {{#if contradictions}}
 #### Contradictions entre les dossiers et le code
@@ -438,11 +489,14 @@ Relevées par un LLM qui a relu les dossiers contre le code. Une ligne disparaî
 {{/if}}
 ### 11.2 Risques architecturaux consolidés
 
-| ID | Risque | Criticité | Probabilité | Impact | Recommandation |
-|---|---|---|---|---|---|
-{{#each risks}}| `{{risk_id}}` | {{title}} | `{{criticality}}` | `{{probability}}` | {{impact}} | {{recommendation}} |
-{{else}}| — | Aucun risque critique ou élevé consolidé | — | — | — | — |
+{{#if risks}}
+| ID | Risque | Criticité | Probabilité | Constat et conseil |
+|---|---|---|---|---|
+{{#each risks}}| `{{risk_id}}` | {{title}} | {{criticality}} | {{probability}} | {{{told}}} |
 {{/each}}
+{{else}}
+_Aucun risque critique ou élevé consolidé._
+{{/if}}
 
 {{#if read.risks}}
 {{{read.risks}}}
@@ -500,16 +554,17 @@ Ces réponses sont déclarées par une personne, pas lues dans le dépôt.
 
 ## Annexe A — Qualité et traçabilité de la génération
 
-- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} sections arc42 couvertes)
-- **Méthode de calcul :** {{completeness.calculation_method}}
+- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} chapitres ont un contenu propre)
+{{#if uncovered}}- **Chapitres sans contenu propre :** {{uncovered}}. Le dépôt ne dit rien de plus que le gabarit : ils attendent l'équipe.
+{{/if}}- **Méthode de calcul :** {{completeness.calculation_method}}
 - **Conflits détectés :** {{completeness.conflicts_count}} · **Sources périmées :** {{completeness.stale_sources_count}}
 
 ### Sources interrogées et fraîcheur
 
-| Source | Fournisseur | Configurée | Disponible | Interrogée | Dernière sync | Statut fraîcheur | Erreur |
-|---|---|---|---|---|---|---|---|
-{{#each sources}}| {{source_name}} | `{{provider}}` | {{#if configured}}Oui{{else}}Non{{/if}} | {{#if available}}Oui{{else}}Non{{/if}} | {{#if queried}}Oui{{else}}Non{{/if}} | {{#if last_sync_at}}{{last_sync_at}}{{else}}—{{/if}} | `{{freshness_status}}` | {{#if error}}{{error}}{{else}}—{{/if}} |
-{{else}}| — | — | — | — | — | — | `UNKNOWN` | — |
+| Source | Configurée | Disponible | Interrogée | Données du | Fraîcheur | Erreur |
+|---|---|---|---|---|---|---|
+{{#each sources}}| {{source_name}} | {{#if configured}}Oui{{else}}Non{{/if}} | {{#if available}}Oui{{else}}Non{{/if}} | {{#if queried}}Oui{{else}}Non{{/if}} | {{#if last_sync_at}}{{last_sync_at}}{{else}}—{{/if}} | `{{freshness_status}}` | {{#if error}}{{error}}{{else}}—{{/if}} |
+{{else}}| — | — | — | — | — | `UNKNOWN` | — |
 {{/each}}
 
 ### Informations manquantes

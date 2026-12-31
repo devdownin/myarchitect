@@ -252,7 +252,7 @@ def build_agent_instructions_markdown(
                 "## Parcours 3 — Dossiers d'architecture et d'exploitation (DAA, DAT, DEX)",
                 "Générer un dossier sans avoir lu le code ne donne qu'un inventaire. Dans cet ordre :",
                 "1. `get_reading_plan(source_path, output_dir=\"./audit-output\")` : les passages à lire, et dans `what_to_explain` ce qu'il faut en dire.",
-                "2. `read_source_slice` pour chaque entrée de `read_once` ; `search_code` pour suivre un appel.",
+                "2. `read_source_slice` pour chaque entrée de `read_once` ; `find_callers` pour suivre un appel, `search_code` pour un texte.",
                 "3. `record_code_notes(source_path, output_dir=\"./audit-output\", notes=[...], reader=\"<modèle>\")` : `quote` copié mot pour mot, `to_cover` reporté dans `covers`. Corriger chaque refus.",
                 "4. Reprendre au point 1 tant que `remaining` n'est pas à 0. Ne pas s'arrêter à la première page du plan.",
                 "5. `get_story_brief`, puis `record_application_story`.",

@@ -17,6 +17,7 @@ from myarchitec.common.mcp_transport import (
     register_health_route,
     run_mcp_server,
 )
+from myarchitec.common.compact_results import compact_tool_results
 from myarchitec.common.tool_errors import explain_tool_failures
 from myarchitec.repo_mcp.server import (
     IMPLEMENTED_TOOLS as REPO_TOOLS,
@@ -42,7 +43,7 @@ READ_ONLY_ANNOTATIONS = ToolAnnotations(
 
 
 TOOLSET_GROUPS: dict[str, set[str]] = {
-    "core": {"server_info", "read_source_slice", "search_code"},
+    "core": {"server_info", "read_source_slice", "search_code", "find_callers"},
     # Le parcours courant : ce que citent les compétences, les décisions humaines et la vue Kafka. Le reste s'ajoute par son toolset.
     "essential": {
         "server_info",
@@ -56,6 +57,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "data_model_graph",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "get_story_brief",
         "system_landscape",
@@ -69,6 +71,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "set_compliance_status",
         "get_audit_plan",
         "record_examination",
+        "start_mission",
+        "next_mission_step",
+        "submit_mission_step",
         "upsert_risk",
         "upsert_remediation_action",
         "set_human_review",
@@ -89,6 +94,8 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "manage_dat_mapping",
         "get_review_queue",
         "review_dat_decision",
+        "get_architecture_choices",
+        "decide_architecture_choice",
         "list_audits",
         "get_audit_summary",
         "get_component_context",
@@ -100,6 +107,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "record_code_notes",
         "get_story_brief",
@@ -122,6 +130,11 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "set_compliance_status",
         "get_audit_plan",
         "record_examination",
+        "start_mission",
+        "next_mission_step",
+        "submit_mission_step",
+        "get_architecture_choices",
+        "decide_architecture_choice",
         "upsert_risk",
         "upsert_remediation_action",
         "set_human_review",
@@ -148,6 +161,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "record_code_notes",
         "get_story_brief",
@@ -173,6 +187,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "record_code_notes",
         "get_story_brief",
@@ -183,6 +198,8 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "compare_dat",
         "manage_dat_mapping",
         "review_dat_decision",
+        "get_architecture_choices",
+        "decide_architecture_choice",
         "build_architecture_graph",
         "get_component_context",
         "get_documentation_impact",
@@ -192,6 +209,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "kafka_flow_graph",
         "kafka_landscape",
         "import_kafka_crosscheck",
@@ -201,6 +219,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "commit_impact",
         "propose_nfr_candidates",
         "extract_nfr_specs",
@@ -358,6 +377,7 @@ def create_unified_server(
 
     _slim_schemas(server)
     explain_tool_failures(server)
+    compact_tool_results(server)
     register_resources_and_prompts(server)
     register_health_route(server, lambda: get_unified_server_info(profile=profile, toolsets=toolsets, server=server))
     return server

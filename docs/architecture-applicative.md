@@ -1,6 +1,6 @@
 # Architecture applicative (DAA) et modèle de données
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
+> Guide d'[Argos Architect](../README.fr.md), de la [suite ARGOS](https://devdownin.github.io/Argos/).
 
 Le **DAA** répond à une question : comment l'application est-elle construite ? Il ne contient que ce que le code permet d'établir. Le DAT traite l'exploitation, l'audit traite la conformité.
 
@@ -19,15 +19,22 @@ myarchitec data-model <source> --fail-on-mismatch         # code de sortie 2 s'i
 2. Composants et dépendances, versions et fin de support, cycles compris, et appels entre services : `http://nom-du-service`, `lb://…`, `@FeignClient`, avec la preuve de chaque appel
 3. Modèle de données
 4. Interfaces : API, événements, traitements planifiés, systèmes externes
-5. Flux principaux, un par domaine
+5. Flux principaux : les flux entre services, puis un flux par domaine dans un service
 6. Règles de gestion et contrôles d'accès lus dans le code
-7. Supervision applicative : ce qui existe, ce qui manque, puis des recommandations signalées comme telles
+7. Supervision applicative, en une page : ce qui existe, ce qui manque, les premières actions
 8. Écarts et dettes
 9. Questions ouvertes, chacune avec son destinataire
+10. Annexe : la supervision en détail (métriques, KPI, indicateurs, métriques métier à ajouter)
 
 Une section sans matière n'est pas écrite.
 
-Les routes viennent de Spring MVC, ASP.NET Core et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+Les routes viennent de Spring MVC, ASP.NET Core (contrôleurs, API minimales et leurs groupes, gRPC), FastAPI et JAX-RS. Pour JAX-RS sont lus `@Path` sur la classe ou son interface, `@ApplicationPath`, les sous-ressources, les constantes et `@RolesAllowed`. Une ressource montée à l'exécution garde un préfixe inconnu, noté `/{?}/…`, et donne lieu à une question.
+
+Les événements viennent de Kafka et des bus .NET (MassTransit, NServiceBus, Rebus, `IIntegrationEventHandler`). Pour un bus .NET, l'événement est nommé par son type C# : la file est dans la configuration du bus. Un événement est dit publié si la classe le construit et que son fichier appelle une publication.
+
+**Flux entre services.** Une route d'écriture ou un traitement de fond publie un événement, un autre service y réagit et publie à son tour. L'outil suit les appels, les constructeurs et les événements internes (MediatR, Spring) jusqu'à la ligne qui publie, en Java et en C#. Les événements d'un même traitement peuvent s'exclure : le schéma les montre tous. Un événement dont le départ n'est pas trouvé est listé à part. Le chapitre 6 du DAT reprend chaque flux sur une ligne.
+
+Le modèle de données est lu pour JPA, Entity Framework Core, SQLAlchemy, SQLModel et Django. Pour un `CREATE TABLE` envoyé par le code en JDBC ou en ADO.NET, seules les tables sont nommées, et le dossier le dit.
 
 ### Portail HTML
 
@@ -52,7 +59,7 @@ La barre du haut relie les six portails : audit, spécifications, architecture a
 
 ## Supervision applicative : ce qui existe
 
-Le chapitre est écrit dès que le dépôt contient du code, même sans métrique : l'absence y est dite.
+Le chapitre est écrit dès que le dépôt contient du code, même sans métrique : l'absence y est dite. Il tient en une page ; ce qui suit est détaillé dans l'annexe.
 
 - **Métriques par application** : nombre de métriques spécifiques, d'ensembles de librairies, et point de collecte lu.
 - **Métriques spécifiques** : toutes celles du code, sans plafond de lignes. Pour chacune : nom, nom vu dans Prometheus, type, unité, description, étiquettes et leurs valeurs écrites, preuves.
@@ -79,7 +86,7 @@ Tout est dans `daa-knowledge.json`, clé `metrics`.
 
 ### Recommandations de supervision
 
-La fin du chapitre propose ce qu'il faudrait mettre en place. Chaque titre porte le mot « recommandation », et le texte rappelle que l'équipe et l'exploitation valident.
+Le chapitre donne les premières actions ; l'annexe donne les listes complètes. Chaque titre porte le mot « recommandation », et le texte rappelle que l'équipe et l'exploitation valident.
 
 - **Mise en place, dans l'ordre** : collecter, restreindre les endpoints ouverts, contrôler la santé, mesurer au 95e centile, tracer, structurer les journaux, mesurer le métier, versionner les alertes. Une action n'apparaît que si le manque a été constaté, avec un exemple pour la pile de l'application.
 - **KPI à suivre** : métier (volume et réussite des opérations d'écriture, quatre volumes au plus), service (disponibilité, part des réponses rapides, messages, traitements planifiés) et exploitation (temps de rétablissement). Chacun a son calcul, sa source et la personne qui fixe l'objectif.
@@ -94,7 +101,9 @@ Aucun seuil chiffré n'est proposé : il vient des objectifs de service et des m
 |---|---|---|
 | **JPA / Hibernate** | `@Entity`, `@Table`, `@Column`, relations, `@JoinColumn`, `@JoinTable`, `@MappedSuperclass`, `@Embedded`, `@AttributeOverride`, héritage, constantes, nommage Spring Boot | mapping XML, Kotlin, stratégie de nommage propre au projet |
 | **EF Core** | `DbSet`, annotations, Fluent API, `IEntityTypeConfiguration`, conventions, clés fantômes, types embarqués, JSON, TPH/TPT/TPC | noms recalculés par une boucle, effets des extensions tierces |
-| **Schéma** | `CREATE`/`ALTER`/`DROP`/`RENAME` rejoués dans l'ordre (Flyway, `schema.sql`), vues, `ModelSnapshot` | Liquibase, procédures, SQL construit à l'exécution |
+| **SQLAlchemy, SQLModel** | classes déclaratives, `Column` et `mapped_column`, `Mapped[…]`, `Table(…)`, `relationship`, `secondary`, mélanges et `@declared_attr`, héritage | `__table__`, tables réfléchies ou créées dans une boucle, colonnes d'une base absente du dépôt |
+| **Django** | champs, `ForeignKey`, `OneToOneField`, `ManyToManyField`, `Meta`, modèles abstraits, héritage multi-tables, clé `id` implicite | champs composés d'une bibliothèque, colonnes d'une base absente du dépôt |
+| **Schéma** | `CREATE`/`ALTER`/`DROP`/`RENAME` rejoués dans l'ordre (Flyway, `schema.sql`), vues, `ModelSnapshot` | Liquibase, migrations Alembic et Django, procédures, SQL construit à l'exécution |
 
 Dapper, JDBC, MyBatis et NHibernate ne sont pas lus.
 

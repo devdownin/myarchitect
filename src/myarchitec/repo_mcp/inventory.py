@@ -12,6 +12,7 @@ import subprocess
 from typing import Any
 import xml.etree.ElementTree as ET
 
+from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.exclusions import is_excluded, iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
@@ -87,6 +88,7 @@ FRAMEWORK_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("OpenTelemetry", "multi", re.compile(r"opentelemetry", re.I)),
     ("ASP.NET Core", "dotnet", re.compile(r"Microsoft\.NET\.Sdk\.Web|Microsoft\.AspNetCore", re.I)),
     ("Entity Framework Core", "dotnet", re.compile(r"Microsoft\.EntityFrameworkCore", re.I)),
+    (".NET MAUI", "dotnet", re.compile(r"<UseMaui>\s*true", re.I)),
     ("Confluent.Kafka", "dotnet", re.compile(r"Confluent\.Kafka", re.I)),
     ("MassTransit", "dotnet", re.compile(r"MassTransit", re.I)),
     ("Polly", "dotnet", re.compile(r"\bPolly\b", re.I)),
@@ -100,11 +102,11 @@ FRAMEWORK_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
 ]
 
 DATASTORE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("PostgreSQL", re.compile(r"postgresql|npgsql|jdbc:postgresql", re.I)),
-    ("MySQL", re.compile(r"mysql-connector|pomelo\.entityframeworkcore\.mysql|jdbc:mysql", re.I)),
+    ("PostgreSQL", re.compile(r"postgresql|npgsql|jdbc:postgresql|\bpsycopg|\basyncpg\b", re.I)),
+    ("MySQL", re.compile(r"mysql-connector|pomelo\.entityframeworkcore\.mysql|jdbc:mysql|\bpymysql\b|\bmysqlclient\b", re.I)),
     ("Oracle", re.compile(r"ojdbc|oracle\.entityframeworkcore|jdbc:oracle", re.I)),
     ("SQL Server", re.compile(r"mssql-jdbc|sqlserver|Microsoft\.Data\.SqlClient", re.I)),
-    ("MongoDB", re.compile(r"mongodb|spring-boot-starter-data-mongodb|MongoDB\.Driver", re.I)),
+    ("MongoDB", re.compile(r"mongodb|spring-boot-starter-data-mongodb|MongoDB\.Driver|\bpymongo\b", re.I)),
     ("Redis", re.compile(r"(?<![a-z])(?:redis(?!cover|trib)|lettuce|jedis)", re.I)),
     ("Elasticsearch", re.compile(r"elasticsearch|opensearch", re.I)),
     ("H2", re.compile(r"com\.h2database|jdbc:h2", re.I)),
@@ -446,7 +448,7 @@ def _inspect_root(
         name_lower = path.name.lower()
         suffix = path.suffix.lower()
 
-        if name_lower == "dockerfile" or name_lower.startswith("dockerfile."):
+        if is_dockerfile(name_lower):
             lang = "Dockerfile"
         else:
             lang = LANGUAGE_BY_EXT.get(suffix, "Other")
@@ -507,9 +509,9 @@ def _inspect_root(
             config_files.append(rel_posix)
 
         # Déploiement & K8s
-        if name_lower == "dockerfile" or name_lower.startswith("dockerfile."):
+        if is_dockerfile(name_lower):
             deployment_files.append({"kind": "dockerfile", "path": rel_posix})
-        elif name_lower.startswith("docker-compose") and suffix in (".yml", ".yaml"):
+        elif re.fullmatch(r"(?:docker-)?compose(?:[.-][\w.-]+)?\.ya?ml", name_lower):
             deployment_files.append({"kind": "docker_compose", "path": rel_posix})
         elif name_lower == "chart.yaml":
             deployment_files.append({"kind": "helm_chart", "path": rel_posix})

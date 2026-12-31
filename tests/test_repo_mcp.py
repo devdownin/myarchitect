@@ -155,7 +155,7 @@ public class OrderController {
       ddl-auto: update
     open-in-view: true
 aws:
-  key: AKIAIOSFODNN7EXAMPLE
+  key: AKIAQ3EGRTVBHNMKLPZX
 """,
         encoding="utf-8",
     )
@@ -262,7 +262,7 @@ def test_java_git_repo_inventory_dependencies_architecture_and_heuristics(tmp_pa
     )
     # Le secret AWS ne doit JAMAIS apparaître en clair dans la sortie heuristique
     sec_excerpt = triggered["SEC-001"]["matches"][0]["excerpt"]
-    assert "AKIAIOSFODNN7EXAMPLE" not in sec_excerpt
+    assert "AKIAQ3EGRTVBHNMKLPZX" not in sec_excerpt
     assert "AKIA****…" in sec_excerpt
 
 
@@ -285,7 +285,7 @@ def test_dotnet_plain_dir_and_mcp_server_calls(tmp_path: Path) -> None:
 
     heur = run_heuristics_scan(dotnet_dir)
     rule_ids = {h["rule_id"] for h in heur["heuristics"]}
-    assert {"DOTNET-001", "DOTNET-002", "DOTNET-003"} <= rule_ids
+    assert {"DOTNET-001", "DOTNET-002", "DOTNET-005"} <= rule_ids
 
     # Appel réel via MCPServer.call_tool
     srv = create_server()

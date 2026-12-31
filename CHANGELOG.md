@@ -5,7 +5,137 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.9.0] — Non publié
+## [0.10.0] — Non publié
+
+### Ajouté
+- **Serveur MCP en HTTP : refus par défaut.** Hors loopback, il ne démarre plus sans jeton, OIDC ou `--allow-unauthenticated`. Une requête d'un navigateur dont l'origine n'est pas autorisée reçoit 403, et chaque appelant a un quota (120 requêtes par minute par défaut).
+- **Profil MCP `strict-read-only`** : seuls les outils sans écriture ni exécution externe sont exposés.
+- **Un seul graphe pour tous les schémas.** L'audit, le DAT, le DAA, le DEX et les spécifications dessinent les mêmes blocs, bases, messageries, systèmes voisins et liens. L'audit ne montre plus les modules de test, et les spécifications citent la finalité lue dans le README.
+- **Faits de référence vérifiés à chaque version.** `scripts/check_reference_facts.py` analyse eShop, petclinic microservices et KafkaExplorer à un commit figé, puis relit les erreurs déjà corrigées, les liens des schémas et chaque citation. Aucune image n'est publiée si un fait est perdu.
+- **DAA et DAT : flux entre services.** Les événements publiés et reçus sont suivis d'un service à l'autre, depuis la route ou le traitement qui les déclenche (Java, C#).
+- **Schémas Word : une vue d'ensemble sur une page** précède les figures de détail quand un schéma est partagé.
+- **Audit : six risques d'architecture.** Écritures sans contrôle d'accès, application sans authentification d'après sa documentation, écritures rejouées par la passerelle ou le client HTTP, base partagée, migration jouée au démarrage. Rien n'est signalé dès qu'un contrôle global peut faire le travail.
+- **Un seul registre des risques.** Le DAT (§ 11.2) reprend ceux de l'audit, avec le même identifiant et le même niveau ; la synthèse les cite. Un secret à vérifier n'y est plus une divergence critique.
+- **Schémas : l'AppHost .NET Aspire est lu.** Le DAT, le DEX et le DAA y trouvent les bases nommées et qui s'en sert, la passerelle YARP, les points d'accès externes et la plateforme visée (Azure Container Apps, par exemple).
+- **Schémas : liens gRPC, liens de l'AppHost et écran servi par son application**, les mêmes dans chaque document. Sans hôte écrit dans le code, ces liens manquaient.
+- **Schémas : l'écart entre le code et la charte Helm est montré.** Un bloc ou une base que les valeurs par défaut ne lancent pas est dessiné en pointillés, avec la ligne qui le dit.
+- **Mission IA : un agent pilote l'audit et les documents.** `myarchitec analyze --ai` confie à Claude Code, ou à Argos Supervisor (`--ai argos`), la lecture du code, la relecture de l'audit et le récit. Argos Architect donne chaque étape (`start_mission`, `next_mission_step`, `submit_mission_step`), contrôle les réponses, compte le coût et reprend après un arrêt. Budget par défaut : 5 dollars. `ai: false` dans `myarchitec.yml` l'interdit. Voir `docs/mission-ia.md`.
+- **Preuve trouvée par un LLM pour une exigence** (`evidence_found`) : le statut reste proposé, avec sa citation, jusqu'à ce qu'une personne tranche.
+- **Chaque risque signalé par l'IA est contre-vérifié.** Un modèle, un autre si possible (`--ai-challenger`), tente de le réfuter. Réfuté avec une citation exacte, le risque quitte les documents et reste listé avec sa raison dans `mission.md` ; dans le doute, il reste. Une personne peut le remettre (`notes --validate`). Le jeu d'essai mesure cette étape (`--challenge`).
+- **Une enquête par exigence.** La mission cherche d'avance les indices de chaque exigence sans preuve et montre les lignes trouvées et les textes absents. Une exigence bloquante est instruite seule. Proposer « conforme » demande désormais d'avoir cherché l'exception (`counter_terms`). Un jeu de 12 petits dépôts mesure cette étape (`python -m myarchitec.requirement_eval`).
+- **DAA et DAT testés par des questions.** Un lecteur neuf répond avec le seul document à des questions tirées du code ; l'outil corrige sans modèle. Les réponses manquantes entrent dans le document, et `mission.md` donne le taux.
+- **Choix d'architecture, compromis et correctifs proposés par l'IA.** La mission rapproche les risques de même cause et propose des options, avec leur effort et le coût de ne rien faire ; une personne tranche (`myarchitec decide`), et le choix devient une décision validée du DAT. Chaque correctif est un patch construit et contrôlé par l'outil (`correctifs/`), avec son test ; rien n'est appliqué ni exécuté.
+- **Avis de l'IA sur une pull request.** `myarchitec review-pr` lit le code changé, garde les défauts qui citent une ligne changée, les fait réfuter et tient à jour un seul commentaire. 1 dollar par passage au plus, aucun effet sur la fusion ; modèles GitHub et GitLab dans `docs/ci-templates`.
+- **Trancher les propositions de l'IA dans le Studio.** L'onglet « Propositions de l'IA » réunit choix d'architecture, correctifs, risques et autres lectures ; chaque décision est signée et peut être revue.
+- **Savoir qui appelle un code.** `find_callers` donne les appelants d'une méthode ou d'une classe, à travers une interface aussi, ce qu'elle appelle et ce qui l'implémente (Java, C#, Python, TypeScript). Un appel non résolu est rendu à part, comme possible. La mission IA peut le demander (`callers`) avant d'écrire qu'une donnée est perdue.
+- **Trancher les choix d'architecture en discutant.** La compétence `architecture-decision-session` présente les choix un par un, les vérifie dans le code, pose les questions qui manquent et enregistre la décision de la personne (`get_architecture_choices`, `decide_architecture_choice`). Dans Argos Supervisor, cet enregistrement demande une approbation.
+- **Une relecture d'audit trop longue n'est plus perdue.** Le texte est raccourci à la dernière phrase entière au lieu d'être refusé, et `mission.md` liste ce qui a été payé sans résultat.
+- **Histoire des décisions retrouvées.** Le DAT donne le premier commit connu des lignes qui portent une décision ; les messages de commit aident le modèle à en trouver la raison.
+- **Budget de la mission partagé entre les étapes.** Lecture 40 % au plus, 55 % avec l'audit, 80 % avec les choix et correctifs ; ce qui est laissé de côté est compté dans `mission.md`. Un sujet n'est plus relu en boucle.
+- **Jeu d'essai de la mission** : 30 codes dont la réponse est connue, dont 10 pièges, pour mesurer un modèle (`python -m myarchitec.mission_eval`).
+- **Kafka : Quarkus, Micronaut, MassTransit et KafkaFlow** entrent dans la carte des flux, avec leurs groupes de lecture.
+- **Contrats comparés entre dépôts.** Le dossier d'application et l'audit de chaque dépôt signalent un appel HTTP ou gRPC, ou un message, qui ne correspond plus à ce que l'autre dépôt attend : chemin, verbe, champ, type, en Java, C# et Python, avec Avro et protobuf. Rien n'est signalé si un des deux côtés n'a pas été lu ; le dossier le dit. Un écart s'accepte avec `subject: contracts`. Voir `docs/coherence-multi-depots.md`.
+- **DAT : les schémas C4 de l'équipe sont repris.** Ceux écrits en Mermaid ou en C4-PlantUML dans la documentation figurent au chapitre 5, avec leur source et leurs descriptions.
+- **Spécifications : le score de l'audit suit la règle de l'audit.** Sous le seuil de couverture, elles écrivent « score non significatif » au lieu d'un chiffre.
+- **Cas d'usage nommés par une action.** « Lancer « audit » (POST /api/audit/start) » au lieu de la route seule ; la description d'un outil MCP est lue même sur plusieurs lignes, et coupée à la première phrase.
+- **Schéma Docker Compose lisible.** Un cadre par fichier ; les tâches ponctuelles, les outils de construction et les piles de démonstration ou de CI quittent le schéma et restent dans le tableau.
+- **DEX : la colonne « Valeur » dit une valeur** : par défaut, d'exemple, vide ou à fournir, au lieu de répéter l'origine.
+- **Documents transverses : les échanges .NET entre dépôts sont lus.** Le dossier d'application et la vue système relient les clients et serveurs gRPC, les messages typés d'un bus (MassTransit, NServiceBus, Rebus, EasyNetQ) et les routes des passerelles Ocelot et YARP. Une adresse `http://localhost:5052` désigne le seul dépôt qui écoute sur ce port. Le gRPC Java, Kotlin, Python et Go et les clients HTTP Micronaut sont lus aussi. Un même message déclaré sous deux espaces de noms est signalé. Voir `docs/coherence-multi-depots.md`.
+- **Dossier d'application : « En bref » et tableaux.** Tant que le récit n'est pas écrit, le dossier s'ouvre sur la taille, l'entrée probable, le point le plus sensible et les écarts graves. Un tableau dit qui s'adresse à qui, un autre ce que touche chaque arrêt. Une messagerie configurée dont aucun message n'a pu être relié est signalée.
+- **Événements d'un bus .NET.** MassTransit, NServiceBus, Rebus ou un bus maison (`IIntegrationEventHandler`) : le DAA dit qui publie et qui reçoit chaque événement, le DAT le compte dans le rôle du service, et chaque événement reçu devient un cas d'usage. Un événement traité dans le même processus (MediatR) n'est pas un échange.
+- **Méthodes gRPC, projets `.slnx` et Aspire, espaces de travail uv et npm.** Un projet `AppHost`, une bibliothèque ou un projet de tests n'est plus compté comme une application.
+- **DEX : migrations de schéma** (Entity Framework, Flyway, Liquibase, Alembic), bases et brokers par application, noms des variables des fichiers `.env` (la valeur d'exemple d'un `.env.example` est montrée, jamais celle d'un `.env` ni d'un secret), et signaux déjà émis.
+- **Tables Python lues avec leurs colonnes** : SQLAlchemy, SQLModel et Django, avec types, clés, liens, index et jointures. Une table qui ne peut pas être lue reste nommée comme telle. Les migrations Alembic et Django ne sont pas rejouées ; leur présence est dite.
+- **Chartes Helm rendues, sans Helm ni réseau.** Chaque charte est rendue avec ses valeurs par défaut, puis avec chaque fichier de valeurs d'environnement. Le DAT, le DEX et l'audit y lisent charges, sondes, ressources et exposition ; quand l'exploitation est décrite, elle seule est jugée. Un gabarit non rendu et une dépendance absente du dépôt sont nommés.
+- **Inclusions GitLab d'un autre projet** (`include: project:`) : lues quand ce projet est cloné à côté du dépôt, dans la version demandée par `ref`. La preuve dit de quel projet elle vient. Sinon, l'inclusion reste « non lue ».
+- **Routes YARP écrites en C#** (`RouteConfig`, `ClusterConfig`, `MapForwarder`) : le dossier d'application et la vue système les relient. Une adresse calculée par le code est signalée.
+- **Preuves de conformité lues dans le dépôt.** L'audit sait conclure « conforme » pour 14 exigences de plus : domaine, injection, erreurs, validation et format des API, migrations, chaîne de livraison, sondes et ressources Kubernetes, tests. Chaque critère doit être prouvé par un emplacement cité ; un seul critère non lu, et l'exigence reste « non vérifiable ». La conclusion reste à confirmer en revue ; la contester la retire.
+- **Ces preuves se lisent en Java, en C# et en partie en Python, avec GitHub Actions ou GitLab CI.** Dans un dépôt à plusieurs langages, chaque critère doit être prouvé dans chacun. Une inclusion GitLab non lue, une tâche manuelle ou qui peut échouer ne prouvent rien.
+- **Une exigence non vérifiable dit où elle en est** : ce qui est prouvé, ce qui manque et pourquoi. Pour 20 autres exigences, qui demandent un jugement, l'audit cite les éléments favorables sans conclure. Le rapport Word et `get_audit_plan` (`read_so_far`) les reprennent.
+- **Mots de passe par défaut** (`SEC-002`) : `${DB_PASSWORD:petclinic}` et ses équivalents en C#, Python et JavaScript donnent un constat et sont masqués. Ils ne comptent pas dans `--fail-on-secrets`.
+- **Règles de plus** : vérification des certificats TLS désactivée (`TLS-001`), requête SQL assemblée avec une valeur (`SQL-001`, observation), Console dans un service .NET (`DOTNET-006`), CORS ouvert en Python et Node (`CORS-001`), appels Python sans délai, désérialisation, `create_all` et mode debug (`PY-001` à `PY-004`), schéma modifié au démarrage en Node (`NODE-001`), protection d'Angular contournée (`FE-H03`, observation).
+- **Corpus annoté** : chaque règle a au moins un vrai cas et un cas à ignorer (`tests/fixtures/regles-corpus.yml`). La CI refuse un oubli ou une fausse alerte de plus, et une règle sans cas.
+- **Fin de dérogation dans le portail d'audit** : un champ date accompagne la décision « Dérogation ».
+- **Tables créées par le code** (`SQL-002`) : un `CREATE TABLE` envoyé en JDBC ou en ADO.NET donne un constat sur STD-010, et le DAA nomme la table. Flink SQL et les migrations écrites en code sont écartés.
+- **Tâches répétées Java** (`ScheduledExecutorService`) : lues comme les `@Scheduled`, dans les spécifications, le DAA, le DAT et le DEX.
+- **Systèmes externes nommés par la configuration.** Le DAA cite les adresses publiques de `application*.yml` et `appsettings*.json`.
+- **Trivy : les secrets trouvés entrent dans l'audit** (STD-019), sans leur valeur, et comptent dans `--fail-on-secrets`. Une valeur de développement suit `SEC-002`. Un secret déjà donné par une autre règle ou un autre scanner n'est pas répété.
+- **Trivy : ce qui n'a pas été examiné est dit** dans les limites : dépendances sans version connue, projet .NET, Gradle ou npm sans verrou, réglages du dépôt (`.trivyignore`, `trivy.yaml`).
+
+### Modifié
+- **DAA : la supervision tient en une page.** Métriques, KPI, indicateurs et métriques métier passent dans une annexe.
+- **DAT : un chapitre n'est compté couvert que s'il a un contenu propre**, et l'annexe A nomme les autres. Le nombre affiché baisse sur la plupart des dépôts ; le statut suit la même règle.
+- **Spécifications : les cas d'usage sont choisis par importance métier.** Écritures et événements d'abord, connexion et diagnostic à la fin ; deux versions d'une route n'en font qu'un.
+- **« Indice à vérifier » au lieu de « partiellement conforme »** tant que l'outil est seul à le dire. Les codes JSON, le score et le verdict du CAT ne changent pas.
+- **Gravité des risques** : jamais au-dessus du plus grave des constats liés. Un secret qui n'est que dans une documentation, un test ou un exemple passe en gravité moyenne.
+- **Trivy : une erreur de configuration n'est plus une faille de dépendance ni une « alerte SAST ».** Droits du conteneur : STD-021 ; secret passé à l'image : STD-019 ; ressources : STD-018 ; HEALTHCHECK : STD-024 ; Terraform et autres : STD-020. Les points de gravité faible forment une observation, sans effet sur le statut. Une image de développement n'est pas jugée.
+- **Vue système** : chaque lien porte sa preuve (`evidence` dans le JSON, colonne dans les tableaux), les appels d'une même source se regroupent dans le graphe, et les colonnes toujours vides disparaissent. Le chiffre « liens Kafka » devient « appels » et « liens par message ».
+- **Carte Kafka** : un constat identique sur plusieurs topics tient en une ligne.
+- **Un GO CAT demande une personne.** Une exigence bloquante déclarée conforme par l'outil et non confirmée en revue donne « GO SOUS RÉSERVE CAT ».
+- **Une dérogation sans date de fin laisse une réserve** sur le verdict CAT. Les dérogations expirées sont signalées.
+- **Une présence n'est plus un écart.** Un client HTTP, un traitement planifié ou asynchrone, un échange de fichiers, un appel à un LLM ou un `[AllowAnonymous]` (nouvelle règle `DOTNET-005`) donne une observation à vérifier. L'exigence reste « non vérifiable » ; ni le score, ni le verdict, ni le plan ne changent. Le nombre d'exigences évaluées peut donc baisser d'une version à l'autre.
+- **Contester un constat automatique libère son exigence.** Quand tous les constats qui la motivaient sont contestés, elle redevient « non vérifiable », jamais « conforme ». Revenir sur la contestation rétablit l'écart.
+- **Pas de Go sans exigence bloquante.** Un référentiel ou un filtre qui n'en contient aucune donne « NON STATUABLE CAT » au lieu de « GO CAT ».
+- **Plus de secrets détectés** : `--fail-on-secrets` peut échouer sur un dépôt qui passait.
+- **Spécifications, DAA, DAT et DEX en français.** Accords (« 1 fichier », « 3 fichiers »), libellés à la place des codes internes, phrases à la place des tableaux vides. Un script qui cherche l'ancien texte est à revoir ; les JSON gardent leurs codes.
+- **DAT : le rôle d'un bloc est lu dans le code** : routes, entités, messages, appels. Le niveau 3 montre les bibliothèques partagées et leurs utilisateurs, ou n'est pas dessiné.
+- **DAA : un échange par ligne** (publié par, reçu par), règles réunies par classe, composants comptés sans les projets de tests.
+- **Une valeur de développement est un mot de passe par défaut** (`dev-only-mcp-token`, `probe-test-token`) : `SEC-002` au lieu de `SEC-001`, donc hors `--fail-on-secrets`. Elle reste masquée.
+- **Paramétrage des clients Kafka** : une même liste de valeurs par défaut n'est écrite qu'une fois.
+
+### Corrigé
+- **DAT : la boîte « Passerelle Ingress / IdP OIDC » n'est plus dessinée d'office.** Un point d'entrée ou un fournisseur d'identité figure au schéma seulement s'il est lu dans le dépôt.
+- **Contrôle de santé : une route servie sous `IsDevelopment()` ne compte plus.** Le DEX et le DAA disent « en développement seulement », et le DAA propose de la servir en production.
+- **Ordre des étapes d'un cas d'usage.** Les appels suivent l'ordre d'exécution : une commande MediatR enveloppée passe par le traitement de l'enveloppe avant le sien.
+- **STD-034 n'est plus « conforme » quand une base ou un composant n'a pas de version fixée** ; il est nommé.
+- **Audit, schéma des conteneurs :** le POM parent, l'AppHost et un pilote de base laissé sans usage ne sont plus dessinés comme des utilisateurs de la base.
+- **Preuves décalées d'une ou deux lignes** pour des appels précédés d'un commentaire.
+- **Application rangée à la racine d'un dépôt cloné dans `src` :** elle porte le nom du projet dans tous les documents.
+- **Mission IA : un sujet accepté au second essai n'est plus listé « mis de côté »** dans `mission.md`.
+- **Mission IA : une réponse coupée par la limite de sortie du modèle** fait revenir les mêmes sujets par plus petits lots, sans user d'essai, et sa consommation est comptée.
+- **Kafka : des producteurs et des consommateurs manquaient au graphe sans être signalés.** Sont lus maintenant : `@KafkaListener` posé sur une classe ou par partitions, en-tête `KafkaHeaders.TOPIC`, topic par défaut, `StreamBridge`, constantes de Kafka Streams, `global using Confluent.Kafka`, champs et variables C#, collections `["a", "b"]`, variables Python. La clé de configuration n'a plus besoin de contenir « topic », et une valeur de profil ne rend plus le nom ambigu. Un binding RabbitMQ n'est plus pris pour un topic.
+- **Dossier d'application : routes perdues quand le projet est rangé dans un sous-dossier du dépôt**, comme `Ordering/Ordering.API`. Le code récepteur d'un appel n'était pas donné.
+- **Trivy : un dépôt Maven qui refuse une requête (429, réseau fermé) faisait perdre toute l'analyse.** Elle est relancée sans accès à ces dépôts, et les limites le disent.
+- **Scanners : une ligne contenant un secret entre guillemets pouvait rendre la sortie JSON illisible**, et tous les résultats disparaissaient sans message. Le masquage se fait maintenant valeur par valeur.
+- **gitleaks et trufflehog : la preuve d'un secret reprenait la ligne du fichier**, donc la valeur quand sa forme n'était pas connue de l'outil. Elle s'arrête maintenant avant la valeur.
+- **Faille d'une dépendance** : la preuve mène au paquet lui-même dans `pom.xml` et `package-lock.json`, pas à la première ligne au nom proche.
+- **DAT : routes comptées au-delà de 80.** Le compte s'arrêtait là, mêlait routes, outils MCP et services voisins, et un service pouvait paraître vide.
+- **Briques attribuées à la mauvaise application** : FastAPI d'un service rangé dans le dépôt, Kafka lu dans le nom ou les liens d'un `package.json`.
+- **Contradictions entre documents** : le DAT cite le SBOM et la signature lus dans la CI, le DEX demande le Java de l'image livrée, `/health/live` compte comme route de santé.
+- **DAA : un cycle est donné comme un groupe**, pas comme un chemin fléché, et `/api/**` n'est plus un domaine.
+- **Objet de l'application** : le paragraphe rédigé qui suit une devise ou une accroche du README est lu.
+- **Clients Kafka** : réglages posés par une classe utilitaire, adresse locale qu'une variable d'environnement Spring remplace.
+- **`@Autowired` seul sur sa ligne, au-dessus d'un constructeur ou d'une méthode**, n'est plus une injection sur champ.
+- **Conteneur d'essai générique** (`new GenericContainer<>("postgres:…")`) reconnu comme moteur réel.
+- **Compose** : `build: !reset null` et `${IMAGE:-nom:version}` sont compris.
+- **Dépôt .NET sans solution** : ses projets de contrat, de domaine et de tests étaient comptés comme des services, et les liens vers le vrai service se perdaient.
+- **Une origine CORS ou une adresse de redirection n'est plus prise pour un appel**, et l'émetteur de jetons n'est plus un service dont chaque appel échoue à l'arrêt.
+- **Kafka Streams** n'est plus signalé « sans groupe » : son `application.id` en tient lieu.
+- **Clé étrangère entre dépôts** : la preuve citée est celle du même moteur de base.
+- **`analyze` s'arrêtait sur son propre masque** (`SECRET_EXPOSURE_BLOCKED`) quand un mot de passe de client Kafka était affiché `•••`. Un secret placé juste après un masque dans une page est maintenant vu.
+- **DAT : authentification et rôles annoncés sur de simples mots** (« security », « policy »…). Seuls comptent les composants, règles et rôles lus dans le code ; une phrase de SECURITY.md ou du README qui dit l'absence d'authentification est citée.
+- **Relire son propre topic de stockage** (`assign` et `seek`, sans validation) n'est plus une boucle Kafka, ni une lecture sans file de rejets.
+- **`Dockerfile.dockerignore` n'est plus lu comme un Dockerfile**, et une image de développement (`Dockerfile.dev-backend`) n'est plus jugée comme une image livrée.
+- **Fausses alertes de secrets** : variable citée entre accents graves, `$$VAR` de Compose, `%s` d'un `printf`, réglage d'exemple en commentaire, composant `<Token>` d'une page.
+- **Python et TypeScript : les erreurs ignorées et le code trop complexe ou trop long étaient lus, puis perdus** avant la matrice de conformité.
+- **L'export de la fiche de revue effaçait la date de fin des dérogations.**
+- **Secrets : `XXXXXXX`, les fichiers de traduction, une phrase, une expression de code et une constante de code qui nomme un champ** ne sont plus des alertes.
+- **Fausses alertes de secrets, suite** : valeurs à remplir, références, textes de documentation, badges, gabarits d'adresse, couple de clés d'exemple d'AWS, autres dossiers de tests et de traductions. Sur 19 dépôts publics, `SEC-001` passe de 2 250 à 1 248 alertes. Un mot de passe dans une adresse de repli (`${DB_URL:-postgres://…}`) est un mot de passe par défaut (`SEC-002`).
+- **Secret écrit dans une variable typée** (`password: str = "…"`, `: string =`, `: &str =`) : il passait inaperçu.
+- **`sftp://` était signalé comme un transport non chiffré.**
+- **Une dérogation expirée ou un constat contesté** faussait le nombre de constats élevés dans la tendance.
+- **Audit d'une URL ou d'une branche (`--ref`) : tous les constats étaient perdus sans le dire.** Il ne restait que les points conformes, avec 100/100 dans `audit-results.json`. Les preuves sont maintenant relues dans une copie au bon commit, et un indice sans preuve relisible est signalé dans les limites.
+- **Un lien symbolique cassé ou en boucle arrêtait l'audit.**
+- **Secrets non détectés et non masqués** quand la clé porte un préfixe (`POSTGRES_PASSWORD`, `dbPassword`), est entre guillemets (JSON) ou en XML, et jetons Stripe, Slack, GitLab et Google. Les noms (`existingSecret`), libellés et expressions de code (`input.password?.trim()`) ne sont plus pris pour des secrets.
+- **Règles aveugles** : Actuator ouvert dans un YAML en arbre, CSRF désactivé en écriture lambda, image sans version dans une étape nommée, `USER root`, manifeste Kubernetes incomplet à côté d'un manifeste complet, `runAsNonRoot: false`.
+- **Fausses alertes** : code en commentaire, projets de tests .NET (`Orders.UnitTests`), `permitAll` sur une seule route, `FROM scratch` et étapes précédentes, images non root par défaut, propriété `Result` qui n'est pas une tâche, mot « email » dans un message, `innerHTML` constant, migrations Entity Framework, accesseurs comptés comme des méthodes. `Contest.java` et `latest.ts` ne sont plus pris pour des tests.
+- **Le plafond de maturité suit la revue** : un constat critique contesté ne plafonne plus, une dérogation expirée ne protège plus.
+- **Routes fausses en C# et en Python.** Le préfixe d'un `MapGroup`, d'une route conventionnelle MVC, d'un `APIRouter` ou d'un `include_router` était perdu, même posé dans un autre fichier : `/{id}` redevient `/api/orders/{id}`, avec le vrai traitement, son contrôle d'accès, ses appels et ses entités.
+- **Faits faux dans les documents** : scénario et droits identiques pour toutes les routes, accès « authentifié » sur une route anonyme, `GetBasket` compté comme une écriture, relation Entity Framework en lecture seule perdue, cache dit mesuré par une métrique HTTP, durée de vie d'un jeton masquée comme un secret, titre coupé par le masquage (`reset-password : …`).
+
+---
+
+## [0.9.0] — 2026-12-29
 
 ### Ajouté
 - **Icône de la suite Argos** dans le Studio, la galerie des livrables, le site et le README.
@@ -42,6 +172,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - Pile Kex : vues des résultats et relais des livrables activés par défaut, `MYARCHITEC_TOOLSETS` pour restreindre les outils.
 
 ### Modifié
+- **Résultats d'outils MCP sans indentation.** Le texte rendu par les quatre serveurs ne porte plus la mise en page du SDK : même contenu, moins de jetons, et un agent qui plafonne la taille des résultats en coupe moins.
 - **MyArchitec s'appelle désormais Argos Architect** (code `AS-ARC`) dans le Studio, les documents produits, la documentation et le site. Kafka SQL Explorer devient Argos Explorer et Kex devient Argos Supervisor. Rien à changer dans une installation : le paquet et la commande `myarchitec`, les images, les variables, les fichiers et les noms d'outils MCP restent les mêmes. Le nom du générateur écrit dans `dat-knowledge.json` et les exports CALM suit le nouveau nom.
 - **`myarchitec ui` écoute par défaut sur 8096.** 8095 est le port du dépôt de manifestes d'ARGOS : les deux ne pouvaient pas tourner ensemble. `--port 8095` rend l'ancien comportement.
 - **Figures d'audit redessinées**, avec un titre qui dit le résultat. La conformité montre une case par exigence et remplace la jauge, le radar et les barres. La feuille de route donne l'action, puis une fourchette d'effort sur une échelle commune. La matrice des risques porte des noms courts. Les points chauds sont classés par score de risque de dette, avec le détail de chaque fichier. L'état se lit aussi sans la couleur.

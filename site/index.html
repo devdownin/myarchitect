@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Argos Architect — De votre code source à une architecture gouvernée, prouvée et vivante</title>
-  <meta name="description" content="Argos Architect transforme tout dépôt de code en dossiers d'architecture applicative, technique et d'exploitation, en audit Go/No-Go CAT et en cartographie SI — zéro hallucination, zéro modification du code, 72 outils MCP.">
+  <title>Argos Architect — Le dossier d'architecture, écrit depuis le code</title>
+  <meta name="description" content="Argos Architect transforme tout dépôt de code en dossiers d'architecture applicative, technique et d'exploitation, en audit Go/No-Go CAT et en cartographie SI, sans jamais modifier le code. Chaque fait cite son fichier et ses lignes.">
   <link rel="icon" type="image/svg+xml" href="./brand/architect.svg">
   <link rel="alternate icon" type="image/png" href="./brand/architect-32.png">
   <link rel="apple-touch-icon" href="./brand/architect-180.png">
@@ -26,7 +26,7 @@
         <a href="#piliers">Piliers</a>
         <a href="#demarrage">Démarrage</a>
         <a href="#mcp">MCP</a>
-        <a href="#argos">ARGOS</a>
+        <a href="#argos">Supervision</a>
         <a href="#docs">Docs</a>
       </nav>
       <div class="header-actions">
@@ -42,10 +42,10 @@
   <main id="top">
     <section class="hero">
       <div class="container">
-        <div class="hero-badge">AGPL-3.0 · Zéro hallucination · Lecture seule · MCP &amp; CI/CD sans LLM · Docker GHCR</div>
-        <h1>De votre code source à une architecture gouvernée, prouvée et vivante.</h1>
+        <div class="hero-badge">Lecture seule · Chaque fait cite sa ligne de code · Fonctionne sans modèle d'IA</div>
+        <h1>Donnez-lui un dépôt. Obtenez le dossier d'architecture, preuves à l'appui.</h1>
         <p class="hero-lead">
-          <strong>Argos Architect</strong> transforme n'importe quel dépôt en <strong>dossiers d'architecture applicative (DAA), technique (DAT) et d'exploitation (DEX)</strong>, en <strong>audit de conformité Go/No-Go CAT</strong> et en <strong>cartographie transverse SI</strong> — avec <strong>zéro hallucination</strong> et <strong>zéro modification</strong> de votre code source (Java / Spring Boot, .NET, Python, TypeScript).
+          <strong>Argos Architect</strong> transforme n'importe quel dépôt en <strong>dossiers d'architecture applicative (DAA), technique (DAT) et d'exploitation (DEX)</strong>, en <strong>audit de conformité Go/No-Go CAT</strong> et en <strong>cartographie transverse SI</strong>. Il lit votre code (Java, .NET, Python, TypeScript) sans jamais le modifier, et change en question ce que le code ne dit pas.
         </p>
         <div class="hero-cta">
           <a class="btn btn-primary" href="#forces">Découvrir les forces</a>
@@ -57,7 +57,7 @@
         <div class="stats-grid" aria-label="Indicateurs clés">
           <div class="stat-card">
             <div class="stat-value">0</div>
-            <div class="stat-label">Modification du dépôt cible &amp; zéro hallucination (chaque constat vérifié <code>fichier:lignes</code>)</div>
+            <div class="stat-label">Modification du dépôt analysé ; chaque constat cite <code>fichier:lignes</code>, vérifié dans le code</div>
           </div>
           <div class="stat-card">
             <div class="stat-value">6</div>
@@ -68,8 +68,8 @@
             <div class="stat-label">Jusqu'à 60 exigences via 10 packs sectoriels (DORA, HDS, NIS2, RGAA, FinOps, AI/MCP)</div>
           </div>
           <div class="stat-card">
-            <div class="stat-value">62 · 12 · 11</div>
-            <div class="stat-label">72 outils MCP · 12 Resources (+ 5 templates) · 12 Prompts &amp; 14 Agent Skills</div>
+            <div class="stat-value">75 · 12 · 12</div>
+            <div class="stat-label">78 outils MCP · 12 Resources (+ 5 templates) · 12 Prompts &amp; 15 Agent Skills</div>
           </div>
         </div>
       </div>
@@ -114,7 +114,7 @@
 
         <div class="forces-grid">
           <article class="card">
-            <h3>Zéro hallucination, 100 % traçable</h3>
+            <h3>Chaque fait est traçable</h3>
             <p>Chaque constat, cas d'usage (<code>UC-*</code>) ou règle métier (<code>RG-*</code>) cite son fichier et ses lignes vérifiées. Toute information est qualifiée (<code>DECLARED</code>, <code>OBSERVED</code>, <code>INFERRED</code>, <code>STALE</code>, <code>CONFLICT</code>).</p>
           </article>
           <article class="card">
@@ -135,7 +135,7 @@
           </article>
           <article class="card">
             <h3>IA-natif ET autonome sans LLM</h3>
-            <p>Pilotable depuis <strong>Gemini, Claude, ChatGPT, Codex</strong> ou <strong>Argos Supervisor</strong> (MCP + 14 Skills), tout en tournant en mode 100 % déterministe dans vos pipelines CI/CD et en Docker <strong>air-gapped</strong>.</p>
+            <p>Pilotable depuis <strong>Gemini, Claude, ChatGPT, Codex</strong> ou <strong>Argos Supervisor</strong> (MCP + 15 Skills), tout en tournant en mode 100 % déterministe dans vos pipelines CI/CD et en Docker <strong>air-gapped</strong>.</p>
           </article>
         </div>
       </div>
@@ -161,6 +161,24 @@
               <tr><td><strong>Questions ouvertes</strong></td><td>Que faut-il demander, et à qui ? Les réponses se saisissent dans le Studio</td><td>Word, Markdown, YAML</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <img src="./img/studio.png" alt="Argos Architect Studio : projets, éléments à revoir et comparaison d'audits" width="1440" height="900" loading="lazy">
+            <figcaption>Le Studio : vos projets, ce qui reste à instruire, la comparaison de deux audits.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="./img/audit-dashboard.png" alt="Tableau de bord d'audit : verdict, couverture et éléments à traiter" width="1440" height="900" loading="lazy">
+            <figcaption>L'audit : ici l'outil refuse de trancher, parce que trop peu est vérifié.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="./img/dat-c4.png" alt="Dossier d'architecture technique au format arc42" width="1440" height="900" loading="lazy">
+            <figcaption>Le dossier technique : chaque fait est marqué déclaré, observé, déduit ou en conflit.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="./img/kafka-landscape.png" alt="Paysage Kafka de plusieurs dépôts" width="1440" height="900" loading="lazy">
+            <figcaption>Le paysage Kafka : applications, topics et groupes de plusieurs dépôts.</figcaption>
+          </figure>
         </div>
         <p class="quickstart-note">Le DAA et le DAT donnent la version, la fin de support et le statut LTS des composants principaux. Chaque fait cite son fichier et sa ligne.</p>
       </div>
@@ -441,7 +459,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Architecture &amp; Protocole MCP</div>
-          <h2>Explorateur des 72 outils MCP, 12 Resources &amp; 12 Prompts</h2>
+          <h2>Explorateur des 78 outils MCP, 12 Resources &amp; 12 Prompts</h2>
           <p class="section-sub">Trois serveurs isolés par niveau de privilège (<code>read_only</code>, <code>isolated_exec</code> opt-in, <code>state_write_output_only</code>) réunis dans un point d'entrée unique filtrable par domaine.</p>
         </div>
 
@@ -464,7 +482,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
             <option value="exec">exec (opt-in)</option>
           </select>
           <button id="mcp-reset" class="btn btn-secondary btn-icon" type="button" hidden>Réinitialiser</button>
-          <span id="mcp-tools-count" class="explorer-count" aria-live="polite">62 / 72 outils affichés</span>
+          <span id="mcp-tools-count" class="explorer-count" aria-live="polite">78 / 78 outils affichés</span>
         </div>
 
         <div class="tools-table-wrap">
@@ -531,11 +549,11 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
         <div class="cards-grid">
           <article class="card">
             <h3>Gemini, Claude, ChatGPT &amp; Codex</h3>
-            <p>Configuration prête à l'emploi en une étape : serveurs MCP, <strong>14 Agent Skills</strong> et fichiers d'instructions adaptés à chaque assistant (IDE, Desktop ou Streamable HTTP).</p>
+            <p>Configuration prête à l'emploi en une étape : serveurs MCP, <strong>15 Agent Skills</strong> et fichiers d'instructions adaptés à chaque assistant (IDE, Desktop ou Streamable HTTP).</p>
           </article>
           <article class="card">
             <h3>Argos Supervisor, Bearer &amp; OIDC</h3>
-            <p>Gouvernance fine sur les actions sensibles, cache de lecture, import en 1 clic des 14 compétences (<code>kex://skills</code>), pagination native et authentification <strong>Bearer</strong> ou <strong>OIDC</strong>.</p>
+            <p>Gouvernance fine sur les actions sensibles, cache de lecture, import en 1 clic des 15 compétences (<code>kex://skills</code>), pagination native et authentification <strong>Bearer</strong> ou <strong>OIDC</strong>.</p>
           </article>
           <article class="card">
             <h3>Intégrité &amp; Anti-fuite de secrets</h3>
@@ -552,7 +570,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
     <section id="argos" class="section">
       <div class="container">
         <div class="section-header">
-          <div class="section-kicker">Étape 6 · ARGOS &amp; Supervision</div>
+          <div class="section-kicker">Étape 6 · Supervision</div>
           <h2>De la conception à la supervision, sans rien déduire du code</h2>
           <p class="section-sub">Argos Architect assure le volet conception d'<a href="https://devdownin.github.io/Argos/" target="_blank" rel="noopener">ARGOS</a> : il lit le contrat déclaré par l'équipe et remet à <a href="https://github.com/devdownin/Kex-anHarness" target="_blank" rel="noopener">Argos Supervisor</a> un manifeste de supervision signé, appliqué après validation humaine.</p>
         </div>
@@ -576,9 +594,6 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
           </article>
         </div>
 
-        <p class="quickstart-note">
-          Argos Architect fait partie de la <strong>suite Argos</strong>, avec <a href="https://devdownin.github.io/Argos/" target="_blank" rel="noopener">Argos Portal</a>, <a href="https://devdownin.github.io/Kafkaexplorer/" target="_blank" rel="noopener">Argos Explorer</a>, <a href="https://devdownin.github.io/Kex-anHarness/" target="_blank" rel="noopener">Argos Supervisor</a> et <a href="https://devdownin.github.io/SpectraLLM/" target="_blank" rel="noopener">Argos RAG</a>.
-        </p>
         <p class="quickstart-note">
           Voir la spécification complète du contrat dans <a href="https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md" target="_blank" rel="noopener">docs/supervision-manifest.md</a>.
         </p>
@@ -624,11 +639,11 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md" target="_blank" rel="noopener">
             <strong>4. Intégration Clients IA, CI &amp; Docker</strong>
-            <span>Gemini, Claude, ChatGPT, Codex, Argos Supervisor (14 skills), SpectraLLM, impact PR CI et sidecar Repowise.</span>
+            <span>Gemini, Claude, ChatGPT, Codex, Argos Supervisor (15 skills), SpectraLLM, impact PR CI et sidecar Repowise.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/mcp-contracts.md" target="_blank" rel="noopener">
             <strong>5. Contrats des serveurs MCP</strong>
-            <span>Spécification des 72 outils, 12 Resources (+ 5 templates), 12 Prompts, codes d'erreur, pagination, OIDC et --toolsets.</span>
+            <span>Spécification des 78 outils, 12 Resources (+ 5 templates), 12 Prompts, codes d'erreur, pagination, OIDC et --toolsets.</span>
           </a>
           <a class="doc-link-card" href="https://github.com/devdownin/myarchitect/blob/main/docs/supervision-manifest.md" target="_blank" rel="noopener">
             <strong>6. Manifeste de supervision Argos (Étape 6/6)</strong>
@@ -645,7 +660,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span><strong>Argos Architect</strong> · <a href="https://devdownin.github.io/Argos/" target="_blank" rel="noopener">suite Argos</a> — Distribué sous licence <a href="https://github.com/devdownin/myarchitect/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>.</span>
+      <span><strong>Argos Architect</strong> · <a href="https://devdownin.github.io/Argos/" target="_blank" rel="noopener">fait partie de la suite ARGOS</a> — Distribué sous licence <a href="https://github.com/devdownin/myarchitect/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>.</span>
       <span>
         <a href="https://github.com/devdownin/myarchitect" target="_blank" rel="noopener">Dépôt GitHub</a> ·
         <a href="https://github.com/devdownin/myarchitect/pkgs/container/myarchitect" target="_blank" rel="noopener">GHCR</a> ·

@@ -1,8 +1,8 @@
 # Templates CI/CD — Dossier à jour et gouvernance des Pull Requests
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
+> Guide d'[Argos Architect](../../README.fr.md), de la [suite ARGOS](https://devdownin.github.io/Argos/).
 
-Ces templates prêts à l'emploi exécutent `myarchitec impact-pr` **sans aucun LLM** (100 % déterministe, air-gapped) sur chaque Pull Request / Merge Request afin de détecter automatiquement :
+Sauf l'avis de l'IA (section 5), ces templates prêts à l'emploi exécutent `myarchitec impact-pr` **sans aucun LLM** (100 % déterministe, air-gapped) sur chaque Pull Request / Merge Request afin de détecter automatiquement :
 
 - les sections de **DAT arc42** et de **spécifications (`FEAT-*`, `UC-*`, `RG-*`)** devenues obsolètes (`STALE`) suite aux fichiers modifiés par la PR ;
 - les écarts éventuels d'audit ou de complétude lorsque `--current-audit` ou `--current-dat` est fourni.
@@ -12,6 +12,7 @@ Ces templates prêts à l'emploi exécutent `myarchitec impact-pr` **sans aucun 
 - **GitLab CI (Merge Request) :** [`gitlab-ci-impact-pr.yml`](gitlab-ci-impact-pr.yml)
 - **GitHub Actions (Pull Request + commentaire sticky) :** [`github-actions-impact-pr.yml`](github-actions-impact-pr.yml)
 
+- **Avis de l'IA sur le code de la PR :** [`github-actions-review-pr.yml`](github-actions-review-pr.yml) et [`gitlab-ci-review-pr.yml`](gitlab-ci-review-pr.yml)
 - **Dossier régénéré à chaque fusion, GitHub Actions :** [`github-actions-dossier.yml`](github-actions-dossier.yml)
 - **Dossier régénéré à chaque fusion, GitLab CI :** [`gitlab-ci-dossier.yml`](gitlab-ci-dossier.yml)
 
@@ -68,3 +69,23 @@ myarchitec dossier ./docs/architecture/baseline
 ## 4. Combiner avec le gate CAT en pré-release
 
 En complément du contrôle léger `impact-pr` sur chaque PR, il est recommandé de lancer un pré-audit complet (`myarchitec pre-audit`) sur la branche de release ou en nuitée afin de rafraîchir la baseline, vérifier le verdict **Go/No-Go CAT** et alimenter l'onglet **Portefeuille SI** d'**Argos Architect Studio** (`myarchitec ui`).
+
+---
+
+## 5. Avis de l'IA sur le code de la PR
+
+Facultatif, et payant : `myarchitec review-pr` envoie le code changé à un modèle, vérifie ce qu'il cite, fait réfuter chaque défaut, puis tient à jour un seul commentaire. Il ne bloque aucune fusion. Détail : [`mission-ia.md`](../mission-ia.md#avis-sur-une-pull-request).
+
+**GitHub** : copiez [`github-actions-review-pr.yml`](github-actions-review-pr.yml) dans `.github/workflows/`, puis ajoutez le secret `ANTHROPIC_API_KEY`.
+
+**GitLab** : reprenez [`gitlab-ci-review-pr.yml`](gitlab-ci-review-pr.yml), puis ajoutez les variables masquées `ANTHROPIC_API_KEY` et `GITLAB_MR_COMMENT_TOKEN` (portée `api`). Sans la seconde, l'avis reste dans les artefacts.
+
+| Réglage | Effet |
+|---|---|
+| `MYARCHITEC_AI_BUDGET` | Dépense maximale par passage, 1 dollar par défaut |
+| `MYARCHITEC_REF` | Version d'Argos Architect installée. `review-pr` demande la 0.10.0 ou plus ; d'ici sa publication, `main` |
+| `CLAUDE_CODE_VERSION` | Version de Claude Code installée |
+
+- **PR venue d'un fork** : pas d'avis, car elle n'a pas accès à la clé. N'employez pas `pull_request_target` pour contourner cela.
+- **Rien de la PR n'est exécuté** : l'outil est installé hors du dépôt, et le modèle n'a aucun outil.
+- **Qui peut lire la clé ?** Une personne qui a le droit de pousser une branche peut modifier le workflow, donc y lire le secret. Donnez à cette clé un plafond de dépense chez le fournisseur.

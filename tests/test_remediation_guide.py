@@ -32,7 +32,8 @@ def _load(out: Path) -> AuditResults:
 
 def test_every_heuristic_has_its_own_guide() -> None:
     rules = [r.rule_id for v in vars(heuristics).values() if isinstance(v, (list, tuple)) for r in v if isinstance(r, heuristics.HeuristicRule)]
-    computed = ["CONTAINER-002", "K8S-001", "SEC-001", "SC-H02", "ECO-H01", "EOL-001", "EOL-002", "DEP-CYCLE-MODULE", "DEP-CYCLE-PACKAGE"]
+    computed = ["CONTAINER-002", "K8S-001", "SEC-001", "SC-H02", "ECO-H01", "EOL-001", "EOL-002", "DEP-CYCLE-MODULE", "DEP-CYCLE-PACKAGE",
+                "CONTRACT-HTTP", "CONTRACT-MESSAGE"]
     assert rules and [r for r in [*rules, *computed] if guide_for(r) is None] == []
     assert [i for i in range(1, 13) if guide_for(f"KAFKA-{i:03d}", flow=True) is None] == []
     assert guide_for("KAFKA-001") is not guide_for("KAFKA-001", flow=True)  # auto-commit ; base partagée
@@ -52,7 +53,8 @@ def test_risks_and_plan_are_proposed_and_follow_the_review(tmp_path: Path) -> No
     res = _load(out)
     assert res.risks and res.remediation_plan
     assert {i.origin for i in (*res.risks, *res.remediation_plan)} == {"deterministic"}
-    assert {i for a in res.remediation_plan for i in a.related_findings} == {f.finding_id for f in res.findings}
+    assert {i for a in res.remediation_plan for i in a.related_findings} == {
+        f.finding_id for f in res.findings if f.status != "observation"}  # une présence à vérifier n'appelle pas d'action
 
     fid = next(f.finding_id for f in res.findings if f.acceptance_criteria == acceptance("CONTAINER-002"))
     set_human_review_status(out / "audit-results.json", "finding", fid, "contested", reviewer="A", comment="image de test")

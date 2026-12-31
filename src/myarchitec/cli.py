@@ -48,7 +48,7 @@ from myarchitec.report_mcp.compare import compare_audit_results
 from myarchitec.report_mcp.cross_validator import validate_dossier_consistency
 from myarchitec.report_mcp.doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from myarchitec.report_mcp.dossier import build_project_dossier
-from myarchitec.report_mcp.dossier_front import write_dossier_front
+from myarchitec.report_mcp.dossier_front import synthesis_lines, write_dossier_front, write_synthesis
 from myarchitec.report_mcp.graph_builder import build_unified_graph, migrate_dossier_to_graph
 from myarchitec.report_mcp.issue_exporter import export_remediation_issues
 from myarchitec.report_mcp.report_generator import generate_report
@@ -448,7 +448,8 @@ def run_pre_audit(
             sec_hits += int(h.get("total_occurrences") or 0)
     static = bundle.get("static_analysis") or {}
     for nf in static.get("normalized_findings", []):
-        if nf.get("req_id") == "STD-019":
+        # Une valeur de développement n'est pas une fuite (SEC-002), un contrôle de configuration ne montre pas de secret.
+        if nf.get("req_id") == "STD-019" and nf.get("kind") not in ("default_secret", "misconfiguration"):
             sec_hits += 1
 
     diff_result: dict[str, Any] | None = None
@@ -492,6 +493,7 @@ def run_pre_audit(
             audience=audience,
         )
         files.update(report_result.get("generated_files") or {})
+        files.update(write_synthesis(boot["output_dir"]))
         limitations.extend(report_result.get("limitations") or [])
 
     summary = {
@@ -793,8 +795,8 @@ def run_analyze(
                 "primary_html": suite["primary_html"],
                 "notes": [],
             }
-            if open_browser and res_single.get("primary_html"):
-                _open_in_browser(Path(res_single["primary_html"]))
+            if open_browser and (page := suite["artifacts"].get("synthesis_html") or res_single.get("primary_html")):
+                _open_in_browser(Path(page))
             return res_single
 
         out = Path(output_dir).expanduser().resolve() if output_dir is not None else (Path("./audit-output") / "_applications").resolve()
@@ -1013,6 +1015,7 @@ def _analyze(
             output_dir=out / "dat",
             ref=ref,
             strict_mode=strict,
+            audit_results_path=boot["files"]["audit_results"],
         )
         daa_res = generate_daa(source_path, out / "daa", ref=ref)
         dex_res = generate_dex(source_path, out / "dex", ref=ref, project_name=config.project_name)
@@ -1049,14 +1052,14 @@ def _analyze(
     if stale_specs and effective_profile in ("full", "docs"):
         result["notes"] += ["La spécification présente dans `specs/` vient d'une analyse précédente et n'a pas été régénérée. "
                            "Relancez avec --with-specs pour la mettre à jour."]
-    if open_browser and result.get("primary_html"):
-        _open_in_browser(Path(result["primary_html"]))
+    if open_browser and (page := result["artifacts"].get("synthesis_html") or result.get("primary_html")):
+        _open_in_browser(Path(page))
     return result
 
 
 def _code_notes_command(args: argparse.Namespace) -> int:
     from myarchitec.common.application_story import review_story
-    from myarchitec.common.code_notes import current_notes, load_notes, review_notes
+    from myarchitec.common.code_notes import current_notes, dismissed, load_notes, review_notes
     from myarchitec.common.llm_usage import DEPTH_FR, usage_report
     from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
     from myarchitec.repo_mcp.reading_plan import build_reading_plan, record_source_notes, source_reader
@@ -1095,7 +1098,7 @@ def _code_notes_command(args: argparse.Namespace) -> int:
         return 1 if refused else 0
     for ids, decision in ((args.validate, "validated"), (args.reject, "rejected")):
         if ids:
-            chosen = {n.id for n in load_notes(folder) if n.review == "pending"} if ids == ["all"] else set(ids)
+            chosen = {n.id for n in load_notes(folder) if n.review == "pending" and not dismissed(n)} if ids == ["all"] else set(ids)
             print(f"{review_notes(folder, chosen, decision, args.author)} lecture(s) {'validée(s)' if decision == 'validated' else 'rejetée(s)'}. "
                   "Régénérer les documents pour les mettre à jour.")
     if args.validate == ["all"] and (names := review_story(folder, args.author)):
@@ -1139,7 +1142,90 @@ def _code_notes_command(args: argparse.Namespace) -> int:
     state = {"pending": "à valider", "validated": "validée", "rejected": "rejetée"}
     print(f"{len(notes)} lecture(s) dans {folder}")
     for n in notes:
-        print(f"  - {n.id} [{'périmée' if n.id in gone else state[n.review]}] {n.kind} {n.subject}")
+        print(f"  - {n.id} [{'périmée' if n.id in gone else 'réfutée par un modèle' if dismissed(n) else state[n.review]}] {n.kind} {n.subject}")
+    return 0
+
+
+def _decide_command(args: argparse.Namespace) -> int:
+    from myarchitec.common.architecture_judgment import decide, load_judgment
+
+    folder = Path(args.output_dir).expanduser()
+    if not args.id:
+        book = load_judgment(folder)
+        for c in book.choices:
+            state = "à trancher" if not c.verdict else f"option {c.verdict.option} retenue par {c.verdict.by}" if c.verdict.option else f"écarté par {c.verdict.by}"
+            print(f"{c.id} [{state}] {c.title}")
+            for i, o in enumerate(c.options, 1):
+                print(f"    {i}. {o.name}{' (conseillée)' if i == c.recommended else ''}")
+        for f in book.fixes:
+            print(f"{f.id} [{'à relire' if not f.verdict else 'retenu' if f.verdict.option else 'écarté'}] correctif : {f.title}")
+        if not book.choices and not book.fixes:
+            print(f"Aucune proposition dans {folder}.")
+        return 0
+    if args.option is None and not args.reject:
+        raise AuditError(ErrorCode.INVALID_INPUT, "Donner `--option N` pour retenir (1 pour un correctif), ou `--reject` pour écarter.")
+    decide(folder, args.id, 0 if args.reject else args.option, args.author, args.reason)
+    print(f"{args.id} : {'écarté' if args.reject else f'option {args.option} retenue'} par {args.author}. Régénérer les documents pour les mettre à jour.")
+    return 0
+
+
+def _review_pr_command(args: argparse.Namespace) -> int:
+    from myarchitec.mission_agents import claude_engine
+    from myarchitec.pr_review import REVIEW_MD, review_pr
+
+    say = None if args.json else lambda step: print(f"… {step}", file=sys.stderr, flush=True)
+    try:
+        done = review_pr(args.repo, args.base, claude_engine(args.ai_model), head=args.head, output_dir=args.out, known_dir=args.known, budget_usd=args.ai_budget,
+                         challenger=claude_engine(args.ai_challenger) if args.ai_challenger else None, progress=say)
+    except AuditError as exc:
+        print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False) if args.json else f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stdout if args.json else sys.stderr)
+        return 1
+    print(json.dumps(done, indent=2, ensure_ascii=False) if args.json else (Path(done["output_dir"]) / REVIEW_MD).read_text(encoding="utf-8"), end="\n" if args.json else "")
+    # Un défaut signalé n'est pas un échec : seule une relecture qui n'a pas eu lieu en est un.
+    return 1 if done["failed"] else 0
+
+
+def _analyze_with_ai(args: argparse.Namespace) -> int:
+    """`analyze --ai` : un agent déroule la mission, qui produit elle-même les documents."""
+    from myarchitec.mission import load_mission, spending_text
+    from myarchitec.mission_agents import claude_engine, run_with_argos, run_with_engine
+
+    ignored = [flag for flag, on in (("--profile", args.profile not in (None, "auto", "full")), ("--app", args.app), ("--applications", args.applications), ("--source", args.sources),
+                                     ("--packs", args.packs), ("--allow-exec", args.allow_exec), ("--strict", args.strict), ("--with-specs", args.with_specs), ("--answers", args.answers),
+                                     ("--previous", args.previous), ("--fresh", args.fresh), ("--audience", args.audience), ("--token-env", args.token_env),
+                                     ("--ai-model avec argos", args.ai == "argos" and args.ai_model),
+                                     ("--ai-challenger avec argos", args.ai == "argos" and args.ai_challenger)) if on]
+    say = None if args.json else lambda step: print(f"… {step}", file=sys.stderr, flush=True)
+    try:
+        if ignored:
+            raise AuditError(ErrorCode.INVALID_INPUT, f"`--ai` ne se combine pas avec {', '.join(ignored)} : lancer d'abord `analyze` avec ces options, puis `analyze --ai` sur le même dossier.")
+        source = args.source or "."
+        common: dict[str, Any] = {"ref": args.ref, "depth": args.ai_depth, "budget_usd": args.ai_budget, "progress": say}
+        if args.ai == "argos":
+            if not args.out:
+                raise AuditError(ErrorCode.INVALID_INPUT, "Avec `--ai argos`, préciser `--out` : le dossier de sortie tel que le voit le serveur Argos Architect de l'agent.")
+            done = run_with_argos(source, args.out, **common)
+        else:
+            out = Path(args.out) if args.out else Path("./audit-output") / inspect_source_target(source)["suggested_subdir"]
+            challenger = claude_engine(args.ai_challenger) if args.ai_challenger else None
+            done = run_with_engine(source, out, claude_engine(args.ai_model), challenger=challenger, **common)
+    except AuditError as exc:
+        print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False) if args.json else f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stdout if args.json else sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(done, indent=2, ensure_ascii=False))
+        return 0
+    folder = Path(done["output_dir"])
+    print(f"Mission terminée -> {folder}")
+    if (folder / "mission.json").is_file() and (state := load_mission(folder)):
+        print(f"- IA : {spending_text(state)}")
+        if state.get("stopped") == "budget":
+            print("- Attention : budget atteint, le reste n'a pas été examiné.")
+    if aside := (done.get("progress") or {}).get("set_aside"):
+        print(f"- Mis de côté : {len(aside)} élément(s), détail dans {folder / 'mission.md'}")
+    print("\n".join(synthesis_lines(folder)))
+    if args.open and (page := next((p for n in ("synthese.html", "audit-dashboard.html") if (p := folder / n).is_file()), None)):
+        _open_in_browser(page)
     return 0
 
 
@@ -1153,7 +1239,7 @@ def main(argv: list[str] | None = None) -> int:
             "  Démarrer       : myarchitec analyze <repo_ou_dossier> --open  |  myarchitec ui --open  |  myarchitec doctor\n"
             "  Analyser       : pre-audit, spec-discover, dat, kafka-flow, dossier, validate-dossier\n"
             "  Portefeuille   : kafka-landscape, system-landscape, graph\n"
-            "  CI/CD & IA     : impact-pr, setup, mcp, packs, export-issues, supervision-candidates, supervision-manifest"
+            "  CI/CD & IA     : impact-pr, review-pr, setup, mcp, packs, export-issues, supervision-candidates, supervision-manifest"
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1185,6 +1271,12 @@ def main(argv: list[str] | None = None) -> int:
     p_an.add_argument("--previous", default=None, metavar="DOSSIER",
                       help="Dossier précédent auquel comparer (défaut : celui du dossier de sortie). Utile en CI, où la sortie est vide.")
     p_an.add_argument("--fresh", action="store_true", help="Repart de zéro : ne reprend pas les saisies de l'audit précédent.")
+    p_an.add_argument("--ai", nargs="?", const="claude", choices=["claude", "argos"], default=None,
+                      help="Confie ensuite la lecture du code, la relecture de l'audit et le récit à un agent : claude (Claude Code, défaut) ou argos (Argos Supervisor). Le code est envoyé au modèle.")
+    p_an.add_argument("--ai-budget", type=float, default=None, metavar="DOLLARS", help="Dépense maximale de la mission IA (défaut : 5).")
+    p_an.add_argument("--ai-model", default=None, metavar="MODELE", help="Modèle demandé à Claude Code (défaut : le sien).")
+    p_an.add_argument("--ai-challenger", default=None, metavar="MODELE", help="Modèle demandé à Claude Code pour tenter de réfuter chaque risque (défaut : le même, sans rien savoir de la première lecture).")
+    p_an.add_argument("--ai-depth", choices=["quick", "standard", "full"], default=None, help="Volume de code lu par l'IA (défaut : standard, 3 000 lignes).")
     p_an.add_argument("--open", action="store_true", help="Ouvre le portail HTML principal à la fin.")
     p_an.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
@@ -1715,6 +1807,17 @@ def main(argv: list[str] | None = None) -> int:
     p_imp.add_argument("--no-data-impact", action="store_true", help="N'analyse pas les tables touchées.")
     p_imp.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_rev = sub.add_parser("review-pr", help="Avis d'un modèle sur le code qu'une PR change, chaque défaut étant contre-vérifié. Le code changé est envoyé au modèle.")
+    p_rev.add_argument("repo", help="Chemin vers le dépôt Git local, avec tout son historique.")
+    p_rev.add_argument("--base", required=True, help="Branche de destination de la PR, par exemple origin/main.")
+    p_rev.add_argument("--head", default="HEAD", help="Commit relu (défaut : HEAD).")
+    p_rev.add_argument("--out", required=True, help="Dossier de sortie : pr-review.md et pr-review.json. Le garder d'un passage à l'autre évite de relire ce qui n'a pas changé.")
+    p_rev.add_argument("--known", default=None, metavar="DOSSIER", help="Dossier d'analyse de la branche principale : les risques déjà signalés ou rejetés n'y sont pas répétés.")
+    p_rev.add_argument("--ai-budget", type=float, default=None, metavar="DOLLARS", help="Dépense maximale par passage (défaut : 1).")
+    p_rev.add_argument("--ai-model", default=None, metavar="MODELE", help="Modèle demandé à Claude Code (défaut : le sien).")
+    p_rev.add_argument("--ai-challenger", default=None, metavar="MODELE", help="Modèle chargé de réfuter chaque défaut (défaut : le même).")
+    p_rev.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
     p_val_dos = sub.add_parser(
         "validate-dossier",
         help="Exécute les 6 contrôles de validation croisée inter-livrables sur un dossier Argos Architect.",
@@ -1741,6 +1844,15 @@ def main(argv: list[str] | None = None) -> int:
     p_notes.add_argument("--author", default="", help="Nom de la personne qui valide ou rejette.")
     p_notes.add_argument("--ref", default=None, help="Référence Git à lire.")
     p_notes.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
+
+    p_decide = sub.add_parser("decide", help="Trancher un choix d'architecture ou un correctif proposé par l'IA ; sans identifiant, liste les propositions.")
+    p_decide.add_argument("output_dir", help="Dossier des livrables (contient `architecture-judgment.json`).")
+    p_decide.add_argument("id", nargs="?", default="", help="Identifiant du choix (`O-…`) ou du risque corrigé.")
+    which = p_decide.add_mutually_exclusive_group()
+    which.add_argument("--option", type=int, default=None, help="Numéro de l'option retenue ; 1 pour retenir un correctif.")
+    which.add_argument("--reject", action="store_true", help="Écarte la proposition : elle quitte les documents.")
+    p_decide.add_argument("--author", default="", help="Nom de la personne qui tranche.")
+    p_decide.add_argument("--reason", default="", help="Raison, reprise dans la décision.")
 
     p_sland = sub.add_parser(
         "system-landscape",
@@ -1817,6 +1929,9 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"    • {d.name} [déploiement] -> {d.source}{ref_s}")
         return 0
 
+    if args.command == "analyze" and args.ai:
+        return _analyze_with_ai(args)
+
     if args.command == "analyze":
         try:
             res_an = run_analyze(
@@ -1875,13 +1990,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- Application consolidée : {app['title']} ({len(app['services'])} dépôt(s)) -> 1 DAA, 1 DAT, 1 DEX")
             elif res_an["profile"] == "applications":
                 print(f"- Applications consolidées : {len(res_an.get('application_docs') or [])} -> {Path(res_an['output_dir']) / 'applications'}")
-            if synthesis := res_an["artifacts"].get("synthesis_docx"):
-                print(f"- Synthèse d'une page : {synthesis}")
             if answers := res_an["artifacts"].get("answers"):
                 print(f"- Questions à compléter : {answers}")
             for note in res_an.get("notes") or []:
                 print(f"- Attention : {note}")
             print(f"- Ouvrir dans Studio : myarchitec ui --reports-dir \"{Path(res_an['output_dir']).parent}\" --open")
+            if res_an["artifacts"].get("synthesis_html"):
+                print("\n".join(synthesis_lines(res_an["output_dir"])))
         return 0
 
     if args.command == "system-landscape":
@@ -1908,6 +2023,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"{sm['shared_datastores_count']} BDD partagée(s), {sm['findings_count']} constat(s)"
             )
         return 0
+
+    if args.command == "review-pr":
+        return _review_pr_command(args)
 
     if args.command == "impact-pr":
         try:
@@ -2568,6 +2686,12 @@ def main(argv: list[str] | None = None) -> int:
         print("Fichiers : " + ", ".join([*model["artifacts"]["mmd_files"], model["artifacts"]["json"]]))
         return 2 if failed else 0
 
+    if args.command == "decide":
+        try:
+            return _decide_command(args)
+        except AuditError as exc:
+            print(f"Erreur : {exc.message}", file=sys.stderr)
+            return 1
     if args.command == "code-notes":
         try:
             return _code_notes_command(args)
@@ -2808,7 +2932,7 @@ def main(argv: list[str] | None = None) -> int:
 
         fill_toc_page_numbers((summary.get("files") or {}).values())
         if args.open:
-            html_out = summary.get("files", {}).get("html")
+            html_out = summary.get("files", {}).get("synthesis_html") or summary.get("files", {}).get("html")
             open_target = Path(html_out) if html_out and Path(html_out).is_file() else Path(summary["output_dir"])
             _open_in_browser(open_target)
 
@@ -2838,6 +2962,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"- Portes qualité : {'OK' if summary['gates_passed'] else 'ÉCHEC: ' + '; '.join(summary['gate_failures'])}"
                 f"{deliverable_lines}"
             )
+            if files_out.get("synthesis_html"):
+                print("\n".join(synthesis_lines(summary["output_dir"])))
         return 0 if summary["gates_passed"] else 2
 
     res = run_setup(

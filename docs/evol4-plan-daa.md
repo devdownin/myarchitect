@@ -48,7 +48,7 @@ Hors ORM (Dapper, JDBC, MyBatis, NHibernate) : selon les besoins constatés.
 - JAX-RS : le préfixe d'une ressource montée à l'exécution reste inconnu (272 des 775 points d'entrée de Keycloak).
 - Tables touchées par une PR : le SQL écrit dans le code (JDBC, Dapper, `migrationBuilder.Sql`) n'est pas lu, et un changement passé seulement par un service métier n'est pas rattaché à une table.
 - `SL-SHARED-DB` ne compare que des applications dont le nom de base est écrit : une URL fournie par variable d'environnement ne permet aucune conclusion.
-- Une charte Helm n'est pas rendue, et les correctifs Kustomize ne sont pas appliqués.
+- Les correctifs Kustomize ne sont pas appliqués.
 - Sur un gros dépôt, l'analyse complète prend encore plusieurs minutes (Kavita : 4 min, contre près de 12 avant la mise en commun des lectures).
 - Un changelog Liquibase présent suspend toute comparaison du dépôt.
 - Au-delà de 30 entités, le modèle est découpé par paquet : les relations entre paquets ne sont que dans le tableau.

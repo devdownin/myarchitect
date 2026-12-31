@@ -637,7 +637,9 @@ class EfCoreReader:
             return None  # configurée comme propriété ou clé : identifiant typé, conversion, JSON…
         if _stored_as_json(p):
             return None
-        if not p["settable"] and not _COLLECTION_RE.match(p["type"].rstrip("?")):
+        # En lecture seule, EF Core ne la voit pas de lui-même ; nommée par HasOne(x => x.Y), il la remplit.
+        named = p["name"] in {r["nav"] for r in cfg["rels"]}
+        if not p["settable"] and not named and not _COLLECTION_RE.match(p["type"].rstrip("?")):
             return None
         target = self.resolve(el, src)
         if target is None or {"Owned", "ComplexType", "NotMapped"} & set(target["attrs"]):

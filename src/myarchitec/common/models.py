@@ -365,7 +365,7 @@ class ExaminationSearch(StrictModel):
 class Examination(StrictModel):
     """Relecture d'un constat ou d'une exigence par un LLM. Ne change ni la criticité, ni le score, ni la revue humaine."""
 
-    verdict: Literal["confirmed", "nuanced", "refuted", "nothing_found", "not_applicable"]
+    verdict: Literal["confirmed", "nuanced", "refuted", "evidence_found", "nothing_found", "not_applicable"]
     why: str = ""
     scenario: str = ""
     fix: str = ""
@@ -375,6 +375,7 @@ class Examination(StrictModel):
     digests: list[str] = Field(default_factory=list)
     proofs_read: int = Field(default=0, ge=0, description="Preuves du constat couvertes par les lignes relues.")
     proposed_severity: Severity | None = None
+    proposed_status: ComplianceStatus | None = Field(default=None, description="Statut proposé pour une exigence dont la preuve a été trouvée ; une personne tranche.")
     examiner: str = ""
     examined_on: date | None = None
 

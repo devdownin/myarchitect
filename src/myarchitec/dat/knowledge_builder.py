@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -14,37 +15,40 @@ from typing import Any
 import urllib.error
 
 from myarchitec import __version__
+from myarchitec.common.architecture_judgment import decided_adrs, introduced
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.project import current_project
+from myarchitec.common.french import count
+from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
+from myarchitec.repo_mcp.architecture_risks import declared_open as find_declared_open
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
+from myarchitec.repo_mcp.conformity import delivery_proofs
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
-from myarchitec.repo_mcp.db_access import split_declared
+from myarchitec.repo_mcp.data_model import extract_data_model
+from myarchitec.repo_mcp.db_access import is_sample_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.event_flows import short_event, surface_flows
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow, kafka_client_tables
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
-from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.support_table import build_support_table
 from myarchitec.repo_mcp.topology import discover_project_topology
 
-from .c4_builder import build_c4_diagrams
 from .code_reading import (
     chapter_readings,
     contradictions,
     deployment_readings,
-    describe_blocks,
-    external_systems,
     proposed_adrs,
     reading_state,
     scenarios,
     strategy_facts,
     suggested_answers,
 )
+from .documented_c4 import documented_diagrams
 from .models import (
     DAT_GENERATOR_NAME,
     DAT_TEMPLATE_VERSION,
@@ -53,7 +57,6 @@ from .models import (
     CompletenessAssessment,
     CompletenessStatus,
     ConfidenceLevel,
-    ContainerBlock,
     DeploymentConnectorMetadata,
     DeploymentMapping,
     DeploymentSnapshot,
@@ -86,7 +89,8 @@ from .octopus import (
     load_deployment_snapshot,
     resolve_component_mapping,
 )
-from .runtime_topology import build_runtime_topology
+from .runtime_topology import DEV_PLATFORMS, build_runtime_topology
+from .system_graph import read_system, system_style
 
 
 def _now_iso() -> str:
@@ -219,6 +223,27 @@ def _extract_adrs(root: Path) -> tuple[list[AdrEntry], list[AdrEntry]]:
     return validated, proposed
 
 
+_AUTH_LIBRARY_RE = re.compile(r"(?i)oauth|oidc|openid|keycloak|jwt|jose\b|spring-security|starter-security|auth0|\bmsal|passport|Microsoft\.Identity|AspNetCore\.Authentication")
+
+
+def _names(names: Sequence[str]) -> str:
+    return ", ".join(f"`{n}`" for n in dict.fromkeys(names))
+
+
+def _secret_risks(heuristics: dict[str, Any]) -> list[RiskItemDat]:
+    """Le risque ``R-SECRETS`` d'un DAT produit sans audit ; avec un audit, ceux de l'audit le remplacent."""
+    hits = next((h for h in heuristics.get("heuristics") or [] if h.get("rule_id") == "SEC-001"), None)
+    if not hits or not hits.get("total_occurrences"):
+        return []
+    matches = sorted(hits.get("matches") or [], key=lambda m: is_sample_path(str(m.get("path"))))
+    level: Any = "medium" if int(hits["total_occurrences"]) <= len(matches) and all(is_sample_path(str(m.get("path"))) for m in matches) else "high"
+    return [RiskItemDat(
+        risk_id="R-SECRETS", title="Secrets exposés", criticality=level, probability=level,
+        impact=f"{count(int(hits['total_occurrences']), 'ligne ressemble', 'lignes ressemblent')} à un secret écrit dans le dépôt.",
+        recommendation="Vérifier ces lignes ; retirer du code tout vrai secret et le changer.",
+        evidence_refs=[f"{m.get('path')}:{m.get('line') or 1}" for m in matches[:5]], source="audit")]
+
+
 def _build_security_posture(
     heuristics: dict[str, Any],
     context_sig: dict[str, Any],
@@ -226,24 +251,25 @@ def _build_security_posture(
     deployment: DeploymentSnapshot | None,
     security_boundaries: list[dict[str, Any]] | None = None,
     runtime: RuntimeTopology | None = None,
+    declared_open: dict[str, str] | None = None,
+    delivery: tuple[list[Any], list[Any]] = ([], []),
+    token_links: Sequence[dict[str, Any]] = (),
 ) -> SecurityPosture:
-    workloads = [w for w in runtime.workloads if w.platform != "compose"] if runtime else []
+    """``declared_open`` : la phrase de la documentation qui dit que l'application n'authentifie pas (``quote``, ``ref``)."""
+    workloads = [w for w in runtime.workloads if w.platform not in DEV_PLATFORMS] if runtime else []
     accounts = sorted({w.service_account for w in workloads if w.service_account})
     with_secrets = [w for w in workloads if w.secrets]
     exposed = [e for e in runtime.exposures if e.external] if runtime else []
-    with_tls = [e for e in exposed if e.tls]
+    # Un AppHost ouvre une ressource sans dire où TLS est terminé : il ne répond pas à la question.
+    judged = [e for e in exposed if e.platform not in ("aspire", "aspire-local")]
+    with_tls = [e for e in judged if e.tls]
     policies = runtime.network_policies if runtime else []
     hits = heuristics.get("heuristics", [])
     by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
     deps = inventory.get("dependencies", [])
-    dep_names = " ".join(str(d.get("name", "")).lower() for d in deps if isinstance(d, dict))
-    fw_names = " ".join(
-        str(fw.get("name", "") if isinstance(fw, dict) else fw).lower()
-        for fw in (inventory.get("frameworks") or [])
-    )
+    ecosystems = sorted({str(d["ecosystem"]) for d in deps if isinstance(d, dict) and d.get("ecosystem")})
     ctx_text = json.dumps(context_sig, ensure_ascii=False).lower()
     sec_bounds = security_boundaries or []
-    sb_text = json.dumps(sec_bounds, ensure_ascii=False).lower() if sec_bounds else ""
     sb_roles: list[str] = []
     sb_refs: list[str] = []
     for sb in sec_bounds:
@@ -259,16 +285,36 @@ def _build_security_posture(
             if ref not in sb_refs:
                 sb_refs.append(ref)
 
-    has_oidc = any(
-        k in dep_names or k in fw_names or k in ctx_text or k in sb_text
-        for k in ("oauth", "oidc", "keycloak", "jwt", "security", "auth0", "msal", "authorize", "preauthorize", "securityfilterchain")
-    )
+    guards = list(dict.fromkeys(
+        str(rule) for sb in sec_bounds if isinstance(sb, dict) and (rule := (sb.get("details") or {}).get("rule"))
+        and not re.search(r"anonymous|permitAll", str(rule), re.IGNORECASE)))
+    # Seuls comptent les composants lus et leur emplacement : le mot « role », « jwt » ou « policy » écrit quelque part ne prouve rien.
+    components = list(dict.fromkeys(str(sb["symbol"]) for sb in sec_bounds if isinstance(sb, dict) and sb.get("symbol")
+                                    and sb.get("kind") in ("java_security_component", "dotnet_auth")))
+    mechanisms = [m for m in (context_sig.get("cross_cutting") or {}).get("mechanisms") or [] if m.get("category") == "security"]
+    sb_refs += [r for r in dict.fromkeys(f"{m['path']}:{m['line']}" for m in mechanisms) if r not in sb_refs]
+    libraries = sorted({str(d["name"]) for d in deps if isinstance(d, dict) and d.get("name") and _AUTH_LIBRARY_RE.search(str(d["name"]))})
+    has_auth = bool(sb_roles or guards or components or mechanisms)
+    has_rbac = bool(sb_roles)
+    if sb_roles:
+        auth = f"Contrôle d'accès lu dans le code (rôles ou politiques : {', '.join(sb_roles[:6])}). Portée exacte à confirmer."
+    elif guards:
+        auth = f"Contrôle d'accès lu dans le code : {', '.join(f'`{g[:60]}`' for g in guards[:3])}. Portée exacte à confirmer."
+    elif components or mechanisms:
+        named = components or list(dict.fromkeys(str(m["mechanism"]) for m in mechanisms))
+        auth = f"{'Composants' if len(named) > 1 else 'Composant'} de sécurité lu{'s' if len(named) > 1 else ''} dans le code : {', '.join(f'`{n}`' for n in named[:4])}. Les routes protégées sont à confirmer."
+    elif declared_open:
+        auth = ""
+    elif libraries:
+        auth = f"{'Bibliothèques' if len(libraries) > 1 else 'Bibliothèque'} de sécurité en dépendance ({', '.join(f'`{n}`' for n in libraries[:3])}), sans contrôle d'accès lu dans le code."
+    else:
+        auth = "Aucun mécanisme d'authentification lu dans le code ni dans les manifestes."
+    stated = f"La documentation dit : « {declared_open['quote']} » ({declared_open['ref']})." if declared_open else ""
+    open_refs = [declared_open["ref"]] if declared_open else []
+    auth_known = FactQualification.INFERRED if has_auth else FactQualification.DECLARED if declared_open else FactQualification.UNKNOWN
     has_tls = any(k in ctx_text for k in ("tls", "https", "ssl", "ingress"))
-    has_rbac = bool(sb_roles) or any(
-        k in ctx_text or k in sb_text for k in ("rbac", "role", "preauthorize", "authorize", "hasrole", "policy")
-    )
     ci_cd_entries = inventory.get("ci_cd_files") or inventory.get("ci_cd") or []
-    has_sbom = any(
+    has_sbom = bool(delivery[0]) or any(
         "sbom" in str(p).lower() or "cyclonedx" in str(p).lower()
         for p in ci_cd_entries
     )
@@ -295,25 +341,21 @@ def _build_security_posture(
     axes = [
         _axis(
             "Authentification & autorisation",
-            (
-                f"Mécanisme d'authentification / autorisation détecté (rôles/politiques : {', '.join(sb_roles[:6])}) — portée exacte à confirmer."
-                if sb_roles
-                else (
-                    "Mécanisme d'authentification détecté (OIDC/JWT/Security) — portée exacte à confirmer."
-                    if has_oidc
-                    else "Aucun mécanisme d'authentification explicitement identifié dans les manifestes."
-                )
-            ),
-            FactQualification.INFERRED if has_oidc else FactQualification.UNKNOWN,
-            ConfidenceLevel.MEDIUM if has_oidc else ConfidenceLevel.NONE,
-            refs=sb_refs[:5] if has_oidc else [],
-            gaps=[] if has_oidc else ["Documenter le protocole d'authentification (OIDC/OAuth2/SAML) et les scopes."],
+            " ".join(x for x in (auth, stated) if x),
+            auth_known,
+            ConfidenceLevel.MEDIUM if has_auth or declared_open else ConfidenceLevel.NONE,
+            refs=[*open_refs, *sb_refs][:5],
+            gaps=["Nommer ce qui reste ouvert et ce qui le protège (réseau, passerelle)."] if declared_open
+            else [] if has_auth else ["Documenter le protocole d'authentification (OIDC/OAuth2/SAML) et les scopes."],
         ),
         _axis(
             "Authentification interservices",
-            "Mode d'authentification interservices (mTLS, client credentials, API key) non prouvé par le code seul.",
-            FactQualification.UNKNOWN,
-            ConfidenceLevel.NONE,
+            f"{_names([str(x['source']) for x in token_links])} {'reçoivent' if len({x['source'] for x in token_links}) > 1 else 'reçoit'} l'adresse de "
+            f"{_names([str(x['target']) for x in token_links])}, qui délivre les jetons. Les appels qui exigent un jeton sont à confirmer." if token_links
+            else "Mode d'authentification interservices (mTLS, client credentials, API key) non prouvé par le code seul.",
+            FactQualification.INFERRED if token_links else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if token_links else ConfidenceLevel.NONE,
+            refs=list(dict.fromkeys(f"{x['path']}:{x['line']}" for x in token_links))[:5],
             gaps=["Préciser le mécanisme d'authentification entre microservices et vers les systèmes externes."],
         ),
         _axis(
@@ -336,11 +378,13 @@ def _build_security_posture(
                 if with_secrets
                 else "Gestion et politique de rotation des secrets non documentées."
             )
-            + (f" ATTENTION : {sec_hits} alerte(s) SEC-001 dans le dépôt." if sec_hits else ""),
-            FactQualification.CONFLICT if sec_hits else (FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.UNKNOWN),
-            ConfidenceLevel.HIGH if (sec_hits or sens_vars or with_secrets) else ConfidenceLevel.NONE,
-            refs=[w.evidence for w in with_secrets][:5],
-            gaps=(["Supprimer tout secret en dur détecté par SEC-001."] if sec_hits else [])
+            + (f" ATTENTION : {count(sec_hits, 'ligne ressemble', 'lignes ressemblent')} à un secret écrit en dur (règle SEC-001)." if sec_hits else ""),
+            # Un secret à vérifier est un risque de l'audit (R-SECRETS), pas une contradiction entre deux sources.
+            FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.INFERRED if sec_hits else FactQualification.UNKNOWN,
+            ConfidenceLevel.HIGH if sens_vars or with_secrets else ConfidenceLevel.LOW if sec_hits else ConfidenceLevel.NONE,
+            refs=([f"{e.get('path')}:{e.get('line') or 1}" for e in sorted((by_rule.get("SEC-001") or {}).get("matches") or [], key=lambda e: is_sample_path(str(e.get("path"))))]
+                  + [w.evidence for w in with_secrets])[:5],
+            gaps=(["Vérifier ces lignes ; retirer du code tout vrai secret et le changer."] if sec_hits else [])
             + ["Documenter le coffre de secrets (Vault/KeyVault/KMS) et la fréquence de rotation."],
         ),
         _axis(
@@ -352,17 +396,17 @@ def _build_security_posture(
         ),
         _axis(
             "Chiffrement au repos et en transit",
-            f"TLS déclaré sur {len(with_tls)} exposition(s) externe(s) sur {len(exposed)} ; chiffrement au repos non vérifiable ici." if exposed
+            f"TLS déclaré sur {len(with_tls)} exposition(s) externe(s) sur {len(judged)} ; chiffrement au repos non vérifiable ici." if judged
             else "Indices TLS/HTTPS détectés en transit ; chiffrement au repos non vérifiable par analyse statique." if has_tls
             else "Chiffrement en transit et au repos non prouvé.",
-            FactQualification.DECLARED if exposed else FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
-            ConfidenceLevel.MEDIUM if exposed else ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
-            refs=[e.evidence for e in exposed][:5],
+            FactQualification.DECLARED if judged else FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if judged else ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            refs=[e.evidence for e in judged][:5],
             gaps=["Confirmer TLS 1.2+/1.3 sur tous les flux et le chiffrement au repos des stockages."],
         ),
         _axis(
             "Exposition réseau & segmentation",
-            f"Exposé hors du cluster : {', '.join(f'{e.name} ({e.kind})' for e in exposed[:6]) or 'rien de déclaré'} ; "
+            f"{'Exposé hors du cluster' if judged or not exposed else 'Ouvert par AppHost Aspire'} : {', '.join(f'{e.name} ({e.kind})' for e in exposed[:6]) or 'rien de déclaré'} ; "
             f"{len(policies)} NetworkPolicy déclarée(s)." if exposed or policies
             else "Exposition réseau et règles de filtrage non déclarées dans le dépôt.",
             FactQualification.DECLARED if exposed or policies else FactQualification.UNKNOWN,
@@ -372,15 +416,8 @@ def _build_security_posture(
         ),
         _axis(
             "RBAC & permissions",
-            (
-                f"Contrôle d'accès par rôles / politiques détecté dans le code ({', '.join(sb_roles[:6])})."
-                if sb_roles
-                else (
-                    "Indices de contrôle d'accès par rôles (RBAC) détectés dans le code."
-                    if has_rbac
-                    else "Matrice RBAC / permissions non identifiée."
-                )
-            ),
+            f"Contrôle d'accès par rôles ou politiques lu dans le code ({', '.join(sb_roles[:6])})." if sb_roles
+            else "Aucun rôle ni politique d'accès lu dans le code.",
             FactQualification.INFERRED if has_rbac else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if has_rbac else ConfidenceLevel.NONE,
             refs=sb_refs[:5] if has_rbac else [],
@@ -388,16 +425,19 @@ def _build_security_posture(
         ),
         _axis(
             "Vulnérabilités & dépendances logicielles",
-            f"{len(deps)} dépendance(s) inventoriée(s) ; analyse CVE temps réel dépend de Trivy/OSV-Scanner.",
+            f"{count(len(deps), 'dépendance inventoriée', 'dépendances inventoriées')}"
+            + (f" ({', '.join(ecosystems)})" if ecosystems else "") + " ; les vulnérabilités connues demandent un scan (Trivy, OSV-Scanner).",
             FactQualification.DECLARED if deps else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if deps else ConfidenceLevel.NONE,
             gaps=["Exécuter un scan CVE (Trivy / OSV-Scanner) sur chaque release."],
         ),
         _axis(
             "SBOM & chaîne d'approvisionnement",
-            "Référence SBOM détectée dans la CI/CD." if has_sbom else "Génération de SBOM (CycloneDX/SPDX) et signature d'artefacts non détectées.",
+            "La CI produit un SBOM" + (" et atteste ou signe ce qu'elle publie." if delivery[1] else ", sans signature lue.") if delivery[0]
+            else "Référence SBOM détectée dans la CI/CD." if has_sbom else "Génération de SBOM (CycloneDX/SPDX) et signature d'artefacts non détectées.",
             FactQualification.DECLARED if has_sbom else FactQualification.UNKNOWN,
             ConfidenceLevel.MEDIUM if has_sbom else ConfidenceLevel.NONE,
+            refs=[f"{s['path']}:{s['line']}" for s in [*delivery[0][:3], *delivery[1][:2]]],
             gaps=[] if has_sbom else ["Produire un SBOM (Syft/CycloneDX) et signer les images/artefacts."],
         ),
         _axis(
@@ -437,11 +477,6 @@ def _kafka_clients(kafka: dict[str, Any], root_name: str = "", app_name: str = "
         findings=[KafkaClientFinding(severity=r[0], service=label(r[1]), client=r[2], observation=r[3], risk=r[4], recommendation=r[5])
                   for _, _, _, rows in tables[1:] for r in rows],
     )
-
-
-def _broker_name(raw: str) -> str:
-    low = raw.strip().lower()
-    return "Apache Kafka" if "kafka" in low else "RabbitMQ" if "rabbit" in low or "amqp" in low else raw.strip()
 
 
 def _build_quality_dex_posture(
@@ -484,12 +519,14 @@ def _build_quality_dex_posture(
         )
 
     ctx_text = json.dumps(context_sig, ensure_ascii=False).lower()
-    if any(k in ctx_text for k in ("prometheus", "opentelemetry", "micrometer", "actuator", "health")):
+    tools = [label for key, label in (("actuator", "Spring Boot Actuator"), ("micrometer", "Micrometer"), ("prometheus", "Prometheus"),
+                                      ("opentelemetry", "OpenTelemetry"), ("health", "contrôles de santé")) if key in ctx_text]
+    if tools:
         configs.append(
             QualityDexItem(
-                metric="Observabilité (métriques / healthchecks)",
+                metric="Observabilité (métriques, contrôles de santé)",
                 category="configuration",
-                value="Instrumentation détectée (Actuator / Prometheus / OpenTelemetry)",
+                value=f"Cité dans le dépôt : {', '.join(tools)}",
                 qualification=FactQualification.INFERRED,
                 notes="Configuration détectée dans le code ; collecte effective à confirmer en exploitation.",
             )
@@ -519,8 +556,43 @@ def _build_quality_dex_posture(
     )
 
 
-# Un nom de répertoire de sources n'est pas un composant.
-_DIRECTORY_NAMES = frozenset({"src", "app", "source", "sources", "main", "code", "."})
+EXCHANGES = "Échanges asynchrones"  # dit seulement qu'un courtier existe
+_LEGEND_TERMS = frozenset({"DAT", "AKM", "DECLARED", "OBSERVED", "INFERRED", "CONFLICT", "STALE"})
+
+
+def uncovered_chapters(model: ArchitectureKnowledgeModel) -> list[str]:
+    """Chapitres sans contenu propre : rien, ou seulement ce que le gabarit ou un autre chapitre écrit déjà.
+
+    Une lecture par LLM ne couvre pas un chapitre : il faut un fait du dépôt ou une réponse de l'équipe.
+    """
+    def stated(rows: Sequence[Any]) -> list[Any]:
+        return [x for x in rows if x.qualification != FactQualification.UNKNOWN]
+
+    own = {
+        "1. Introduction et objectifs": bool(model.system or model.owner or stated([model.business_criticality] if model.business_criticality else [])),
+        "2. Contraintes": bool(model.support or [c for c in stated(model.constraints) if c.fact_id != "CONST-TECH"]),
+        "3. Contexte": any(d.level == "context" and d.relations for d in model.c4_diagrams),
+        "4. Stratégie de solution": any(s.fact_id != "STRAT-STYLE" and s.provenance.source_type != "ai" for s in stated(model.architecture_strategy)),
+        "5. Blocs": bool(stated(model.containers)),
+        "6. Vue dynamique": any(d.name != EXCHANGES for d in stated(model.dynamics) if not d.trust),
+        "7. Déploiement": model.deployment is not None or model.runtime is not None,
+        "8. Concepts transverses": bool(stated(model.security.axes) or model.kafka_clients),
+        "9. Décisions": bool(model.adrs_validated or [a for a in model.adrs_proposed if not a.trust]),
+        "10. Exigences de qualité": bool(model.quality_dex.declared_objectives or [m for m in model.quality_dex.observed_metrics if m.qualification == FactQualification.OBSERVED]),
+        "11. Risques": bool(model.risks or model.divergences),
+        "12. Glossaire": any(g.term not in _LEGEND_TERMS for g in model.glossary),
+    }
+    return [title for title, filled in own.items() if not filled]
+
+
+def _event_scenarios(root: Path, surfaces: dict[str, Any], applications: Sequence[dict[str, Any]]) -> list[FlowScenario]:
+    """Les suites d'événements qui traversent plusieurs services, une ligne chacune ; le schéma est dans le DAA."""
+    out = []
+    for f in surface_flows(root, surfaces, applications)["flows"]:
+        chain = list(dict.fromkeys(short_event(s["event"]) for s in f["steps"]))
+        out.append(FlowScenario(name=f["title"], kind="async", participants=f["services"], qualification=FactQualification.INFERRED, evidence_refs=[f["evidence"]],
+                                description=f"{count(len(chain), 'événement')} : {', '.join(chain[:8])}{'…' if len(chain) > 8 else '.'} Départ : `{f['evidence']}`."))
+    return out
 
 
 def reconcile_knowledge(
@@ -564,7 +636,7 @@ def reconcile_knowledge(
             )
         )
         if requires_human_validation:
-            human_validations.append(f"{title} ({category})")
+            human_validations.append(title)
 
     # 1. Identité déclarée vs inférée
     if model.identity_qualification != FactQualification.DECLARED:
@@ -574,7 +646,10 @@ def reconcile_knowledge(
     # 2. Fraîcheur des sources
     stale_sources = 0
     for src in model.sources:
-        if src.queried and src.available and src.last_sync_at:
+        if src.provider == "git" and src.available:
+            # Le dépôt vient d'être lu : un commit ancien dit l'âge du code, pas une lecture périmée.
+            src.freshness_status = FactQualification.DECLARED
+        elif src.queried and src.available and src.last_sync_at:
             days = _parse_iso_days_ago(src.last_sync_at)
             src.freshness_days = days
             if days is not None and days > stale_after_days:
@@ -589,7 +664,7 @@ def reconcile_knowledge(
                     requires_human_validation=True,
                 )
             else:
-                src.freshness_status = FactQualification.OBSERVED if src.provider != "git" else FactQualification.DECLARED
+                src.freshness_status = FactQualification.OBSERVED
         elif src.configured and not src.available:
             src.freshness_status = FactQualification.UNKNOWN
             missing_items.append(f"Source configurée mais indisponible : {src.source_name} ({src.error or 'erreur inconnue'}).")
@@ -645,7 +720,8 @@ def reconcile_knowledge(
                 "security_gap",
                 f"Conflit sécurité : {ax.axis}",
                 ax.summary,
-                "; ".join(ax.gaps) or "Corriger l'anomalie de sécurité.",
+                " ".join(ax.gaps) or "Corriger l'anomalie de sécurité.",
+                evidence_refs=ax.evidence_refs,
                 requires_human_validation=True,
             )
         elif ax.qualification == FactQualification.UNKNOWN:
@@ -669,14 +745,14 @@ def reconcile_knowledge(
 
     model.divergences = divergences
 
-    # Générer les risques architecturaux consolidés à partir des divergences critiques/élevées
-    risks: list[RiskItemDat] = []
+    # Un seul registre : les risques de l'audit, sous leur identifiant, puis les divergences critiques ou élevées.
+    risks: list[RiskItemDat] = [r for r in model.risks if r.source == "audit"]
     for idx, div in enumerate(divergences, start=1):
         if div.severity in ("critical", "high"):
             risks.append(
                 RiskItemDat(
                     risk_id=f"RISK-{idx:03d}",
-                    title=div.title,
+                    title=div.title.removeprefix("Conflit sécurité : "),
                     criticality=div.severity,
                     impact=div.description,
                     probability="high" if div.severity == "critical" else "medium",
@@ -705,14 +781,8 @@ def reconcile_knowledge(
 
     conflicts_count = sum(1 for d in divergences if d.category in ("git_vs_deployment", "security_gap") or d.severity == "critical")
     has_mapping_problem = bool(model.mapping_issues)
-    covered_sections = 12
-    if model.deployment is None and model.runtime is None:
-        covered_sections -= 1
-    # Une proposition écrite par un LLM ne complète pas le dossier : il faut une décision de l'équipe.
-    if not model.adrs_validated and all(a.trust for a in model.adrs_proposed):
-        covered_sections -= 1
-    if not model.quality_dex.declared_objectives:
-        covered_sections -= 1
+    uncovered = uncovered_chapters(model)
+    covered_sections = 12 - len(uncovered)
 
     if conflicts_count > 0 or stale_sources > 0 or has_mapping_problem:
         status = CompletenessStatus.NEEDS_REVIEW
@@ -725,6 +795,7 @@ def reconcile_knowledge(
         status=status,
         covered_sections=covered_sections,
         total_sections=12,
+        uncovered_sections=uncovered,
         qualified_facts_by_status=dict(sorted(qual_counts.items())),
         missing_items=missing_items[:25],
         conflicts_count=conflicts_count,
@@ -798,10 +869,15 @@ def build_architecture_knowledge(
         nfr_specs_res = extract_nfr_specs(source_path=root)
         nfr_cand_res = propose_nfr_candidates(source_path=root)
         adrs_val, adrs_prop = _extract_adrs(root)
+        _surf_all: dict[str, Any] = {}
+        entities = extract_data_model(root)["entities"]
+        declared_open = find_declared_open(root)
+        home = source_desc.git_root or source_desc.resolved_root
+        delivery = delivery_proofs(root, Path(home) if home else None)
         try:
             _surf_all = extract_specification_surfaces(
                 source_path=root,
-                max_items_per_category=80,
+                max_items_per_category=5000,
             ).get("surfaces", {})
             sec_surfaces = list(_surf_all.get("security_boundaries", []) or [])
             for ep in _surf_all.get("endpoints", []) or []:
@@ -818,6 +894,8 @@ def build_architecture_knowledge(
             sec_surfaces = []
 
         runtime, runtime_diagrams = build_runtime_topology(root)
+        documented, documented_limits = documented_diagrams(root)
+        warnings += documented_limits
         support = [SupportedComponent(**row) for row in build_support_table(root)]
 
         # Identité déclarée (catalog-info.yaml) vs inférée
@@ -920,211 +998,21 @@ def build_architecture_knowledge(
             )
         )
 
-        # Conteneurs, stockages, brokers et systèmes externes
-        raw_mods = inv.get("modules")
-        mods_list: list[Any] = []
-        if isinstance(raw_mods, dict):
-            for eco_key, v in raw_mods.items():
-                if eco_key == "dotnet_solutions":
-                    continue
-                if isinstance(v, list):
-                    mods_list.extend(v)
-                elif v:
-                    mods_list.append(v)
-        elif isinstance(raw_mods, list):
-            mods_list = list(raw_mods)
-        modules: list[str] = []
-        for m in mods_list:
-            mname = str(m.get("name") or m.get("path") or "").strip() if isinstance(m, dict) else str(m or "").strip()
-            if mname and mname not in modules:
-                modules.append(mname)
-        non_test_mods = [m for m in modules if "test" not in m.lower()]
-        if len(non_test_mods) >= 2:
-            modules = non_test_mods
-
-        # Stacks : compatibilité `inv["stacks"]` + clés réelles `frameworks` & `languages`
-        stacks: list[str] = []
-        for raw_s in inv.get("stacks") or []:
-            s_val = str(raw_s).strip()
-            if s_val and s_val not in stacks:
-                stacks.append(s_val)
-        for fw in inv.get("frameworks") or []:
-            fw_name = str(fw.get("name") if isinstance(fw, dict) else fw).strip()
-            if fw_name and fw_name not in stacks:
-                stacks.append(fw_name)
-        for lang in inv.get("languages") or []:
-            lang_name = str(lang.get("name") if isinstance(lang, dict) else lang).strip()
-            if lang_name and lang_name not in stacks:
-                stacks.append(lang_name)
-
-        topo_apps = [
-            c for c in (topo.get("components") or topo.get("applications") or [])
-            if isinstance(c, dict)
-        ]
-        # Compléter les modules C4 Niveau 3 avec les sous-projets non-tests si l'inventaire n'a pas déjà >= 2 modules
-        if len(modules) < 2:
-            for app in topo_apps:
-                if str(app.get("role") or "") == "test":
-                    continue
-                aname = str(app.get("name") or app.get("id") or "").strip()
-                if aname and aname not in modules:
-                    modules.append(aname)
-
-        deployable_comps = [
-            c for c in topo_apps if str(c.get("role") or "") not in ("test", "library")
-        ]
-        selected_comps = (
-            deployable_comps
-            or [c for c in topo_apps if str(c.get("role") or "") != "test"]
-            or topo_apps
-        )
-
-        raw_containers: list[ContainerBlock] = []
-        for comp in selected_comps[:14]:
-            cname = str(comp.get("name") or comp.get("id") or resolved_cid)
-            if len(selected_comps) == 1 and cname.lower() in _DIRECTORY_NAMES:
-                cname = resolved_cid
-            cpath = str(comp.get("path") or ".")
-            comp_fws = [str(x) for x in (comp.get("frameworks") or []) if str(x).strip()]
-            comp_tech = ", ".join(comp_fws[:3]) if comp_fws else (", ".join(stacks[:3]) if stacks else "Application")
-            raw_containers.append(
-                ContainerBlock(
-                    name=cname,
-                    kind=str(comp.get("kind") or comp.get("role") or "service"),
-                    technology=comp_tech,
-                    responsibility=f"Composant détecté dans `{cpath}`.",
-                    qualification=FactQualification.DECLARED if identity_declared else FactQualification.INFERRED,
-                    evidence_refs=[f"{cpath}"] if cpath else [],
-                )
-            )
-        if not raw_containers:
-            raw_containers.append(
-                ContainerBlock(
-                    name=resolved_cid,
-                    kind="application",
-                    technology=", ".join(stacks[:3]) if stacks else "Application",
-                    responsibility="Application principale analysée.",
-                    qualification=id_qual,
-                    evidence_refs=id_refs,
-                )
-            )
-
-        dep_names_low = " ".join(str(d.get("name", "")).lower() for d in inv.get("dependencies", []) if isinstance(d, dict))
-        ds_norm_map = {
-            "postgres": "PostgreSQL",
-            "postgresql": "PostgreSQL",
-            "mysql": "MySQL",
-            "oracle": "Oracle DB",
-            "oracle db": "Oracle DB",
-            "sqlserver": "SQL Server",
-            "sql server": "SQL Server",
-            "mongo": "MongoDB",
-            "mongodb": "MongoDB",
-            "redis": "Redis",
-            "elastic": "Elasticsearch",
-            "elasticsearch": "Elasticsearch",
-            "h2": "H2",
-        }
-        datastores: list[str] = []
-
-        def _add_ds(raw_label: str) -> None:
-            low = raw_label.strip().lower()
-            if not low:
-                return
-            canonical = ds_norm_map.get(low, raw_label.strip())
-            if canonical not in datastores:
-                datastores.append(canonical)
-
-        for ds_item in inv.get("datastores") or []:
-            _add_ds(str(ds_item.get("name") if isinstance(ds_item, dict) else ds_item))
-        for app in topo_apps:
-            for ds_item in app.get("datastores") or []:
-                _add_ds(str(ds_item))
-        for kw, label in (
-            ("postgres", "PostgreSQL"),
-            ("mysql", "MySQL"),
-            ("oracle", "Oracle DB"),
-            ("sqlserver", "SQL Server"),
-            ("mongo", "MongoDB"),
-            ("redis", "Redis"),
-            ("elastic", "Elasticsearch"),
-        ):
-            if kw in dep_names_low:
-                _add_ds(label)
-
-        # Un cluster qui déploie un moteur relationnel tranche entre ceux que le code sait utiliser.
-        deployed = {engine for w in (runtime.workloads if runtime else []) if w.platform != "compose" for i in w.images
-                    for token, engine in (("postgres", "PostgreSQL"), ("mysql", "MySQL"), ("mariadb", "MySQL"),
-                                          ("mssql", "SQL Server"), ("oracle", "Oracle DB")) if token in i.lower()}
-        if deployed & set(datastores):
-            relational = {"PostgreSQL", "MySQL", "SQL Server", "Oracle DB", "H2"}
-            datastores = [d for d in datastores if d not in relational or d in deployed]
-
-        brokers: list[str] = []
-
-        def _add_broker(raw_label: str) -> None:
-            low = raw_label.strip().lower()
-            if not low:
-                return
-            canonical = _broker_name(raw_label)
-            if canonical not in brokers:
-                brokers.append(canonical)
-
-        for br_item in inv.get("brokers") or []:
-            _add_broker(str(br_item.get("name") if isinstance(br_item, dict) else br_item))
-        for app in topo_apps:
-            for br_item in app.get("brokers") or []:
-                _add_broker(str(br_item))
-        if kafka.get("topics") or kafka.get("has_kafka") or "kafka" in dep_names_low:
-            _add_broker("Apache Kafka")
-        if "rabbit" in dep_names_low or "amqp" in dep_names_low:
-            _add_broker("RabbitMQ")
-
-        # Ce qu'un LLM a lu dans le code précise les blocs et nomme les systèmes tiers.
-        project = current_project()
-        notes = project.code_notes if project else []
-        block_names = [c.name for c in raw_containers]
-        describe_blocks(raw_containers, notes)
-        read_externals = external_systems(notes, block_names)
-        external_links: list[tuple[str, str, str]] = []
-        if deployment_snap is not None:
-            external_links.append(("Octopus Deploy", "CD / REST", "OBSERVED"))
-        if "Apache Kafka" not in brokers:
-            for topic in [str(t.get("name") or t) for t in (kafka.get("topics") or [])[:4]]:
-                if topic:
-                    external_links.append((f"Topic {topic}", "Kafka", "INFERRED"))
-
-        ctx_dump = json.dumps(ctx_sig, ensure_ascii=False).lower()
-        has_oidc_or_ingress = any(k in dep_names_low or k in ctx_dump for k in ("oidc", "oauth", "keycloak", "ingress"))
-
-        libraries = [root / str(c.get("path") or ".") for c in topo_apps if str(c.get("role") or "") == "library"]
-
-        # Un pilote déclaré sans accès lu ne relie pas un bloc à une base, dès lors qu'un autre bloc y accède vraiment.
-        # Si aucun accès n'est lu nulle part, les pilotes restent le seul indice.
-        declared = [[str(d) for d in c.get("datastores") or []] for c in selected_comps[:14]]
-        read = [split_declared(root / str(c.get("path") or "."), d, libraries=libraries)[0] for c, d in zip(selected_comps, declared, strict=False)]
-        proven = {d for stores in read for d in stores}
-        reached = [[d for d in all_ if d in got or d not in proven] for all_, got in zip(declared, read, strict=True)] or [[]]
-
-        c4_diagrams = build_c4_diagrams(
-            component_id=resolved_cid,
-            component_name=resolved_cid,
-            system_name=system_name,
-            identity_declared=identity_declared,
-            containers=[
-                {"name": c.name, "technology": c.technology or "Service", "status": c.qualification.value,
-                 "datastores": [ds_norm_map.get(str(d).strip().lower(), str(d).strip()) for d in stores],
-                 "brokers": [_broker_name(str(b)) for b in used.get("brokers") or []]}
-                for c, used, stores in zip(raw_containers, selected_comps[:14] or [{}], reached, strict=False)
-            ],
-            service_links=extract_service_links(root, selected_comps),
-            datastores=datastores,
-            brokers=brokers,
-            external_systems=external_links + [(x.name, "Système tiers", "INFERRED") for x in read_externals if x.name not in {*datastores, *brokers}],
-            external_callers={x.name: x.callers for x in read_externals},
-            has_oidc_or_ingress=has_oidc_or_ingress,
-            modules_for_components=[m for m in modules if m.lower() not in _DIRECTORY_NAMES],
-        ) + runtime_diagrams
+        # Blocs, bases, messageries, voisins et liens : le graphe dont tous les documents tirent leurs schémas
+        view = read_system(root, name=resolved_cid, project_name=infer_project_name(source_desc, fallback=root.name), inv=inv, topo=topo, surfaces=_surf_all, deps_graph=deps_graph, kafka=kafka, entities=entities,
+                           runtime=runtime, declared_identity=identity_declared, identity_refs=id_refs, system_name=system_name, deployment_snap=deployment_snap)
+        brokers = view.brokers
+        mods_list = view.mods_list
+        notes = view.notes
+        project = view.project
+        raw_containers = view.raw_containers
+        read_externals = view.read_externals
+        selected_comps = view.selected_comps
+        service_links = view.service_links
+        stacks = view.stacks
+        topics = view.topics
+        topo_apps = view.topo_apps
+        c4_diagrams, block_names = view.c4_diagrams + runtime_diagrams, [c.name for c in raw_containers]
 
         # Scénarios dynamiques
         # Aucun scénario type : les flux lus dans le code sont dans le DAA.
@@ -1133,18 +1021,24 @@ def build_architecture_knowledge(
                          participants=[w.name], qualification=FactQualification.DECLARED, evidence_refs=[w.evidence])
             for w in (runtime.workloads if runtime else []) if w.schedule
         ]
-        if brokers:
+        dynamics += (between := _event_scenarios(root, _surf_all, topo_apps))
+        if brokers and not between:
             dynamics.append(
                 FlowScenario(
-                    name="Interactions asynchrones (Messaging)",
+                    name=EXCHANGES,
                     kind="async",
-                    description=f"Échanges via {', '.join(brokers)} ({len(kafka.get('topics') or [])} topic(s) détecté(s)).",
-                    participants=[raw_containers[0].name, *brokers],
+                    description=f"Échanges via {', '.join(brokers)}" + (f" ({count(len(topics), 'topic Kafka lu', 'topics Kafka lus')})." if topics else "."),
+                    participants=[*([c.name for c, used in zip(raw_containers, selected_comps[:14], strict=False) if used.get("brokers")]
+                                    or [raw_containers[0].name]), *brokers],
                     qualification=FactQualification.INFERRED,
                 )
             )
         dynamics += scenarios(notes)
-        adrs_prop += proposed_adrs(notes, [*adrs_val, *adrs_prop])
+        if project:
+            adrs_val += [AdrEntry(**a) for a in decided_adrs(project.judgment)]
+        # L'historique reste dans le dépôt d'origine : la copie analysée n'en a pas.
+        past = Path(source_desc.resolved_root) if source_desc.kind == SourceKind.GIT_LOCAL and source_desc.resolved_root else None
+        adrs_prop += proposed_adrs(notes, [*adrs_val, *adrs_prop], (lambda refs: introduced(past, refs, source_desc.commit)) if past else lambda _refs: "")
 
         # Faits qualifiés transverses
         facts: list[QualifiedFact] = [
@@ -1165,7 +1059,7 @@ def build_architecture_knowledge(
             QualifiedFact(
                 fact_id="FACT-STACKS",
                 domain="strategy",
-                label="Stacks technologiques détectées",
+                label="Technologies détectées",
                 value=", ".join(stacks) if stacks else "Non identifiée",
                 qualification=FactQualification.DECLARED if stacks else FactQualification.UNKNOWN,
                 confidence=ConfidenceLevel.HIGH if stacks else ConfidenceLevel.NONE,
@@ -1208,7 +1102,7 @@ def build_architecture_knowledge(
                 fact_id="CONST-TECH",
                 domain="constraints",
                 label="Contraintes techniques détectées",
-                value=f"Stacks : {', '.join(stacks)}" if stacks else "Aucune contrainte technique déclarée",
+                value=", ".join(stacks) if stacks else "Aucune contrainte technique déclarée",
                 qualification=FactQualification.DECLARED if stacks else FactQualification.UNKNOWN,
                 confidence=ConfidenceLevel.MEDIUM if stacks else ConfidenceLevel.NONE,
                 provenance=Provenance(
@@ -1225,7 +1119,7 @@ def build_architecture_knowledge(
                 fact_id="STRAT-STYLE",
                 domain="strategy",
                 label="Style architectural",
-                value=f"Topologie détectée : {topo.get('mode') or topo.get('topology') or 'single-repo'} ({len(raw_containers)} bloc(s))",
+                value=system_style(topo, raw_containers),
                 qualification=FactQualification.INFERRED,
                 confidence=ConfidenceLevel.MEDIUM,
                 provenance=Provenance(
@@ -1238,7 +1132,8 @@ def build_architecture_knowledge(
             *strategy_facts(notes, now),
         ]
 
-        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime)
+        security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime, declared_open=declared_open,
+                                           delivery=delivery, token_links=[x for x in service_links if x.get("auth")])
         quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
 
         mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"
@@ -1304,12 +1199,14 @@ def build_architecture_knowledge(
             chapter_readings=chapter_readings(notes, block_names),
             reading=reading_state(notes, raw_containers),
             c4_diagrams=c4_diagrams,
+            documented_diagrams=documented,
             security=security,
             kafka_clients=_kafka_clients(kafka, root.name, resolved_cid),
             quality_dex=quality_dex,
             adrs_validated=adrs_val,
             adrs_proposed=adrs_prop,
             glossary=glossary,
+            risks=_secret_risks(heur),
             generation_warnings=warnings,
         )
 

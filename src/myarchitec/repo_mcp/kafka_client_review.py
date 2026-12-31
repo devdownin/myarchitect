@@ -340,6 +340,12 @@ def _bootstrap(v: _View, _: _Context) -> _Hit | None:
     if s is None or s["value"] is None or s["state"] != "written":
         return None
     brokers = [b.strip() for b in s["value"].split(",") if b.strip()]
+    # Une variable d'environnement remplace d'elle-même une propriété Spring : `KAFKA_BOOTSTRAP_SERVERS` pour `kafka.bootstrap-servers`.
+    if re.search(r"(?:^|/)(?:application|bootstrap)[\w-]*\.(?:ya?ml|properties):", str(s["site"])) and v.library != QUARKUS:
+        if brokers and all(_LOCAL_BROKER_RE.match(b) for b in brokers):
+            return ("info", ("bootstrap.servers",), f"{v.shown('bootstrap.servers')} : adresse locale par défaut.",
+                    "Un déploiement qui oublie de la remplacer cherche un broker sur sa propre machine.",
+                    "Vérifier que chaque environnement donne l'adresse, par sa variable d'environnement ou son profil Spring.")
     if brokers and all(_LOCAL_BROKER_RE.match(b) for b in brokers):
         return ("info", ("bootstrap.servers",), f"{v.shown('bootstrap.servers')} : adresse locale, sans variable pour la remplacer.",
                 "Un déploiement qui n'écrase pas cette valeur cherche un broker sur sa propre machine.", "Lire l'adresse depuis l'environnement, par exemple ${KAFKA_BOOTSTRAP_SERVERS}.")
@@ -500,10 +506,17 @@ def _files(sites: list[str]) -> str:
 def settings_rows(clients: list[dict[str, Any]], sep: str = " ; ") -> list[list[str]]:
     """``sep`` : un retour à la ligne là où le rendu l'accepte (Word, HTML)."""
     rows = []
+    first: dict[str, str] = {}
     for c in clients:
         own = [s for s in c["settings"] if s["own"]]
         written = sep.join(f"{s['key']}={s['shown']}" for s in own) or "aucun réglage lu"
         defaults = "identiques au client sans profil" if c["profile"] else sep.join(f"{d['key']}={d['value']}" for d in c["defaults"]) or "—"
+        # Trente clients au même réglage par défaut : la liste s'écrit une fois.
+        if len(defaults) > 60 and not c["profile"]:
+            if defaults in first:
+                defaults = f"comme {first[defaults]}"
+            else:
+                first[defaults] = _client_label(c)
         rows.append([c["service"], _client_label(c), written, defaults, _files(_setting_sites(own)) or "—"])
     return rows
 

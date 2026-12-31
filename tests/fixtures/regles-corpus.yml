@@ -1,0 +1,399 @@
+# Corpus annoté des règles automatiques, lu par tests/test_rules_corpus.py.
+#
+# Par règle : `vrai` = l'écart est là, la règle doit le relever ; `faux` = code correct ou hors sujet, elle doit se taire ;
+# `limite` = erreur connue et acceptée, avec sa raison. Une limite corrigée fait échouer le test : la déplacer.
+# Clé = nom du fichier (son extension choisit les règles), valeur = contenu.
+JAVA-001:
+  vrai:
+    - Owner.java: "@Autowired\nprivate OwnerRepository owners;"
+    - Vet.java: "@Autowired private VetRepository vets;"
+    - Qualifie.java: "@Autowired\n@Qualifier(\"a\")\nOwnerRepository owners = null;"
+  faux:
+    - Owner.java: "@Autowired public OwnerService(OwnerRepository owners) { this.owners = owners; }"
+    - Doc.java: "// @Autowired private Old old;"
+    - Ctor.java: "@Autowired\npublic OwnerService(OwnerRepository owners) { this.owners = owners; }"
+    - Setter.java: "@Autowired(required = false)\n@Lazy\nvoid setOwners(OwnerRepository owners) { this.owners = owners; }"
+JAVA-002:
+  vrai:
+    - Client.java: "RestTemplate rest = new RestTemplate();"
+  faux:
+    - Client.java: "var c = WebClient.builder().clientConnector(new X(HttpClient.create().responseTimeout(d)));"
+JAVA-003:
+  vrai:
+    - S.java: "class S {\n  @Transactional\n  private void save() {}\n}"
+  faux:
+    - S.java: "class S {\n  @Transactional\n  public void save() {}\n}"
+    - R.java: "interface R {\n  @Transactional\n  void save();\n}"
+JAVA-004:
+  vrai:
+    - application.yml: "spring:\n  jpa:\n    hibernate:\n      ddl-auto: update"
+    - application.properties: "spring.jpa.hibernate.ddl-auto=create-drop"
+  faux:
+    - application.yml: "ddl-auto: validate"
+JAVA-005:
+  vrai:
+    - A.java: "@OneToMany(fetch = FetchType.EAGER)"
+    - application.properties: "spring.jpa.open-in-view=true"
+  faux:
+    - application.properties: "spring.jpa.open-in-view=false"
+JAVA-006:
+  vrai:
+    - application.properties: "management.endpoints.web.exposure.include=*"
+    - application.yml: "management:\n  endpoints:\n    web:\n      exposure:\n        include: '*'"
+  faux:
+    - application.properties: "management.endpoints.web.exposure.include=health,info"
+    - application.yml: "files:\n  include: '*'"
+JAVA-007:
+  vrai:
+    - Sec.java: "http.csrf(csrf -> csrf.disable());"
+    - All.java: "auth.anyRequest().permitAll()"
+    - Cors.java: "@CrossOrigin(origins = \"*\")"
+  faux:
+    - Sec.java: "auth.requestMatchers(\"/login\").permitAll().anyRequest().authenticated()"
+    - Cors.java: "@CrossOrigin(origins = \"https://app.exemple.fr\")"
+JAVA-008:
+  vrai:
+    - A.java: "try { run(); } catch (Exception e) {}"
+    - A.cs: "try { Run(); } catch (Exception) { }"
+  faux:
+    - A.java: "try { run(); } catch (Exception e) { log.error(\"échec\", e); }"
+JAVA-009:
+  vrai:
+    - A.java: "System.out.println(total);"
+    - B.java: "e.printStackTrace();"
+  faux:
+    - A.java: "log.info(\"total {}\", total);"
+JAVA-010:
+  vrai:
+    - A.java: "@Scheduled(cron = \"0 0 * * * *\")"
+  faux:
+    - A.java: "// @Scheduled retiré"
+KAFKA-001:
+  vrai:
+    - application.properties: "spring.kafka.consumer.enable-auto-commit=true"
+  faux:
+    - application.properties: "spring.kafka.consumer.enable-auto-commit=false"
+KAFKA-002:
+  vrai:
+    - application.properties: "spring.json.trusted.packages=*"
+  faux:
+    - application.properties: "spring.json.trusted.packages=fr.exemple.events"
+KAFKA-003:
+  vrai:
+    - A.java: "new FixedBackOff(1000L, FixedBackOff.UNLIMITED_ATTEMPTS)"
+  faux:
+    - A.java: "new FixedBackOff(1000L, 3)"
+DOTNET-001:
+  vrai:
+    - A.cs: "using var client = new HttpClient();"
+  faux:
+    - A.cs: "var client = factory.CreateClient(\"orders\");"
+DOTNET-002:
+  vrai:
+    - A.cs: "var order = service.GetAsync(id).Result;"
+    - B.cs: "SaveAsync().Wait();"
+  faux:
+    - A.cs: "context.Result = new BadRequestResult();"
+    - B.cs: "var order = await service.GetAsync(id);"
+DOTNET-003:
+  vrai:
+    - A.cs: "policy.AllowAnyOrigin().AllowAnyHeader();"
+  faux:
+    - A.cs: "policy.WithOrigins(\"https://app.exemple.fr\");"
+DOTNET-004:
+  vrai:
+    - A.cs: "db.Database.Migrate();"
+    - B.cs: "db.Database.EnsureCreated();"
+  faux:
+    - A.cs: "services.AddDbContext<ShopContext>();"
+DOTNET-005:
+  vrai:
+    - A.cs: "[AllowAnonymous]"
+  faux:
+    - A.cs: "[Authorize]"
+DOTNET-006:
+  vrai:
+    - A.cs: "class A(ILogger<A> log) {\n  void Run() { Console.WriteLine(total); }\n}"
+  faux:
+    - Program.cs: "ILogger log;\nConsole.WriteLine(\"prêt\");"
+    - Outil.cs: "class Outil { static void Main() { Console.WriteLine(1); } }"
+SQL-001:
+  vrai:
+    - A.java: "stmt.executeQuery(\"SELECT * FROM users WHERE name = '\" + name + \"'\");"
+    - Suite.java: "String q = \"SELECT u FROM User u \"\n  + \"WHERE u.name = '\" + name + \"'\";"
+    - A.cs: "db.Users.FromSqlRaw($\"SELECT * FROM Users WHERE Id = {id}\");"
+    - B.cs: "var cmd = new SqlCommand(\"DELETE FROM Users WHERE Id = \" + id, cnx);"
+    - a.py: "cur.execute(f\"SELECT * FROM users WHERE id = {user_id}\")"
+    - b.py: "cur.execute(\"SELECT * FROM users WHERE id = %s\" % user_id)"
+    - c.py: "cur.execute(\"DELETE FROM users WHERE id = {}\".format(user_id))"
+    - a.ts: "await db.query(`SELECT * FROM users WHERE id = ${id}`);"
+  faux:
+    - A.java: "jdbc.query(\"SELECT * FROM users WHERE id = ?\", mapper, id);"
+    - Suite.java: "String q = \"SELECT u FROM User u \" +\n  \"WHERE u.name = :name\";"
+    - Id.java: "String q = \"SELECT * FROM users WHERE id = \" + user.getId();"
+    - Schema.ts: "await m.query(`DELETE FROM ${table} WHERE id = ${p(1)}`, [id]);"
+    - Table.java: "String q = \"SELECT * FROM \" + TABLE_NAME;"
+    - A.cs: "db.Users.FromSqlInterpolated($\"SELECT * FROM Users WHERE Id = {id}\");"
+    - B.cs: "logger.LogInformation($\"SELECT sent to {server} FROM pool {name}\");"
+    - a.py: "cur.execute(\"SELECT * FROM users WHERE id = %s\", (user_id,))"
+    - b.py: "print(f\"Select an item from {name}\")"
+    - a.ts: "await prisma.$queryRaw`SELECT * FROM users WHERE id = ${id}`;"
+    - b.ts: "const rows = await sql`SELECT * FROM users WHERE id = ${id}`;"
+  limite:
+    - Multi.cs: "var q = $@\"\n  SELECT * FROM Users\n  WHERE Id = {id}\";"
+      raison: requête sur plusieurs lignes, la variable n'est pas sur la première
+TLS-001:
+  vrai:
+    - A.cs: "handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => true;"
+    - B.cs: "handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;"
+    - A.java: "builder.setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);"
+    - C.java: "builder.hostnameVerifier((hostname, session) -> true);"
+    - B.java: "public void checkServerTrusted(X509Certificate[] chain, String type) {}"
+    - a.py: "import requests\nrequests.get(url, verify=False, timeout=5)"
+    - a.ts: "new https.Agent({ rejectUnauthorized: false })"
+    - b.js: "process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';"
+  faux:
+    - A.cs: "handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => e == SslPolicyErrors.None;"
+    - A.java: "import org.apache.http.conn.ssl.NoopHostnameVerifier;"
+    - a.py: "check(token, verify=False)"
+    - a.ts: "new https.Agent({ rejectUnauthorized: true })"
+CORS-001:
+  vrai:
+    - a.py: "app.add_middleware(CORSMiddleware, allow_origins=[\"*\"])"
+    - settings.py: "CORS_ALLOW_ALL_ORIGINS = True"
+    - a.ts: "app.enableCors();"
+    - b.js: "app.use(cors());"
+    - c.ts: "app.use(cors({ origin: '*' }));"
+  faux:
+    - a.py: "app.add_middleware(CORSMiddleware, allow_origins=settings.origins)"
+    - a.ts: "app.enableCors({ origin: 'https://app.exemple.fr' });"
+PY-001:
+  vrai:
+    - a.py: "import requests\nrequests.get(url)"
+    - b.py: "import requests\nrequests.post(\n    url,\n    json=body,\n)"
+    - c.py: "import requests\ns = requests.Session()\ns.get(url)"
+    - d.py: "from urllib.request import urlopen\nurlopen(url)"
+    - e.py: "import httpx\nhttpx.get(url, timeout=None)"
+  faux:
+    - a.py: "import requests\nrequests.get(url, timeout=5)"
+    - b.py: "import requests\nrequests.get(url, **options)"
+    - c.py: "import httpx\nhttpx.get(url)"
+    - d.py: "cache = {}\nrequests = cache\nrequests.get(url)"
+PY-002:
+  vrai:
+    - a.py: "import pickle\npickle.loads(body)"
+    - b.py: "import yaml\nyaml.load(body, Loader=yaml.Loader)"
+  faux:
+    - a.py: "import yaml\nyaml.safe_load(body)"
+    - b.py: "import yaml\nyaml.load(body, Loader=yaml.SafeLoader)"
+PY-003:
+  vrai:
+    - a.py: "Base.metadata.create_all(bind=engine)"
+    - b.py: "db.create_all()"
+  faux:
+    - a.py: "factory.create_all(items)"
+PY-004:
+  vrai:
+    - settings.py: "DEBUG = True"
+    - app.py: "app.run(host=\"0.0.0.0\", debug=True)"
+  faux:
+    - settings.py: "DEBUG = env.bool(\"DEBUG\", False)"
+    - settings_dev.py: "DEBUG = True"
+NODE-001:
+  vrai:
+    - a.ts: "TypeOrmModule.forRoot({\n  type: 'postgres',\n  synchronize: true,\n})"
+    - b.js: "await sequelize.sync({ force: true });"
+  faux:
+    - b.ts: "await this.states.sync({ force: true });"
+    - a.ts: "TypeOrmModule.forRoot({\n  synchronize: false,\n})"
+CONTAINER-001:
+  vrai:
+    - Dockerfile: "FROM eclipse-temurin\nUSER app"
+    - Dockerfile.web: "FROM nginx:latest\nUSER app"
+  faux:
+    - Dockerfile: "FROM eclipse-temurin:21.0.5 AS build\nFROM build\nUSER app"
+    - Dockerfile.bin: "FROM scratch"
+CONTAINER-002:
+  vrai:
+    - Dockerfile: "FROM eclipse-temurin:21.0.5"
+    - Dockerfile.root: "FROM alpine:3.20\nUSER root"
+  faux:
+    - Dockerfile.release.dockerignore: "target/\nnode_modules/"
+    - Dockerfile.dev-backend: "FROM eclipse-temurin:21.0.5"
+    - Dockerfile: "FROM eclipse-temurin:21.0.5\nUSER app"
+CONTAINER-003:
+  vrai:
+    - Dockerfile: "FROM alpine:3.20\nARG API_KEY\nUSER app"
+  faux:
+    - Dockerfile: "FROM alpine:3.20\nENV PORT=8080\nUSER app"
+  limite:
+    - Dockerfile: "FROM alpine:3.20\nENV DB_PASSWORD_FILE=/run/secrets/db\nUSER app"
+      raison: chemin d'un secret monté, pas le secret
+K8S-001:
+  vrai:
+    - deploy.yml: "apiVersion: apps/v1\nkind: Deployment\nspec: {}"
+  faux:
+    - service.yml: "apiVersion: v1\nkind: Service"
+    - deploy.yml: "apiVersion: apps/v1\nkind: Deployment\nspec:\n  securityContext:\n    runAsNonRoot: true\n  containers:\n    - resources:\n        requests: {cpu: 1}\n        limits: {cpu: 1}\n      readinessProbe: {}\n      livenessProbe: {}"
+SEC-001:
+  vrai:
+    - commente.yml: "#   truststore-password: Azerty2024"
+    - phrase.yml: "password: correct-horse-battery"
+    - application.yml: "password: Azerty2024"
+    - appsettings.json: "\"Password\": \"Azerty123\""
+    - docker-compose.yml: "POSTGRES_PASSWORD: petclinic"
+    - Jwt.cs: "options.ClientSecret = \"my-super-secret\";"
+    - faible.yml: "password: password"
+    - web.config: "<add connectionString=\"Server=db;Password=Azerty123\" />"
+    - settings.py: "password: str = \"Azerty2024\""
+    - session.ts: "const password: string = 'Azerty2024';"
+    - rouille.rs: "const PASSWORD: &str = \"Azerty2024x\";"
+    - Faible.java: "String DB_PASSWORD = \"dbpassword\";"
+    - adresse.yml: "url: postgres://petclinic:petclinic@db:5432/petclinic"
+    - adresse2.yml: "url: postgres://billing:password@db:5432/billing"
+    - phrase2.yml: "password: 'cheval pile agrafe 2024'"
+  faux:
+    - gabarit.json: "{\"uri\": \"mysql://{username}:{password}@{host}/{database}\"}"
+    - aspire-manifest.json: "{\"DB\": \"postgresql://postgres:{postgres-password.value}@{postgres.host}\"}"
+    - exemple.md: "Exemple : postgresql://user:password@host/db"
+    - aws.md: "aws_access_key_id = AKIAIOSFODNN7EXAMPLE"
+    - Form.resx: "<value>System.Windows.Forms, Version=4.0.0.0, PublicKeyToken=b77a5c561934e089</value>"
+    - values.yaml: "clientSecret: $dex.github.clientSecret"
+    - .env.example: "S3_SECRET_ACCESS_KEY=__REPLACE_ME__"
+    - ci.yml: "github-token: no-authentication"
+    - Messages.java: "String RESET_PASSWORD = \"reset-password\";"
+    - erreurs.py: "INVALID_TOKEN = \"Invalid or expired token.\""
+    - couleurs.vue: "{ name: 'xs', token: 'var(--shadow--xs)' },"
+    - cle.ts: "const secretKey = `sk-lf-${suffix}`;"
+    - Reset.vue: "<ResetForm :token=\"resetToken\" />"
+    - compose.yml: "- ./jmx/jmxremote.password:/jmx/jmxremote.password"
+    - README.md: "![Couverture](https://codecov.io/gh/a/b/graph/badge.svg?token=qkNcTJ4TmI)"
+    - Session.swift: "let password = url.password"
+    - types.ts: "const map = { DB_PASSWORD: 'string' };"
+    - .env.example: "MCP_AUTH_TOKEN=dev-only-mcp-token"
+    - llm.yml: "API_KEY: local-llm-no-key"
+    - GUIDE.md: "Lancer avec `OPENROUTER_API_KEY=sk-or-v1-…` ou `X-API-Key: $SPECTRA_API_KEY`"
+    - hub.yml: "X-API-Key: $$SPECTRA_MCP_KEY"
+    - menu.sh: "printf 'OPENROUTER_API_KEY=%s\\n' \"$cle\""
+    - commente.yml: "#   truststore-password: password"
+    - Etat.tsx: "const etat = libre ? 'no token' : `held by ${nom}`;"
+    - Guide.tsx: "return <><Token>skill://</Token><Token>{item.skill}</Token></>;"
+    - application.yml: "password: ${DB_PASSWORD}"
+    - fr.json: "\"confirmPassword\": \"Confirmer\""
+    - A.ts: "this.password = form.password;"
+    - B.ts: "this.showPassword = !this.showPassword;\nconst token = ++this.last;"
+    - errors.py: "INVALID_PASSWORD = \"invalid_password\""
+    - schema.graphql: "token: UUID @deprecated"
+    - page.html: "<a (click)=\"showPassword = !showPassword\">"
+    - ci.yml: "# Artifacts that carry the token: .npmrc is written by older versions"
+    - assets/i18n/nl.json: "\"PASSWORD\": \"Wachtwoord1\""
+    - sample.yml: "GOOGLE_CLIENT_SECRET: XXXXXXX"
+    - Champs.java: "static final String PASSWORD = \"password\";"
+SEC-002:
+  vrai:
+    - .env.example: "MCP_AUTH_TOKEN=dev-only-mcp-token"
+    - application.yml: "password: ${DB_PASSWORD:petclinic}"
+    - docker-compose.yml: "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}"
+    - a.py: "secret = os.getenv(\"JWT_SECRET\", \"dev-secret\")"
+    - A.cs: "var p = Environment.GetEnvironmentVariable(\"DB_PASSWORD\") ?? \"Azerty123\";"
+    - a.ts: "const s = process.env.JWT_SECRET || 'superSecret';"
+    - package.json: "\"migrate\": \"sql-tools -u ${DB_URL:-postgres://postgres:postgres@localhost:5432/immich}\""
+  faux:
+    - application.yml: "password: ${DB_PASSWORD:}"
+    - docker-compose.yml: "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?absent}"
+    - refs.yml: "password: ${secret:db}\ntls:\n  private-key: ${SSL_PRIVATE_KEY:server.pem}"
+    - run.sh: "docker run -v ${PWD:-.}:/app image"
+    - README.md: "`${DB_PASSWORD:petclinic}`"
+    - ttl.yml: "ttl: ${API_TOKEN_TTL:3600}"
+SC-H01:
+  vrai:
+    - install.sh: "curl -sSL https://exemple.fr/i.sh | bash"
+  faux:
+    - install.sh: "curl -sSLo i.sh https://exemple.fr/i.sh && sha256sum -c i.sha256"
+SC-H02:
+  vrai:
+    - .github/workflows/ci.yml: "      - uses: actions/checkout@v4"
+  faux:
+    - .github/workflows/ci.yml: "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
+    - .github/workflows/local.yml: "      - uses: ./.github/actions/build"
+ECO-H01:
+  vrai:
+    - Dockerfile: "FROM eclipse-temurin:21.0.5\nUSER app\nCMD [\"java\", \"-jar\", \"app.jar\"]"
+  faux:
+    - Dockerfile.dev: "FROM eclipse-temurin:21.0.5\nUSER app\nCMD [\"java\", \"-jar\", \"app.jar\"]"
+    - Dockerfile: "FROM eclipse-temurin:21.0.5\nUSER app\nCMD [\"java\", \"-XX:MaxRAMPercentage=75\", \"-jar\", \"app.jar\"]"
+RGPD-001:
+  vrai:
+    - A.java: "log.info(\"client {}\", client.getEmail());"
+    - a.py: "logger.info(f\"client {email}\")"
+  faux:
+    - A.java: "log.info(\"envoi de l'email terminé\");"
+RGPD-002:
+  vrai:
+    - application.yml: "url: ftp://depot.exemple.fr/in"
+  faux:
+    - application.yml: "url: sftp://depot.exemple.fr/in"
+RGPD-003:
+  vrai:
+    - A.java: "Files.write(path, client.iban.getBytes());"
+  faux:
+    - A.java: "Files.write(path, report.getBytes());"
+BATCH-001:
+  vrai:
+    - A.java: "@EnableBatchProcessing"
+  faux:
+    - A.java: "class BatchResult {}"
+BATCH-002:
+  vrai:
+    - A.java: "ChannelSftp channel = open();"
+  faux:
+    - A.java: "class SftpSettings {}"
+LEGACY-001:
+  vrai:
+    - pom.xml: "<groupId>org.apache.struts</groupId>"
+  faux:
+    - pom.xml: "<groupId>org.springframework</groupId>"
+OBS-001:
+  vrai:
+    - pom.xml: "<project>\n<dependencies>\n<version>1.2-SNAPSHOT</version>"
+    - App.csproj: "<PackageReference Include=\"Polly\" Version=\"8.*\" />"
+  faux:
+    - pom.xml: "<project>\n<version>1.2-SNAPSHOT</version>"
+AI-H01:
+  vrai:
+    - a.py: "subprocess.run(cmd, shell=True)"
+    - a.js: "child_process.exec(cmd)"
+  faux:
+    - a.js: "const m = re.exec(text);"
+    - a.py: "subprocess.run([\"git\", \"log\"])"
+AI-H02:
+  vrai:
+    - a.py: "client = Anthropic()"
+  faux:
+    - a.py: "client = build_client()"
+FE-H01:
+  vrai:
+    - a.ts: "el.innerHTML = comment;"
+    - A.vue: "<div v-html=\"comment\" />"
+  faux:
+    - a.ts: "el.innerHTML = '';"
+FE-H02:
+  vrai:
+    - a.html: "<img src=\"logo.png\">"
+  faux:
+    - a.html: "<img src=\"logo.png\" alt=\"Logo\">"
+FE-H03:
+  vrai:
+    - a.ts: "this.html = this.sanitizer.bypassSecurityTrustHtml(comment);"
+  faux:
+    - a.ts: "this.html = this.sanitizer.sanitize(SecurityContext.HTML, comment);"
+SQL-002:
+  vrai:
+    - A.java: "import java.sql.Connection;\nclass A { void init(Connection c) { c.createStatement().execute(\n  \"CREATE TABLE IF NOT EXISTS orders (id INT)\"); } }"
+    - B.java: "import org.springframework.jdbc.core.JdbcTemplate;\nclass B { static final String DDL = \"\"\"\n  CREATE TABLE orders (id INT)\n  \"\"\"; }"
+    - A.cs: "using Npgsql;\nvar cmd = new NpgsqlCommand(\"CREATE TABLE orders (id INT)\", conn);"
+  faux:
+    - Flink.java: "import org.apache.flink.table.api.TableEnvironment;\nimport java.sql.Connection;\nclass F { String ddl = \"CREATE TABLE orders (id INT) WITH ('connector' = 'kafka')\"; }"
+    - Garde.java: "import java.sql.Connection;\nclass G { boolean ddl(String q) { return q.startsWith(\"CREATE TABLE orders (\"); } }"
+    - Doc.java: "import java.sql.Connection;\nclass D { // execute(\"CREATE TABLE orders (id INT)\")\n}"
+    - V1__init.java: "import java.sql.Statement;\nclass V1__init extends BaseJavaMigration { void m(Statement s) { s.execute(\"CREATE TABLE orders (id INT)\"); } }"

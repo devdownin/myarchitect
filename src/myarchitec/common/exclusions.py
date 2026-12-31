@@ -196,7 +196,9 @@ def iter_audit_files(root: Path, extra_excludes: Sequence[str] = ()) -> Iterator
             if candidate_file.is_symlink():
                 try:
                     ensure_within_root(resolved_root, candidate_file)
-                except AuditError:
+                except (AuditError, OSError, RuntimeError):  # RuntimeError : boucle de liens
+                    continue
+                if not candidate_file.is_file():  # lien cassé : rien à lire
                     continue
             rel_posix = (rel_dir / filename).as_posix()
             if not is_excluded(rel_posix, extra_excludes):

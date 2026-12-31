@@ -20,6 +20,7 @@ from myarchitec.common.mcp_transport import (
     run_mcp_server,
 )
 from myarchitec.common.redaction import redact_text
+from myarchitec.common.compact_results import compact_tool_results
 from myarchitec.common.tool_errors import explain_tool_failures
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 
@@ -35,6 +36,7 @@ from .kafka_flow import extract_kafka_flow
 from .kafka_landscape import extract_kafka_landscape
 from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
+from .callers import find_callers
 from .reading_plan import build_reading_plan, search_code
 from .supervision_export import export_supervision_manifests
 from .storytelling import story_brief
@@ -72,6 +74,7 @@ IMPLEMENTED_TOOLS = [
     "export_supervision_manifest",
     "read_source_slice",
     "search_code",
+    "find_callers",
     "get_reading_plan",
     "get_story_brief",
     "system_landscape",
@@ -491,8 +494,8 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
     @server.tool(
         name="data_model_graph",
         description=(
-            "Modèle de données lu dans le code Java (JPA/Hibernate) et C# (EF Core : conventions, annotations, "
-            "Fluent API) : entités, attributs, clés, relations et cardinalités, avec un erDiagram Mermaid. Le modèle "
+            "Modèle de données lu dans le code Java (JPA/Hibernate), C# (EF Core : conventions, annotations, "
+            "Fluent API) et Python (SQLAlchemy, SQLModel, Django) : entités, attributs, clés, relations et cardinalités, avec un erDiagram Mermaid. Le modèle "
             "est comparé aux scripts SQL (Flyway, schema.sql) et aux ModelSnapshot EF : chaque écart cite ses deux "
             "preuves. Un nom de convention est INFERRED, un nom non résolu UNKNOWN et jamais compté comme écart."
         ),
@@ -711,6 +714,30 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             return exc.to_dict()
 
     @server.tool(
+        name="find_callers",
+        description=(
+            "Dit qui appelle une méthode ou une classe (Java, C#, Python, TypeScript), appels à travers une interface compris, ce qu'elle appelle et ce qui l'implémente. "
+            "`symbols` : de 1 à 5 noms, `Type#methode`, `methode`, `Type` ou `chemin:ligne`. `depth` 2 ou 3 remonte aux appelants des appelants. "
+            "À appeler avant d'écrire qu'une donnée est perdue, qu'une erreur est ignorée ou qu'un code ne sert pas. "
+            "`possible_callers` et `notes` disent ce qui n'a pas pu être résolu : aucun appelant trouvé ne prouve pas qu'il n'y en a pas."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def find_callers_tool(
+        source_path: str,
+        symbols: list[str],
+        depth: int = 1,
+        include_tests: bool = False,
+        context: int = 0,
+        limit: int = 20,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return find_callers(source_path, symbols, ref=ref, depth=depth, include_tests=include_tests, context=context, limit=limit)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
         name="get_reading_plan",
         description=(
             "Dit à l'agent quoi lire pour comprendre l'application : objet, règles, traitements, erreurs, sécurité, exploitation, "
@@ -843,6 +870,7 @@ def create_server() -> MCPServer:
     )
     register_tools(server, include_server_info=True)
     explain_tool_failures(server)
+    compact_tool_results(server)
     register_health_route(server, get_server_info)
     return server
 

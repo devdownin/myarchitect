@@ -12,7 +12,7 @@ Règles de modélisation (Section 3.3) :
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 import html
 from pathlib import Path
 import re
@@ -179,12 +179,24 @@ def build_c4_diagrams(
     datastores: list[str],
     brokers: list[str],
     external_systems: list[tuple[str, str, str]],  # (name, tech, status)
-    has_oidc_or_ingress: bool,
     modules_for_components: list[str],
+    ingress: str | None = None,
+    identity_provider: tuple[str, str] | None = None,
+    shared_brokers: Sequence[str] = (),
+    databases: Sequence[Mapping[str, Any]] = (),
+    absent: Collection[str] = (),
+    context_notes: Sequence[str] = (),
+    container_notes: Sequence[str] = (),
+    module_links: Sequence[tuple[str, str]] = (),
     service_links: Sequence[dict[str, Any]] = (),
     external_callers: Mapping[str, Sequence[str]] | None = None,
 ) -> list[C4DiagramSpec]:
-    """Construit et valide les 3 niveaux C4 (Context, Container, Component conditionnel)."""
+    """Construit et valide les 3 niveaux C4 (Context, Container, Component conditionnel).
+
+    ``ingress``, ``identity_provider`` et ``shared_brokers`` : voisins lus dans le dépôt ; rien n'est dessiné sans eux.
+    ``databases`` : bases logiques ``{name, engine, users}`` ; elles remplacent leur moteur, que l'appelant retire de ``datastores``.
+    ``absent`` : blocs et moteurs que le déploiement décrit ne lance pas ; ils restent dessinés, à confirmer.
+    """
     diagrams: list[C4DiagramSpec] = []
 
     # 1. C4 Context
@@ -213,27 +225,24 @@ def build_c4_diagrams(
             status="TO_CONFIRM",
         )
     )
-    if has_oidc_or_ingress:
-        gw_id = sanitize_mermaid_id("edge_gateway_oidc", ctx_used)
-        ctx_elements.append(
-            C4Element(
-                id=gw_id,
-                name="Passerelle Ingress / IdP OIDC",
-                kind="external_system",
-                technology="HTTP / OIDC",
-                status="INFERRED",
-            )
-        )
-        ctx_relations.append(
-            C4Relation(source_id=actor_id, target_id=gw_id, label="Accès supposé", protocol="HTTPS", status="TO_CONFIRM")
-        )
-        ctx_relations.append(
-            C4Relation(source_id=gw_id, target_id=sys_id, label="Achemine / authentifie", protocol="HTTP/OIDC", status="INFERRED")
-        )
+    if ingress:
+        gw_id = sanitize_mermaid_id("edge_gateway", ctx_used)
+        ctx_elements.append(C4Element(id=gw_id, name=ingress, kind="external_system", technology="Point d'entrée réseau", status="DECLARED"))
+        ctx_relations.append(C4Relation(source_id=actor_id, target_id=gw_id, label="Accès supposé", protocol="HTTPS", status="TO_CONFIRM"))
+        ctx_relations.append(C4Relation(source_id=gw_id, target_id=sys_id, label="Achemine", protocol="HTTP", status="DECLARED"))
     else:
         ctx_relations.append(
             C4Relation(source_id=actor_id, target_id=sys_id, label="Utilise (à confirmer)", status="TO_CONFIRM")
         )
+    if identity_provider:
+        idp_name, idp_status = identity_provider
+        idp_id = sanitize_mermaid_id("identity_provider", ctx_used)
+        ctx_elements.append(C4Element(id=idp_id, name=idp_name, kind="external_system", technology="OIDC / OAuth2", status=idp_status))  # type: ignore[arg-type]
+        ctx_relations.append(C4Relation(source_id=sys_id, target_id=idp_id, label="Fait confiance aux jetons de", protocol="OIDC", status=idp_status))  # type: ignore[arg-type]
+    for name in shared_brokers:
+        bid = sanitize_mermaid_id(f"broker_{name}", ctx_used)
+        ctx_elements.append(C4Element(id=bid, name=name, kind="broker", technology="Infrastructure partagée", status="INFERRED"))
+        ctx_relations.append(C4Relation(source_id=sys_id, target_id=bid, label="Publie / Consomme", status="INFERRED"))
 
     for ext_name, ext_tech, ext_status in external_systems[:12]:
         eid = sanitize_mermaid_id(f"ext_{ext_name}", ctx_used)
@@ -250,6 +259,7 @@ def build_c4_diagrams(
         title="C4 Niveau 1 — Contexte système",
         elements=ctx_elements,
         relations=ctx_relations,
+        notes=list(context_notes),
     )
     ctx_spec.mermaid_code = render_c4_mermaid(ctx_spec)
     ctx_spec.syntax_errors = validate_mermaid_diagram(ctx_spec.mermaid_code)
@@ -269,6 +279,8 @@ def build_c4_diagrams(
         c_status = str(c.get("status") or "INFERRED")
         if c_status not in ("DECLARED", "OBSERVED", "INFERRED", "TO_CONFIRM"):
             c_status = "INFERRED"
+        if c.get("name") in absent:
+            c_status = "TO_CONFIRM"
         cnt_elements.append(
             C4Element(
                 id=cid,
@@ -292,18 +304,23 @@ def build_c4_diagrams(
     by_name = {str(c.get("name")): cid for cid, c in reversed(list(zip(app_ids, raw_containers, strict=False)))}
     for link in service_links:
         if link["source"] in by_name and link["target"] in by_name:
+            unsure = link["source"] in absent or link["target"] in absent
             cnt_relations.append(
                 C4Relation(source_id=by_name[link["source"]], target_id=by_name[link["target"]], label="Appelle",
-                           protocol=link["protocol"], status="DECLARED")
+                           protocol=link["protocol"], status="TO_CONFIRM" if unsure else link.get("status") or "DECLARED")
             )
+    for base in databases[:12]:
+        db_id = sanitize_mermaid_id(f"db_{base['name']}", cnt_used)
+        cnt_elements.append(C4Element(id=db_id, name=str(base["name"]), kind="database", technology=str(base["engine"]), boundary=boundary_name, status="DECLARED"))
+        cnt_relations += [C4Relation(source_id=by_name[u], target_id=db_id, label="Lit / Écrit", status="DECLARED") for u in base["users"] if u in by_name]
     for db in datastores[:8]:
         db_id = sanitize_mermaid_id(f"db_{db}", cnt_used)
         cnt_elements.append(
-            C4Element(id=db_id, name=db, kind="database", technology="Stockage", boundary=boundary_name, status="INFERRED")
+            C4Element(id=db_id, name=db, kind="database", technology="Stockage", boundary=boundary_name, status="TO_CONFIRM" if db in absent else "INFERRED")
         )
         for app_cid in _users(db, "datastores"):
             cnt_relations.append(
-                C4Relation(source_id=app_cid, target_id=db_id, label="Lit / Écrit", protocol="SQL/Data", status="INFERRED")
+                C4Relation(source_id=app_cid, target_id=db_id, label="Lit / Écrit", protocol="SQL/Data", status="TO_CONFIRM" if db in absent else "INFERRED")
             )
 
     for br in brokers[:6]:
@@ -312,8 +329,9 @@ def build_c4_diagrams(
             C4Element(id=br_id, name=br, kind="broker", technology="Messaging", boundary="Infrastructure partagée", status="INFERRED")
         )
         for app_cid in _users(br, "brokers"):
+            way = str(raw_containers[app_ids.index(app_cid)].get("exchanges") or "Publie / Consomme")
             cnt_relations.append(
-                C4Relation(source_id=app_cid, target_id=br_id, label="Publie / Consomme", protocol="Async", status="INFERRED")
+                C4Relation(source_id=app_cid, target_id=br_id, label=way, protocol="Async", status="INFERRED")
             )
 
     for ext_name, ext_tech, ext_status in external_systems[:8]:
@@ -323,7 +341,7 @@ def build_c4_diagrams(
             C4Element(id=eid, name=ext_name, kind="external_system", technology=ext_tech, status=st)  # type: ignore[arg-type]
         )
         callers = [by_name[c] for c in (external_callers or {}).get(ext_name, ()) if c in by_name]
-        for caller in callers or [primary_app]:
+        for caller in callers or ([primary_app] if len(app_ids) == 1 else []):
             cnt_relations.append(
                 C4Relation(source_id=caller, target_id=eid, label="Appelle", protocol=ext_tech, status=st)  # type: ignore[arg-type]
             )
@@ -333,40 +351,38 @@ def build_c4_diagrams(
         title="C4 Niveau 2 — Conteneurs",
         elements=cnt_elements,
         relations=cnt_relations,
+        notes=list(container_notes),
     )
     cnt_spec.mermaid_code = render_c4_mermaid(cnt_spec)
     cnt_spec.syntax_errors = validate_mermaid_diagram(cnt_spec.mermaid_code)
     cnt_spec.syntax_valid = len(cnt_spec.syntax_errors) == 0
     diagrams.append(cnt_spec)
 
-    # 3. C4 Component — uniquement si la structure du code permet une décomposition fiable (>= 2 modules distincts)
-    unique_mods = sorted({m.strip() for m in modules_for_components if m and m.strip()})
-    if len(unique_mods) >= 2:
+    # 3. C4 Component : les modules partagés et les blocs qui les utilisent. Un bloc déjà au niveau 2 n'y revient que comme usager.
+    modules = sorted({m.strip() for m in modules_for_components if m and m.strip()})
+    blocks = {str(c.get("name")) for c in raw_containers[:14]}
+    shared = [m for m in modules if m not in blocks]
+    links = [(a, b) for a, b in module_links if b in shared[:15] and (a in blocks or a in shared[:15])]
+    if len(shared) >= 2 or links:
         cmp_used: set[str] = set()
-        cmp_elements: list[C4Element] = []
-        for mod in unique_mods[:15]:
-            mid = sanitize_mermaid_id(f"cmp_{mod}", cmp_used)
-            cmp_elements.append(
-                C4Element(
-                    id=mid,
-                    name=mod,
-                    kind="component",
-                    technology="Module interne",
-                    boundary=f"Conteneur {component_name}",
-                    status="DECLARED",
-                )
-            )
+        # Un module que rien ne relie n'apprend rien à côté de ceux qui le sont.
+        drawn = [m for m in shared[:15] if not links or any(m in x for x in links)]
+        users = [m for m in dict.fromkeys(a for a, _b in links) if m in blocks]
+        ids = {m: sanitize_mermaid_id(f"cmp_{m}", cmp_used) for m in [*users, *drawn]}
         cmp_spec = C4DiagramSpec(
             level="component",
             title="C4 Niveau 3 — Composants internes",
-            elements=cmp_elements,
-            relations=[],
+            elements=[C4Element(id=ids[m], name=m, kind="container" if m in blocks else "component",
+                                technology="Bloc livrable" if m in blocks else "Bibliothèque du dépôt" if links else "Module interne",
+                                boundary=f"Conteneur {component_name}", status="DECLARED") for m in ids],
+            relations=[C4Relation(source_id=ids[a], target_id=ids[b], label="Utilise", status="DECLARED") for a, b in dict.fromkeys(links)],
         )
         cmp_spec.mermaid_code = render_c4_mermaid(cmp_spec)
         cmp_spec.syntax_errors = validate_mermaid_diagram(cmp_spec.mermaid_code)
         cmp_spec.syntax_valid = len(cmp_spec.syntax_errors) == 0
         diagrams.append(cmp_spec)
     else:
+        why = ("Chaque module du dépôt est déjà un bloc du niveau 2." if len(modules) >= 2 else "Moins de 2 modules de build distincts.")
         diagrams.append(
             C4DiagramSpec(
                 level="component",
@@ -375,10 +391,7 @@ def build_c4_diagrams(
                 relations=[],
                 mermaid_code="",
                 syntax_valid=True,
-                omitted_reason=(
-                    "Moins de 2 modules de build distincts. Les composants internes (paquets, dépendances) "
-                    "sont dans le dossier d'architecture applicative (DAA)."
-                ),
+                omitted_reason=f"{why} Les composants internes (paquets, dépendances) sont dans le dossier d'architecture applicative (DAA).",
             )
         )
 
@@ -404,7 +417,7 @@ def c4_drawing(spec: C4DiagramSpec) -> tuple[list[Any], list[Any], str]:
     prefix = shared_prefix(e.name for e in services)
     label = {e.id: e.name.removeprefix(prefix) if e in services else e.name for e in spec.elements}
     relations = [r for r in spec.relations if {r.source_id, r.target_id} <= known]
-    hubs = shared_services([e.id for e in services], [(r.source_id, r.target_id) for r in relations]) if spec.level == "container" else {}
+    hubs = shared_services([e.id for e in services], [(r.source_id, r.target_id) for r in relations]) if spec.level != "context" else {}
     statuses = {e.status for e in spec.elements}
     common = next(iter(statuses)) if len(statuses) == 1 and len(spec.elements) > 1 else None
     nodes = []

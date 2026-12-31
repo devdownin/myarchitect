@@ -12,9 +12,11 @@ from typing import Any, Literal
 import yaml
 
 from myarchitec.common.application_story import story_sections
+from myarchitec.common.architecture_judgment import Judgment, choices_markdown, fixes_markdown, tradeoffs_markdown
 from myarchitec.common.code_notes import DOCUMENT_KINDS, render_notes, stale_line
 from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.french import count, settle_plurals
 from myarchitec.common.paths import resolve_project_root
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import contains_unredacted_secret, html_secret_error, redact_structure
@@ -22,9 +24,12 @@ from myarchitec.repo_mcp.support_table import support_notes, support_rows
 from myarchitec.common.workspace import prepare_output_dir
 
 from .c4_builder import render_c4_svg
+from .block_facts import names
+from .c4_builder import STATUS_FR
 from .code_reading import carry_read_adrs, chapter_markdown, placed_notes, proof, reading_notice
-from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
-from .models import ArchitectureKnowledgeModel
+from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge, uncovered_chapters
+from .models import ArchitectureKnowledgeModel, RiskItemDat, RuntimeWorkload
+from .runtime_topology import DEV_PLATFORMS, ONE_SHOT, PLATFORMS_FR, TOOLCHAIN
 from .template_engine import render_dat_template
 
 MAX_WORKLOAD_ROWS = 40
@@ -48,6 +53,41 @@ def _sanitize_md_table_cells(obj: Any) -> Any:
     return obj
 
 
+# Le JSON garde les codes du modèle ; le lecteur, lui, lit des mots.
+LEVELS_FR = {"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible"}
+CATEGORIES_FR = {"git_vs_deployment": "code et déploiement", "stale_source": "source périmée", "unvalidated_mapping": "correspondance à valider",
+                 "ambiguous_mapping": "correspondance ambiguë", "missing_info": "information manquante", "security_gap": "sécurité",
+                 "dex_gap": "exploitation", "inferred_unconfirmed": "déduction à confirmer"}
+SOURCES_FR = {"directory-name": "nom du dossier", "manifestes-build": "manifestes de build", "repository_inventory": "inventaire du dépôt",
+              "dependency_graph": "graphe des dépendances", "discover_project_topology": "structure du dépôt", "non-documente": "non documenté"}
+SCENARIOS_FR = {"async": "asynchrone", "nominal": "nominal", "error": "erreur"}
+
+
+BADGES_FR = {**STATUS_FR, "UNKNOWN": "inconnu", "STALE": "périmé", "CONFLICT": "contradiction"}
+COMPLETENESS_FR = {"COMPLETE": "complet", "PARTIAL": "partiel", "NEEDS_REVIEW": "à relire"}
+
+
+def _worded(data: dict[str, Any]) -> None:
+    for key in ("facts", "constraints", "architecture_strategy"):
+        for x in data[key]:
+            source = str(x["provenance"].get("source") or "")
+            x["provenance"] = {**x["provenance"], "source": SOURCES_FR.get(source, source)}
+    for x in data["dynamics"]:
+        x["kind"], x["participants"] = SCENARIOS_FR.get(x["kind"], x["kind"]), names(x["participants"], 8)
+    for x in data["sources"]:
+        x["last_sync_at"] = str(x["last_sync_at"] or "")[:10]
+    for x in data["divergences"]:
+        gap = [f"déclaré `{x['declared_value']}`"] if x.get("declared_value") else []
+        x["gap"] = ", ".join([*gap, *([f"observé `{x['observed_value']}`"] if x.get("observed_value") else [])])
+        x["proof"] = ", ".join(f"`{e}`" for e in x["evidence_refs"][:3])
+        x["severity"], x["category"] = LEVELS_FR[x["severity"]], CATEGORIES_FR.get(x["category"], x["category"])
+    for x in data["risks"]:
+        x["criticality"], x["probability"] = LEVELS_FR[x["criticality"]], LEVELS_FR[x["probability"]]
+        proof = ", ".join(f"`{e}`" for e in x["evidence_refs"][:3])
+        x["told"] = (f"{x['impact']} {x['recommendation']}" + (f" Preuve : {proof}." if proof else "") if x["source"] == "audit"
+                     else f"voir `{x['risk_id'].replace('RISK-', 'DIV-')}` au § 11.1")
+
+
 def _established_only(data: dict[str, Any]) -> dict[str, Any]:
     """Lignes que le dépôt établit. Le reste est dans les questions ouvertes, et entier dans le JSON."""
 
@@ -64,21 +104,25 @@ def _established_only(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _platforms(workloads: Sequence[RuntimeWorkload]) -> str:
+    return " et ".join(dict.fromkeys(PLATFORMS_FR[w.platform].split(",")[0] for w in workloads))
+
+
 def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
     """Déploiement déclaré, prêt pour le gabarit : la cible d'exploitation d'abord, Compose résumé s'il y en a une autre."""
     topo = model.runtime
     if topo is None:
         return None
     severity = {"high": "élevée", "medium": "moyenne", "low": "faible"}
-    main = [w for w in topo.workloads if w.platform != "compose"] or topo.workloads
-    dev = [w for w in topo.workloads if w.platform == "compose"] if main is not topo.workloads else []
+    main = [w for w in topo.workloads if w.platform not in DEV_PLATFORMS] or topo.workloads
+    dev = [w for w in topo.workloads if w.platform in DEV_PLATFORMS] if main is not topo.workloads else []
     roles = {"application": "application", "database": "données", "broker": "messages", "platform": "outillage"}
     rows = [{
-        "name": w.name, "kind": f"{w.kind}, {roles[w.role]}", "target": w.environment or w.namespace or "non précisé",
-        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "1 (défaut)"),
-        "probes": ", ".join(w.probes) or "aucune", "needs": ", ".join(d.target for d in w.depends_on) or "–",
+        "name": w.name, "kind": w.kind if w.kind in (ONE_SHOT, TOOLCHAIN) else f"{w.kind}, {roles[w.role]}", "target": w.environment or w.namespace or "non précisé",
+        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "non lu" if w.platform.startswith("aspire") else "1 (défaut)"),
+        "probes": ", ".join(w.probes) or ("non lu" if w.platform.startswith("aspire") else "aucune"), "needs": ", ".join(d.target for d in w.depends_on) or "–",
         "evidence": w.evidence, "qualification": w.qualification.value,
-    } for w in sorted(main, key=lambda w: (list(roles).index(w.role), w.environment or "", w.name))]
+    } for w in sorted(main, key=lambda w: (w.kind in (ONE_SHOT, TOOLCHAIN), list(roles).index(w.role), w.environment or "", w.name))]
     exposures = [{
         "name": e.name, "kind": e.kind, "hosts": ", ".join(e.hosts) or ", ".join(e.ports) or "–", "tls": "oui" if e.tls else "non",
         "targets": ", ".join(e.targets) or "–", "evidence": e.evidence} for e in topo.exposures if e.external]
@@ -89,9 +133,9 @@ def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
     return {
         **view, "diagrams": [d.model_dump(mode="json") for d in model.c4_diagrams if d.level == "deployment"],
         "more": str(len(rows) - MAX_WORKLOAD_ROWS) if len(rows) > MAX_WORKLOAD_ROWS else "",
-        "compose_only": bool(topo.workloads) and all(w.platform == "compose" for w in topo.workloads),
-        "charts": ", ".join(topo.unrendered_charts) if all(w.platform == "compose" for w in topo.workloads) else "",
-        "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
+        "dev_only": _platforms(topo.workloads) if topo.workloads and all(w.platform in DEV_PLATFORMS for w in topo.workloads) else "",
+        "charts": ", ".join(topo.unrendered_charts) if all(w.platform in DEV_PLATFORMS for w in topo.workloads) else "",
+        "dev_name": _platforms(dev), "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
         "limits": topo.limits,
     }
 
@@ -119,6 +163,7 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     # Un scénario lu dans le code se raconte ; un traitement planifié tient sur une ligne.
     data["scenarios"] = [{**x, "proof": proof(x["trust"], x["evidence_refs"]), "path": ", ".join(x["participants"]), "steps": [{"n": str(i), "text": t} for i, t in enumerate(x["steps"], 1)]} for x in data["dynamics"] if x["steps"]]
     data["dynamics"] = [x for x in data["dynamics"] if not x["steps"]]
+    _worded(data)
     strategy = data["architecture_strategy"]
     data["strategy_read"] = [{**x, "proof": proof(x["provenance"]["source"], x["provenance"]["evidence_refs"])} for x in strategy if x["provenance"]["source_type"] == "ai"]
     data["architecture_strategy"] = [x for x in strategy if x["provenance"]["source_type"] != "ai"]
@@ -129,6 +174,11 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["adr_details"] = [{**a, "options": " ; ".join(a["considered_options"])} for a in (*data["adrs_validated"], *data["adrs_proposed"]) if a["trust"]]
     data["runtime_view"] = _runtime_view(model)
     data["read"] = chapter_markdown(model.chapter_readings)
+    project = current_project()
+    judged, old = (project.judgment, project.judgment_stale) if project else (Judgment(), set[str]())
+    data["choices"] = choices_markdown(judged, old)
+    for chapter, text in (("quality", tradeoffs_markdown(judged, old)), ("risks", fixes_markdown(judged, old))):
+        data["read"][chapter] = "\n\n".join(x for x in (data["read"][chapter], text) if x)
     data["reading_notice"] = reading_notice(model.reading)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
     data["suggestions"] = [q for q in data["open_questions"] if q["suggestion"]]
@@ -137,6 +187,7 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["support_notes"] = support_notes(data["support"]) if data["support"] else []
     data["answered_questions"] = _sanitize_md_table_cells([
         {**a, "date": a["date"] + (" (à reconfirmer)" if a["stale"] else ""), "evidence": a["evidence"] or "—"} for a in data["answered_questions"]])
+    data["uncovered"] = ", ".join(model.completeness.uncovered_sections) if model.completeness else ""
     data["missing_count"] = str(len(model.completeness.missing_items)) if model.completeness else "0"
 
     gen_meta_payload = {"generation_metadata": data["generation_metadata"]}
@@ -151,6 +202,11 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["c4_container"] = by_level.get("container")
     data["c4_component"] = by_level.get("component")
 
+    data["documented"] = [{
+        "title": d.title, "source": d.source, "mermaid_code": d.mermaid_code,
+        "said": _sanitize_md_table_cells([{"name": e.name, "technology": e.technology or "–", "description": e.description} for e in d.elements if e.description]),
+    } for d in model.documented_diagrams]
+
     data["deployment_available"] = model.deployment is not None
     if model.deployment and model.deployment.success_metrics.success_rate_pct is not None:
         data["deployment_success_rate_label"] = f"{model.deployment.success_metrics.success_rate_pct:.1f} %"
@@ -160,7 +216,8 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     sens_cnt = int(getattr(model.security, "sensitive_variables_detected", 0) or 0)
     red_ok = bool(getattr(model.security, "secrets_redaction_verified", True))
     data["security_redaction_summary"] = (
-        f"{sens_cnt} variable(s) sensible(s) recensée(s) en métadonnées seules, "
+        (f"{count(sens_cnt, 'variable sensible recensée', 'variables sensibles recensées')} par le nom seulement, " if sens_cnt else "")
+        +
         f"masquage anti-secrets {'vérifié' if red_ok else 'à contrôler'}"
     )
     return data
@@ -223,7 +280,7 @@ def _render_offline_html(
 
     c4_svg_by_code = {
         d.mermaid_code.strip(): render_c4_svg(d)
-        for d in model.c4_diagrams
+        for d in (*model.c4_diagrams, *model.documented_diagrams)
         if d.mermaid_code.strip() and d.syntax_valid
     }
     qual_counts = (model.completeness.qualified_facts_by_status if model.completeness else {}) or {}
@@ -281,7 +338,7 @@ def _render_offline_html(
             ("STALE", "b-stale"),
             ("CONFLICT", "b-conf"),
         ):
-            esc = esc.replace(f"<code>{badge}</code>", f'<span class="qbadge {cls}">{badge}</span>')
+            esc = esc.replace(f"<code>{badge}</code>", f'<span class="qbadge {cls}">{BADGES_FR[badge]}</span>')
         return esc
 
     in_list = False
@@ -383,7 +440,7 @@ def _render_offline_html(
     for qk in ("CONFLICT", "STALE", "INFERRED", "UNKNOWN", "DECLARED", "OBSERVED"):
         cnt = int(qual_counts.get(qk, 0))
         filter_btns.append(
-            f'<button type="button" class="qchip" data-qfilter="{qk}">{qk} ({cnt})</button>'
+            f'<button type="button" class="qchip" data-qfilter="{qk}">{BADGES_FR[qk]} ({cnt})</button>'
         )
 
     return f"""<!DOCTYPE html>
@@ -457,7 +514,7 @@ def _render_offline_html(
     {meta_sub_html}
   </div>
   <div class="hdr-actions">
-    <span class="pill {pill_cls}">Complétude : {html.escape(status)}</span>
+    <span class="pill {pill_cls}">Complétude : {html.escape(COMPLETENESS_FR.get(status, status))}</span>
     {word_link}
     <button type="button" class="btn-hdr" id="btnDatDark" onclick="toggleDatDark()">Mode sombre</button>
     <button type="button" class="btn-hdr" onclick="window.print()">Imprimer / PDF</button>
@@ -606,7 +663,7 @@ def render_dat_outputs(
         model.contradictions = [c for c in noted if still_written(c.claim, texts)]
     rendered_md = render()
     rendered_md = re.sub(r"\n{3,}", "\n\n", rendered_md)
-    rendered_md = _with_code_notes(rendered_md, model)
+    rendered_md = settle_plurals(_with_code_notes(rendered_md, model))
     _validate_rendered_dat_markdown(rendered_md, model)
 
     generated: dict[str, str] = {}
@@ -695,6 +752,38 @@ def carry_dat_decisions(model: ArchitectureKnowledgeModel, previous: Path) -> in
     return count
 
 
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def audit_risks(audit: dict[str, Any]) -> list[RiskItemDat]:
+    """Les risques de l'audit, avec leur identifiant et leur niveau : le DAT et l'audit parlent du même registre."""
+    from myarchitec.report_mcp.remediation_guide import RISK_NAMES
+
+    findings = {f["finding_id"]: f for f in audit.get("findings") or []}
+    out = []
+    for r in audit.get("risks") or []:
+        linked = sorted((findings[i] for i in r.get("related_findings") or [] if i in findings), key=lambda f: _SEVERITY_RANK.get(f["severity"], 4))
+        refs = [f"{p['path']}:{p['start_line']}" if p.get("start_line") else p["path"] for f in linked for p in f.get("proofs") or []]
+        titles = [f["title"].removeprefix("[Indice automatique] ").rstrip(" .") for f in linked]
+        out.append(RiskItemDat(
+            risk_id=r["risk_id"], title=RISK_NAMES.get(r["risk_id"].removeprefix("R-").lower(), r["risk_id"]), criticality=_level(r["level"]), probability=_level(r["likelihood"]),
+            impact=r["description"], recommendation=f"D'après l'audit : {' ; '.join(titles[:3])}{f' et {len(titles) - 3} de plus' if len(titles) > 3 else ''}." if titles else "",
+            evidence_refs=list(dict.fromkeys(refs))[:5], source="audit"))
+    return out
+
+
+def _level(value: str) -> Any:
+    return "low" if value == "info" else value
+
+
+def _read_audit(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def generate_dat(
     source_path: str | Path,
     output_dir: str | Path,
@@ -712,8 +801,12 @@ def generate_dat(
     stale_after_days: int = 7,
     strict_mode: bool = False,
     formats: Sequence[Literal["md", "html", "json", "docx"]] = DAT_FORMATS,
+    audit_results_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé."""
+    """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé.
+
+    ``audit_results_path`` : l'audit du même code, dont le § 11.2 reprend les risques.
+    """
     out = Path(output_dir).expanduser()
     with use_project(source_path, ref=ref, output_dirs=(out, out.parent)):
         model = build_architecture_knowledge(
@@ -730,5 +823,10 @@ def generate_dat(
             stale_after_days=stale_after_days,
             strict_mode=strict_mode,
         )
+        if audit_results_path and (audit := _read_audit(Path(audit_results_path))):
+            model.risks = [*audit_risks(audit), *(r for r in model.risks if r.source != "audit")]
+            if model.completeness:
+                model.completeness.uncovered_sections = uncovered = uncovered_chapters(model)
+                model.completeness.covered_sections = model.completeness.total_sections - len(uncovered)
         carry_dat_decisions(model, out / "dat-knowledge.json")
         return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)

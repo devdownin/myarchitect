@@ -20,6 +20,8 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
 from myarchitec.common.scan_cache import digest, remember, tree_digest
 
+from .heuristics import is_audit_test_path, task_names
+
 JAVA_LANGUAGE = Language(ts_java.language())
 CSHARP_LANGUAGE = Language(ts_csharp.language())
 
@@ -104,6 +106,29 @@ def _is_empty_block(block_node: Node | None) -> bool:
     return True
 
 
+_ACCESSOR_RE = re.compile(r"^(?:get|set|is|has|with)[A-Z]|^(?:equals|hashCode|toString)$")
+
+
+def _own_methods(methods: list[Node], raw: bytes) -> int:
+    """Méthodes hors accesseurs : une entité de 100 lignes avec ses getters et setters n'est pas une classe volumineuse."""
+    return sum(1 for m in methods if not ((name := m.child_by_field_name("name")) and _ACCESSOR_RE.match(_node_text(name, raw))
+                                          and m.end_point[0] - m.start_point[0] <= 6))
+
+
+def _is_blocking_receiver(node: Node | None, raw: bytes, tasks: set[str]) -> bool:
+    """`.Result` bloque sur une tâche : le résultat d'un appel, ou une variable nommée comme une tâche. `context.Result` est une propriété."""
+    if node is None:
+        return False
+    if node.type == "parenthesized_expression":
+        return not any(c.type == "await_expression" for c in node.children)
+    name = _node_text(node, raw)
+    return node.type == "invocation_expression" or name in tasks or bool(re.search(r"[Tt]ask\w*$", name))
+
+
+# Migrations Entity Framework : du code écrit par l'outil, dont la longueur ne dit rien de l'équipe.
+_GENERATED_RE = re.compile(r"(?:^|/)Migrations/(?:.*/)?(?:\d{14}_[^/]+|[^/]*ModelSnapshot)\.cs$", re.I)
+
+
 def _java_entity_names(files: list[Path]) -> set[str]:
     entities: set[str] = set()
     parser = Parser(JAVA_LANGUAGE)
@@ -155,7 +180,7 @@ def _analyze_java_file(
                 if body is not None
                 else []
             )
-            if cls_lines > max_class_lines or len(cls_methods) > 15:
+            if cls_lines > max_class_lines or _own_methods(cls_methods, raw) > 15:
                 issues.append(
                     {
                         "rule_id": "AST-GOD-CLASS",
@@ -297,6 +322,7 @@ def _analyze_csharp_file(
     raw = path.read_bytes()
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
+    tasks = task_names(text)
     parser = Parser(CSHARP_LANGUAGE)
     tree = parser.parse(raw)
 
@@ -396,7 +422,8 @@ def _analyze_csharp_file(
                 for sub in _walk(body):
                     if sub.type == "member_access_expression":
                         member_name = sub.child_by_field_name("name")
-                        if member_name and _node_text(member_name, raw) in ("Result", "Wait"):
+                        member = _node_text(member_name, raw) if member_name else ""
+                        if member == "Wait" or member == "Result" and _is_blocking_receiver(sub.child_by_field_name("expression"), raw, tasks):
                             ln = sub.start_point[0] + 1
                             issues.append(
                                 {
@@ -488,7 +515,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-003",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": c_start,
@@ -508,7 +535,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-001",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "high" if comp >= complexity_threshold * 2 else "medium",
                         "path": rel_posix,
                         "start_line": m_start,
@@ -522,7 +549,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-002",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": m_start,
@@ -539,7 +566,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-005",
-                        "req_ids": ["STD-015"],
+                        "req_id": "STD-006",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": h_start,
@@ -553,7 +580,7 @@ def _analyze_python_file(
                 issues.append(
                     {
                         "rule_id": "AST-PY-004",
-                        "req_ids": ["STD-015"],
+                        "req_id": "STD-006",
                         "severity": "high",
                         "path": rel_posix,
                         "start_line": h_start,
@@ -614,7 +641,6 @@ def _analyze_typescript_file(
         issues.append(
             {
                 "rule_id": "AST-TS-005",
-                "req_ids": ["STD-002"],
                 "severity": "low",
                 "path": rel_posix,
                 "start_line": 1,
@@ -631,7 +657,7 @@ def _analyze_typescript_file(
         issues.append(
             {
                 "rule_id": "AST-TS-004",
-                "req_ids": ["STD-015"],
+                "req_id": "STD-006",
                 "severity": "high",
                 "path": rel_posix,
                 "start_line": ln_no,
@@ -665,7 +691,7 @@ def _analyze_typescript_file(
                 issues.append(
                     {
                         "rule_id": "AST-TS-001",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "high" if comp >= complexity_threshold * 2 else "medium",
                         "path": rel_posix,
                         "start_line": i + 1,
@@ -679,7 +705,7 @@ def _analyze_typescript_file(
                 issues.append(
                     {
                         "rule_id": "AST-TS-002",
-                        "req_ids": ["STD-002"],
+                        "req_id": "STD-004",
                         "severity": "medium",
                         "path": rel_posix,
                         "start_line": i + 1,
@@ -738,8 +764,7 @@ def _analyze_tree(root_path: Path, extra_excludes: Sequence[str], complexity_thr
 
     for path in files:
         rel_posix = path.relative_to(root_path).as_posix()
-        parts_lower = [p.lower() for p in Path(rel_posix).parts]
-        if "test" in parts_lower or "tests" in parts_lower:
+        if is_audit_test_path(rel_posix) or _GENERATED_RE.search(rel_posix):
             continue
 
         suffix = path.suffix.lower()

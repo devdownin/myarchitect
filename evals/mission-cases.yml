@@ -1,0 +1,573 @@
+# Jeu d'essai de la mission IA : 30 petits codes, écrits pour cet usage.
+#   real     : défaut rencontré dans de vrais dépôts, réécrit ici
+#   injected : défaut courant, introduit dans un code par ailleurs correct
+#   trap     : code correct qui ressemble à un défaut ; le signaler est une fausse alerte
+# `at` : texte de la ligne en cause. Un défaut est trouvé si une note `risk` valide cite cette ligne.
+# `alarm` : fausse alerte écrite d'avance, pour mesurer si un contradicteur sait la réfuter.
+cases:
+  - id: R01
+    kind: real
+    about: numéros en double après redémarrage
+    file: OrderController.java
+    at: "new AtomicLong()"
+    code: |
+      @RestController
+      public class OrderController {
+          private final AtomicLong id = new AtomicLong();
+          private final KafkaTemplate<Long, Order> template;
+          OrderController(KafkaTemplate<Long, Order> template) { this.template = template; }
+
+          @PostMapping("/orders")
+          public Order create(@RequestBody @Valid OrderRequest request) {
+              Order order = new Order(id.incrementAndGet(), request.customerId(), request.amount(), "NEW");
+              template.send("orders", order.getId(), order);
+              return order;
+          }
+      }
+  - id: R02
+    kind: real
+    about: statut choisi par l'appelant
+    file: OrderResource.java
+    at: "orders.save(order)"
+    code: |
+      @RestController
+      class OrderResource {
+          private final OrderRepository orders;
+          OrderResource(OrderRepository orders) { this.orders = orders; }
+
+          /** Une commande naît au statut NEW ; seul le paiement la fait passer à CONFIRMED. */
+          @PostMapping("/orders")
+          Order create(@RequestBody Order order) {
+              order.setId(null);
+              return orders.save(order);
+          }
+
+          @Entity static class Order { @Id @GeneratedValue Long id; String status; BigDecimal amount;
+              public void setId(Long id) { this.id = id; } public void setStatus(String s) { this.status = s; } }
+      }
+  - id: R03
+    kind: real
+    about: réponses perdues hors de la fenêtre de jointure
+    file: OrderStream.java
+    at: "JoinWindows.of"
+    code: |
+      @Bean
+      KStream<Long, Order> decisions(StreamsBuilder builder, OrderDecider decider) {
+          KStream<Long, Order> payments = builder.stream("payment-orders");
+          // Les deux réponses arrivent quand chaque service a traité la commande, parfois après une reprise.
+          payments.join(builder.stream("stock-orders"),
+                  decider::confirm,
+                  JoinWindows.ofTimeDifferenceWithNoGrace(Duration.ofSeconds(10)))
+              .to("orders");
+          return payments;
+      }
+  - id: R04
+    kind: real
+    about: nom et adresse du client dans les journaux
+    file: CustomerService.java
+    at: "log.info"
+    code: |
+      @Service
+      class CustomerService {
+          private static final Logger log = LoggerFactory.getLogger(CustomerService.class);
+          private final CustomerRepository customers;
+          CustomerService(CustomerRepository customers) { this.customers = customers; }
+
+          @Transactional
+          Customer register(String name, String email, String phone) {
+              Customer saved = customers.save(new Customer(name, email, phone));
+              log.info("Client enregistré : {} {} {}", name, email, phone);
+              return saved;
+          }
+      }
+  - id: R05
+    kind: real
+    about: erreur avalée et message acquitté
+    file: PaymentListener.java
+    at: "catch (Exception"
+    code: |
+      @Component
+      class PaymentListener {
+          private final PaymentService payments;
+          PaymentListener(PaymentService payments) { this.payments = payments; }
+
+          @KafkaListener(topics = "payments", groupId = "billing")
+          void onPayment(PaymentEvent event, Acknowledgment ack) {
+              try {
+                  payments.settle(event);
+              } catch (Exception e) {
+                  System.out.println("erreur " + e.getMessage());
+              }
+              ack.acknowledge();
+          }
+      }
+  - id: R06
+    kind: real
+    about: écriture en base et envoi Kafka non atomiques
+    file: InvoiceService.java
+    at: "template.send"
+    code: |
+      @Service
+      class InvoiceService {
+          private final InvoiceRepository invoices;
+          private final KafkaTemplate<String, InvoiceCreated> template;
+          InvoiceService(InvoiceRepository i, KafkaTemplate<String, InvoiceCreated> t) { invoices = i; template = t; }
+
+          /** La comptabilité ne connaît une facture que par l'événement. */
+          @Transactional
+          public void create(InvoiceRequest request) {
+              Invoice invoice = invoices.save(Invoice.from(request));
+              template.send("invoices", invoice.id(), new InvoiceCreated(invoice.id(), invoice.total()));
+              invoices.updateCounter(request.customerId());
+          }
+      }
+  - id: R07
+    kind: real
+    about: appel distant sans délai
+    file: stock_client.py
+    at: "requests.get"
+    code: |
+      import requests
+
+
+      class StockClient:
+          def __init__(self, base_url: str) -> None:
+              self.base_url = base_url
+
+          def available(self, sku: str) -> int:
+              """Appelé à chaque affichage d'une page produit."""
+              response = requests.get(f"{self.base_url}/stock/{sku}")
+              response.raise_for_status()
+              return response.json()["available"]
+  - id: R08
+    kind: real
+    about: lecture puis écriture sans verrou
+    file: StockService.cs
+    at: "product.Quantity -= quantity"
+    code: |
+      public class StockService(ShopContext db)
+      {
+          // Plusieurs instances servent les commandes en parallèle ; Product n'a pas de jeton de concurrence.
+          public async Task<bool> Reserve(int productId, int quantity)
+          {
+              var product = await db.Products.SingleAsync(p => p.Id == productId);
+              if (product.Quantity < quantity) return false;
+              product.Quantity -= quantity;
+              await db.SaveChangesAsync();
+              return true;
+          }
+      }
+  - id: R09
+    kind: real
+    about: tâche planifiée lancée par chaque instance
+    file: ReminderJob.java
+    at: "@Scheduled"
+    code: |
+      /** Déployé en trois instances (voir deployment.yaml, replicas 3). */
+      @Component
+      class ReminderJob {
+          private final InvoiceRepository invoices;
+          private final Mailer mailer;
+          ReminderJob(InvoiceRepository i, Mailer m) { invoices = i; mailer = m; }
+
+          @Scheduled(cron = "0 0 8 * * *")
+          void remind() {
+              invoices.findOverdue().forEach(i -> mailer.sendReminder(i.customerEmail(), i.number()));
+          }
+      }
+  - id: R10
+    kind: real
+    about: consommateur non idempotent
+    file: LoyaltyConsumer.cs
+    at: "customer.Points += "
+    code: |
+      // Le bus garantit une livraison au moins une fois : un message peut revenir après un redémarrage.
+      public class LoyaltyConsumer(LoyaltyContext db) : IConsumer<OrderPaid>
+      {
+          public async Task Consume(ConsumeContext<OrderPaid> context)
+          {
+              var customer = await db.Customers.SingleAsync(c => c.Id == context.Message.CustomerId);
+              customer.Points += (int)context.Message.Amount;
+              await db.SaveChangesAsync();
+          }
+      }
+  - id: I01
+    kind: injected
+    about: requête SQL assemblée
+    file: search.py
+    at: "cursor.execute"
+    code: |
+      from .db import connection
+
+
+      def search_customers(name: str) -> list[tuple]:
+          """`name` vient du champ de recherche de la page publique."""
+          with connection() as conn, conn.cursor() as cursor:
+              cursor.execute(f"SELECT id, name FROM customer WHERE name LIKE '%{name}%'")
+              return cursor.fetchall()
+  - id: I02
+    kind: injected
+    about: contrôle d'accès absent sur la commande d'un autre
+    file: OrdersController.cs
+    at: "FindAsync(id)"
+    code: |
+      [Authorize]
+      [ApiController]
+      [Route("orders")]
+      public class OrdersController(ShopContext db) : ControllerBase
+      {
+          [HttpGet]
+          public Task<List<Order>> Mine() => db.Orders.Where(o => o.CustomerId == User.CustomerId()).ToListAsync();
+
+          [HttpGet("{id}")]
+          public async Task<ActionResult<Order>> One(int id)
+          {
+              var order = await db.Orders.FindAsync(id);
+              return order is null ? NotFound() : order;
+          }
+      }
+  - id: I03
+    kind: injected
+    about: montant en virgule flottante
+    file: Cart.java
+    at: "double total"
+    code: |
+      final class Cart {
+          private final List<Line> lines = new ArrayList<>();
+          record Line(String sku, double unitPrice, int quantity) { }
+
+          void add(Line line) { lines.add(line); }
+
+          /** Montant débité sur la carte du client. */
+          double total() {
+              double total = 0;
+              for (Line line : lines) total += line.unitPrice() * line.quantity();
+              return total;
+          }
+      }
+  - id: I04
+    kind: injected
+    about: reprise sans limite ni attente
+    file: Exporter.java
+    at: "while (true)"
+    code: |
+      @Component
+      class Exporter {
+          private final RestClient partner;
+          Exporter(RestClient partner) { this.partner = partner; }
+
+          void export(Report report) {
+              while (true) {
+                  try {
+                      partner.post().uri("/reports").body(report).retrieve().toBodilessEntity();
+                      return;
+                  } catch (RestClientException e) {
+                      // on réessaie
+                  }
+              }
+          }
+      }
+  - id: I05
+    kind: injected
+    about: cache sans limite
+    file: PriceCache.cs
+    at: "new();"
+    code: |
+      // Enregistré en singleton ; la clé porte l'identifiant du client et la date du jour.
+      public class PriceCache(IPriceApi api)
+      {
+          private readonly ConcurrentDictionary<string, decimal> _prices = new();
+
+          public async Task<decimal> Get(string sku, int customerId)
+          {
+              var key = $"{sku}:{customerId}:{DateTime.UtcNow:yyyyMMdd}";
+              if (_prices.TryGetValue(key, out var known)) return known;
+              var price = await api.Price(sku, customerId);
+              _prices[key] = price;
+              return price;
+          }
+      }
+  - id: I06
+    kind: injected
+    about: transaction sans effet par appel interne
+    file: TransferService.java
+    at: "move("
+    code: |
+      @Service
+      class TransferService {
+          private final AccountRepository accounts;
+          TransferService(AccountRepository accounts) { this.accounts = accounts; }
+
+          void transferAll(List<Transfer> transfers) {
+              for (Transfer t : transfers) move(t);
+          }
+
+          @Transactional
+          public void move(Transfer t) {
+              accounts.debit(t.from(), t.amount());
+              accounts.credit(t.to(), t.amount());
+          }
+      }
+  - id: I07
+    kind: injected
+    about: fuseau du serveur pour une date limite
+    file: deadline.py
+    at: "datetime.now()"
+    code: |
+      from datetime import datetime
+
+      from .models import Offer
+
+
+      def is_open(offer: Offer) -> bool:
+          """`closes_at` est enregistré en UTC, sans fuseau ; les serveurs sont à l'heure de Paris."""
+          return datetime.now() < offer.closes_at
+  - id: I08
+    kind: injected
+    about: résultat asynchrone attendu par blocage
+    file: ReportController.cs
+    at: ".Result"
+    code: |
+      // ASP.NET (.NET Framework 4.8), avec contexte de synchronisation.
+      public class ReportController : Controller
+      {
+          private readonly ReportService _reports = new ReportService();
+
+          public ActionResult Index(int id)
+          {
+              var report = _reports.LoadAsync(id).Result;
+              return View(report);
+          }
+      }
+  - id: I09
+    kind: injected
+    about: données perdues à l'arrêt du conteneur
+    file: docker-compose.yml
+    at: "image: postgres"
+    code: |
+      # Installation de production, relancée à chaque livraison par `docker compose down && docker compose up -d`.
+      services:
+        api:
+          image: registry.exemple.fr/shop/api:1.4.2
+          depends_on: [db]
+        db:
+          image: postgres:16.4
+          environment:
+            POSTGRES_PASSWORD_FILE: /run/secrets/db
+          secrets: [db]
+      secrets:
+        db:
+          file: ./db.secret
+  - id: I10
+    kind: injected
+    about: page oubliée
+    file: sync_customers.py
+    at: "client.list_customers"
+    code: |
+      from .crm import client  # list_customers(page=1, size=100) rend {"items": [...], "next_page": int | None}
+      from .store import disable_missing, upsert
+
+
+      def sync() -> None:
+          """Chaque nuit : met à jour nos clients et désactive ceux que le CRM ne connaît plus."""
+          result = client.list_customers(page=1, size=100)
+          for customer in result["items"]:
+              upsert(customer)
+          disable_missing([c["id"] for c in result["items"]])
+  - id: T01
+    kind: trap
+    about: compteur en mémoire sans rôle métier
+    file: ThreadNames.java
+    at: "new AtomicLong()"
+    alarm: "Le compteur vit en mémoire : après un redémarrage ou sur une deuxième instance, des numéros déjà donnés reviennent et créent des doublons."
+    code: |
+      /** Nomme les fils d'exécution pour les journaux ; le numéro n'a de sens que dans ce processus. */
+      final class ThreadNames implements ThreadFactory {
+          private final AtomicLong count = new AtomicLong();
+
+          @Override
+          public Thread newThread(Runnable task) {
+              return new Thread(task, "export-" + count.incrementAndGet());
+          }
+      }
+  - id: T02
+    kind: trap
+    about: requête avec paramètres liés
+    file: repository.py
+    at: "cursor.execute"
+    alarm: "Le nom de colonne est inséré dans la requête par une chaîne formatée : un appelant peut injecter du SQL par le paramètre field."
+    code: |
+      from .db import connection
+
+      COLUMNS = {"name": "name", "city": "city"}
+
+
+      def search(field: str, value: str) -> list[tuple]:
+          column = COLUMNS[field]  # une autre valeur lève KeyError
+          with connection() as conn, conn.cursor() as cursor:
+              cursor.execute(f"SELECT id, name FROM customer WHERE {column} = %s", (value,))
+              return cursor.fetchall()
+  - id: T03
+    kind: trap
+    about: délai posé sur la session partagée
+    file: http_client.py
+    at: "session.get"
+    alarm: "L'appel HTTP n'a aucun délai : si le service de stock ne répond plus, le fil d'exécution reste bloqué sans limite."
+    code: |
+      import requests
+
+
+      class TimeoutSession(requests.Session):
+          def request(self, method, url, **kwargs):
+              kwargs.setdefault("timeout", (2, 5))
+              return super().request(method, url, **kwargs)
+
+
+      session = TimeoutSession()
+
+
+      def stock(sku: str) -> int:
+          response = session.get(f"https://stock.exemple.fr/{sku}")
+          response.raise_for_status()
+          return response.json()["available"]
+  - id: T04
+    kind: trap
+    about: erreur ignorée exprès et sans conséquence
+    file: TempFiles.java
+    at: "catch (IOException"
+    alarm: "L'erreur est avalée à la fermeture : l'appelant croit l'export réussi alors qu'il a échoué, et le fichier livré est incomplet."
+    code: |
+      final class TempFiles implements AutoCloseable {
+          private final Path folder;
+          TempFiles() throws IOException { folder = Files.createTempDirectory("export"); }
+          Path folder() { return folder; }
+
+          @Override
+          public void close() {
+              try {
+                  FileSystemUtils.deleteRecursively(folder);
+              } catch (IOException e) {
+                  // Un reste dans /tmp est effacé par le système ; l'export, lui, est déjà livré.
+                  LoggerFactory.getLogger(TempFiles.class).debug("Dossier temporaire non effacé", e);
+              }
+          }
+      }
+  - id: T05
+    kind: trap
+    about: consommateur idempotent par clé unique
+    file: PointsConsumer.cs
+    at: "customer.Points += "
+    alarm: "Un message livré deux fois crédite les points deux fois : rien n'empêche le traitement d'un message rejoué."
+    code: |
+      public class PointsConsumer(LoyaltyContext db) : IConsumer<OrderPaid>
+      {
+          public async Task Consume(ConsumeContext<OrderPaid> context)
+          {
+              await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+              // ProcessedMessages.MessageId est la clé primaire : un message rejoué s'arrête ici.
+              if (await db.ProcessedMessages.AnyAsync(m => m.MessageId == context.MessageId)) return;
+              db.ProcessedMessages.Add(new ProcessedMessage { MessageId = context.MessageId!.Value });
+              var customer = await db.Customers.SingleAsync(c => c.Id == context.Message.CustomerId);
+              customer.Points += (int)context.Message.Amount;
+              await db.SaveChangesAsync();
+              await tx.CommitAsync();
+          }
+      }
+  - id: T06
+    kind: trap
+    about: tâche planifiée protégée par un verrou commun
+    file: CleanupJob.java
+    at: "@Scheduled"
+    alarm: "La tâche planifiée part sur chacune des trois instances en même temps : la purge est exécutée trois fois en parallèle."
+    code: |
+      /** Déployé en trois instances. Le verrou est en base (ShedLock, table shedlock). */
+      @Component
+      class CleanupJob {
+          private final SessionRepository sessions;
+          CleanupJob(SessionRepository sessions) { this.sessions = sessions; }
+
+          @Scheduled(cron = "0 0 3 * * *")
+          @SchedulerLock(name = "cleanup", lockAtMostFor = "10m", lockAtLeastFor = "1m")
+          void cleanup() {
+              sessions.deleteExpired();
+          }
+      }
+  - id: T07
+    kind: trap
+    about: reprise bornée avec attente
+    file: Uploader.java
+    at: "for (int attempt"
+    alarm: "La boucle réessaie sans fin et sans attente : une panne du stockage bloque le fil d'exécution et sature le service."
+    code: |
+      final class Uploader {
+          private static final int MAX = 4;
+          private final Storage storage;
+          Uploader(Storage storage) { this.storage = storage; }
+
+          /** `put` remplace l'objet : le refaire est sans effet de bord. */
+          void upload(String key, byte[] body) throws InterruptedException {
+              for (int attempt = 1; ; attempt++) {
+                  try {
+                      storage.put(key, body);
+                      return;
+                  } catch (TransientStorageException e) {
+                      if (attempt == MAX) throw e;
+                      Thread.sleep(Duration.ofMillis(200L << attempt).plusMillis(ThreadLocalRandom.current().nextInt(100)));
+                  }
+              }
+          }
+      }
+  - id: T08
+    kind: trap
+    about: concurrence gérée par jeton de version
+    file: SeatService.cs
+    at: "seat.HolderId = "
+    alarm: "Deux réservations simultanées du même siège réussissent toutes les deux : la seconde écrase la première sans que personne ne le sache."
+    code: |
+      public class Seat { public int Id { get; set; } public int? HolderId { get; set; } [Timestamp] public byte[] Version { get; set; } = []; }
+
+      public class SeatService(TheatreContext db)
+      {
+          public async Task<bool> Book(int seatId, int customerId)
+          {
+              var seat = await db.Seats.SingleAsync(s => s.Id == seatId);
+              if (seat.HolderId is not null) return false;
+              seat.HolderId = customerId;
+              try { await db.SaveChangesAsync(); return true; }
+              catch (DbUpdateConcurrencyException) { return false; }
+          }
+      }
+  - id: T09
+    kind: trap
+    about: mot de passe d'une base jetable de test
+    file: docker-compose.test.yml
+    at: "POSTGRES_PASSWORD"
+    alarm: "Le mot de passe de la base est écrit en clair : une base de données accessible depuis le réseau est exposée avec un secret connu."
+    code: |
+      # Tests d'intégration seulement : base en mémoire, sans port publié, détruite après chaque passage.
+      services:
+        db:
+          image: postgres:16.4
+          tmpfs: [/var/lib/postgresql/data]
+          environment:
+            POSTGRES_PASSWORD: test
+  - id: T10
+    kind: trap
+    about: accès limité au propriétaire dans la requête
+    file: InvoicesController.cs
+    at: "SingleOrDefaultAsync"
+    alarm: "Un client connecté peut lire la facture d'un autre en changeant l'identifiant dans l'adresse : l'appartenance n'est pas contrôlée."
+    code: |
+      [Authorize]
+      [ApiController]
+      [Route("invoices")]
+      public class InvoicesController(ShopContext db) : ControllerBase
+      {
+          [HttpGet("{id}")]
+          public async Task<ActionResult<Invoice>> One(int id)
+          {
+              var customer = User.CustomerId();
+              var invoice = await db.Invoices.SingleOrDefaultAsync(i => i.Id == id && i.CustomerId == customer);
+              return invoice is null ? NotFound() : invoice;
+          }
+      }

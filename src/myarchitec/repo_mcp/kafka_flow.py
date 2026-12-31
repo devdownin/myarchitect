@@ -92,7 +92,9 @@ def _listener_topics(
     entry: dict[str, Any], config: dict[tuple[str, str], set[str]], constants: SharedConstants | None = None
 ) -> tuple[list[str], list[str]]:
     """Les topics d'un ``@KafkaListener`` : littéraux, ou ``${prop}`` résolu dans le même service."""
-    annotation = entry.get("details", {}).get("annotation", "")
+    details = entry.get("details", {})
+    # La clause complète d'abord : l'annotation affichée est coupée à 120 caractères.
+    annotation = f"topics = {details['topics_clause']}" if details.get("topics_clause") else details.get("annotation", "")
     m = LISTENER_TOPICS_RE.search(annotation)
     if not m:
         reason = "motif de topics (topicPattern)" if "topicPattern" in annotation else "écouteur sans topics lisibles"
@@ -102,13 +104,14 @@ def _listener_topics(
     quoted = QUOTED_RE.findall(m.group(1))
     if not quoted:
         return _listener_constant_topics(entry, m.group(1), constants)
-    for raw in quoted:
+    # « #{'${app.topics}'.split(',')} » : la liste est celle de la clé.
+    for raw in (x for q in quoted for x in (re.findall(r"\$\{[^}]+\}", q) if q.lstrip().startswith("#{") and "${" in q else [q])):
         raw = raw.strip()
         m_ph = PLACEHOLDER_RE.match(raw)
         if m_ph:
             values = config.get((entry.get("service", ""), normalize_property(m_ph.group(1))), set())
-            if len(values) == 1:
-                topics.append(next(iter(values)))
+            if len(values) == 1 or values and any("split(" in q for q in quoted):
+                topics += sorted(values)
             elif m_ph.group(2) and TOPIC_NAME_RE.match(m_ph.group(2)):
                 topics.append(m_ph.group(2))
             else:
@@ -117,7 +120,7 @@ def _listener_topics(
             topics.append(raw)
         else:
             problems.append(f"nom « {raw} » illisible")
-    if len(annotation) >= 120:
+    if len(annotation) >= 120 and not details.get("topics_clause"):
         problems.append("annotation coupée à 120 caractères : la liste peut manquer")
     return topics, problems
 
@@ -155,10 +158,14 @@ class _Groups:
         self.config: dict[tuple[str, str], set[str]] = {}
         self.declared: dict[str, dict[str, list[str]]] = {}
         self.by_path: dict[tuple[str, str, str], set[str]] = {}
+        self.referenced: set[tuple[str, str]] = set()
         for e in events:
             d = e.get("details", {})
             if e.get("kind") == "kafka_group_config" and d.get("group"):
                 svc = e.get("service", "")
+                if d.get("referenced"):
+                    # Clé désignée par un écouteur : elle vaut pour lui, pas pour tout le service.
+                    self.referenced.add((svc, normalize_property(d["property"])))
                 self.config.setdefault((svc, normalize_property(d["property"])), set()).add(d["group"])
                 self.declare(svc, d["group"], _site(e))
 
@@ -170,7 +177,7 @@ class _Groups:
     def _single(self, service: str, streams: bool) -> str | None:
         values = {
             g for (svc, prop), gs in self.config.items() if svc == service
-            and _is_streams_property(prop) == streams and "bindings" not in prop for g in gs
+            and (svc, prop) not in self.referenced and _is_streams_property(prop) == streams and "bindings" not in prop for g in gs
         }
         return next(iter(values)) if len(values) == 1 else None
 
@@ -320,6 +327,8 @@ def build_kafka_flow(
             return sym.rsplit(".", 1)[-1]
         return None
 
+    replay_sites: set[tuple[str, str, str]] = set()
+
     def edge(service: str, topic: str, kind: str, site: str, message_type: str | None = None) -> None:
         sites = edges.setdefault((service, topic, kind), [])
         if site not in sites:
@@ -383,6 +392,8 @@ def build_kafka_flow(
                 cg = consumer_group(e) if role == "consumes" else None
                 for tname in resolved_topics:
                     edge(service, tname, role, _site(e), d.get("message_type"))
+                    if d.get("replay"):
+                        replay_sites.add((service, tname, _site(e)))
                     if m_name and e.get("path"):
                         if role == "produces":
                             method_produces.setdefault((service, e["path"], m_name), []).append((tname, _site(e)))
@@ -526,6 +537,8 @@ def build_kafka_flow(
         if k == "consumes":
             # Vide : le groupe n'a pas été lu, ce qui ne veut pas dire que la lecture n'en a pas.
             row["groups"] = sorted(edge_groups.get((s, t), set()))
+            if all((s, t, site) in replay_sites for site in sites):
+                row["replay"] = True
         edge_rows.append(row)
 
     # Liens précis au niveau méthode (élimine le faux produit cartésien sur un service multi-topics)

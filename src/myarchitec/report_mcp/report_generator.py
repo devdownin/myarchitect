@@ -15,16 +15,17 @@ from docx.enum.section import WD_ORIENT
 from myarchitec.common.application_story import folder_story, story_sections
 from myarchitec.common.code_notes import DOCUMENT_KINDS, KIND_TITLES, CodeNote, folder_notes, notes_banner, render_notes
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.governance import compute_cat_verdict, format_score, is_score_significant
+from myarchitec.common.governance import compute_cat_verdict, format_score, is_score_significant, is_unconfirmed_hint, partial_text
 from myarchitec.common.labels import (
-    COMPLIANCE_STATUS_FR,
     CONFIDENCE_FR,
-    FINDING_STATUS_FR,
+    HINT_FR,
     HUMAN_REVIEW_FR,
     INFO_LEVEL_FR,
     MATURITY_LEVEL_FR,
     SEVERITY_FR,
+    compliance_label,
     display_finding_title,
+    finding_label,
     review_with_origin,
 )
 from myarchitec.common.models import AuditResults, ComplianceStatus, Finding, HumanReviewStatus, Severity
@@ -249,6 +250,13 @@ def _compute_cat_verdict(results: AuditResults) -> tuple[str, list[Any], list[An
     return cat.verdict, cat.entries, cat.non_compliant, cat.partial, cat.not_verifiable
 
 
+def _cat_pending(results: AuditResults) -> str:
+    cat = compute_cat_verdict(results.compliance_matrix)
+    return "".join(f", {len(entries)} {text}" for entries, text in (
+        (cat.unconfirmed, "conforme(s) d'après l'outil à confirmer"), (cat.undated, "dérogation(s) sans date de fin"),
+        (cat.expired, "dérogation(s) expirée(s)")) if entries)
+
+
 def _build_executive_narrative(results: AuditResults, display_project: str) -> str:
     """Récit exécutif pédagogique en 3 paragraphes (verdict, couverture hors code, effort/priorités)."""
     summary = results.summary
@@ -283,7 +291,12 @@ def _build_executive_narrative(results: AuditResults, display_project: str) -> s
             if cat_nv:
                 reasons.append(f"{len(cat_nv)} non vérifiable(s) dans le code seul")
             if cat_partial:
-                reasons.append(f"{len(cat_partial)} partiellement conforme(s)")
+                reasons.append(partial_text(cat_partial))
+            cat = compute_cat_verdict(results.compliance_matrix)
+            if cat.unconfirmed:
+                reasons.append(f"{len(cat.unconfirmed)} conforme(s) d'après l'outil mais à confirmer par une personne")
+            if cat.undated:
+                reasons.append(f"{len(cat.undated)} sous dérogation sans date de fin")
             cat_explain = (
                 f"En Comité d'Architecture Technique (CAT), le verdict est {cat_verdict} : "
                 f"sur {len(cat_entries)} exigence(s) bloquante(s), {', '.join(reasons)} empêche(nt) "
@@ -309,8 +322,8 @@ def _build_executive_narrative(results: AuditResults, display_project: str) -> s
     nv_pct = summary.not_verifiable_rate * 100.0
     p2 = (
         f"Sur les {applicable} exigence(s) applicable(s) du référentiel, {stats.evaluable} ont pu être évaluées "
-        f"directement sur preuves dans le code source ({stats.compliant} conforme(s), {stats.partially_compliant} "
-        f"partiellement conforme(s) et {stats.non_compliant} non conforme(s)). "
+        f"directement sur preuves dans le code source ({stats.compliant} conforme(s), "
+        f"{partial_text(results.compliance_matrix)} et {stats.non_compliant} non conforme(s)). "
         f"Les {stats.not_verifiable} exigence(s) restante(s) ({nv_pct:.1f} %) sont classées « non vérifiables » : "
         "il ne s'agit pas de défauts du code, mais d'éléments d'exploitation ou de gouvernance situés hors dépôt "
         "(sauvegardes, PRA, politiques d'exploitation, déploiement) à instruire lors de la revue d'équipe."
@@ -347,7 +360,7 @@ def _build_reading_guide_text() -> str:
     return "\n".join(
         [
             "• **Score de maturité (0–100)** : moyenne pondérée des exigences évaluées (Conforme = 100 %, Partiel = 50 %, Non conforme = 0 %), plafonnée à « Moyenne » tant qu'un constat Critique reste ouvert.",
-            "• **Verdict CAT (Comité d'Architecture Technique)** : porte de validation Go / No-Go calculée sur les exigences marquées [CAT] ; une seule exigence bloquante non conforme donne un NO-GO CAT ; une exigence bloquante sans preuve donne « NON STATUABLE CAT » : la preuve reste à fournir.",
+            "• **Verdict CAT (Comité d'Architecture Technique)** : porte de validation Go / No-Go calculée sur les exigences marquées [CAT] ; une seule exigence bloquante non conforme donne un NO-GO CAT ; une exigence bloquante sans preuve donne « NON STATUABLE CAT » : la preuve reste à fournir ; une conformité posée par l'outil et non confirmée, ou une dérogation sans date de fin, donne un GO SOUS RÉSERVE CAT.",
             "• **Non vérifiable ≠ Non conforme** : signale qu'aucune preuve n'existe dans le code source (ex. sauvegardes, PRA, déploiement, SLO) ; ces points sont regroupés dans la section « À instruire ».",
             "• **Priorités P0 à P3 & Quick Wins** : P0 = urgence critique, P1 = consolidation court terme, P2 = industrialisation moyen terme, P3 = amélioration continue. Un Quick Win offre un gain de sécurité ou de fiabilité rapide pour un faible effort.",
         ]
@@ -409,13 +422,12 @@ def _build_pillar_syntheses(results: AuditResults) -> list[tuple[str, str, list[
             or any(req_tags_by_id.get(rid, set()) & tags_set for rid in f.related_requirements)
         ]
         n_ok = sum(1 for c in reqs if c.status == ComplianceStatus.COMPLIANT)
-        n_part = sum(1 for c in reqs if c.status == ComplianceStatus.PARTIALLY_COMPLIANT)
         n_nc = sum(1 for c in reqs if c.status == ComplianceStatus.NON_COMPLIANT)
         n_nv = sum(1 for c in reqs if c.status == ComplianceStatus.NOT_VERIFIABLE)
         n_crit_hi = sum(1 for f in fnds if f.severity in (Severity.CRITICAL, Severity.HIGH))
         summary_txt = (
             f"{intro} Sur ce pilier ({len(reqs)} exigences), on relève {n_ok} conforme(s), "
-            f"{n_part} partiellement conforme(s), {n_nc} non conforme(s) et {n_nv} hors périmètre code. "
+            f"{partial_text(reqs)}, {n_nc} non conforme(s) et {n_nv} hors périmètre code. "
             + (
                 f"{n_crit_hi} constat(s) Critique/Élevé nécessitent une action prioritaire (détail et preuves en Section 8)."
                 if n_crit_hi
@@ -569,7 +581,7 @@ def _build_executive_docx(
                     c.req_id,
                     c.domain,
                     c.requirement,
-                    COMPLIANCE_STATUS_FR[c.status],
+                    compliance_label(c),
                     ", ".join(c.finding_ids) or "-",
                 ]
                 for c in sorted_cat
@@ -850,7 +862,7 @@ def _build_docx(
     doc.add_paragraph(
         "La démarche repose sur une analyse statique en lecture seule vérifiée par preuves verbatim extraites du code source. "
         "Chaque exigence reçoit un statut (Conforme, Partiellement conforme, Non conforme, Non vérifiable ou Non applicable) "
-        "et un niveau de confiance (Haute, Moyenne, Faible). Les points marqués « Non vérifiable » signalent une absence de preuve "
+        "et un niveau de confiance (Haute, Moyenne, Faible). « Indice à vérifier » veut dire que l'outil a relevé un signe d'écart que personne n'a encore confirmé. Les points marqués « Non vérifiable » signalent une absence de preuve "
         "dans le code source (ex. exploitation, sauvegardes, PRA) et non un dysfonctionnement avéré."
     )
     if meta.sampling.is_sampled:
@@ -1004,7 +1016,7 @@ def _build_docx(
             dom_rows.append(
                 [
                     f"{entry.req_id} — {entry.requirement}",
-                    COMPLIANCE_STATUS_FR[entry.status],
+                    compliance_label(entry),
                     f"{entry.justification or 'Voir matrice.'}{auto_note}",
                 ]
             )
@@ -1034,6 +1046,11 @@ def _build_docx(
             ],
             semantic_cols={3},
         )
+        started = [e for e in to_investigate if e.origin == "deterministic" and e.evidence_refs]
+        if started:
+            doc.add_paragraph("Pour certaines, l'analyse a déjà lu une partie des preuves :")
+            for e in started:
+                _add_rich_paragraph(doc, f"**{e.req_id}.** {e.justification.removeprefix('Pré-évaluation déterministe : ')}", style="List Bullet")
         for e in to_investigate:
             if searched := search_sentence(e):
                 _add_rich_paragraph(doc, f"**{e.req_id}.** {searched}")
@@ -1082,7 +1099,7 @@ def _build_docx(
                 f"{c.req_id} [CAT]" if c.gate == "blocking_cat" else c.req_id,
                 c.domain,
                 c.requirement,
-                COMPLIANCE_STATUS_FR[c.status],
+                compliance_label(c),
                 SEVERITY_FR[c.severity],
                 CONFIDENCE_FR[c.confidence],
                 ", ".join(c.finding_ids) or "-",
@@ -1113,7 +1130,7 @@ def _build_docx(
             ["Domaine & Statut", "Criticité & Priorité", "Confiance & Niveau", "Revue humaine"],
             [
                 [
-                    f"{f.domain} · {FINDING_STATUS_FR[f.status]}",
+                    f"{f.domain} · {finding_label(f)}",
                     f"{SEVERITY_FR[f.severity]} · {f.priority.value}",
                     f"{CONFIDENCE_FR[f.confidence]} · {INFO_LEVEL_FR[f.info_level]}",
                     _format_human_review_cell(f.human_review, f.origin),
@@ -1426,7 +1443,7 @@ def _build_markdown_overview(
         f"- **Dépôt :** `{_repository_label(meta.repository)}` (`{meta.branch or '-'}` @ `{(meta.commit or meta.directory_sha256 or '-')[:12]}`)",
         f"- **Date :** {meta.audit_date.isoformat()}",
         f"- **Référentiel :** {meta.referential} (v{meta.referential_version})",
-        f"- **Verdict CAT :** **`{cat_verdict}`** ({len(cat_entries)} bloquante(s) : {len(cat_nc)} NC, {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s))",
+        f"- **Verdict CAT :** **`{cat_verdict}`** ({len(cat_entries)} bloquante(s) : {len(cat_nc)} NC, {len(cat_partial)} partielle(s), {len(cat_nv)} non vérifiable(s){_cat_pending(results)})",
         f"- **Maturité :** `{score_val}` — {score_lbl}{flags_txt} · Non vérifiable : {summary.not_verifiable_rate * 100:.1f} %",
         "",
         "## Synthèse décisionnelle",
@@ -1450,6 +1467,7 @@ def _build_markdown_overview(
             lines.append(f"- {lim}")
         lines.append("")
 
+    hints = sum(map(is_unconfirmed_hint, results.compliance_matrix))
     lines.extend(
         [
             "## Répartition de conformité",
@@ -1457,7 +1475,8 @@ def _build_markdown_overview(
             "| Statut | Nombre | Part |",
             "|---|---:|---:|",
             f"| CONFORME | {stats.compliant} | {_pct(stats.compliant)} |",
-            f"| PARTIELLEMENT CONFORME | {stats.partially_compliant} | {_pct(stats.partially_compliant)} |",
+            f"| {HINT_FR} | {hints} | {_pct(hints)} |",
+            f"| PARTIELLEMENT CONFORME | {stats.partially_compliant - hints} | {_pct(stats.partially_compliant - hints)} |",
             f"| NON CONFORME | {stats.non_compliant} | {_pct(stats.non_compliant)} |",
             f"| NON VÉRIFIABLE | {stats.not_verifiable} | {_pct(stats.not_verifiable)} |",
             f"| NON APPLICABLE | {stats.not_applicable} | {_pct(stats.not_applicable)} |",

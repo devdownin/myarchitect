@@ -72,6 +72,11 @@
           "title": "Trust",
           "type": "string"
         },
+        "since": {
+          "default": "",
+          "title": "Since",
+          "type": "string"
+        },
         "linked_components": {
           "items": {
             "type": "string"
@@ -215,6 +220,25 @@
           ],
           "default": null,
           "title": "Omitted Reason"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
         }
       },
       "required": [
@@ -438,6 +462,13 @@
         "total_sections": {
           "title": "Total Sections",
           "type": "integer"
+        },
+        "uncovered_sections": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Uncovered Sections",
+          "type": "array"
         },
         "qualified_facts_by_status": {
           "additionalProperties": {
@@ -2188,6 +2219,15 @@
           },
           "title": "Evidence Refs",
           "type": "array"
+        },
+        "source": {
+          "default": "dat",
+          "enum": [
+            "dat",
+            "audit"
+          ],
+          "title": "Source",
+          "type": "string"
         }
       },
       "required": [
@@ -2215,7 +2255,9 @@
           "enum": [
             "kubernetes",
             "helm",
-            "compose"
+            "compose",
+            "aspire",
+            "aspire-local"
           ],
           "title": "Platform",
           "type": "string"
@@ -2419,7 +2461,9 @@
           "enum": [
             "kubernetes",
             "helm",
-            "compose"
+            "compose",
+            "aspire",
+            "aspire-local"
           ],
           "title": "Platform",
           "type": "string"
@@ -3031,6 +3075,13 @@
         "$ref": "#/$defs/C4DiagramSpec"
       },
       "title": "C4 Diagrams",
+      "type": "array"
+    },
+    "documented_diagrams": {
+      "items": {
+        "$ref": "#/$defs/C4DiagramSpec"
+      },
+      "title": "Documented Diagrams",
       "type": "array"
     },
     "security": {

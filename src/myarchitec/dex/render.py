@@ -13,7 +13,9 @@ from typing import Any
 
 from myarchitec.common.application_story import Story, render_chapter, story_banner
 from myarchitec.common.code_notes import CodeNote, notes_banner, notes_table
+from myarchitec.common.french import count
 from myarchitec.common.redaction import redact_text
+from myarchitec.dat.system_graph import graph_mermaid, links_between, names_of
 
 from .drafts import DRAFTS_FILENAME, step_parts
 from .inputs import DexInput, ProcedureSheet
@@ -36,6 +38,8 @@ from .standard import (
 
 STATUS = {"brouillon": "Brouillon", "en_revue": "En revue", "valide": "Validé"}
 NONE = "–"
+STORE_PROTOCOLS = {**dict.fromkeys(("PostgreSQL", "MySQL", "SQL Server", "Oracle"), "SQL"), "Redis": "RESP", "MongoDB": "MongoDB", "RabbitMQ": "AMQP",
+                   "Kafka": "Kafka", "Elasticsearch": "HTTP", "Azure Service Bus": "AMQP"}
 
 
 def _cell(value: Any) -> str:
@@ -67,6 +71,19 @@ def _ev(ref: str | None) -> str:
 
 def _yes(value: bool | None) -> str:
     return "" if value is None else "Oui" if value else "Non"
+
+
+def _parameter_value(p: dict[str, Any]) -> str:
+    """Ce que l'exploitant trouvera s'il ne fait rien ; la provenance est déjà dans la colonne d'à côté."""
+    if p["value"]:
+        return f"défaut : `{p['value']}`"
+    if p.get("example"):
+        return f"exemple : `{p['example']}`"
+    if p.get("empty"):
+        return "vide par défaut"
+    if p["origin"] == "manifeste" or p["origin"].startswith("ConfigMap"):
+        return "dans le manifeste" if p["origin"] == "manifeste" else p["origin"]
+    return "à fournir" if p.get("required") else "voir la preuve"
 
 
 def _fr(day: date | None) -> str:
@@ -115,7 +132,7 @@ class _Doc:
     def on_call(self) -> list[str]:
         d, prod = self.d, next((e for e in self.d.environments if e.name.lower() == self.p["production"].lower()), None)
         health = [c["health"] for c in self.comps if c["health"]]
-        health = health or [w["probes"].get("disponibilité") or w["probes"].get("vivacité") for w in self.apps] or [h["path"] for h in self.f["health"]]
+        health = health or [w["probes"].get("disponibilité") or w["probes"].get("vivacité") for w in self.apps] or [h["path"] for h in self.f["health"] if not h.get("development_only")]
         health = [h for h in dict.fromkeys(health) if h]
         names = list(dict.fromkeys(c["name"] for c in self.comps))
         support = "; ".join(f"{c.role} : {c.team}" + (f", {c.channel}" if c.channel else "") for c in d.contacts if c.team)
@@ -125,8 +142,8 @@ class _Doc:
             ("Environnement", prod.name if prod else self.p["production"]),
             ("URL principale", (prod.url if prod else None) or d.identity.url), ("Version en production", prod.version if prod else None),
             ("Hébergement", ", ".join(self.p["hosting_labels"])), ("Hôte / cluster / namespace", ", ".join(where)),
-            ("Composants", ", ".join(names[:12]) + (f" et {len(names) - 12} autres" if len(names) > 12 else "")),
-            ("Health check", _md_list(health[:4]) + (f" et {len(health) - 4} autres" if len(health) > 4 else "")),
+            ("Composants", ", ".join(names[:12]) + (f" et {count(len(names) - 12, 'autre')}" if len(names) > 12 else "")),
+            ("Health check", _md_list(health[:4]) + (f" et {count(len(health) - 4, 'autre')}" if len(health) > 4 else "")),
             ("Dashboard", ", ".join(f"{x.name} : {x.url}" for x in d.monitoring.dashboards if x.url)),
             ("Recherche logs", d.monitoring.logs.search), ("Démarrage", self.ops("OPS-001")), ("Arrêt", self.ops("OPS-002")),
             ("Retour arrière", self.ops("OPS-006")), ("Support N1/N2/N3", support),
@@ -149,7 +166,7 @@ class _Doc:
         out += ["### Rubriques conditionnelles", ""]
         out += _table(["Rubrique", "Condition", "État"], [
             (f"{s['number']}. {s['title']}", s["rule"], "Présente" if s["active"] else "Hébergement inconnu, à préciser"
-             if not p["hosting"] and s["number"] != 17 else "Sans objet") for s in p["sections"]])
+             if not p["hosting_labels"] and s["number"] != 17 else "Sans objet") for s in p["sections"]])
         out += ["Lecture du dossier : une valeur suivie d'une preuve `fichier:ligne` est lue dans le dépôt. Une valeur sans preuve est déclarée "
                 f"par une personne. {MISSING} signale une information attendue avant la production ; « {NONE} » et l'annexe D, les autres informations absentes.", ""]
         out += ["Niveaux d'exigence : **[OBLIGATOIRE]** pour la mise en production, **[RECOMMANDÉ]** sauf justification, **[CONDITIONNEL]** "
@@ -187,26 +204,24 @@ class _Doc:
 
     def flowchart(self) -> str:
         """Composants, bases et brokers reliés sur preuve ; rien si le dépôt ne montre aucun lien."""
-        ids: dict[str, str] = {}
+        graph = self.f["system_graph"]
+        known = {n["name"].casefold(): n["name"] for n in graph["nodes"]}
+        entries: list[tuple[str, str]] = []
         edges: list[tuple[str, str]] = []
 
-        def node(name: str) -> str:
-            return ids.setdefault(name, f"n{len(ids)}")
-
         for w in self.f["workloads"]:
-            edges += [(w["name"], x["target"]) for x in w["depends_on"]]
+            edges += [(known.get(w["name"].casefold(), w["name"]), known.get(x["target"].casefold(), x["target"])) for x in w["depends_on"]]
         for e in self.f["exposures"]:
             if e["external"] and e["targets"]:
-                edges += [(f"Accès externe {e['hosts'][0] if e['hosts'] and e['hosts'][0] != '*' else e['name']}", t) for t in e["targets"]]
+                entries += [(f"Accès externe {e['hosts'][0] if e['hosts'] and e['hosts'][0] != '*' else e['name']}", known.get(t.casefold(), t)) for t in e["targets"]]
         for t in self.f["topics"]:
             edges.append((t["service"], f"topic {t['topic']}") if t["kind"] == "produces" else (f"topic {t['topic']}", t["service"]))
-        edges += [(x["source"], x["target"]) for x in self.f["service_links"]]
-        edges += [(x.source, x.destination) for x in self.d.flows]
-        edges = list(dict.fromkeys(e for e in edges if e[0] != e[1]))
-        if not edges:
+        edges += [(known.get(x.source.casefold(), x.source), known.get(x.destination.casefold(), x.destination)) for x in self.d.flows]
+        # Les topics nommés remplacent le courtier qui les porte.
+        hide = [n for n in names_of(graph, "broker") if "kafka" in n.lower()] if self.f["topics"] else []
+        if not edges and not entries and not graph["links"]:
             return ""
-        links = [f"    {node(a)} --> {node(b)}" for a, b in edges]
-        return "\n".join(["flowchart LR", *(f'    {i}["{re.sub(chr(34), "", n)}"]' for n, i in ids.items()), *links])
+        return graph_mermaid(graph, hide=hide, entries=entries, more=edges)
 
     def architecture(self) -> list[str]:
         i, f = self.d.identity, self.f
@@ -232,16 +247,22 @@ class _Doc:
                                  f"{x['reason']} (déduit)", "", "", _ev(w["evidence"])))
         rows += [(x["source"], x["target"], x["protocol"], "", "Sortant", "appel entre services", "", "", _ev(f"{x['path']}:{x['line']}"))
                  for x in f["service_links"] if (x["source"].casefold(), x["target"].casefold()) not in said]
+        proven = {(x["source"], x["target"]) for x in f["service_links"]}
+        outside = names_of(f["system_graph"], "external_system")
+        rows += [(x["source"], x["target"], x["protocol"], "", "Sortant", "système externe" if x["target"] in outside else "appel entre services", "", "", NONE)
+                 for x in links_between(f["system_graph"], "container", "external_system")
+                 if (x["source"], x["target"]) not in proven and (x["source"].casefold(), x["target"].casefold()) not in said]
         rows += [("Extérieur", ", ".join(e["targets"]) or e["name"], "HTTPS" if e["tls"] else e["kind"], ", ".join(e["ports"]), "Entrant",
                   ", ".join(e["hosts"]) or "accès", "", "", _ev(e["evidence"])) for e in f["exposures"] if e["external"]]
         rows += [(t["service"], t["topic"], "Kafka", "", "Sortant" if t["kind"] == "produces" else "Entrant",
                   "publie" if t["kind"] == "produces" else "consomme" + (f" (groupe {', '.join(t['groups'])})" if t["groups"] else ""), "", "",
                   _ev(t["evidence"])) for t in f["topics"]]
         seen = {(r[0].casefold(), r[1].casefold()) for r in rows}
-        rows += [(self.k["project_name"], x["name"], "", "", "Sortant", "base de données ou cache", "", "", _ev(x["evidence"])) for x in engines(f)
-                 if not any(x["name"].casefold() in b for _a, b in seen)]
-        rows += [(self.k["project_name"], x["name"], "", "", "Sortant", "messagerie", "", "", _ev(x["evidence"])) for x in f["brokers"]
-                 if not f["topics"] and not any(x["name"].casefold() in b for _a, b in seen)]
+        for usage, own, every in (("base de données ou cache", f["service_stores"], engines(f)), ("messagerie", f["service_brokers"], [] if f["topics"] else f["brokers"])):
+            wanted = [x for x in every if not any(x["name"].casefold() in b for _a, b in seen)]
+            for x in wanted:
+                users = [u for u in own if u.get("engine", u["name"]) == x["name"]] or [{"service": self.k["project_name"], **x}]
+                rows += [(u["service"], u["name"], STORE_PROTOCOLS.get(x["name"], ""), "", "Sortant", usage, "", "", _ev(u["evidence"])) for u in users]
         out += ["### 4.4 Dépendances et flux", ""]
         out += _table(["Source", "Destination", "Protocole", "Port", "Sens", "Usage", "Criticité", "Règle firewall", "Preuve"], rows) \
             or [f"Flux : {MISSING}", ""]
@@ -283,7 +304,7 @@ class _Doc:
         state = {"supported": "supportée", "eol": "**fin de support dépassée**", "approaching_eol": "fin de support proche",
                  "legacy_risk": "technologie ancienne", "unknown": "support à vérifier", "commercial": "licence commerciale, à vérifier"}
         commands = {"Java": "`java -version`", ".NET": "`dotnet --list-runtimes`", "Node.js": "`node --version`"}
-        rows = [(v["technology"], f"`{v['version']}`", state.get(v["status"], v["status"]) + (f" ({v['eol_date']})" if v["eol_date"] else ""),
+        rows = [(v["technology"], f"`{v['version']}`" + (f" (aussi {', '.join(dict.fromkeys(v['targets']))})" if v.get("targets") else ""), state.get(v["status"], v["status"]) + (f" ({v['eol_date']})" if v["eol_date"] else ""),
                  commands.get(v["technology"], NONE), _ev(v["evidence_path"])) for v in self.f["versions"] if "$" not in str(v["version"])]
         out = ["### 6.1 Prérequis logiciels", "", *(_table(["Élément", "Version", "Support", "Contrôle", "Preuve"], rows) or [f"Versions : {MISSING}", ""])]
         res = [(w["name"], w["environment"] or "non précisé", w["resources"], w["replicas"] or w["autoscaling"] or "non précisé", ", ".join(w["volumes"]) or NONE,
@@ -310,7 +331,7 @@ class _Doc:
             rows.append((f"`{name}`", tag if named else NONE if digest else "**sans version**", "Image OCI", name.rpartition("/")[0], digest, "", "", _ev(w["evidence"])))
         if not rows:
             commit = (f["source"]["commit"] or "")[:8]
-            rows = [(m["name"], m["version"], "JAR / WAR" if m["runtime"] == "java" else "DLL", "", "", "", commit, _ev(m["evidence"])) for m in f["modules"]]
+            rows = [(m["name"], m["version"], m.get("format") or {"java": "JAR / WAR", "dotnet": "Assemblage .NET"}.get(m["runtime"], ""), "", "", "", commit, _ev(m["evidence"])) for m in f["modules"]]
         out += _table(["Artefact", "Version", "Format", "Dépôt", "Empreinte", "Pipeline", "Commit / tag", "Preuve"], rows) or [f"Artefacts : {MISSING}", ""]
         if f["pipelines"]:
             out += [f"Chaînes de livraison du dépôt : {_md_list([p['path'] for p in f['pipelines']])}.", ""]
@@ -326,7 +347,12 @@ class _Doc:
             ("Durée", dep.duration), ("Critères de succès", dep.success_criteria), ("Critères de retour arrière", dep.rollback_criteria),
             ("Décideur du retour arrière", dep.rollback_decider), ("Procédure", self.ops("OPS-006"))])]
         out += ["### 7.4 Migrations de données", ""]
-        out += [f"{_line(dep.data_migrations)}" if dep.data_migrations else f"Migrations : {MISSING}" if engines(f) else "Aucune base détectée.", ""]
+        for m in f["migrations"]:
+            out.append(f"- {m['tool']} : {count(m['files'], 'fichier', 'fichiers')} dans `{m['folder']}`" if m["tool"] != "Entity Framework Core" else f"- {m['tool']} : migrations dans `{m['folder']}`")
+        if f["startup_migrations"]:
+            out.append(f"- Jouées par l'application à son démarrage ({_md_list(f['startup_migrations'][:3])}) : son compte peut modifier le schéma, et une migration en échec l'empêche de démarrer.")
+        out += [""] if f["migrations"] or f["startup_migrations"] else []
+        out += [f"{_line(dep.data_migrations)}" if dep.data_migrations else f"{'Moment, ordre et retour arrière des migrations' if f['migrations'] else 'Migrations'} : {MISSING}" if engines(f) else "Aucune base détectée.", ""]
         out += _note("revenir à la version applicative précédente n'annule pas une migration de données. Les deux retours arrière se préparent séparément.")
         return out
 
@@ -340,7 +366,7 @@ class _Doc:
             secret = p["sensitive"] or bool(x and x.sensitive)
             ref = vault.get(p["name"])
             value = ((ref.vault_ref if ref else None) or p["origin"] if secret and (ref or p["origin"].startswith("Secret")) else "" if secret
-                     else (x and x.value) or (f"défaut : `{p['value']}`" if p["value"] else "dans le manifeste" if p["origin"] == "manifeste" else p["origin"]))
+                     else (x and x.value) or _parameter_value(p))
             rows.append((f"`{p['name']}`", (x.description if x else None) or p["origin"], _yes(x.required if x and x.required is not None else p.get("required")) or NONE,
                          value, "Oui" if secret else "Non", _yes(x.restart if x else None) or NONE, _ev(p["evidence"])))
         rows += [(f"`{x.name}`", x.description, _yes(x.required) or NONE, x.value, _yes(x.sensitive) or "Non", _yes(x.restart) or NONE, NONE) for x in said.values()]
@@ -371,7 +397,8 @@ class _Doc:
             out += ["### Contrôles de santé et arrêt gracieux déclarés", ""]
             out += _table(["Composant", "Environnement", "Sonde de démarrage", "Sonde de disponibilité", "Sonde de vivacité", "Délai d'arrêt", "preStop", "Preuve"], rows)
         elif self.f["health"]:
-            out += _table(["Point de contrôle", "Preuve"], [(f"`{h['path']}`", _ev(h["evidence"])) for h in self.f["health"]])
+            out += _table(["Point de contrôle", "Servi", "Preuve"], [
+                (f"`{h['path']}`", "**en développement seulement**" if h.get("development_only") else "Oui", _ev(h["evidence"])) for h in self.f["health"]])
         out += _note("un redémarrage ne remplace pas un diagnostic ; pas d'arrêt forcé hors procédure d'urgence.")
         return out + self.reading("Comportement au démarrage, à l'arrêt et en surveillance, lu dans le code", self.notes("operation"))
 
@@ -420,7 +447,7 @@ class _Doc:
             out += ["### 13.1 Ressources", "", *_table(["Ressource", "Composant", "Environnement", "Namespace", "Image", "Réplicas", "Secrets et ConfigMaps", "Preuve"], [
                 (w["kind"], w["name"], w["environment"] or "non précisé", w["namespace"], ", ".join(f"`{i}`" for i in w["images"]),
                  w["autoscaling"] or w["replicas"] or "non précisé", _md_list([*w["secrets"], *w["configs"]]) or NONE, _ev(w["evidence"])) for w in self.f["workloads"]])]
-            out += [f"NetworkPolicy : {len(self.f['network_policies'])} trouvée(s) dans le dépôt." if self.f["network_policies"]
+            out += [f"NetworkPolicy : {count(len(self.f['network_policies']), 'trouvée', 'trouvées')} dans le dépôt." if self.f["network_policies"]
                     else "NetworkPolicy : aucune dans le dépôt.", ""]
         apps = list({w["name"]: w for w in self.apps if w["kind"] in ("Deployment", "Rollout")}.values())
         app = apps[0]["name"] if len(apps) == 1 else "<composant>"
@@ -466,6 +493,23 @@ class _Doc:
         out += ["### 14.3 Tableaux de bord", "", *(_table(["Vue", "Lien"], [(x.name, x.url) for x in m.dashboards]) or [f"Tableaux de bord : {MISSING}", ""])]
         out += ["### 14.4 Logs et traces", "", *_table(["Sujet", "Contenu"], [
             ("Emplacement", m.logs.location), ("Recherche", m.logs.search), ("Rétention", m.logs.retention), ("Format", m.logs.format), ("Traces distribuées", m.traces)])]
+        seen = []
+        for key, label in (("logs", "Journaux structurés"), ("traces", "Traces distribuées")):
+            by: dict[str, list[str]] = {}
+            for a in self.f["observed"]:
+                if a.get(key):
+                    by.setdefault(a[key], []).append(a["service"])
+            if by:
+                refs = list(by)
+                seen.append((label, ", ".join(n for names in by.values() for n in names),
+                             ", ".join(map(_ev, refs[:2])) + (f" et {count(len(refs) - 2, 'autre')}" if len(refs) > 2 else "")))
+        ways: dict[tuple[str, str], list[str]] = {}
+        for a in self.f["observed"]:
+            if a["exposure"].get("ways"):
+                ways.setdefault((", ".join(a["exposure"]["ways"]), next(iter(a["exposure"]["evidence"]), "")), []).append(a["service"])
+        seen += [(f"Métriques, {how}", ", ".join(names), _ev(ref)) for (how, ref), names in ways.items()]
+        if seen:
+            out += ["Ce que le code émet déjà. Où cela arrive, et combien de temps c'est gardé, reste à dire.", "", *_table(["Signal", "Applications", "Preuve"], seen)]
         return out
 
     def continuity(self) -> list[str]:
@@ -642,7 +686,7 @@ class _Doc:
                "La note compte les informations propres à l'application. Les rappels du standard ne rapportent aucun point.", ""]
         out += _table(["Critère", "Pondération", "Éléments présents", "Points", "Manquants"], [
             (g["label"], f"{g['weight']} %", f"{g['done']} sur {g['expected']}", f"{g['points']:.1f}".replace(".", ","),
-             (", ".join(g["missing"][:4]) + (f" et {len(g['missing']) - 4} autres" if len(g["missing"]) > 4 else "")) or NONE) for g in q["grid"]])
+             (", ".join(g["missing"][:4]) + (f" et {count(len(g['missing']) - 4, 'autre')}" if len(g["missing"]) > 4 else "")) or NONE) for g in q["grid"]])
         out += ["### 22.2 Non-conformités bloquantes", "", *([f"- {_line(x)}" for x in q["blocking"]] or ["Aucune."]), ""]
         if q["reserves"]:
             out += ["### 22.3 Réserves et dérogations", "", *(f"- {_line(x)}" for x in q["reserves"]), ""]

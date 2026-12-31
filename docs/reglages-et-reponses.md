@@ -1,6 +1,6 @@
 # Réglages, réponses humaines et synthèse
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
+> Guide d'[Argos Architect](../README.fr.md), de la [suite ARGOS](https://devdownin.github.io/Argos/).
 
 Deux fichiers facultatifs, à la racine du dossier analysé (celle du sous-dossier quand on audite un service d'un monorepo), suffisent pour des documents complets et reproductibles. Argos Architect les lit, il ne les modifie jamais.
 
@@ -18,7 +18,7 @@ myarchitec analyze         # analyse le dossier courant
 
 Le dossier de sortie s'ouvre par des documents courts :
 
-- **`synthese.docx`** : une page avec l'objet de l'application, l'état de l'audit, les trois risques les plus graves et les décisions attendues ;
+- **`synthese.html`** (téléphone) et **`synthese.docx`** (une page) : l'état de l'audit, les cinq problèmes les plus graves avec leur preuve et le correctif proposé, ce qui n'a pas été examiné et les décisions attendues ;
 - **`quoi-de-neuf.docx`** : ce qui a changé depuis le dossier précédent, à partir de la deuxième analyse ;
 - **`questions.docx`** : la liste unique des questions, par destinataire, sans doublon entre le DAA et le DAT.
 
@@ -103,6 +103,7 @@ Une revue, une justification, un risque ou une action ajoutés à l'audit surviv
 | `repository_url`, `forge` | Forge non reconnue automatiquement | déduits d'`origin` |
 | `answers_validity_days` | Durée de validité d'une réponse | `365` |
 | `reading_depth` | Budget de lecture du code par un LLM : `quick`, `standard`, `full` ([détail](lecture-du-code.md#choisir-un-budget-de-lecture)) | `standard` |
+| `ai` | `false` interdit toute mission IA sur ce dépôt ([détail](mission-ia.md)) | autorisée, mais jamais lancée sans demande |
 
 Une option de la ligne de commande l'emporte. Une clé inconnue arrête l'analyse avec un message précis. Ce fichier vient du dépôt analysé : il ne peut ni activer l'exécution d'outils, ni choisir où écrire.
 

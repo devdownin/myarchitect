@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 import re
+import tomllib
 from typing import Any
 import xml.etree.ElementTree as ET
 
@@ -42,6 +43,8 @@ ROOT_PROJECT_MARKERS = (
 SERVICE_CONTAINER_DIRS = ("services", "apps", "packages", "microservices", "modules")
 # Enfants directs qui ne sont pas des applications même avec un manifeste.
 NON_APPLICATION_DIRS = ("docs", "doc", "examples", "example", "samples", "sample")
+# Rôles qu'on ne déploie pas : tests, bibliothèques, et projet qui lance les autres sur le poste (Aspire AppHost).
+NOT_DEPLOYED_ROLES = ("test", "library", "orchestrator")
 TEST_DIRS = ("tests", "test", "e2e", "integration-tests")
 
 
@@ -54,7 +57,7 @@ def _detect_languages(files: list[Path], root: Path) -> list[dict[str, Any]]:
     return [{"name": k, "files": v} for k, v in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
 
 
-def _detect_frameworks_and_infra(files: list[Path], root: Path) -> tuple[list[str], list[str], list[str], bool, bool]:
+def _detect_frameworks_and_infra(files: list[Path], root: Path, nested: Sequence[Path] = ()) -> tuple[list[str], list[str], list[str], bool, bool]:
     frameworks: set[str] = set()
     datastores: set[str] = set()
     brokers: set[str] = set()
@@ -72,6 +75,8 @@ def _detect_frameworks_and_infra(files: list[Path], root: Path) -> tuple[list[st
         "application.yaml",
         "application.properties",
     }
+    if nested:
+        files = [f for f in files if not any(f.is_relative_to(n) for n in nested)]
     for f in files:
         rel = f.relative_to(root).as_posix()
         low_name = f.name.lower()
@@ -139,12 +144,14 @@ def _pom_submodules(pom_path: Path) -> list[str]:
 
 def _sln_projects(sln_path: Path) -> list[str]:
     text = sln_path.read_text(encoding="utf-8", errors="replace")
+    if sln_path.suffix.lower() == ".slnx":  # format XML, celui que crée le SDK .NET 10
+        return [m.replace("\\", "/") for m in re.findall(r'<Project\b[^>]*\bPath="([^"]+\.(?:csproj|fsproj|vbproj))"', text)]
     matches = re.findall(r'Project\([^)]+\)\s*=\s*"[^"]+"\s*,\s*"([^"]+\.(?:csproj|fsproj|vbproj))"', text)
     return [m.replace("\\", "/") for m in matches]
 
 
 def _classify_dotnet_project_role(proj_file: Path) -> str:
-    """Classe un projet .NET (.csproj/.fsproj/.vbproj) en `test`, `service` ou `library`."""
+    """Classe un projet .NET (.csproj/.fsproj/.vbproj) en `test`, `orchestrator`, `service` ou `library`."""
     low_stem = proj_file.stem.lower()
     try:
         text = proj_file.read_text(encoding="utf-8", errors="ignore")[:80_000]
@@ -156,15 +163,24 @@ def _classify_dotnet_project_role(proj_file: Path) -> str:
         or re.search(r"Microsoft\.NET\.Test\.Sdk|xunit|nunit|mstest", text, re.IGNORECASE)
     ):
         return "test"
+    if re.search(r"Aspire\.AppHost\.Sdk|Aspire\.Hosting\.AppHost|<IsAspireHost>\s*true", text, re.IGNORECASE):
+        return "orchestrator"  # lance les autres projets sur le poste ou les publie : ce n'est pas un service
     if (
-        re.search(r"Microsoft\.NET\.Sdk\.(?:Web|Worker)", text, re.IGNORECASE)
-        or re.search(r"<OutputType>\s*(?:Exe|WinExe)\s*</OutputType>", text, re.IGNORECASE)
-        or re.search(r"Microsoft\.AspNetCore", text, re.IGNORECASE)
+        re.search(r"Microsoft\.NET\.Sdk\.(?:Web|Worker|BlazorWebAssembly)\b", text, re.IGNORECASE)
+        or re.search(r"<OutputType[^>]*>\s*(?:Exe|WinExe)\s*</OutputType>", text, re.IGNORECASE)
+        # Une bibliothèque au format SDK peut dépendre d'ASP.NET Core sans être une application.
+        or (re.search(r"Microsoft\.AspNetCore", text, re.IGNORECASE) and not re.search(r"<Project\s[^>]*\bSdk=", text))
         or (proj_file.parent / "Program.cs").is_file()
         or (proj_file.parent / "Startup.cs").is_file()
     ):
         return "service"
     return "library"
+
+
+def _solutions(directory: Path) -> list[Path]:
+    """Solutions .NET d'un dossier ; une solution écrite dans les deux formats n'est lue qu'une fois."""
+    old = sorted(directory.glob("*.sln"))
+    return old + [f for f in sorted(directory.glob("*.slnx")) if f.stem not in {o.stem for o in old}]
 
 
 def _package_workspaces(pkg_path: Path) -> list[str]:
@@ -178,6 +194,30 @@ def _package_workspaces(pkg_path: Path) -> list[str]:
     if isinstance(ws, dict) and isinstance(ws.get("packages"), list):
         return [str(x) for x in ws["packages"]]
     return []
+
+
+def _workspace_dirs(root: Path) -> list[tuple[Path, str, str]]:
+    """Membres d'un espace de travail uv (`[tool.uv.workspace]`) ou npm : dossier, écosystème, manifeste."""
+    found: list[tuple[Path, str, str]] = []
+    pyproject = root / "pyproject.toml"
+    members: list[tuple[str, str, str]] = []
+    if pyproject.is_file():
+        try:
+            tool = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="replace")).get("tool") or {}
+        except tomllib.TOMLDecodeError:
+            tool = {}
+        workspace = (tool.get("uv") or {}).get("workspace") or {}
+        members += [(str(m), "python", "pyproject.toml") for m in workspace.get("members") or []]
+    if (root / "package.json").is_file():
+        members += [(m, "npm", "package.json") for m in _package_workspaces(root / "package.json")]
+    for pattern, eco, manifest in members:
+        clean = pattern.strip("/").removeprefix("./")
+        if not clean or clean.startswith(("!", "..")):
+            continue
+        for directory in sorted(root.glob(clean)):
+            if (directory / manifest).is_file() and directory != root:
+                found.append((directory, eco, manifest))
+    return found
 
 
 def _load_workspace_manifest(path: Path) -> dict[str, Any] | None:
@@ -207,7 +247,7 @@ def _load_workspace_manifest(path: Path) -> dict[str, Any] | None:
 def _has_root_manifest(directory: Path) -> bool:
     if any((directory / m).is_file() for m in ROOT_PROJECT_MARKERS):
         return True
-    if any(directory.glob("*.sln")) or any(directory.glob("*.csproj")):
+    if _solutions(directory) or any(directory.glob("*.csproj")):
         return True
     return False
 
@@ -281,15 +321,18 @@ def _build_app_entry(
     role: str = "application",
     extra_excludes: Sequence[str] = (),
     identity_root: Path | None = None,
+    nested: Sequence[Path] = (),
 ) -> dict[str, Any]:
-    """``identity_root`` borne la recherche de catalog-info.yaml (défaut : ``base_root``).
+    """``nested`` : dossiers des autres applications rangées dans celle-ci, dont les briques ne sont pas les siennes.
+
+    ``identity_root`` borne la recherche de catalog-info.yaml (défaut : ``base_root``).
 
     Un service d'un espace multi-dépôts la borne à sa propre racine : un fichier du dossier parent
     déclarerait l'espace, pas ce service.
     """
     files = list(iter_audit_files(app_root, extra_excludes=extra_excludes))
     langs = _detect_languages(files, app_root)
-    fws, datastores, brokers, has_docker, has_tests = _detect_frameworks_and_infra(files, app_root)
+    fws, datastores, brokers, has_docker, has_tests = _detect_frameworks_and_infra(files, app_root, nested)
     try:
         rel_dir = app_root.resolve().relative_to(base_root.resolve()).as_posix()
         rel_dir = "." if not rel_dir else rel_dir
@@ -341,7 +384,7 @@ def _discover_monorepo_subapps(
         else:
             _add(root.name, root, "maven", "pom.xml", "backend")
 
-    for sln in sorted(root.glob("*.sln")):
+    for sln in _solutions(root):
         projs = _sln_projects(sln)
         if len(projs) >= 2:
             for proj_rel in projs:
@@ -351,6 +394,12 @@ def _discover_monorepo_subapps(
                     _add(pfile.stem, pfile.parent, "dotnet", proj_rel, role)
         elif (root / sln.name).is_file() and root.resolve() not in seen_dirs:
             _add(sln.stem, root, "dotnet", sln.name, "backend")
+
+    # Un espace de travail nomme ses membres ; ceux des dossiers de services sont lus plus bas.
+    for directory, eco, manifest in _workspace_dirs(root):
+        rel = directory.relative_to(root).as_posix()
+        if directory.parent.name not in SERVICE_CONTAINER_DIRS and not is_excluded(rel, extra_excludes):
+            _add(directory.name, directory, eco, f"{rel}/{manifest}", "test" if directory.name.lower() in TEST_DIRS else "app")
 
     root_pkg = root / "package.json"
     if root_pkg.is_file() and not candidates:
@@ -408,8 +457,11 @@ def _discover_monorepo_subapps(
                     _add(child.name, child, eco, f"{rel}/{manifest}", role)
                     break
             else:
-                dotnet = sorted(child.glob("*.sln")) or sorted(child.glob("*.csproj"))
+                dotnet = _solutions(child) or sorted(child.glob("*.csproj"))
                 if dotnet:
+                    # Un dépôt de projets sans solution : le contrat et les tests n'y sont pas des services.
+                    if dotnet[0].suffix == ".csproj" and _classify_dotnet_project_role(dotnet[0]) != "service":
+                        role = _classify_dotnet_project_role(dotnet[0])
                     _add(child.name, child, "dotnet", f"{rel}/{dotnet[0].name}", role)
 
     # 4. Composants déclarés plus bas : un monorepo range ses applications à la profondeur qu'il
@@ -437,6 +489,7 @@ def _discover_monorepo_subapps(
                 manifest_rel=manifest,
                 role=role,
                 extra_excludes=extra_excludes,
+                nested=[c[1] for c in candidates if c[1] != app_dir and c[1].is_relative_to(app_dir)],
             )
         )
     return apps
@@ -513,7 +566,7 @@ def _inspect_single_root(
 
     # Déterminer la topologie (une solution .NET avec 1 seul service déployable + des bibliothèques
     # internes n'est pas un monorepo multi-applications).
-    deployable_apps = [a for a in apps if a.get("role") not in ("test", "library")]
+    deployable_apps = [a for a in apps if a.get("role") not in NOT_DEPLOYED_ROLES]
     if len(deployable_apps) >= 2:
         topology = "monorepo"
     elif descriptor.kind == SourceKind.GIT_REMOTE:

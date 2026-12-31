@@ -29,7 +29,8 @@ from myarchitec.common.models import (
 )
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.visual_theme import CHART_DPI, PRIMARY
-from myarchitec.repo_mcp.architecture import _derive_project_label, build_architecture_map
+from myarchitec.common.workspace import infer_project_name
+from myarchitec.repo_mcp.architecture import build_architecture_map
 from myarchitec.report_mcp.charts import render_remediation_roadmap
 from myarchitec.report_mcp.spec_renderer import validate_and_render_spec_bundle
 
@@ -107,14 +108,14 @@ def test_visual_theme_and_zero_star_glyph_warning(tmp_path: Path) -> None:
     assert glyph_warnings == []
 
 
-def test_derive_project_label_never_exposes_temp_audit_dir() -> None:
+def test_project_name_never_exposes_temp_audit_dir() -> None:
     remote_desc = SourceDescriptor(
         kind=SourceKind.GIT_REMOTE,
         location="https://github.com/devdownin/Kafkaexplorer.git",
         resolved_root="/tmp/myarchitec-xyz/kafkaexplorer-audit-src",
         commit="abcdef1",
     )
-    assert _derive_project_label(remote_desc, {"modules": []}) == "Kafkaexplorer"
+    assert infer_project_name(remote_desc) == "Kafkaexplorer"
 
     temp_local_desc = SourceDescriptor(
         kind=SourceKind.LOCAL_DIR,
@@ -122,7 +123,7 @@ def test_derive_project_label_never_exposes_temp_audit_dir() -> None:
         resolved_root="C:/Temp/orders-audit-src",
         directory_sha256="1234",
     )
-    assert _derive_project_label(temp_local_desc, {"modules": []}) == "orders-platform"
+    assert infer_project_name(temp_local_desc) == "orders-platform"
 
 
 def test_spec_traceability_schema_and_unified_dossier_and_html(tmp_path: Path, capsys) -> None:

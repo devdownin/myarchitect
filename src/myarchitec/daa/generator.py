@@ -19,19 +19,25 @@ from typing import Any
 from myarchitec.common.application_story import Sources, Story, story_sections
 from myarchitec.common.code_notes import DOCUMENT_KINDS, CodeNote, find_note, render_notes, stale_line
 from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.french import JOB_FR, count, settle_plurals
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.table_takeaways import KIND as TAKEAWAY, describe, mark, place, sort_notes
-from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
-from myarchitec.repo_mcp.architecture import build_architecture_map
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, prepare_output_dir, resolve_source
+from myarchitec.repo_mcp.architecture import SIDE_MODULE_RE, build_architecture_map
+from myarchitec.repo_mcp.csharp_events import CONSUMER_KIND, PRODUCER_KIND
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
 from myarchitec.repo_mcp.metrics import extract_metrics
+from myarchitec.repo_mcp.code_tables import code_tables
+from myarchitec.repo_mcp.external_hosts import external_hosts
+from myarchitec.repo_mcp.orm_tables import python_tables
 from myarchitec.repo_mcp.purpose import read_purpose
-from myarchitec.repo_mcp.service_links import extract_service_links
+from myarchitec.repo_mcp.block_links import extract_block_links, named_root
 from myarchitec.repo_mcp.support_table import collect_support_table, support_markdown
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.event_flows import short_event, surface_flows
 from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
@@ -42,8 +48,10 @@ MAX_ROWS = 40
 MAX_NODES = 25
 MAX_FLOWS = 6
 MAX_DIAGRAMS = 6
-_TEST_NODE_RE = re.compile(r"(?:^|[._-])[Tt]ests?(?:$|[._-])|[a-z]Tests?$")
 _ROLE_RE = re.compile(r"(?:Service|Repository|Dao|Store|Client|Gateway|Facade|Manager|Provider|Handler|Adapter|Port|UseCase)(?:Impl)?$")
+_READ_RPC_RE = re.compile(r"(?:Get|List|Find|Read|Search|Watch|Fetch|Query|Check|Count|Stream)(?![a-z])")
+_OUTBOUND_FR = {"http_client": "client HTTP", "cache_client": "client de cache", "kafka_producer": "producteur de messages"}
+_CONSUMER_RE, _PRODUCER_RE = re.compile(r"consum|listen|subscri", re.I), re.compile(r"produc", re.I)
 _SEVERITY = {"high": "élevée", "medium": "moyenne", "low": "faible"}
 
 
@@ -89,17 +97,19 @@ def _components(deps: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
     modules, packages = deps.get("module_graph") or {}, deps.get("package_graph") or {}
 
     def view(graph: dict[str, Any], level: str) -> dict[str, Any]:
-        nodes = [n for n in graph.get("nodes") or [] if not _TEST_NODE_RE.search(n)]
+        nodes = [n for n in graph.get("nodes") or [] if not SIDE_MODULE_RE.search(n)]
         keep = set(nodes)
-        metrics = {m["node"]: m for m in graph.get("metrics") or []}
         edges = [e for e in graph.get("edges") or [] if e["from"] in keep and e["to"] in keep]
         prefix = _common_prefix(nodes) if level == "package" else ""
-        ranked = sorted(nodes, key=lambda n: (-(metrics.get(n, {}).get("fan_in", 0) + metrics.get(n, {}).get("fan_out", 0)), n))
+        # Compté sur les liens montrés : un projet de test ne fait pas d'une application une bibliothèque.
+        pairs = {(e["from"], e["to"]) for e in edges if e["from"] != e["to"]}
+        uses, used = Counter(a for a, _b in pairs), Counter(b for _a, b in pairs)
+        ranked = sorted(nodes, key=lambda n: (-(used[n] + uses[n]), n))
         entities = Counter(e["package"] for e in model["entities"]) if level == "package" else Counter()
         return {
             "level": level, "prefix": prefix.rstrip("."), "total": len(nodes),
-            "nodes": [{"id": n, "label": n.removeprefix(prefix) or n, "used_by": metrics.get(n, {}).get("fan_in", 0),
-                       "uses": metrics.get(n, {}).get("fan_out", 0), "entities": entities.get(n, 0)} for n in ranked],
+            "nodes": [{"id": n, "label": n.removeprefix(prefix) or n, "used_by": used[n], "uses": uses[n],
+                       "entities": entities.get(n, 0)} for n in ranked],
             "edges": edges, "cycles": graph.get("cycles") or [],
         }
 
@@ -112,7 +122,8 @@ def _entities_reached(item: dict[str, Any], model: dict[str, Any]) -> list[str]:
     """Entités atteintes par les appels d'un point d'entrée : l'entité elle-même, ou son dépôt d'accès."""
     names = {e["name"] for e in model["entities"]}
     typed = {r["name"]: r["entity"] for r in model.get("repositories") or []}
-    out = []
+    # Lues par le contexte EF Core dans le corps des méthodes ; les dépôts d'accès s'y ajoutent.
+    out = [n for n in (item.get("details") or {}).get("entities") or [] if n in names]
     for call in (item.get("details") or {}).get("calls") or []:
         owner = call["symbol"].split(".")[0]
         bare = re.sub(r"^I(?=[A-Z])", "", owner)
@@ -120,6 +131,14 @@ def _entities_reached(item: dict[str, Any], model: dict[str, Any]) -> list[str]:
         if hit:
             out.append(hit)
     return out
+
+
+def _writes(item: dict[str, Any]) -> bool:
+    """Le verbe dit l'écriture ; ``ANY`` ne dit rien. Une méthode gRPC n'a que son nom."""
+    method = str((item.get("details") or {}).get("method") or "?").upper()
+    if method == "GRPC":
+        return not _READ_RPC_RE.match(str(item.get("symbol") or "").rpartition(".")[2])
+    return method not in ("GET", "HEAD", "OPTIONS", "ANY", "?")
 
 
 def _domains(http: list[dict[str, Any]], model: dict[str, Any]) -> list[dict[str, Any]]:
@@ -132,10 +151,8 @@ def _domains(http: list[dict[str, Any]], model: dict[str, Any]) -> list[dict[str
         touched: Counter[str] = Counter()
         for it in items:
             touched.update(_entities_reached(it, model))
-        methods = Counter(str((i.get("details") or {}).get("method") or "?").upper() for i in items)
         handlers = sorted({str(i.get("symbol") or "").split(".")[0] for i in items} - {""})
-        out.append({"name": name, "endpoints": len(items), "writes": sum(n for m, n in methods.items() if m not in
-                    ("GET", "HEAD", "OPTIONS", "?")), "handlers": handlers, "entities": [n for n, _c in touched.most_common()],
+        out.append({"name": name, "endpoints": len(items), "writes": sum(_writes(i) for i in items), "handlers": handlers, "entities": [n for n, _c in touched.most_common()],
                     "evidence": _ref(items[0])})
     return sorted(out, key=lambda d: (-d["endpoints"], d["name"]))
 
@@ -196,18 +213,37 @@ def _outbound(arch: dict[str, Any]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _service_links(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> list[dict[str, Any]]:
+def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Les appels entre services, les adresses publiques de la configuration, et les tables déclarées en Python ou créées en JDBC ou ADO.NET : celles que le modèle de données n'a pas lues sont annoncées."""
     source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
-        return extract_service_links(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], extra_excludes)
+        apps = named_root(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], infer_project_name(source, fallback=root.name))
+        return extract_block_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes), external_hosts(root, extra_excludes)
 
 
-def _datastores(arch: dict[str, Any]) -> list[dict[str, Any]]:
+def _system_graph(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> dict[str, Any]:
+    from myarchitec.dat.system_graph import system_graph
+
+    source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
+        graph = system_graph(root, infer_project_name(source, fallback=root.name), extra_excludes)
+    return {key: graph[key] for key in ("style", "nodes", "links")}
+
+
+def _service_flows(source_path: str | Path, ref: str | None, k: dict[str, Any], surfaces: dict[str, Any], extra_excludes: Sequence[str]) -> dict[str, Any]:
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref), extra_excludes=extra_excludes) as root:
+        applications = named_root(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], k["project_name"])
+        return surface_flows(root, surfaces, applications, extra_excludes)
+
+
+def _engines(arch: dict[str, Any], key: str) -> list[dict[str, Any]]:
     """Un moteur cité seulement dans un JSON d'outillage n'est pas une base de l'application."""
     out = []
-    for d in arch.get("datastores") or []:
+    for d in arch.get(key) or []:
         files = [f for f in d["evidence_files"] if not f.endswith(".json") or "appsettings" in f.lower()]
         if files:
+            # Le projet qui s'en sert d'abord ; la liste centrale des versions et le lancement local ensuite.
+            files.sort(key=lambda f: (Path(f).name == "Directory.Packages.props", "AppHost" in f))
             out.append({"name": d["name"], "evidence_files": files})
     return out
 
@@ -227,8 +263,8 @@ def _access(surfaces: dict[str, Any], http: list[dict[str, Any]]) -> dict[str, A
 
 
 # Ensembles de librairie qui mesurent déjà un traitement, selon sa nature.
-_COVERED_BY = {"tâche planifiée": ("Tâches planifiées", "Spring Batch"), "traitement de fond": (), "message": ("Kafka", "RabbitMQ", "JMS"),
-               "appel sortant": ("HTTP sortant", "HTTP", "Clients Feign")}
+_COVERED_BY = {"tâche planifiée": ("Tâches planifiées", "Spring Batch"), "tâche répétée": (), "traitement de fond": (), "message": ("Kafka", "RabbitMQ", "JMS"),
+               "appel sortant": ("HTTP sortant", "HTTP", "Clients Feign"), "accès au cache": ("Cache",)}
 
 
 def _unmetered(k: dict[str, Any]) -> list[dict[str, Any]]:
@@ -237,10 +273,11 @@ def _unmetered(k: dict[str, Any]) -> list[dict[str, Any]]:
     metered = {e["path"] for m in metrics["custom"] for e in m["evidence"]}
     apps = metrics["applications"]
     modules = sorted({x for a in apps for x in a["modules"]}, key=len, reverse=True)
-    nature = {"dotnet_hosted_service": "traitement de fond", "quartz_job": "traitement de fond"}
+    nature = {"dotnet_hosted_service": "traitement de fond", "quartz_job": "traitement de fond", "java_executor": "tâche répétée"}
     found = [(j["name"], nature.get(j["kind"], "tâche planifiée"), j["evidence"]) for j in i["jobs"]]
-    found += [(f"{x['component']} ({x['topic']})", "message", x["evidence"]) for x in i["messages"]]
-    found += [(o["component"], "appel sortant", f"{o['path']}:{o['line']}") for o in i["outbound"]]
+    found += [(str(x["component"]).rpartition(".")[0] or x["component"] if x["kind"] == CONSUMER_KIND else f"{x['component']} ({x['topic']})", "message", x["evidence"]) for x in i["messages"]
+              if x["kind"] != PRODUCER_KIND]
+    found += [(o["component"], "accès au cache" if o["kind"] == "cache_client" else "appel sortant", f"{o['path']}:{o['line']}") for o in i["outbound"]]
     out, seen = [], set()
     for name, kind, evidence in found:
         path = evidence.rpartition(":")[0]
@@ -279,9 +316,12 @@ def _questions(k: dict[str, Any], declared: bool = False) -> list[dict[str, str]
     if high:
         q.append(("donnees.ecarts-schema", f"Les {len(high)} écarts élevés entre le code et les scripts sont-ils connus ?", "Équipe de développement",
                   "Une migration peut manquer, ou un script lu n'être plus utilisé."))
-    if k["data_model"]["entities"]:
+    if k["data_model"]["entities"] or k["tables_unread"]:
         q.append(("donnees.sensibles", "Quelles données sont personnelles ou sensibles, et combien de temps sont-elles conservées ?",
                   "Responsable des données", "Ni la classification ni la rétention ne se lisent dans le modèle."))
+    if any(lim["kind"] == "python_migrations_unread" for lim in k["data_model"]["limits"]):
+        q.append(("donnees.migrations-python", "Les migrations Alembic ou Django produisent-elles le schéma attendu par le code ?", "Équipe de développement",
+                  "Elles ne sont pas rejouées par l'outil : lancer `alembic check` ou `manage.py makemigrations --check` dans la CI."))
     if any(lim["kind"] == "liquibase_unread" for lim in k["data_model"]["limits"]):
         q.append(("donnees.liquibase", "Le schéma produit par Liquibase correspond-il au modèle du code ?", "Équipe de développement",
                   "Les changelogs ne sont pas encore rejoués par l'outil."))
@@ -294,13 +334,22 @@ def _questions(k: dict[str, Any], declared: bool = False) -> list[dict[str, str]
     if absent:
         silent = {a["app"] for a in absent if a["kind"] in ("no_metrics", "no_custom")}
         closed = {a["app"] for a in absent if a["kind"] in ("not_exported", "export_unknown")}
-        said = [f"{len(silent)} application(s) sans métrique spécifique"] * bool(silent) + [
+        said = [f"{count(len(silent), 'application')} sans métrique spécifique"] * bool(silent) + [
             f"{len(closed)} sans collecte lue dans le dépôt"] * bool(closed)
         q.append(("exploitation.metriques", "Quels indicateurs l'exploitation suit-elle, et avec quel outil sont-ils collectés ?", "Exploitation",
                   ", ".join(said) + "."))
     q.append(("architecture.decisions", "Quelles décisions d'architecture ont été prises, et pourquoi ?", "Architecte",
               "Le code montre le résultat d'un choix, jamais sa raison."))
     return [{"id": f"Q-{i:02d}", "topic": t, "question": a, "recipient": b, "why": c} for i, (t, a, b, c) in enumerate(q, 1)]
+
+
+def _own_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """« Composant de règles X, à lire » n'apprend rien quand les règles de ce même fichier sont déjà lues une à une."""
+    def named(r: dict[str, Any]) -> str:
+        return next(iter(re.findall(r"`([\w]+)", str(r["rule"]))), "")
+
+    read = {named(r) for r in rules if r["values"] != "-"}
+    return [r for r in rules if r["values"] != "-" or named(r) not in read]
 
 
 def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_excludes: Sequence[str] = (),
@@ -322,12 +371,13 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
             # Les routes ne regroupent rien (une action par route) : le contrôleur est le meilleur regroupement lu.
             for t in tagged:
                 t["domain"] = _handler(t["item"])
-    messages: dict[tuple[str, str], dict[str, Any]] = {}
+    messages: dict[tuple[Any, ...], dict[str, Any]] = {}
     for ev in surfaces["messaging_and_events"]:
         topic = _topic_of(ev)
         if topic and not is_test_path(ev["path"]):
-            messages.setdefault((topic, ev["kind"]), {"topic": topic, "kind": ev["kind"], "component": ev.get("symbol"),
-                                                      "evidence": _ref(ev)})
+            messages.setdefault((topic, ev["kind"], ev.get("symbol"), ev.get("service")),
+                                {"topic": topic, "kind": ev["kind"], "component": ev.get("symbol"), "service": ev.get("service") or "",
+                                 "evidence": _ref(ev)})
     ranked, _technical = _split_rules([h for h in surfaces["business_rules_hints"] if not is_test_path(h["path"])], [])
     source = spec["source"]
     location = str(source.get("location") or source_path)
@@ -348,21 +398,27 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
                            "handler": t["item"].get("symbol"), "domain": _domain_name(t),
                            "entities": list(dict.fromkeys(_entities_reached(t["item"], model))),
                            "evidence": _ref(t["item"])} for t in tagged],
-            "messages": sorted(messages.values(), key=lambda m: (m["topic"], m["kind"])),
+            "messages": sorted(messages.values(), key=lambda m: (m["topic"], m["kind"], m["evidence"])),
             "jobs": [{"name": j.get("symbol"), "kind": j["kind"], "evidence": _ref(j)}
                      for j in surfaces["scheduled_and_async_jobs"] if not is_test_path(j["path"])],
-            "outbound": _outbound(arch), "datastores": _datastores(arch),
+            "outbound": _outbound(arch), "datastores": _engines(arch, "datastores"), "brokers": _engines(arch, "brokers"),
         },
         "flows": _flows(tagged, model),
-        "rules": [r["row"] for r in ranked],
+        "rules": _own_rules([r["row"] for r in ranked]),
         "state_machines": [r["states"] for r in ranked if r.get("states")],
         "access": _access(surfaces, http),
         "layer_leaks": [x for x in arch.get("layer_leak_signals") or [] if not is_test_path(x["path"])],
     }
-    k["service_links"] = _service_links(source_path, ref, extra_excludes)
+    k["service_links"], k["tables_unread"], k["external_hosts"] = _workspace_facts(source_path, ref, extra_excludes)
+    known = {(e["path"], e["line"]) for e in model["entities"]} | {e["table"].casefold() for e in model["entities"]}
+    k["tables_unread"] = [t for t in k["tables_unread"] if (t["path"], t["line"]) not in known and t["name"].casefold() not in known]
     by_file = {(s["path"], x["target"]) for x in k["service_links"] for s in x["sites"]}
+    caches = [d["name"] for d in k["interfaces"]["datastores"] if re.search(r"redis|memcached|hazelcast", d["name"], re.I)]
     for o in k["interfaces"]["outbound"]:
-        o["targets"] = sorted({t for path, t in by_file if path == o["path"]})
+        o["targets"] = sorted({t for path, t in by_file if path == o["path"]}) or (caches if o["kind"] == "cache_client" and len(caches) == 1 else [])
+    k["system_graph"] = _system_graph(source_path, ref, extra_excludes)
+    k["style"] = k["system_graph"]["style"]
+    k["service_flows"] = _service_flows(source_path, ref, k, surfaces, extra_excludes)
     k["metrics"] = extract_metrics(source_path, ref=ref, extra_excludes=extra_excludes)
     k["metrics"]["unmetered"] = _unmetered(k)
     k["supervision_advice"] = supervision_advice(k)
@@ -399,7 +455,8 @@ SCREEN = Caps(rows=None, long_rows=None, components=None, nodes=60, diagrams=Non
 
 
 def _few(names: Sequence[str], cap: int | None) -> str:
-    """Liste courte ; ce qui est omis est compté."""
+    """Liste courte et sans doublon ; ce qui est omis est compté."""
+    names = list(dict.fromkeys(names))
     left = len(names) - len(names[:cap])
     return ", ".join(names[:cap]) + (f" et {left} autre{'s' if left > 1 else ''}" if left else "")
 
@@ -429,13 +486,50 @@ def _component_diagram(comp: dict[str, Any], cap: int = MAX_NODES) -> str:
     return "\n".join(lines)
 
 
+def _entry_points(k: dict[str, Any]) -> str:
+    """« 46 points d'entrée HTTP et 3 méthodes gRPC » : un appel gRPC n'est pas une route."""
+    grpc = sum(e["method"] == "GRPC" for e in k["interfaces"]["endpoints"])
+    http = len(k["interfaces"]["endpoints"]) - grpc
+    return " et ".join([count(http, "point d'entrée HTTP", "points d'entrée HTTP")] * bool(http or not grpc) + [count(grpc, "méthode gRPC", "méthodes gRPC")] * bool(grpc))
+
+
+def size_line(k: dict[str, Any]) -> str:
+    s, parts = k["data_model"]["summary"], []
+    if k["components"]["total"]:  # sans module ni paquet lu (Python), « 0 composant » serait faux
+        parts.append(count(k["components"]["total"], "composant"))
+    parts.append(_entry_points(k))
+    if s["entities"] or not k["tables_unread"]:
+        parts += [count(s["entities"], "entité"), count(s["relations"], "relation")]
+    if k["tables_unread"]:
+        parts.append(count(len(k["tables_unread"]), "table repérée, sans ses colonnes", "tables repérées, sans leurs colonnes"))
+    return ", ".join(parts)
+
+
+def _component(symbol: Any) -> str:
+    """``WebHooksApi.lambda`` : le traitement n'a pas de nom, le dire vaut mieux que le nommer « lambda »."""
+    owner, _, name = str(symbol).rpartition(".")
+    return f"`{owner}` (fonction anonyme)" if name == "lambda" and owner else f"`{symbol}`"
+
+
+def _exchanges(messages: Sequence[dict[str, Any]], cap: int | None) -> list[list[str]]:
+    """Une ligne par topic ou événement : qui publie, qui reçoit. C'est l'échange qui intéresse, pas chaque classe."""
+    rows: dict[str, dict[str, list[str]]] = {}
+    for m in messages:
+        row = rows.setdefault(m["topic"], {"out": [], "in": [], "other": [], "evidence": []})
+        side = "in" if _CONSUMER_RE.search(m["kind"]) else "out" if _PRODUCER_RE.search(m["kind"]) else "other"
+        who = f"`{m['service']}`" if m["service"] and m["kind"] in (CONSUMER_KIND, PRODUCER_KIND) else f"`{m['component']}`"
+        if side != "other":
+            row[side].append(who)
+        row["evidence"].insert(0 if side == "out" else len(row["evidence"]), f"`{m['evidence']}`")  # qui publie, puis qui reçoit
+    return [[f"`{topic}`", _few(r["out"], cap) or "–", _few(r["in"], cap) or "–", _few(r["evidence"], 3 if cap else None)] for topic, r in rows.items()]
+
+
 def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
-    s, commit = k["data_model"]["summary"], k["source"]["commit"]
+    commit = k["source"]["commit"]
     out = [f"- **Dépôt :** `{k['project_name']}`"
            + (f", branche `{k['source']['branch']}`" if k["source"]["branch"] else "")
            + (f", commit `{commit[:8]}`" if commit else ""),
-           f"- **Taille :** {k['components']['total']} composants, {len(k['interfaces']['endpoints'])} points d'entrée HTTP, "
-           f"{s['entities']} entités, {s['relations']} relations"]
+           f"- **Taille :** {size_line(k)}"]
     said = next((a for a in k.get("answers", []) if a["topic"] == "application.objet"), None)
     if said:
         out.insert(0, f"- **Objet :** {said['answer']} ({said['author']}, {said['date']})")
@@ -459,6 +553,16 @@ def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
+def _calls(k: dict[str, Any]) -> list[dict[str, Any]]:
+    """Les liens entre blocs du graphe commun, avec la ligne qui les prouve quand le code en a une."""
+    read = {(x["source"], x["target"]): x for x in k.get("service_links") or []}
+    if "system_graph" not in k:
+        return list(read.values())
+    from myarchitec.dat.system_graph import links_between
+
+    return [read.get((x["source"], x["target"]), x) for x in links_between(k["system_graph"], "container")]
+
+
 def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     c = k["components"]
     if not c["total"]:
@@ -475,20 +579,21 @@ def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
                   [[f"`{n['label']}`", n["used_by"], n["uses"], *([n["entities"] or "–"] if with_ent else [])]
                    for n in c["nodes"][: caps.components]], c["total"], key="composants")
     if c.get("package_cycles"):
-        out += [f"**{len(c['package_cycles'])} cycle(s) de dépendances entre paquets :**", "",
-                *(f"- {' ↔ '.join(f'`{x}`' for x in cyc)}" for cyc in c["package_cycles"][: caps.rows]), ""]
-    links = k.get("service_links") or []
-    if links:
-        names = list(dict.fromkeys(n for x in links for n in (x["source"], x["target"])))
-        ids = {n: f"s{i}" for i, n in enumerate(names)}
-        out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Le nom de l'hôte est écrit dans le code ou la configuration.", ""]
-        out += _mmd("\n".join(["flowchart LR", *(f'    {i}["{n}"]' for n, i in ids.items()),
-                               *(f"    {ids[x['source']]} --> {ids[x['target']]}" for x in links)]))
+        out += [f"**{count(len(c['package_cycles']), 'cycle')} de dépendances entre paquets.** Les paquets d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
+                *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["package_cycles"][: caps.rows]), ""]
+    if links := _calls(k):
+        from myarchitec.dat.system_graph import graph_mermaid
+
+        called = {n for x in links for n in (x["source"], x["target"])}
+        graph = k.get("system_graph") or {"nodes": [{"name": n, "kind": "container", "technology": ""} for n in dict.fromkeys(n for x in links for n in (x["source"], x["target"]))],
+                                          "links": [{**x, "status": "DECLARED"} for x in links]}
+        out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Chaque appel est lu dans le code, la configuration ou l'orchestration du dépôt.", ""]
+        out += _mmd(graph_mermaid(graph, kinds=("container",), hide=[n["name"] for n in graph["nodes"] if n["name"] not in called]))
         out += _table(["Appelant", "Appelé", "Protocole", "Preuve"],
-                      [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`"] for x in links[: caps.long_rows]], len(links), key="appels")
+                      [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`" if x.get("path") else "–"] for x in links[: caps.long_rows]], len(links), key="appels")
     if c["cycles"]:
-        out += [f"**{len(c['cycles'])} cycle(s) de dépendances :**", "",
-                *(f"- {' → '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
+        out += [f"**{count(len(c['cycles']), 'cycle')} de dépendances.** Les éléments d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
+                *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
         if caps.rows is not None and len(c["cycles"]) > caps.rows:
             out += [f"_{caps.rows} cycles sur {len(c['cycles'])} ; la liste complète est dans `daa-knowledge.json`._", ""]
     return out
@@ -500,9 +605,12 @@ def _render_support(k: dict[str, Any]) -> list[str]:
 
 
 def _render_model(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
-    m = k["data_model"]
+    m, found = k["data_model"], k["tables_unread"]
+    unread = [f"{count(len(found), 'table est déclarée', 'tables sont déclarées')} dans le code ({_few(sorted({t['orm'] for t in found}), None)}). Leurs colonnes et leurs "
+                "relations ne sont pas analysées par l'outil : le diagramme est à établir par l'équipe.", "",
+                *_table(["Table déclarée", "Preuve"], [[f"**{t['name']}**", f"`{t['path']}:{t['line']}`"] for t in found[: caps.long_rows]], len(found))] if found else []
     if not m["entities"]:
-        return []
+        return unread
     out: list[str] = []
     shown = sorted(m["diagrams"], key=lambda d: -d["mermaid"].count("\n"))[: caps.diagrams]
     if len(m["diagrams"]) > len(shown):
@@ -531,39 +639,74 @@ def _render_model(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         n = len(m["mismatches"])
         out += [f"Le modèle a été comparé à {len(read)} schéma(s) lu(s) dans le dépôt ({', '.join('`' + s['id'] + '`' for s in read[:4])}"
                 + ("…" if len(read) > 4 else "") + ") : " + (f"**{n} écart(s)**, détaillés plus bas." if n else "**aucun écart**."), ""]
-    return out
+    return [*out, *unread]
 
 
 def _render_interfaces(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     i, out = k["interfaces"], []
     if i["endpoints"]:
-        out += ["### API HTTP", "", *_table(["Méthode", "Route", "Traitement", "Preuve"],
-                [[e["method"], f"`{e['route']}`", f"`{e['handler']}`", f"`{e['evidence']}`"] for e in
+        out += ["### API HTTP et gRPC" if any(e["method"] == "GRPC" for e in i["endpoints"]) else "### API HTTP", "", *_table(["Méthode", "Route", "Traitement", "Preuve"],
+                [[{"GRPC": "gRPC", "ANY": "toutes"}.get(e["method"], e["method"]), f"`{e['route']}`", _component(e["handler"]), f"`{e['evidence']}`"] for e in
                  sorted(i["endpoints"], key=lambda e: (e["domain"], e["route"], e["method"]))[: caps.long_rows]],
                 len(i["endpoints"]), key="api")]
     if i["messages"]:
-        out += ["### Événements", "", *_table(["Topic", "Rôle", "Composant", "Preuve"],
-                [[f"`{x['topic']}`", x["kind"], f"`{x['component']}`", f"`{x['evidence']}`"] for x in i["messages"][: caps.rows]],
-                len(i["messages"]), key="evenements")]
+        rows = _exchanges(i["messages"], caps.names)
+        dotnet = any(x["kind"] == PRODUCER_KIND or x["kind"] == CONSUMER_KIND for x in i["messages"])
+        note = ["Le nom d'un événement est son type C# ; la file utilisée se lit dans la configuration du bus.", ""] if dotnet else []
+        out += ["### Événements", "", *note, *_table(["Événement" if dotnet else "Topic", "Publié par", "Reçu par", "Preuve"], rows[: caps.rows],
+                len(rows), key="evenements")]
     if i["jobs"]:
         out += ["### Traitements planifiés et de fond", "", *_table(["Traitement", "Type", "Preuve"],
-                [[f"`{j['name']}`", j["kind"], f"`{j['evidence']}`"] for j in i["jobs"][: caps.rows]], len(i["jobs"]), key="traitements")]
+                [[f"`{j['name']}`", JOB_FR.get(j["kind"], j["kind"]), f"`{j['evidence']}`"] for j in i["jobs"][: caps.rows]], len(i["jobs"]), key="traitements")]
     ext = [[d["name"], "base de données", _few([f"`{f}`" for f in d["evidence_files"]], 3 if caps.names else None)] for d in i["datastores"]]
-    ext += [[", ".join(f"`{t}`" for t in o.get("targets") or []) + (" " if o.get("targets") else "") + f"via `{o['component']}`", o["kind"].replace("_", " "), f"`{o['path']}:{o['line']}`"] for o in i["outbound"]]
+    ext += [[d["name"], "messagerie", _few([f"`{f}`" for f in d["evidence_files"]], 3 if caps.names else None)] for d in i.get("brokers") or []]
+    ext += [[f"`{h['host']}`", f"adresse de configuration (`{h['key']}`)", f"`{h['path']}:{h['line']}`"] for h in k.get("external_hosts") or []]
+    ext += [[(", ".join(f"`{t}`" for t in o.get("targets") or []) or "cible non lue") + f", via `{o['component']}`", _OUTBOUND_FR.get(o["kind"], o["kind"].replace("_", " ")),
+             f"`{o['path']}:{o['line']}`"] for o in i["outbound"]]
     if ext:
         out += ["### Systèmes externes", "", *_table(["Système", "Nature", "Preuve"], ext[: caps.rows], len(ext), key="externes")]
     return out
 
 
-def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
-    if not k["flows"]:
+def _render_service_flows(k: dict[str, Any], caps: Caps) -> list[str]:
+    found = k.get("service_flows") or {}
+    flows, untraced = found.get("flows") or [], found.get("untraced") or []
+    if not flows:
         return []
+    shown = flows[: caps.diagrams]
+    out = ["### Flux entre services", "",
+           "Un service publie un événement, un autre y réagit et publie à son tour. Les événements issus d'un même traitement peuvent s'exclure : "
+           "le schéma montre tous les cas."
+           + (f" Les {len(shown)} plus étendus sont ici ; les {len(flows)} sont dans `daa-knowledge.json`." if len(shown) < len(flows) else ""), ""]
+    for f in shown:
+        start = f"**{f['title']}**, dans `{f['service']}` (`{f['evidence']}`), touche {count(len(f['services']) - 1, 'autre service', 'autres services')}."
+        if f.get("also"):
+            start += f" Une partie de cette suite part aussi de {_few([f'`{a}`' for a in f['also']], 4)}."
+        out += [start, "", *_mmd(f["mermaid"])]
+        rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for s in f["steps"]:
+            rows[s["event"]].append(s)
+        # Une ligne par événement ; la preuve de réception est au chapitre des interfaces.
+        out += _table(["Événement", "Publié par", "Reçu par", "Événements qui suivent", "Preuve"],
+                      [[f"`{event}`", f"`{each[0]['from']}`", ", ".join(f"`{s['to']}`" for s in each),
+                        ", ".join(dict.fromkeys(f"`{short_event(e)}`" for s in each for e in s["then"])) or "–", f"`{each[0]['sent']}`"] for event, each in rows.items()])
+    if untraced:
+        out += ["Le déclencheur de ces événements n'a pas été suivi jusqu'à une route ou un traitement : "
+                + _few([f"`{u['event']}` (de `{u['from']}`, `{u['evidence']}`)" for u in untraced], caps.names) + ".", ""]
+    return out
+
+
+def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    between = _render_service_flows(k, caps)
+    if not k["flows"]:
+        return between
     shown = k["flows"][: caps.flows]
-    out = ["Un flux par domaine, celui qui traverse le plus de classes. Les appels sont suivis sur deux niveaux."
+    out = [*between, *(["### Flux dans un service", ""] if between else []), "Un flux par domaine, celui qui traverse le plus de classes. Les appels sont suivis sur deux niveaux."
            + (f" Les {len(shown)} plus étendus sont ici ; les {len(k['flows'])} sont dans `daa-knowledge.json`."
               if len(shown) < len(k["flows"]) else ""), ""]
     for f in shown:
-        out += [f"### {f['domain']} : `{f['title']}`", "", f"Traité par `{f['entry_symbol']}` (`{f['evidence']}`).", "",
+        # Le chemin d'abord : « reset-password : … » serait pris pour un mot de passe et masqué.
+        out += [f"### `{f['title']}` ({f['domain']})", "", f"Traité par `{f['entry_symbol']}` (`{f['evidence']}`).", "",
                 *_mmd(f["mermaid"])]
     return out
 
@@ -611,17 +754,26 @@ def _origin(k: dict[str, Any]) -> str:
     return "lecture statique du code, sans LLM"
 
 
+def _by_class(rules: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Les règles d'un même fichier se lisent ensemble, dans l'ordre du premier rang de chacun."""
+    first: dict[str, int] = {}
+    for n, r in enumerate(rules):
+        first.setdefault(str(r["evidence"]).strip("`").rpartition(":")[0], n)
+    return sorted(rules, key=lambda r: first[str(r["evidence"]).strip("`").rpartition(":")[0]])
+
+
 def _render_rules(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     out: list[str] = []
     notes = _notes(k)
     if k["rules"]:
         out += _table(["Règle lue dans le code", "Valeur", "Preuve"],
-                      [[r["rule"].replace(" (contenu à détailler)", ""), _rule_value(r, notes), f"`{str(r['evidence']).strip('`')}`"] for r in k["rules"][: caps.rows]], len(k["rules"]), key="regles")
+                      [[r["rule"].replace(" (contenu à détailler)", ""), _rule_value(r, notes), f"`{str(r['evidence']).strip('`')}`"] for r in _by_class(k["rules"][: caps.rows])], len(k["rules"]), key="regles")
     a = k["access"]
     if a["components"] or a["guarded_endpoints"]:
         out += ["### Contrôles d'accès", ""]
         if a["guarded_endpoints"]:
-            out += [f"{a['guarded_endpoints']} points d'entrée sur {a['endpoints']} portent un contrôle lisible dans le code.", ""]
+            n = a["guarded_endpoints"]
+            out += [f"{n} point{'s' if n > 1 else ''} d'entrée sur {a['endpoints']} porte{'nt' if n > 1 else ''} un contrôle lisible dans le code.", ""]
         if a["components"]:
             out += _table(["Composant", "Règle", "Rôles", "Preuve"],
                           [[f"`{c['component']}`", c["rule"], ", ".join(map(str, c["roles"])), f"`{c['evidence']}`"]
@@ -639,8 +791,50 @@ def _app_names(names: Sequence[str], total: int, cap: int | None) -> str:
     return "toutes" if len(names) == total else _few(names, cap) or "aucune reconnue"
 
 
+def _health_rows(k: dict[str, Any], short: int | None, names: int | None) -> list[list[Any]]:
+    m = k["metrics"]
+    apps, many = m["applications"], len(m["applications"]) > 1
+    signals = (("Contrôle de santé", "health"), ("Journaux structurés", "logs"), ("Traces distribuées", "traces"))
+    rows = []
+    for title, key in signals:
+        seen_in = [a for a in apps if a["observability"][key]]
+        if key == "health" and not seen_in and (dev := [a for a in apps if a["observability"].get("health_development")]):
+            rows.append([title, "**en développement seulement**", _few([f"`{a['observability']['health_development']}`" for a in dev], short)])
+            continue
+        rows.append([title, (_app_names([a["name"] for a in seen_in], len(apps), names) if many else "oui") if seen_in else "**rien lu**",
+                     _few([f"`{a['observability'][key]}`" for a in seen_in], short) or "–"])
+    for title, key in (("Sondes Kubernetes", "probes"), ("Règles d'alerte", "alerts"), ("Tableaux de bord", "dashboards")):
+        found = m["platform"][key]
+        if key != "probes" or found or m["platform"]["workloads"]:
+            rows.append([title, f"{len(found)} fichier(s)" if found else "**rien lu**", _few([f"`{e}`" for e in found], short) or "–"])
+    return rows
+
+
+def _render_supervision(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    """Une page : ce qui est observé, ce qu'il faut faire d'abord. Le reste est en annexe."""
+    m, advice = k["metrics"], k["supervision_advice"]
+    if not m["applications"]:
+        return []
+    out = [f"**{len(m['custom'])} métrique(s) spécifique(s)** écrite(s) dans le code et **{len(m['packages'])} ensemble(s)** fourni(s) par des librairies. "
+           "Le détail est en annexe.", "",
+           "### Santé, journaux, traces et alertes", "", *_table(["Signal", "Lu dans le dépôt", "Preuve"], _health_rows(k, 2, 3))]
+    if advice["actions"]:
+        out += ["### Recommandations de supervision", "", ADVICE_NOTE, "",
+                *_table(["N°", "Action recommandée", "Pourquoi ici", "Comment"],
+                        [[a["id"], a["action"], a["why"] + (f" (`{a['evidence']}`)" if a["evidence"] else ""), a["how"]] for a in advice["actions"][:5]],
+                        len(advice["actions"]))]
+    if advice["indicators"]:
+        out += [f"Indicateurs à suivre d'abord : {', '.join(i['subject'][:1].lower() + i['subject'][1:] for i in advice['indicators'][:5])}. "
+                "Leurs alertes, les KPI et les métriques métier proposées sont en annexe.", ""]
+    return out
+
+
+ADVICE_NOTE = ("**Ce qui suit est une recommandation d'Argos Architect, pas un état des lieux.** Elle est déduite de ce que fait le code et de ce qui n'y a pas été lu. "
+               "L'équipe et l'exploitation la valident ; les seuils viennent de leurs objectifs de service et de leurs mesures.")
+
+
 def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
-    """Supervision : métriques du code (toutes, sans plafond), ensembles des librairies, exposition et absences."""
+    """Annexe : métriques du code (toutes, sans plafond), ensembles des librairies, exposition et absences."""
     m = k["metrics"]
     apps, custom, packages = m["applications"], m["custom"], m["packages"]
     if not apps:
@@ -695,18 +889,6 @@ def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         if nameless:
             rows.append([f"{len(nameless)} métrique(s) spécifique(s) sur {len(custom)} sans description.", "–", "–"])
         out += _table(["Constat", "Applications", "Preuve"], rows)
-    out += ["### Santé, journaux, traces et alertes", ""]
-    signals = (("Contrôle de santé", "health"), ("Journaux structurés", "logs"), ("Traces distribuées", "traces"))
-    rows = []
-    for title, key in signals:
-        seen_in = [a for a in apps if a["observability"][key]]
-        rows.append([title, (_app_names([a["name"] for a in seen_in], len(apps), caps.names) if many else "oui") if seen_in else "**rien lu**",
-                     _few([f"`{a['observability'][key]}`" for a in seen_in], short) or "–"])
-    for title, key in (("Sondes Kubernetes", "probes"), ("Règles d'alerte", "alerts"), ("Tableaux de bord", "dashboards")):
-        found = m["platform"][key]
-        if key != "probes" or found or m["platform"]["workloads"]:
-            rows.append([title, f"{len(found)} fichier(s)" if found else "**rien lu**", _few([f"`{e}`" for e in found], short) or "–"])
-    out += _table(["Signal", "Lu dans le dépôt", "Preuve"], rows)
     if m["unmetered"]:
         total = len(m["unmetered"])
         out += ["### Traitements sans métrique spécifique", "",
@@ -728,13 +910,7 @@ def _render_supervision_advice(k: dict[str, Any], caps: Caps = PAPER) -> list[st
     def where(names: Sequence[str]) -> list[str]:
         return [_app_names(names, len(apps), 3 if caps.names else None)] if many else []
 
-    out = ["### Recommandations de supervision", "",
-           "**Ce qui suit est une recommandation d'Argos Architect, pas un état des lieux.** Elle est déduite de ce que fait le code et de ce qui n'y a pas été lu. "
-           "L'équipe et l'exploitation la valident ; les seuils viennent de leurs objectifs de service et de leurs mesures.", "", advice["summary"], ""]
-    if advice["actions"]:
-        out += ["### Recommandation : mise en place, dans l'ordre", ""]
-        out += _table(["N°", "Action recommandée", "Pourquoi ici", *(["Applications"] if many else []), "Comment"],
-                      [[a["id"], a["action"], a["why"] + (f" (`{a['evidence']}`)" if a["evidence"] else ""), *where(a["apps"]), a["how"]] for a in advice["actions"]])
+    out = [ADVICE_NOTE, "", advice["summary"], ""]
     if advice["kpis"]:
         out += ["### Recommandation : KPI à suivre", "",
                 "Un KPI se compare à un objectif et se lit sur la durée ; un indicateur, plus bas, sert à alerter. "
@@ -751,7 +927,7 @@ def _render_supervision_advice(k: dict[str, Any], caps: Caps = PAPER) -> list[st
                 "Les noms sont des propositions, formées sur les routes et les traitements du code. Une étiquette `resultat` (`succes`, `refus`, `erreur`) évite un nom par cas ; "
                 "un identifiant de client ou de commande n'a pas sa place dans une étiquette.", ""]
         out += _table(["Métrique proposée", "Type", "Ce qu'elle dirait", "Où la poser"],
-                      [[f"`{b['name']}`", b["type"], b["question"], f"`{b['component']}` (`{b['evidence']}`)"] for b in rows], len(advice["business"]))
+                      [[f"`{b['name']}`", b["type"], b["question"], f"{_component(b['component'])} (`{b['evidence']}`)"] for b in rows], len(advice["business"]))
     return out
 
 
@@ -790,7 +966,15 @@ def _render_answers(answers: list[dict[str, Any]]) -> list[str]:
                      for a in answers])]
 
 
+SUPERVISION_ANNEX = "Annexe : supervision en détail"
+
+
 def _sections(k: dict[str, Any], caps: Caps) -> list[tuple[str, list[str]]]:
+    # Accordé ici : la phrase à retenir d'un tableau se rattache au texte tel qu'il est imprimé.
+    return [(title, [settle_plurals(line) for line in body]) for title, body in _bodies(k, caps)]
+
+
+def _bodies(k: dict[str, Any], caps: Caps) -> list[tuple[str, list[str]]]:
     return [
         ("Périmètre et domaines", _scope(k, caps)),
         ("Composants et dépendances", _render_components(k, caps)),
@@ -800,13 +984,14 @@ def _sections(k: dict[str, Any], caps: Caps) -> list[tuple[str, list[str]]]:
         ("Flux principaux", _render_flows(k, caps)),
         ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
         ("Lecture du code par un LLM", _render_reading(k)),
-        ("Supervision applicative", [*_render_metrics(k, caps), *_render_supervision_advice(k, caps)]),
+        ("Supervision applicative", _render_supervision(k, caps)),
         ("Écarts et dettes", _render_gaps(k, caps)),
         ("Réponses apportées", _render_answers(k.get("answers", []))),
         ("Questions ouvertes", ["Le code ne répond pas à ces questions. Chacune a un destinataire.", "",
                                *_table(["N°", "Question", "À poser à", "Pourquoi"],
                                        [[q["id"], q["question"], q["recipient"], q["why"]] for q in k["questions"]])]
          if k["questions"] else []),
+        (SUPERVISION_ANNEX, [*_render_metrics(k, caps), *_render_supervision_advice(k, caps)]),
     ]
 
 

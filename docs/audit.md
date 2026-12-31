@@ -1,6 +1,6 @@
 # Processus d'audit d'architecture logicielle assisté par IA
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
+> Guide d'[Argos Architect](../README.fr.md), de la [suite ARGOS](https://devdownin.github.io/Argos/).
 
 **Version :** 1.0\
 **Date :** 6 décembre 2026\
@@ -114,6 +114,11 @@ Les statuts d'exigence sont strictement définis :
   Partiellement conforme              Une partie de l'exigence est
                                       satisfaite, mais un écart ou une
                                       limite subsiste.
+
+  Indice à vérifier                   L'outil a relevé un signe d'écart
+                                      que personne n'a encore confirmé
+                                      (`partially_compliant` d'origine
+                                      `deterministic`).
 
   Non conforme                        Une preuve démontre un écart à
                                       l'exigence.
@@ -1077,6 +1082,7 @@ vérifiées.
 Afficher le nombre et le pourcentage d'exigences par statut :
 
 -   conformes ;
+-   avec un indice à vérifier ;
 -   partiellement conformes ;
 -   non conformes ;
 -   non vérifiables ;

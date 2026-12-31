@@ -33,6 +33,7 @@ from myarchitec.common.models import (
 )
 
 from .examination import still_valid
+from .pre_evaluation import CONFORMITY_OUT, REVIEWED_OUT
 
 INITIAL_NAME = "audit-results.initial.json"
 _EDITED = ("status", "confidence", "justification", "evidence_refs", "severity", "human_review")
@@ -142,6 +143,13 @@ def carry_previous(out: Path, project_slug: str, matrix: list[ComplianceEntry], 
     for entry in matrix:
         prev = previous.get(entry.req_id)
         if prev is None or declared.get(entry.req_id) == prev or not (prev.get("origin") in ("auditor", "human") or _changed(prev, first_r.get(entry.req_id), _EDITED)):
+            out_m.append(entry)
+            continue
+        if prev.get("origin") == "deterministic" and str(prev.get("justification")).startswith((REVIEWED_OUT, CONFORMITY_OUT)):
+            # Effet recalculé après la reprise des revues : le figer cacherait un nouveau constat sur la même exigence.
+            if _touched(prev.get("human_review")):
+                entry = entry.model_copy(update={"human_review": HumanReview.model_validate(prev["human_review"])})
+                taken += 1
             out_m.append(entry)
             continue
         data = entry.model_dump(mode="json")

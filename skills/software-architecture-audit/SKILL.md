@@ -61,10 +61,11 @@ Interdit : inventer un fichier, une ligne, une dépendance, une métrique, une s
 | **Revue humaine** | `pending` · `validated` · `contested` · `waived` | `À valider` · `Validé` · `Contesté` · `Dérogation accordée` |
 
 Règles strictes :
+- `partially_compliant` posé par l'outil et pas encore relu s'affiche `INDICE À VÉRIFIER` : ce n'est pas un écart établi.
 - L'absence de preuve n'est jamais `compliant`.
 - `not_verifiable` et `not_applicable` exigent une `justification` écrite non vide.
 - `non_compliant` et `partially_compliant` dans `compliance_matrix` référencent au moins 1 `finding_id`.
-- `waived` exige un `waiver_reason` explicite.
+- `waived` exige un `waiver_reason` explicite et une date de fin `waiver_expires_at` : sans elle, une exigence bloquante laisse le verdict sous réserve ; une fois la date passée, l'exigence compte de nouveau.
 
 ### 2.4 Grille de calibrage de la criticité
 | Niveau | Critère |
@@ -91,7 +92,7 @@ Correspondance indicative priorité ↔ criticité : `critical`→`P0`, `high`�
 
 ### 2.6 Gouvernance des verdicts (règles bloquantes)
 Calculés par `common/governance.py` et `common/labels.py`, jamais à la main :
-- **Porte CAT** (exigences `gate="blocking_cat"`) : `NO-GO CAT` si au moins une est `non_compliant` ; sinon `NON STATUABLE CAT` si au moins une est `not_verifiable` ; sinon `GO SOUS RÉSERVE CAT` si au moins une est `partially_compliant` ; sinon `GO CAT`.
+- **Porte CAT** (exigences `gate="blocking_cat"`) : `NO-GO CAT` si au moins une est `non_compliant` ; sinon `NON STATUABLE CAT` si au moins une est `not_verifiable` ; sinon `GO SOUS RÉSERVE CAT` si au moins une est `partially_compliant`, conforme d'après l'outil sans confirmation humaine (`origin=deterministic`, revue `pending`) ou sous dérogation sans date de fin ; sinon `GO CAT`.
 - **Score** : affiché `N/S` (non significatif) si moins de 60 % des exigences applicables sont évaluées ; indicatif (`is_indicative`) si `not_verifiable_rate > 25 %`.
 - Interdit : passer une exigence de `not_verifiable` à `compliant` ou `not_applicable` pour débloquer la porte CAT ou rendre le score significatif ; annoncer « GO » quand le verdict est `NON STATUABLE CAT` ; citer un score chiffré quand il est `N/S`.
 - `NON STATUABLE CAT` est un résultat légitime : le restituer avec la liste des exigences bloquantes non vérifiables et la preuve qui manque pour chacune.
@@ -100,6 +101,7 @@ Calculés par `common/governance.py` et `common/labels.py`, jamais à la main :
 - Les constats `F-AUTO-*` et statuts `origin="deterministic"` sont des **indices**. Aucun ne figure dans la clôture comme constat établi tant qu'il n'a pas été relu (`read_source_slice`), confirmé (`upsert_finding` / `set_compliance_status`, qui passent l'origine à `auditor`), requalifié ou contesté.
 - Les exigences initialisées par `bootstrap_audit` à `not_verifiable` (« en attente d'évaluation par l'auditeur ») doivent être instruites une à une ; `get_review_queue` liste ce qui reste.
 - Un audit dont `validate_audit_results` signale encore des éléments déterministes non revus est livré avec la mention **« pré-audit non instruit »**.
+- Un « conforme » automatique cite une preuve par critère (`evidence_refs`). Le relire comme un indice : un critère prouvé peut manquer un cas que le code cache. Une exigence non vérifiable dit ce qui est déjà prouvé et ce qui manque : partir de là.
 
 ### 2.8 Données sensibles
 - Tout secret détecté est **masqué** (`AKIA****…`, 4 premiers caractères max, ou `[REDACTED_PRIVATE_KEY]`) dans `audit-results.json`, `evidence/`, `.docx` et `.md`.
@@ -170,7 +172,7 @@ Adapter au contexte (pas de règles microservices sur un CRUD simple) :
 - Ne jamais citer une CVE sans sortie `trivy` / `osv-scanner` / SARIF archivée dans `evidence/tools/`.
 
 #### Phase 6 — Conformité et preuves
-- **Instruire dans l'ordre du plan** : répéter `get_audit_plan(audit_results_path=..., source_path=...)`. Constat : lire `read`, chercher avec `search_code` ce qui répond à `look_for_the_opposite`, puis `record_examination` (`confirmed`, `nuanced`, `refuted`) avec l'effet et la correction **dans ce code**. Exigence : preuve trouvée → `set_compliance_status` ; rien après une vraie recherche → `record_examination` `nothing_found`. Technique que l'application n'emploie pas (messagerie, batch…) → `not_applicable`, avec des `counter_terms` qui la révéleraient. Un avis ne change ni score ni verdict et reste à valider par une personne.
+- **Instruire dans l'ordre du plan** : répéter `get_audit_plan(audit_results_path=..., source_path=...)`. Constat : lire `read`, chercher avec `search_code` et `find_callers` ce qui répond à `look_for_the_opposite`, puis `record_examination` (`confirmed`, `nuanced`, `refuted`) avec l'effet et la correction **dans ce code**. Exigence : preuve trouvée → `set_compliance_status`, ou, pour laisser une personne confirmer, `record_examination` `evidence_found` avec `proposed_status` (`compliant` demande au moins deux `counter_terms` et `counter`) ; rien après une vraie recherche → `record_examination` `nothing_found`. Technique que l'application n'emploie pas (messagerie, batch…) → `not_applicable`, avec des `counter_terms` qui la révéleraient. Un avis ne change ni score ni verdict et reste à valider par une personne.
 - **Pré-évaluation déterministe** : `bootstrap_audit` (par défaut `pre_evaluate=True`) crée des constats candidats `F-AUTO-*` et des statuts provisoires marqués `origin="deterministic"` (confiance `low`/`medium`, revue `pending`). Les traiter comme des indices : confirmer en relisant le code (`upsert_finding` / `set_compliance_status` repassent l'origine à `auditor`), requalifier, ou contester les faux positifs. `validate_audit_results` signale ceux qui restent non revus.
 - Enregistrer les preuves via `record_audit_evidence` (vérification réelle des lignes et masquage automatique).
 - **Passe de contre-vérification (« avocat du diable »)** : avant de figer un constat `critical` ou `high`, croiser systématiquement avec `analyze_context_signals` pour vérifier qu'aucun mécanisme transverse global (`@ControllerAdvice`, `SecurityFilterChain`, middleware ASP.NET, Polly/Resilience4j) ni aucune ADR acceptée ne couvre ou ne justifie le choix observé.

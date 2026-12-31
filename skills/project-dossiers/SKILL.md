@@ -12,7 +12,7 @@ description: Produit les dossiers d'un projet déjà codé - architecture applic
 ## Procédure
 1. Si aucun audit n'existe dans `output_dir`, appeler `run_pre_audit(source_path=..., output_dir=...)`.
 2. Comprendre le code avant de générer :
-   - `get_reading_plan(source_path=..., output_dir=...)` donne les lignes à lire ; `read_source_slice` les lit, `search_code` suit un appel.
+   - `get_reading_plan(source_path=..., output_dir=...)` donne les lignes à lire ; `read_source_slice` les lit, `find_callers` suit un appel.
    - `record_code_notes(source_path=..., output_dir=..., notes=[...], reader="<modèle>")` : `quote` se copie mot pour mot ; corriger un refus ; reporter `to_cover` dans `covers`.
    - DEX : une note `procedure` (`covers: ["OPS-001"]`) ou `incident` (`covers: ["base"]`) donne un brouillon tiré des manifestes, `<à préciser>` là où ils se taisent. Une personne l'adopte, jamais l'agent.
    - DAT : ses chapitres viennent des notes ; champs selon `what_to_explain`.

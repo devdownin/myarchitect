@@ -12,7 +12,7 @@ from docx.shared import Pt
 
 from myarchitec.daa.blocks import split_cells
 from myarchitec.daa.docx import PAGE_CM, breakable, column_widths
-from myarchitec.daa.figures import render_split
+from myarchitec.daa.figures import render_overview, render_split
 from myarchitec.report_mcp.docx_theme import (
     add_callout_box,
     add_cover_page,
@@ -107,12 +107,24 @@ def _relations(spec: C4DiagramSpec) -> list[str]:
     for r in spec.relations:
         kind = r.label + (f" ({r.protocol})" if r.protocol else "") + f", {STATUS_FR[r.status]}"
         kinds[kind][names.get(r.source_id, r.source_id)].append(names.get(r.target_id, r.target_id))
-    return [f"**{kind}** : " + " ; ".join(f"{a} → {', '.join(dict.fromkeys(b))}" for a, b in by.items()) for kind, by in kinds.items()]
+    out = []
+    for kind, by in kinds.items():
+        users: dict[str, list[str]] = defaultdict(list)
+        for a, targets in by.items():
+            for b in dict.fromkeys(targets):
+                users[b].append(a)
+        # Le côté qui compte le moins de noms ouvre la phrase : cinq services vers une base font une ligne, pas cinq.
+        said = [f"{', '.join(a)} → {b}" for b, a in users.items()] if len(users) < len(by) else [f"{a} → {', '.join(dict.fromkeys(b))}" for a, b in by.items()]
+        out.append(f"**{kind}** : " + " ; ".join(said))
+    return out
 
 
 def _figures(spec: C4DiagramSpec, folder: Path, prefix: str, landscape: bool) -> list[Any]:
     nodes, edges, legend = c4_drawing(spec)
-    return render_split(nodes, edges, folder, prefix, landscape=landscape, max_edges=40, legend=legend)
+    parts = render_split(nodes, edges, folder, prefix, landscape=landscape, max_edges=40, legend=legend)
+    # Partagé en plusieurs figures, le schéma garde d'abord une page qui montre tout.
+    whole = render_overview(nodes, edges, folder / f"{prefix}-00.png", landscape=landscape, legend=legend) if len(parts) > 1 else None
+    return [whole, *parts] if whole else parts
 
 
 def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir: Path) -> dict[str, Any]:
@@ -128,7 +140,7 @@ def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir:
         meta.append(["Version analysée", f"`{git.commit_sha[:8]}`" + (f" (branche `{git.branch}`)" if git.branch else "")])
     if model.completeness:
         meta.append(["État de complétude", _in_french(f"`{getattr(model.completeness.status, 'value', model.completeness.status)}`")])
-    meta += [["Instantané", f"`{model.snapshot_hash}`"], ["Questions ouvertes", str(len(model.open_questions))]]
+    meta += [["Instantané", f"`{model.snapshot_hash[:19]}`"], ["Questions ouvertes", str(len(model.open_questions))]]
     add_cover_page(doc, doc_title=DOC_TITLE, project_name=model.component_name, meta_rows=meta)
 
     blocks = [(kind, body if kind in ("mermaid", "code") else ([_in_french(c) for c in body[0]], [[_in_french(c) for c in r] for r in body[1]])
@@ -136,7 +148,7 @@ def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir:
     folder = output_dir / "figures"
     for old in folder.glob("dat-*.png"):
         old.unlink()
-    specs = {d.mermaid_code.strip(): d for d in model.c4_diagrams if d.elements}
+    specs = {d.mermaid_code.strip(): d for d in (*model.c4_diagrams, *model.documented_diagrams) if d.elements}
     number, title, legend_done = 0, "", False
     for k, (kind, body) in enumerate(blocks):
         if kind == "h0":
@@ -155,8 +167,10 @@ def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir:
                 continue
             # Dans le sens de la page : un titre n'est jamais séparé de sa figure par un changement d'orientation.
             figs = _figures(spec, folder, f"dat-{k:03d}", is_landscape_active(doc))
-            for i, fig in enumerate(figs):
-                caption = spec.title + (f" ({i + 1}/{len(figs)})" if len(figs) > 1 else "")
+            whole = figs[0].path.stem.endswith("-00") if figs else False
+            for i, fig in enumerate(figs, 0 if whole else 1):
+                parts = len(figs) - whole
+                caption = spec.title + (", vue d'ensemble" if not i else f", détail {i}/{parts}" if whole else f" ({i}/{parts})" if parts > 1 else "")
                 number = add_figures(doc, [fig], caption, "" if legend_done else LEGEND, number)
                 legend_done = True
             for line in _relations(spec) if spec.level != "deployment" else []:

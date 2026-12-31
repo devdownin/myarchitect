@@ -1,6 +1,6 @@
 # Guide pédagogique — Parcours d'utilisation Argos Architect en 6 étapes
 
-> Fait partie de la [suite Argos](https://devdownin.github.io/Argos/) : [Argos Portal](https://github.com/devdownin/Argos) · [Argos Explorer](https://github.com/devdownin/Kafkaexplorer) · [Argos Supervisor](https://github.com/devdownin/Kex-anHarness) · **Argos Architect** · [Argos RAG](https://github.com/devdownin/SpectraLLM)
+> Guide d'[Argos Architect](../README.fr.md), de la [suite ARGOS](https://devdownin.github.io/Argos/).
 
 > **Objectif de ce guide :** vous donner un ordre clair, logique et reproductible pour enchaîner la découverte de spécifications, la documentation d'architecture (Auto-DAT arc42), l'audit de conformité, la validation croisée, le contrôle continu sur Pull Request et la cartographie multi-dépôts.
 
@@ -78,7 +78,7 @@ flowchart TD
   ```
 - **Dossier d'architecture applicative :** `myarchitec daa ./mon-projet --out ./audit-output/daa` produit le DAA (Word, HTML, Markdown, JSON) : composants, modèle de données, versions et fins de support, interfaces, flux, métriques. Voir [`architecture-applicative.md`](./architecture-applicative.md).
 - **Dossier d'exploitation :** `myarchitec dex ./mon-projet --out ./audit-output/dex` produit le DEX (HTML, Word, Markdown, JSON). Complétez ensuite `myarchitec.dex.yml` : voir [`dossier-exploitation.md`](./dossier-exploitation.md).
-- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
+- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `get_architecture_choices`, `decide_architecture_choice`, `compare_dat`.
 - **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.docx` (même contenu, diagrammes en images), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
 - **Guide détaillé :** [`dat-engine.md`](./dat-engine.md).
 
@@ -126,7 +126,7 @@ flowchart TD
   myarchitec ui --reports-dir ./audit-output --open
   ```
 - **Outils MCP équivalents (`--toolsets audit,specs,dat`) :** `build_architecture_graph`, `validate_dossier_consistency`, `build_project_dossier`, `get_component_context`.
-- **À lire d'abord :** `synthese.docx` (une page), `quoi-de-neuf.docx` (ce qui a changé depuis le dossier précédent) et `questions.docx`. Répondez dans le Studio, onglet « Questions et réponses », ou dans `myarchitec.answers.yml` : voir [`reglages-et-reponses.md`](./reglages-et-reponses.md).
+- **À lire d'abord :** `synthese.html` (lisible sur téléphone) ou `synthese.docx` (une page) : cinq problèmes, leur preuve, le correctif et ce qui n'a pas été examiné, `quoi-de-neuf.docx` (ce qui a changé depuis le dossier précédent) et `questions.docx`. Répondez dans le Studio, onglet « Questions et réponses », ou dans `myarchitec.answers.yml` : voir [`reglages-et-reponses.md`](./reglages-et-reponses.md).
 - **Livrables produits :** `myarchitec-graph.json`, `dossier-index.md`, `audit-executive-<projet>-<date>.docx`, `audit-dashboard.html` à onglets unifiés (Audit + Spécifications + DAT).
 
 ---
@@ -213,7 +213,7 @@ flowchart TD
 
 ### Statuts de conformité (Audit)
 - **`compliant` (Conforme)** : des preuves vérifiées démontrent le respect de l'exigence.
-- **`partially_compliant` (Partiellement conforme)** : respect partiel avec constat(s) lié(s).
+- **`partially_compliant` (Partiellement conforme)** : respect partiel avec constat(s) lié(s). Posé par l'outil et pas encore relu, il s'affiche « Indice à vérifier ».
 - **`non_compliant` (Non conforme)** : écart avéré prouvé par au moins un constat vérifié.
 - **`not_verifiable` (Non vérifiable)** : information absente ou outil non exécuté — **l'absence de preuve n'est jamais assimilée à une conformité**.
 - **`not_applicable` (Non applicable)** : hors périmètre, avec justification écrite obligatoire.

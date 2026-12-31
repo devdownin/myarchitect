@@ -253,6 +253,8 @@ class C4DiagramSpec(DatBaseModel):
     syntax_valid: bool = True
     syntax_errors: list[str] = Field(default_factory=list)
     omitted_reason: str | None = None
+    notes: list[str] = Field(default_factory=list)  # ce que le schéma ne montre pas ou montre sous réserve
+    source: str | None = None  # `fichier:ligne` d'un schéma écrit par l'équipe
 
 
 class RuntimeLink(DatBaseModel):
@@ -266,7 +268,7 @@ class RuntimeWorkload(DatBaseModel):
 
     name: str
     kind: str
-    platform: Literal["kubernetes", "helm", "compose"]
+    platform: Literal["kubernetes", "helm", "compose", "aspire", "aspire-local"]
     environment: str | None = None
     namespace: str | None = None
     role: Literal["application", "database", "broker", "platform"] = "application"
@@ -289,7 +291,7 @@ class RuntimeWorkload(DatBaseModel):
 class RuntimeExposure(DatBaseModel):
     name: str
     kind: str
-    platform: Literal["kubernetes", "helm", "compose"]
+    platform: Literal["kubernetes", "helm", "compose", "aspire", "aspire-local"]
     environment: str | None = None
     namespace: str | None = None
     hosts: list[str] = Field(default_factory=list)
@@ -491,6 +493,7 @@ class AdrEntry(DatBaseModel):
     consequences: str = ""
     considered_options: list[str] = Field(default_factory=list)
     trust: str = ""  # renseigné quand la proposition vient d'une lecture du code par un LLM
+    since: str = ""  # premier commit connu des lignes qui portent la décision
     linked_components: list[str] = Field(default_factory=list)
     linked_findings: list[str] = Field(default_factory=list)
     linked_requirements: list[str] = Field(default_factory=list)
@@ -527,6 +530,7 @@ class RiskItemDat(DatBaseModel):
     recommendation: str
     qualification: FactQualification = FactQualification.INFERRED
     evidence_refs: list[str] = Field(default_factory=list)
+    source: Literal["dat", "audit"] = "dat"  # « audit » : même identifiant, même criticité que dans le rapport d'audit
 
 
 class GlossaryEntry(DatBaseModel):
@@ -538,6 +542,7 @@ class CompletenessAssessment(DatBaseModel):
     status: CompletenessStatus
     covered_sections: int
     total_sections: int
+    uncovered_sections: list[str] = Field(default_factory=list)
     qualified_facts_by_status: dict[str, int] = Field(default_factory=dict)
     missing_items: list[str] = Field(default_factory=list)
     conflicts_count: int = 0
@@ -609,6 +614,7 @@ class ArchitectureKnowledgeModel(DatBaseModel):
     dynamics: list[FlowScenario] = Field(default_factory=list)
     external_systems: list[ExternalSystem] = Field(default_factory=list)
     c4_diagrams: list[C4DiagramSpec] = Field(default_factory=list)
+    documented_diagrams: list[C4DiagramSpec] = Field(default_factory=list)
     security: SecurityPosture = Field(default_factory=SecurityPosture)
     kafka_clients: KafkaClientsPosture | None = None
     quality_dex: QualityDexPosture = Field(default_factory=QualityDexPosture)

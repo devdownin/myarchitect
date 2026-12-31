@@ -21,6 +21,7 @@ from myarchitec.common.mcp_transport import (
     register_health_route,
     run_mcp_server,
 )
+from myarchitec.common.compact_results import compact_tool_results
 from myarchitec.common.tool_errors import explain_tool_failures
 
 from .bootstrap import bootstrap_audit_workspace
@@ -28,6 +29,7 @@ from .compare import compare_audit_results
 from .cross_validator import validate_dossier_consistency as validate_dossier_consistency_impl
 from .doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from .dossier import build_project_dossier
+from .dossier_front import write_synthesis
 from .examination import build_audit_plan, record_examinations
 from .evidence import get_evidence, record_evidence
 from .graph_builder import build_unified_graph, migrate_dossier_to_graph
@@ -103,6 +105,9 @@ IMPLEMENTED_TOOLS = [
     "set_compliance_status",
     "get_audit_plan",
     "record_examination",
+    "start_mission",
+    "next_mission_step",
+    "submit_mission_step",
     "upsert_risk",
     "upsert_remediation_action",
     "set_human_review",
@@ -130,6 +135,8 @@ IMPLEMENTED_TOOLS = [
     "get_review_queue",
     "export_remediation_issues",
     "review_dat_decision",
+    "get_architecture_choices",
+    "decide_architecture_choice",
     "list_audits",
     "get_audit_summary",
     "get_component_context",
@@ -287,6 +294,7 @@ def register_tools(
             )
             files: dict[str, Any] = dict(boot["files"])
             files.update(rep.get("generated_files") or {})
+            files.update(write_synthesis(boot["output_dir"]))
             if review_sheet.get("review_sheet_path"):
                 files["review_sheet"] = review_sheet["review_sheet_path"]
 
@@ -485,8 +493,8 @@ def register_tools(
             "Enregistre la relecture de constats et d'exigences (1 à 20). Champs : `id`, `verdict`, `why` (pourquoi c'est un problème dans ce code), `scenario` "
             "(ce qui arrive, à qui), `fix` (la correction ici), `evidence` (`chemin:début-fin` relus), `quote` (extrait exact), `counter_terms` (textes que l'outil "
             "cherche dans le code pour contredire le constat), `counter` (ce que cette recherche a donné). Verdicts d'un constat : confirmed, nuanced (avec "
-            "`proposed_severity`), refuted. D'une exigence : nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
-            "verdict qui l'atténue. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
+            "`proposed_severity`), refuted. D'une exigence : evidence_found (avec `proposed_status`), nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, pour tout "
+            "verdict qui l'atténue, et pour une exigence proposée `compliant`. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -499,6 +507,69 @@ def register_tools(
     ) -> dict[str, Any]:
         try:
             return record_examinations(audit_results_path, source_path, examinations, examiner=examiner, ref=ref)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="start_mission",
+        description=(
+            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, contre-vérification des risques, relecture de l'audit, récit, test des documents par des questions, puis documents. "
+            "L'agent la déroule en boucle avec `next_mission_step` et `submit_mission_step`. Budget par défaut : 5 dollars et 1 500 000 jetons, comptés d'après ce que l'agent déclare."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def start_mission_tool(
+        source_path: str,
+        output_dir: str,
+        ref: str | None = None,
+        depth: Literal["quick", "standard", "full"] | None = None,
+        budget_usd: float | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        from myarchitec.mission import start_mission
+
+        try:
+            return start_mission(source_path, output_dir, ref=ref, depth=depth, budget_usd=budget_usd, max_tokens=max_tokens)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="next_mission_step",
+        description=(
+            "Rend l'étape suivante d'une mission : `prompt` et `answer_schema` à donner tels quels à un modèle, sans aucun outil. `needs_model: false` : rendre l'étape sans réponse. "
+            "`avoid_models` : modèles à éviter si un autre est disponible, car ils ont écrit ce que l'étape contre-vérifie. "
+            "`status: done` : la mission est finie. Redemander rend la même étape."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def next_mission_step_tool(output_dir: str) -> dict[str, Any]:
+        from myarchitec.mission import next_mission_step
+
+        try:
+            return next_mission_step(output_dir)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="submit_mission_step",
+        description=(
+            "Rend la réponse du modèle à une étape. Citations, lignes et secrets sont contrôlés ; un refus revient une fois avec son motif, puis l'élément est mis de côté et signalé. "
+            "`usage` : `model`, `input_tokens`, `output_tokens`, `cost_usd` ; ce qui n'est pas connu s'omet. `error` : l'appel au modèle a échoué. "
+            "`status: working` : l'analyse continue, rendre la même étape un peu plus tard. Ne change ni score, ni criticité, ni verdict."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def submit_mission_step_tool(
+        output_dir: str,
+        step_id: str,
+        answer: dict[str, Any] | None = None,
+        usage: dict[str, Any] | None = None,
+        error: str = "",
+    ) -> dict[str, Any]:
+        from myarchitec.mission import submit_mission_step
+
+        try:
+            return submit_mission_step(output_dir, step_id, answer, usage=usage, error=error)
         except AuditError as exc:
             return exc.to_dict()
 
@@ -534,7 +605,8 @@ def register_tools(
         name="set_human_review",
         description=(
             "Enregistre la décision de revue contradictoire humaine (validated, contested, waived) "
-            "sur un constat ou une exigence et recalcule le plafond de maturité."
+            "sur un constat ou une exigence et recalcule le plafond de maturité. Une dérogation (waived) demande "
+            "`waiver_reason` et `waiver_expires_at` (AAAA-MM-JJ) : sans date de fin, le verdict CAT reste sous réserve."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -1401,6 +1473,39 @@ def register_tools(
             ).to_dict()
 
     @server.tool(
+        name="get_architecture_choices",
+        description=(
+            "Liste les choix d'architecture d'un dossier, avec leurs options, ce qu'elles coûtent, ce qui arrive si rien ne change, et les correctifs proposés. "
+            "À présenter à la personne qui décide. Avec `source_path`, `outdated` signale ceux dont le code cité a changé."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_architecture_choices_tool(output_dir: str, source_path: str | None = None, ref: str | None = None, pending_only: bool = False) -> dict[str, Any]:
+        from myarchitec.report_mcp.choices import list_choices
+
+        try:
+            return list_choices(output_dir, source_path, ref=ref, pending_only=pending_only)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="decide_architecture_choice",
+        description=(
+            "Enregistre la décision d'une personne sur un choix d'architecture ou un correctif. À appeler seulement après sa réponse explicite, jamais de sa propre initiative. "
+            "`option` : numéro de l'option retenue (1 pour un correctif), 0 pour écarter. `decided_by` : le nom de la personne. "
+            "`reason` : sa raison, dans ses mots, vide si elle n'en a pas donné. Un choix déjà tranché demande `replace`. Aucun code n'est modifié."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def decide_architecture_choice_tool(output_dir: str, item_id: str, option: int, decided_by: str, reason: str = "", replace: bool = False) -> dict[str, Any]:
+        from myarchitec.report_mcp.choices import record_decision
+
+        try:
+            return record_decision(output_dir, item_id, option, decided_by, reason, replace=replace)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
         name="list_audits",
         description="Liste de façon paginée les audits et dossiers disponibles dans un répertoire de livrables.",
         annotations=READ_ONLY_ANNOTATIONS,
@@ -1459,6 +1564,7 @@ def register_tools(
                 "not_verifiable_rate": parsed.summary.not_verifiable_rate,
                 "cat_verdict": cat.verdict,
                 "cat_blocking_count": len(cat.entries),
+                "cat_reserves": [{"reason": plural, "requirements": [e.req_id for e in entries]} for entries, _, plural in cat.reserves()],
                 "top_risks": [r.model_dump(mode="json") for r in parsed.risks[:5]],
                 "limitations": list(parsed.metadata.limitations),
             }
@@ -1741,6 +1847,7 @@ def create_server(allow_exec: bool = False) -> MCPServer:
     register_tools(server, allow_exec=allow_exec, include_server_info=True)
     register_resources_and_prompts(server)
     explain_tool_failures(server)
+    compact_tool_results(server)
     register_health_route(server, get_server_info)
     return server
 

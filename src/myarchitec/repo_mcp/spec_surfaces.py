@@ -39,14 +39,35 @@ from .kafka_topics import (
     extract_properties_topics,
     extract_yaml_groups,
     extract_yaml_topics,
-    listener_group,
-    listener_group_constant,
     listener_message_type,
     is_application_config,
     resolve_code_topics,
 )
 from .call_graph import CONSTRUCTOR, build_call_graph, innermost_spans
+from .csharp_events import CONSUMER_KIND, extract_csharp_events
+from .csharp_routes import conventional_route, extract_minimal_api, is_action, resolve_mounts
+from .db_access import is_test_path
 from .jaxrs import extract_jaxrs_endpoints
+from .kafka_config import (
+    default_destinations,
+    drop_other_binders,
+    extract_binders,
+    extract_config_values,
+    link_config_values,
+    prefer_base_profile,
+    resolve_bridges,
+    resolve_channels,
+)
+from .kafka_frameworks import (
+    annotation_body,
+    extract_class_listeners,
+    extract_dotnet_kafka_buses,
+    extract_micronaut_kafka,
+    extract_reactive_channels,
+    extract_stream_bridge,
+    listener_details,
+)
+from .python_routes import PythonRoutes
 from .topology import discover_project_topology
 
 JAVA_LANGUAGE = Language(ts_java.language())
@@ -55,13 +76,17 @@ CSHARP_LANGUAGE = Language(ts_csharp.language())
 SPRING_MAPPING_RE = re.compile(
     r"@(Request|Get|Post|Put|Delete|Patch)Mapping(?:\s*\(([^)]*)\))?"
 )
-MCP_TOOL_RE = re.compile(r"@McpTool\s*\((.*?)\)", re.DOTALL)
+# Un texte peut contenir une parenthèse, et l'annotation en imbrique une autre (`@McpAnnotations(…)`).
+_JAVA_ARGS = r'(?:"""(?:.*?)"""|"(?:[^"\\\n]|\\.)*"|[^()"]|\((?:"(?:[^"\\\n]|\\.)*"|[^()"])*+\))*+'
+MCP_TOOL_RE = re.compile(rf"@McpTool\s*\(({_JAVA_ARGS})\)", re.DOTALL)
 CONFIG_PROPS_RE = re.compile(r'@ConfigurationProperties\s*\(\s*(?:prefix\s*=\s*)?"([^"]+)"')
 VALUE_PROP_RE = re.compile(r'@Value\s*\(\s*"\$\{([^}:]+)')
 
-CS_MINIMAL_API_RE = re.compile(
-    r"""\bMap(Get|Post|Put|Delete|Patch)\s*\(\s*"([^"]+)\""""
-)
+CS_DBCONTEXT_BASE_RE = re.compile(r"[:,]\s*(?:\w+\.)*\w*DbContext\b")
+CS_HOSTED_BASE_RE = re.compile(r"\b(?:IHostedService|IHostedLifecycleService|BackgroundService)\b")
+CS_GRPC_BASE_RE = re.compile(r"\b(\w+)\.\1Base\b")
+JAVA_GRPC_BASE_RE = re.compile(r"\bextends\s+(?:\w+\.)*(\w+)Grpc\s*\.\s*\w+ImplBase\b")
+CS_UI_USING_RE = re.compile(r"^\s*using\s+(?:Microsoft\.Maui|System\.Windows|Avalonia|Xamarin|Microsoft\.UI)\b", re.M)
 CS_CLASS_ROUTE_RE = re.compile(r'\b(?:RoutePrefix|Route)\s*\(\s*@?"([^"]*)"')
 CS_ROUTE_ATTR_RE = re.compile(r'\bRoute\s*\(\s*@?"([^"]*)"')
 CS_HTTP_VERB_RE = re.compile(r"""\bHttp(Get|Post|Put|Delete|Patch)\b(?:\s*\(\s*@?"([^"]*)")?""")
@@ -69,10 +94,6 @@ CS_SERVICE_CONTRACT_RE = re.compile(r"\bServiceContract(?:Attribute)?\b")
 CS_OPERATION_CONTRACT_RE = re.compile(r"\bOperationContract(?:Attribute)?\b")
 CS_QUARTZ_JOB_RE = re.compile(r"\b(?:Quartz\.)?IJob\b")
 JAVA_QUARTZ_BASE_RE = re.compile(r"\bextends\s+QuartzJobBean\b|\bimplements\b[^{]*\b(?:org\.quartz\.)?Job\b")
-PY_ROUTE_RE = re.compile(
-    r"""^\s*@(?:app|router)\.(get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']""",
-    re.MULTILINE,
-)
 TS_ROUTE_RE = re.compile(r"""<Route\b[^>]*\bpath\s*=\s*["']([^"']+)["']""")
 TS_OBJ_ROUTE_RE = re.compile(r"""\bpath\s*:\s*["'](/[-a-zA-Z0-9_/:*?.]+)["']""")
 TS_API_CALL_RE = re.compile(
@@ -82,7 +103,6 @@ SQL_CREATE_TABLE_RE = re.compile(
     r"""CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"'\[]?([A-Za-z_][A-Za-z0-9_.]*)[`"'\]]?""",
     re.IGNORECASE,
 )
-KAFKA_TOPIC_ANN_RE = re.compile(r"""@KafkaListener\s*\(([^)]+)\)""", re.DOTALL)
 SCHEDULED_RE = re.compile(r"""@(Scheduled|Async)\s*(?:\(([^)]*)\))?""")
 CONST_LIMIT_RE = re.compile(
     r"""\b((?:MAX|MIN|DEFAULT|HARD_MAX|LIMIT|TIMEOUT|RETENTION)_[A-Z0-9_]+)\s*=\s*([^;,\n]{1,40})"""
@@ -124,10 +144,14 @@ CS_SUMMARY_RE = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
 CS_AUTHORIZE_RE = re.compile(r"\bAuthorize(?:Attribute)?\b(?:\s*\(([^)]*)\))?")
 CS_PRODUCES_RE = re.compile(r"ProducesResponseType\s*\(([^)]*)\)")
 CS_RESULT_ERROR_RE = re.compile(
-    r"\b(NotFound|BadRequest|Unauthorized|Forbid|Conflict|UnprocessableEntity|ValidationProblem|Problem)\s*\("
+    r"\b(NotFound|BadRequest|Unauthorized|Forbid|Conflict|UnprocessableEntity|ValidationProblem|Problem)(?:<[^<>()]*>)?\s*\("
     r"|\bStatusCode\s*\(\s*(?:StatusCodes\.Status|\(int\)\s*HttpStatusCode\.)?(\w+)"
 )
 CS_FAULT_CONTRACT_RE = re.compile(r"FaultContract\s*\(\s*typeof\s*\(\s*(\w+)\s*\)")
+# Ce que configure une classe d'authentification, du plus précis au plus général.
+CS_AUTH_SETUP = (("AddJwtBearer", "jetons JWT vérifiés à l'entrée"), ("AddOpenIdConnect", "connexion OpenID Connect"),
+                 ("AddMicrosoftIdentityWebApi", "jetons Microsoft Entra vérifiés à l'entrée"),
+                 ("AuthorizationPolicyBuilder", "politique d'autorisation"))
 MAX_ERRORS = 8
 
 
@@ -195,6 +219,17 @@ def java_method_meta(member: Node, raw: bytes, m_mods: str, class_mods: str) -> 
     return meta
 
 
+def _cs_authorize_rule(found: re.Match[str]) -> str:
+    args = (found.group(1) or "").strip()
+    return f"[Authorize{f'({args})' if args else ''}]"
+
+
+def _cs_authorize_roles(found: re.Match[str]) -> list[str]:
+    args = found.group(1) or ""
+    roles = [r.strip() for v in re.findall(r'Roles\s*=\s*"([^"]+)"', args) for r in v.split(",")]
+    return roles + (re.findall(r'Policy\s*=\s*"([^"]+)"', args) or re.findall(r'^\s*"([^"]+)"', args))
+
+
 def cs_method_meta(member: Node, raw: bytes, m_attrs: str, class_attrs: str) -> dict[str, Any]:
     meta: dict[str, Any] = {}
     summary = _cs_summary(member, raw)
@@ -206,13 +241,8 @@ def cs_method_meta(member: Node, raw: bytes, m_attrs: str, class_attrs: str) -> 
             break
         m_auth = CS_AUTHORIZE_RE.search(attrs)
         if m_auth:
-            args = m_auth.group(1) or ""
-            roles = [r.strip() for v in re.findall(r'Roles\s*=\s*"([^"]+)"', args) for r in v.split(",")]
-            policies = re.findall(r'Policy\s*=\s*"([^"]+)"', args) or [
-                q for q in re.findall(r'^\s*"([^"]+)"', args)
-            ]
-            meta["access"] = {"scope": scope, "rule": f"[Authorize{f'({args.strip()})' if args.strip() else ''}]",
-                              "roles": roles + policies, "anonymous": False}
+            meta["access"] = {"scope": scope, "rule": _cs_authorize_rule(m_auth), "roles": _cs_authorize_roles(m_auth),
+                              "anonymous": False}
             break
     body = member.child_by_field_name("body")
     body_txt = _node_text(body, raw) if body is not None else ""
@@ -272,14 +302,23 @@ def _line_of(text: str, pos: int) -> int:
     return text[:pos].count("\n") + 1
 
 
+_MESSAGE_ARG_RE = re.compile(r',?\s*\b(?:ErrorMessage\w*|message)\s*=\s*(?:"(?:[^"\\]|\\.)*"|[\w.()]+)')
+
+
+def _short(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " …"
+
+
 def _constraint_hints(text: str, rel: str, owner: str, lang: str) -> list[dict[str, Any]]:
     """Contraintes de validation déclarées sur un champ : `@Min(1) int qty`, `[Range(1, 99)] public int Qty`."""
     out: list[dict[str, Any]] = []
 
     def add(pos: int, field: str, constraints: list[str]) -> None:
         ln = _line_of(text, pos)
+        # Le texte montré à l'utilisateur n'est pas la règle, et il coupait la règle au milieu d'un mot.
+        constraints = [re.sub(r"\(\s*\)$", "", _MESSAGE_ARG_RE.sub("", c)).replace("(, ", "(") for c in constraints]
         out.append({"kind": "validation_constraint", "symbol": f"{owner}.{field}", "path": rel, "start_line": ln,
-                    "end_line": ln, "details": {"field": field, "value": redact_text(" ".join(constraints)).text[:120]}})
+                    "end_line": ln, "details": {"field": field, "value": _short(redact_text(" ".join(constraints)).text, 160)}})
 
     if lang == "java":
         for m in JAVA_CONSTRAINT_RE.finditer(text):
@@ -320,9 +359,11 @@ def _cs_method(node: Node, name: str) -> Node | None:
 def _first_string_arg(arg_text: str | None) -> str:
     if not arg_text:
         return ""
-    m = re.search(r"""(?:value|path)\s*=\s*["']([^"']*)["']""", arg_text)
+    m = re.search(r"""\b(?:value|path)\s*=\s*\{?\s*["']([^"']*)["']""", arg_text)
     if m:
         return m.group(1)
+    # `consumes = "application/json"` n'est pas une route.
+    arg_text = re.sub(r"""\b(?:consumes|produces|params|headers|name)\s*=\s*(?:\{[^}]*\}|"[^"]*"|[\w.]+)""", "", arg_text)
     m2 = re.search(r"""["']([^"']*)["']""", arg_text)
     return m2.group(1) if m2 else ""
 
@@ -337,6 +378,21 @@ def _join_route(prefix: str, sub: str) -> str:
     if not s:
         return "/" + p
     return f"/{p}/{s}"
+
+
+_EXECUTOR_RE = re.compile(r"\.\s*(?:scheduleAtFixedRate|scheduleWithFixedDelay)\s*\(\s*(?:this\s*::\s*(\w+)|\(\s*\)\s*->\s*(?:this\.)?(\w+)\s*\()?")
+
+
+def _executor_jobs(text: str, symbol: str, rel: str) -> list[dict[str, Any]]:
+    """Tâches répétées lancées par le code (``ScheduledExecutorService``), sans annotation Spring."""
+    if not re.search(r"\bScheduledExecutorService\b|\bScheduledThreadPoolExecutor\b", text):
+        return []
+    code, out = blank_java_comments(text), {}
+    for m in _EXECUTOR_RE.finditer(code):
+        name = f"{symbol}.{task}" if (task := m.group(1) or m.group(2)) else symbol
+        line = code.count("\n", 0, m.start()) + 1
+        out.setdefault(name, {"kind": "java_executor", "symbol": name, "path": rel, "start_line": line, "end_line": line, "details": {}})
+    return list(out.values())
 
 
 def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, list[dict[str, Any]]]) -> None:
@@ -464,9 +520,20 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                     class_prefix = _first_string_arg(cm.group(2))
                 is_ctrl = "@RestController" in mods_txt or "@Controller" in mods_txt
                 body = node.child_by_field_name("body")
+                grpc = JAVA_GRPC_BASE_RE.search(header)
                 if body is not None:
                     for member in body.children:
                         if member.type != "method_declaration":
+                            continue
+                        if grpc and "StreamObserver<" in _node_text(member.child_by_field_name("parameters") or member, raw):
+                            rpc = _node_text(member.child_by_field_name("name"), raw)
+                            ln = member.start_point[0] + 1
+                            # Le nom Java commence par une minuscule, celui du contrat par une majuscule.
+                            buckets["endpoints"].append(
+                                {"kind": "grpc_method", "symbol": f"{sym}.{rpc}", "path": rel, "start_line": ln,
+                                 "end_line": min(member.end_point[0] + 1, ln + 5),
+                                 "details": {"method": "gRPC", "route": f"/{grpc.group(1)}/{rpc[:1].upper() + rpc[1:]}"}}
+                            )
                             continue
                         m_name_node = member.child_by_field_name("name")
                         m_sym = f"{sym}.{_node_text(m_name_node, raw)}" if m_name_node else sym
@@ -509,9 +576,10 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                         mmcp = MCP_TOOL_RE.search(m_mods)
                         if mmcp:
                             tname_m = re.search(r"""name\s*=\s*"([^"]+)\"""", mmcp.group(1))
-                            tdesc_m = re.search(r'description\s*=\s*"([^"]+)"', mmcp.group(1))
+                            tdesc_m = re.search(r'description\s*=\s*(?:"""(.*?)"""|"([^"]+)")', mmcp.group(1), re.DOTALL)
                             if tdesc_m and "summary" not in meta:
-                                meta = {**meta, "summary": redact_text(tdesc_m.group(1)[:160]).text}
+                                said = re.sub(r"\s+", " ", tdesc_m.group(1) or tdesc_m.group(2)).strip()
+                                meta = {**meta, "summary": redact_text(said[:400]).text}
                             buckets["endpoints"].append(
                                 {
                                     "kind": "mcp_tool",
@@ -527,8 +595,8 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                 }
                             )
 
-                        m_kafka = KAFKA_TOPIC_ANN_RE.search(m_mods)
-                        if m_kafka:
+                        listener = annotation_body(m_mods, "KafkaListener") if "@KafkaListener" in m_mods else None
+                        if listener:
                             buckets["messaging_and_events"].append(
                                 {
                                     "kind": "kafka_listener",
@@ -537,18 +605,7 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                                     "start_line": ms,
                                     "end_line": min(me, ms + 5),
                                     "details": {
-                                        "annotation": redact_text(m_kafka.group(1)).text[:120],
-                                        # Lu sur l'annotation entière : la coupe à 120 caractères le perdrait.
-                                        **(
-                                            {"group_id": g}
-                                            if (g := listener_group(m_kafka.group(1)))
-                                            else {}
-                                        ),
-                                        **(
-                                            {"group_constant": gc}
-                                            if (gc := listener_group_constant(m_kafka.group(1)))
-                                            else {}
-                                        ),
+                                        **listener_details(listener),
                                         **(
                                             {"message_type": t}
                                             if (t := listener_message_type(text, ms))
@@ -625,12 +682,17 @@ def _extract_java_file(path: Path, rel: str, parser: Parser, buckets: dict[str, 
                     "details": {"client": "KafkaProducer/KafkaConsumer/KafkaTemplate"},
                 }
             )
+        buckets["scheduled_and_async_jobs"].extend(_executor_jobs(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_producer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_consumer_topics(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_java_consumer_groups(text, path.stem, rel))
         if "@Bean" in text:
             buckets["messaging_and_events"].extend(extract_function_beans(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_legacy_bindings(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_class_listeners(text, rel))
+        buckets["messaging_and_events"].extend(extract_stream_bridge(text, path.stem, rel))
+        buckets["messaging_and_events"].extend(extract_micronaut_kafka(text, rel))
+        buckets["messaging_and_events"].extend(extract_reactive_channels(text, path.stem, rel))
         buckets["messaging_and_events"].extend(extract_config_class_topic_defaults(text, rel))
         for m_val in VALUE_PROP_RE.finditer(text):
             ln = text[: m_val.start()].count("\n") + 1
@@ -664,8 +726,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
     raw = path.read_bytes()
     text = raw.decode("utf-8-sig", errors="replace")
     tree = parser.parse(raw)
-    is_test = any(k in rel.lower() for k in ("/tests/", ".tests/", "test.cs", "tests.cs"))
-    if is_test:
+    if is_test_path(rel) or re.search(r"(?:^|/)(?:[\w.]*\.)?(?:[A-Z]\w*)?Tests?/", rel):
         return
 
     code = blank_java_comments(text)  # mêmes délimiteurs de commentaires en C#
@@ -680,7 +741,8 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
         if node.type == "enum_declaration":
             name_node = node.child_by_field_name("name")
             sym = _node_text(name_node, raw) if name_node else path.stem
-            if any(k in sym for k in STATE_ENUM_TOKENS):
+            # L'état d'une animation ou d'un contrôle d'écran n'est pas un état du métier.
+            if any(k in sym for k in STATE_ENUM_TOKENS) and not CS_UI_USING_RE.search(text) and "/animations/" not in rel.lower():
                 s_line = node.start_point[0] + 1
                 buckets["business_rules_hints"].append(
                     {"kind": "state_enum", "symbol": sym, "path": rel, "start_line": s_line,
@@ -701,10 +763,11 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                 )
             s_line = node.start_point[0] + 1
             e_line = node.end_point[0] + 1
-            lines_list = text.splitlines()
-            head_txt = "\n".join(lines_list[max(0, s_line - 6) : min(len(lines_list), s_line + 10)])
+            class_attrs = _cs_attributes(node, raw)
+            bases = _node_text(base_node, raw) if base_node is not None else ""
 
-            if "DbContext" in _node_text(node, raw)[:300] or "DbSet<" in _node_text(node, raw):
+            # La classe de base fait le contexte : une migration, un jeu d'essai ou un service qui le reçoit n'en est pas un.
+            if CS_DBCONTEXT_BASE_RE.search(bases) or (sym.endswith("DbContext") and "DbSet<" in _node_text(node, raw)):
                 buckets["data_models"].append(
                     {
                         "kind": "ef_dbcontext",
@@ -715,7 +778,7 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                         "details": {"dbsets": re.findall(r"DbSet<(\w+)>", _node_text(node, raw))},
                     }
                 )
-            if "IHostedService" in head_txt or "BackgroundService" in head_txt:
+            if CS_HOSTED_BASE_RE.search(bases):
                 buckets["scheduled_and_async_jobs"].append(
                     {
                         "kind": "dotnet_hosted_service",
@@ -726,7 +789,10 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                         "details": {},
                     }
                 )
-            if "[Authorize" in head_txt or "AddJwtBearer" in text or "AuthorizationPolicy" in text:
+            guard = CS_AUTHORIZE_RE.search(class_attrs)
+            body_txt = _node_text(node, raw)
+            configures = next((label for token, label in CS_AUTH_SETUP if token in body_txt), "")
+            if guard or configures:
                 buckets["security_boundaries"].append(
                     {
                         "kind": "dotnet_auth",
@@ -734,13 +800,11 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                         "path": rel,
                         "start_line": s_line,
                         "end_line": min(e_line, s_line + 10),
-                        "details": {"authorize": "[Authorize" in head_txt},
+                        "details": {"authorize": bool(guard), "rule": _cs_authorize_rule(guard) if guard else configures,
+                                    "roles": _cs_authorize_roles(guard) if guard else []},
                     }
                 )
 
-            class_attrs = _cs_attributes(node, raw)
-            base_list = next((c for c in node.children if c.type == "base_list"), None)
-            bases = _node_text(base_list, raw) if base_list is not None else ""
             if CS_QUARTZ_JOB_RE.search(bases):
                 execute = _cs_method(node, "Execute")
                 buckets["scheduled_and_async_jobs"].append(
@@ -763,10 +827,21 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                     r"\[controller\]", sym.removesuffix("Controller").lower(), m_rt.group(1), flags=re.IGNORECASE
                 )
 
+            grpc = CS_GRPC_BASE_RE.search(bases)
             for member in _cs_members(node):
                 m_name = member.child_by_field_name("name")
                 name = _node_text(m_name, raw) if m_name else sym
                 msym = f"{sym}.{name}"
+                if grpc:
+                    if any(c.type == "modifier" and _node_text(c, raw) == "override" for c in member.children):
+                        ln = member.start_point[0] + 1
+                        buckets["endpoints"].append(
+                            {"kind": "grpc_method", "symbol": msym, "path": rel, "start_line": ln,
+                             "end_line": min(member.end_point[0] + 1, ln + 5),
+                             "details": {"method": "gRPC", "route": f"/{grpc.group(1)}/{name}",
+                                         **cs_method_meta(member, raw, _cs_attributes(member, raw), class_attrs)}}
+                        )
+                    continue
                 ms = member.start_point[0] + 1
                 # Les attributs du membre lui-même : une fenêtre de lignes autour de la méthode
                 # attrapait ceux de la méthode voisine.
@@ -776,10 +851,20 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                 if not verbs and m_route:
                     prefix_verb = re.match(r"(Get|Post|Put|Delete|Patch)", name)
                     verbs = [(prefix_verb.group(1).upper() if prefix_verb else "ANY", "")]
+                conventional = None
+                if not m_rt and not (m_route or any(p for _v, p in verbs)) and (verbs or is_action(member, raw, m_attrs)):
+                    renamed = re.search(r'\bActionName\s*\(\s*"([^"]+)"', m_attrs)
+                    conventional = conventional_route(sym, renamed.group(1) if renamed else name, class_attrs, bases)
+                    if conventional and not verbs:
+                        prefix_verb = re.match(r"(Get|Post|Put|Delete|Patch)", name) if "ApiController" in bases else None
+                        verbs = [(prefix_verb.group(1).upper() if prefix_verb else "ANY", "")]
                 meta = cs_method_meta(member, raw, m_attrs, class_attrs) if verbs else {}
                 for verb, sub_path in verbs:
                     sub_path = sub_path or (m_route.group(1) if m_route else "")
-                    if sub_path.startswith(("~/", "/")):
+                    if conventional:
+                        route = conventional
+                        meta = {**meta, "conventional": True}
+                    elif sub_path.startswith(("~/", "/")):
                         route = _join_route("", sub_path.lstrip("~"))
                     else:
                         route = _join_route(class_prefix, sub_path)
@@ -821,19 +906,11 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
                     }
                 )
 
-    for m_min in CS_MINIMAL_API_RE.finditer(text):
-        ln = text[: m_min.start()].count("\n") + 1
-        buckets["endpoints"].append(
-            {
-                "kind": "aspnet_minimal_api",
-                "symbol": f"Map{m_min.group(1)}",
-                "path": rel,
-                "start_line": ln,
-                "end_line": ln,
-                "details": {"method": m_min.group(1).upper(), "route": m_min.group(2)},
-            }
-        )
-    if "IConsumer<" in text or "Confluent.Kafka" in text:
+    buckets["endpoints"].extend(extract_minimal_api(tree.root_node, raw, rel, path.stem, cs_method_meta))
+    exchanged = extract_csharp_events(text, path.stem, rel)
+    buckets["messaging_and_events"].extend(exchanged)
+    # Un type d'événement lu en dit plus que le seul nom du fichier.
+    if not exchanged and ("IConsumer<" in text or "Confluent.Kafka" in text):
         ln = 1
         for idx, lt in enumerate(text.splitlines(), 1):
             if "IConsumer<" in lt or "ConsumerBuilder" in lt or "ProducerBuilder" in lt:
@@ -850,25 +927,15 @@ def _extract_csharp_file(path: Path, rel: str, parser: Parser, buckets: dict[str
             }
         )
     buckets["messaging_and_events"].extend(extract_csharp_kafka(text, path.stem, rel))
+    buckets["messaging_and_events"].extend(extract_dotnet_kafka_buses(text, path.stem, rel))
     buckets["messaging_and_events"].extend(extract_csharp_options_bindings(text, path.stem, rel))
 
 
-def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]]) -> None:
+def _extract_python_file(path: Path, rel: str, buckets: dict[str, list[dict[str, Any]]], routes: PythonRoutes) -> None:
     if "/tests/" in f"/{rel}" or path.name.startswith("test_"):
         return
     text = path.read_text(encoding="utf-8-sig", errors="replace")
-    for m in PY_ROUTE_RE.finditer(text):
-        ln = text[: m.start()].count("\n") + 1
-        buckets["endpoints"].append(
-            {
-                "kind": "python_http",
-                "symbol": path.stem,
-                "path": rel,
-                "start_line": ln,
-                "end_line": min(ln + 3, len(text.splitlines())),
-                "details": {"method": m.group(1).upper(), "route": m.group(2)},
-            }
-        )
+    routes.add(rel, text)
     for m in re.finditer(r"^\s*class\s+(\w+)\s*\([^)]*BaseModel[^)]*\)\s*:", text, re.MULTILINE):
         ln = text[: m.start()].count("\n") + 1
         buckets["data_models"].append(
@@ -984,11 +1051,13 @@ def _extract_yaml_and_sql(path: Path, rel: str, buckets: dict[str, list[dict[str
         if path.suffix.lower() == ".properties":
             buckets["messaging_and_events"].extend(extract_properties_topics(text, rel))
             buckets["messaging_and_events"].extend(extract_properties_groups(text, rel))
+            buckets["messaging_and_events"].extend(extract_config_values(text, rel, properties=True))
             buckets["messaging_and_events"].extend(extract_function_definitions(text, rel, properties=True))
             buckets["config_properties"].extend(_properties_root_sections(text, rel))
             return
         buckets["messaging_and_events"].extend(extract_yaml_topics(text, rel))
         buckets["messaging_and_events"].extend(extract_yaml_groups(text, rel))
+        buckets["messaging_and_events"].extend(extract_config_values(text, rel))
         buckets["messaging_and_events"].extend(extract_function_definitions(text, rel))
 
     if low.startswith("application") and path.suffix.lower() in (".yml", ".yaml"):
@@ -1116,7 +1185,8 @@ def _scan_root(
     files = list(iter_audit_files(root, extra_excludes=extra_excludes))
     service_of = service_names(root, [f.relative_to(root).as_posix() for f in files], prefix or label,
                                nested_prefix=prefix)
-    first_event = len(buckets["messaging_and_events"])
+    first_event, first_endpoint = len(buckets["messaging_and_events"]), len(buckets["endpoints"])
+    python = PythonRoutes()
     rel_service: dict[str, str] = {}
     for f in files:
         rel = f.relative_to(root).as_posix()
@@ -1127,7 +1197,7 @@ def _scan_root(
             for name, items in _code_surfaces(f, rel_prefixed, java_parser if ext == ".java" else cs_parser).items():
                 buckets[name].extend(items)
         elif ext == ".py":
-            _extract_python_file(f, rel_prefixed, buckets)
+            _extract_python_file(f, rel_prefixed, buckets, python)
         elif ext in (".ts", ".tsx"):
             _extract_ts_file(f, rel_prefixed, buckets)
         elif ext in (".js", ".mjs", ".cjs") and ".test." not in f.name and ".spec." not in f.name:
@@ -1140,8 +1210,12 @@ def _scan_root(
             settings = f.read_text(encoding="utf-8-sig", errors="replace")
             buckets["messaging_and_events"].extend(extract_yaml_topics(settings, rel_prefixed))
             buckets["messaging_and_events"].extend(extract_yaml_groups(settings, rel_prefixed))
+            buckets["messaging_and_events"].extend(extract_config_values(settings, rel_prefixed))
+        buckets["messaging_and_events"].extend(extract_binders(f, rel_prefixed))
         if on_file is not None:
             on_file(f, rel, rel_prefixed, rel_service[rel_prefixed])
+    # Le préfixe d'une route peut être posé dans un autre fichier : il faut avoir tout lu.
+    buckets["endpoints"][first_endpoint:] = resolve_mounts(buckets["endpoints"][first_endpoint:]) + python.endpoints()
     for entry in buckets["messaging_and_events"][first_event:]:
         entry["service"] = rel_service.get(entry["path"], prefix or label)
     return len(files)
@@ -1213,7 +1287,11 @@ def resolve_messaging(buckets: dict[str, list[dict[str, Any]]], constants: Any =
     """
     events = buckets["messaging_and_events"]
     resolve_csharp_options(events, constants)
-    events = buckets["messaging_and_events"] = [e for e in events if e.get("kind") != "cs_options_binding"]
+    events = [e for e in events if e.get("kind") != "cs_options_binding"]
+    events += default_destinations(events)
+    events = drop_other_binders(resolve_channels(events, [e for e in events if e.get("kind") == "kafka_config_value"]))
+    events = buckets["messaging_and_events"] = prefer_base_profile(link_config_values(events))
+    resolve_bridges(events)
     by_path = {e["path"]: e.get("service", "") for e in events}
     resolve_code_topics(events, lambda p: by_path.get(p, ""))
 
@@ -1221,7 +1299,8 @@ def resolve_messaging(buckets: dict[str, list[dict[str, Any]]], constants: Any =
 # Déclencheurs dont on suit les appels vers le code du dépôt.
 CALL_TRACED_KINDS = frozenset(
     {"spring_http", "jaxrs_http", "aspnet_controller", "mcp_tool", "wcf_operation", "kafka_listener", "kafka_consumer",
-     "scs_stream_listener", "spring_scheduled", "quartz_job", "dotnet_hosted_service"}
+     "scs_stream_listener", "spring_scheduled", "quartz_job", "dotnet_hosted_service", "aspnet_minimal_api", "python_http",
+     "grpc_method", CONSUMER_KIND}
 )
 CALL_DEPTH = 2
 MAX_CALLS = 6
@@ -1270,6 +1349,120 @@ def apply_path_rules(buckets: dict[str, list[dict[str, Any]]], prefixes: Sequenc
                 break
 
 
+def _handler_of(item: dict[str, Any]) -> dict[str, Any]:
+    return (item.get("details") or {}).get("handler") or {}
+
+
+_MEDIATOR_HANDLER_RE = re.compile(r"\bI(?:Request|Command|Query|Notification)Handler\s*<\s*(\w+)")
+_MEDIATOR_SEND_RE = re.compile(r"\.\s*(?:Send|SendAsync|Publish)\s*(?:<[^()]*>)?\s*\(")
+
+
+def _mediator_targets(graph: Any) -> tuple[dict[str, list[tuple[str, int]]], dict[tuple[str, str], list[tuple[str, int]]]]:
+    """``mediator.Send(new CreateOrderCommand(…))`` va au ``Handle`` de cette commande.
+
+    Le compilateur ne relie pas les deux : c'est le type de la commande qui choisit le traitement. Seul un type cité
+    dans la méthode qui envoie, et traité par une seule classe du dépôt, est suivi.
+
+    Le second résultat, ``{(émetteur, enveloppe): [(traitement, ligne)]}``, dit la commande qu'une enveloppe porte :
+    ``new IdentifiedCommand<CreateOrderCommand, bool>(…)`` va au traitement de l'enveloppe, qui envoie la commande à son tour.
+    """
+    handlers: dict[str, set[str]] = {}
+    for parsed in graph.files.values():
+        for key, node in parsed.type_nodes:
+            if parsed.ctx.lang != "csharp":
+                continue
+            base = next((c for c in node.children if c.type == "base_list"), None)
+            for request in _MEDIATOR_HANDLER_RE.findall(_node_text(base, parsed.src)) if base is not None else []:
+                if (target := graph.lookup_method(key, "Handle")) and target in graph.symbol_loc:
+                    handlers.setdefault(request, set()).add(target)
+    single = {request: next(iter(found)) for request, found in handlers.items() if len(found) == 1}
+    out: dict[str, list[tuple[str, int]]] = {}
+    wrapped: dict[tuple[str, str], list[tuple[str, int]]] = {}
+    sends = {m.key: m.node.start_point[0] + 1 + body[: at.start()].count("\n") for parsed in graph.files.values() if single and parsed.ctx.lang == "csharp"
+             for m in parsed.members if m.key in set(single.values()) and (at := _MEDIATOR_SEND_RE.search(body := _node_text(m.node, m.src)))}
+    for parsed in graph.files.values() if single else ():
+        for member in parsed.members if parsed.ctx.lang == "csharp" else ():
+            body = _node_text(member.node, member.src)
+            if not (sent := _MEDIATOR_SEND_RE.search(body)):
+                continue
+            line = member.node.start_point[0] + 1 + body[: sent.start()].count("\n")
+            inside: set[str] = set()
+            for wrapper, args in re.findall(r"\bnew\s+(?:\w+\.)*(\w+)\s*<([^<>()]+)>\s*\(", body):
+                target = single.get(wrapper)
+                if target in sends and target != member.key:
+                    carried = [w for w in re.findall(r"\w+", args) if w in single and single[w] not in (target, member.key)]
+                    inside |= set(carried)
+                    wrapped.setdefault((member.key, target), []).extend((single[w], sends[target]) for w in carried)
+            found = [(single[w], line) for w in dict.fromkeys(re.findall(r"\b[A-Z]\w+", body)) if w in single and single[w] != member.key and w not in inside]
+            if found and member.key in graph.symbol_loc:
+                out.setdefault(member.key, []).extend(found)
+    return out, wrapped
+
+
+# `interface VetRepository extends JpaRepository<Vet, Integer>`
+JAVA_REPOSITORY_RE = re.compile(r"\binterface\s+(\w+)\s+extends\s+[^{]*?\b\w*Repository\s*<\s*(\w+)\s*,")
+
+
+class _EntityUse:
+    """Entités qu'une méthode lit ou écrit : contexte EF Core (``db.Orders``) ou dépôt Spring Data (``orders.save``).
+
+    `findAll` ou `save` viennent du cadriciel : le graphe d'appels, limité au dépôt, ne les voit pas.
+    """
+
+    def __init__(self, graph: Any) -> None:
+        self.graph = graph
+        self.sets: dict[str, str] = {}
+        for parsed in graph.files.values():
+            if parsed.ctx.lang == "csharp" and b"DbSet<" in parsed.src:
+                self.sets.update({prop: entity for entity, prop in
+                                  re.findall(r"\bDbSet<\s*(\w+)\s*>\??\s+(\w+)", parsed.src.decode("utf-8", errors="replace"))})
+        self.pattern = re.compile(r"\.\s*(" + "|".join(map(re.escape, sorted(self.sets))) + r")\b(?!\s*\()|\.\s*Set<\s*(\w+)\s*>") if self.sets else None
+        self.repositories: dict[str, str] = {}
+        for parsed in graph.files.values():
+            if parsed.ctx.lang == "java" and b"Repository<" in parsed.src:
+                self.repositories.update(JAVA_REPOSITORY_RE.findall(parsed.src.decode("utf-8", errors="replace")))
+        self._fields: dict[str, dict[str, str]] = {}
+
+    def of(self, item: dict[str, Any], starts: Sequence[str], reached: set[str]) -> list[str]:
+        if self.pattern is None and not self.repositories:
+            return []
+        handler, out = _handler_of(item), []
+        for key in [*starts, *sorted(reached - set(starts))]:
+            if key not in self.graph.symbol_loc:
+                continue
+            out += self._in(key, key in starts, handler)
+            # Un appel par interface : c'est l'implémentation qui touche la base.
+            owner, _, method = key.partition("#")
+            for sub in sorted(self.graph.subtypes.get(owner, ())):
+                if f"{sub}#{method}" in self.graph.symbol_loc and f"{sub}#{method}" not in reached:
+                    out += self._in(f"{sub}#{method}", False, handler)
+        return list(dict.fromkeys(out))
+
+    def _in(self, key: str, is_start: bool, handler: dict[str, Any]) -> list[str]:
+        path, start, end, _kind = self.graph.symbol_loc[key]
+        if is_start and "from" in handler:
+            start, end = handler["from"], handler["to"]
+        parsed = self.graph.files[path]
+        if parsed.ctx.lang == "java":
+            return self._spring_data(path, parsed, start, end)
+        # `order.Orders` d'une classe quelconque n'est pas un accès : le fichier doit manier un contexte.
+        if self.pattern is None or parsed.ctx.lang != "csharp" or not re.search(rb"Context\b", parsed.src):
+            return []
+        body = "\n".join(parsed.src.decode("utf-8", errors="replace").splitlines()[start - 1:end])
+        return [self.sets.get(prop) or generic for prop, generic in self.pattern.findall(body)]
+
+    def _spring_data(self, path: str, parsed: Any, start: int, end: int) -> list[str]:
+        if not self.repositories:
+            return []
+        text = parsed.src.decode("utf-8", errors="replace")
+        if path not in self._fields:
+            self._fields[path] = {name: self.repositories[kind] for kind, name in
+                                  re.findall(r"\b(\w+)\s+(\w+)\s*[;,)=]", text) if kind in self.repositories}
+        fields = self._fields[path]
+        body = "\n".join(text.splitlines()[start - 1:end])
+        return [fields[name] for name in re.findall(r"(?<![\w.])(?:this\s*\.\s*)?(\w+)\s*(?:\.|::)\s*\w+", body) if name in fields]
+
+
 def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> None:
     """Ce qu'un déclencheur appelle dans le dépôt, sur deux niveaux, avec le graphe de `commit_impact`.
 
@@ -1284,12 +1477,28 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
             if edge.kind == "call":
                 by_source.setdefault(edge.source, []).append((edge.line, target))
                 sites.setdefault(edge.source, []).append((edge.file, edge.line, target))
+    direct, wrapped = _mediator_targets(graph)
+    envelopes = {key for _source, key in wrapped}
+    for source, targets in direct.items():
+        if source in envelopes:  # l'enveloppe envoie ce qu'on lui confie, pas les commandes qu'elle cite
+            continue
+        by_source.setdefault(source, []).extend((ln, t) for t, ln in targets)
+        sites.setdefault(source, []).extend((graph.symbol_loc[source][0], ln, t) for t, ln in targets)
     forward = {src: list(dict.fromkeys(t for _ln, t in sorted(pairs))) for src, pairs in by_source.items()}
     spans_by_path = {path: [sp for sp in parsed.spans if sp.kind == "method"] for path, parsed in graph.files.items()}
     type_spans = {path: [sp for sp in parsed.spans if sp.kind == "type"] for path, parsed in graph.files.items()}
 
     def entry_keys(item: dict[str, Any]) -> list[str]:
-        path, line = item.get("path"), int(item.get("start_line") or 0)
+        path, line = str(item.get("path")), int(item.get("start_line") or 0)
+        if handler := _handler_of(item):
+            # `MapGet("/x", GetX)` : c'est `GetX` qui répond, pas la méthode qui enregistre les routes.
+            if handler.get("line"):
+                return [sp.key for sp in innermost_spans(spans_by_path.get(path, []), int(handler["line"]))]
+            if symbol := handler.get("symbol"):
+                owner, _, name = symbol.rpartition(".")
+                found = [k for t in graph.by_simple.get(owner, []) if (k := f"{t}#{name}") in graph.symbol_loc]
+                return found if len(found) == 1 else []
+            line = int(handler["from"])
         keys = [sp.key for sp in innermost_spans(spans_by_path.get(path, []), line)]
         if item.get("kind") == "wcf_operation":
             # Le contrat est une interface : ce sont ses implémentations qui appellent quelque chose.
@@ -1304,6 +1513,11 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
     def own_targets(item: dict[str, Any], key: str) -> list[str]:
         """Appels du seul point d'entrée : deux surcharges partagent leur clé, pas leurs lignes."""
         path, line = item.get("path"), int(item.get("start_line") or 0)
+        handler = _handler_of(item)
+        if "from" in handler:  # fonction anonyme : seulement ses propres lignes
+            return list(dict.fromkeys(t for f, ln, t in sorted(sites.get(key, []), key=lambda s: s[1])
+                                      if f == path and handler["from"] <= ln <= handler["to"]))
+        line = int(handler.get("line") or line)
         same = [sp for sp in spans_by_path.get(str(path), []) if sp.key == key]
         here = [sp for sp in innermost_spans(same, line)]
         if len(same) < 2 or not here:
@@ -1315,6 +1529,26 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
         owner, _, name = key.partition("#")
         return f"{owner.rsplit('.', 1)[-1]}.{name}"
 
+    def carried_by(source: str, key: str) -> list[str]:
+        """Appels de ``key`` quand ``source`` lui confie une commande : celle-ci prend sa place, à la ligne où l'enveloppe l'envoie."""
+        pairs = [*by_source.get(key, []), *((ln, t) for t, ln in wrapped[source, key])]
+        return list(dict.fromkeys(t for _ln, t in sorted(pairs)))
+
+    def in_order(calls: list[dict[str, Any]], roots: Sequence[str]) -> list[dict[str, Any]]:
+        """L'ordre d'exécution lu dans le code : les appels d'une méthode suivent l'appel qui y entre."""
+        children: dict[str, list[dict[str, Any]]] = {}
+        for c in calls:
+            children.setdefault(c["from"], []).append(c)
+        out: list[dict[str, Any]] = []
+        stack = [c for r in reversed(list(dict.fromkeys(roots))) for c in reversed(children.pop(r, []))]
+        while stack:
+            c = stack.pop()
+            out.append(c)
+            stack += reversed(children.pop(c["symbol"], []))
+        return [*out, *(c for c in calls if c not in out)]
+
+    data = _EntityUse(graph)
+
     items = [it for bucket in ("endpoints", "messaging_and_events", "scheduled_and_async_jobs")
              for it in buckets[bucket] if it.get("kind") in CALL_TRACED_KINDS]
     for item in items:
@@ -1322,19 +1556,28 @@ def link_entry_calls(buckets: dict[str, list[dict[str, Any]]], graph: Any) -> No
         seen = set(starts)
         frontier = list(starts)
         calls: list[dict[str, Any]] = []
-        for depth in range(CALL_DEPTH):
+        entered: dict[str, str] = {}  # méthode -> celle qui l'appelle
+        through = any(source in seen for source, _key in wrapped)  # une enveloppe est un relais : elle ne compte pas comme un niveau
+        for depth in range(CALL_DEPTH + through):
             nxt: list[str] = []
             for key in frontier:
-                for target in forward.get(key, []) if depth else own_targets(item, key):
+                if not depth:
+                    targets = own_targets(item, key)
+                else:
+                    targets = carried_by(entered[key], key) if (entered.get(key, ""), key) in wrapped else forward.get(key, [])
+                for target in targets:
                     if target in seen or target.endswith("#" + CONSTRUCTOR) or target not in graph.symbol_loc:
                         continue
                     seen.add(target)
                     nxt.append(target)
+                    entered[target] = key
                     t_path, t_start, _t_end, _kind = graph.symbol_loc[target]
                     calls.append({"symbol": short(target), "path": t_path, "line": t_start, "from": short(key)})
             frontier = nxt
         if calls:
-            item.setdefault("details", {})["calls"] = calls[:MAX_CALLS]
+            item.setdefault("details", {})["calls"] = in_order(calls[:MAX_CALLS + 3 * through], [short(k) for k in starts])
+        if used := data.of(item, starts, seen):
+            item.setdefault("details", {})["entities"] = used
 
 
 MAX_TRANSITIONS = 15
@@ -1413,7 +1656,7 @@ def extract_specification_surfaces(
     code_files: list[tuple[str, bytes]] = []
 
     def keep_code(f: Path, _rel: str, rel_prefixed: str, _service: str) -> None:
-        if f.suffix.lower() in (".java", ".cs") and "/src/test/" not in f"/{rel_prefixed}":
+        if f.suffix.lower() in (".java", ".cs", ".py") and "/src/test/" not in f"/{rel_prefixed}":
             code_files.append((rel_prefixed, f.read_bytes()))
 
     with scan_roots(source_path, ref=ref, extra_excludes=extra_excludes) as (topology, roots):

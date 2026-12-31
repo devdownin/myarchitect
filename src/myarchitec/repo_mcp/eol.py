@@ -93,7 +93,7 @@ def support_of(product: str, cycle: dict[str, Any], today: date) -> dict[str, An
     return {"end": end, "extended": extended, "lts": bool(lts) if known else None, "lts_from": since}
 
 
-def _classify(product: str, version: str, ref_date: date) -> tuple[str, str | None]:
+def classify(product: str, version: str, ref_date: date) -> tuple[str, str | None]:
     found = find_cycle(product, version)
     if not found:
         return "unknown", None
@@ -160,7 +160,7 @@ def evaluate_eol_status(
         if version in JAVA_LEGACY_VERSIONS:  # fin du support public d'Oracle : la date qui a fondé la règle
             found = find_cycle("oracle-jdk", major)
             return "eol", found[1].get("eol") if found else None
-        return _classify(JAVA_DEFAULT, major, ref_dt)
+        return classify(JAVA_DEFAULT, major, ref_dt)
 
     modules = inventory_data.get("modules", {})
 
@@ -175,7 +175,7 @@ def evaluate_eol_status(
         if "spring-boot" in str(parent.get("artifact_id") or "").lower():
             sb_ver = str(parent.get("version") or "").strip()
             if re.match(r"\d+\.\d+", sb_ver):
-                _add("Spring Boot", sb_ver, *_classify("spring-boot", sb_ver, ref_dt), path)
+                _add("Spring Boot", sb_ver, *classify("spring-boot", sb_ver, ref_dt), path)
 
     # Gradle
     for mod in modules.get("gradle", []):
@@ -185,28 +185,28 @@ def evaluate_eol_status(
             _add("Java", jver, *_java(jver), path)
         sb_ver = str(mod.get("spring_boot_version") or "").strip()
         if re.match(r"\d+\.\d+", sb_ver):
-            _add("Spring Boot", sb_ver, *_classify("spring-boot", sb_ver, ref_dt), path)
+            _add("Spring Boot", sb_ver, *classify("spring-boot", sb_ver, ref_dt), path)
 
     # .NET
     for proj in modules.get("dotnet_projects", []):
         path = proj.get("path", "*.csproj")
         for tf in proj.get("target_frameworks", []):
             known = dotnet_product(tf)
-            _add(".NET", tf, *(_classify(*known, ref_dt) if known else ("unknown", None)), path)
+            _add(".NET", tf, *(classify(*known, ref_dt) if known else ("unknown", None)), path)
 
     # Node / Frontend (Angular, Node.js)
     for nmod in modules.get("node", []):
         path = nmod.get("path", "package.json")
         ang_raw = str(nmod.get("angular_version") or "").strip()
         if ang_raw and "frontend_libraries" not in inventory_data:
-            _add("Angular", ang_raw, *_classify("angular", ang_raw, ref_dt), path)
+            _add("Angular", ang_raw, *classify("angular", ang_raw, ref_dt), path)
         node_raw = str(nmod.get("node_engine") or "").strip()
         if node_raw:
-            _add("Node.js", node_raw, *_classify("nodejs", node_raw, ref_dt), path)
+            _add("Node.js", node_raw, *classify("nodejs", node_raw, ref_dt), path)
 
     for lib in inventory_data.get("frontend_libraries", []):
         if re.search(r"\d", lib["version"]):
-            _add(lib["name"], lib["version"], *_classify(lib["product"], lib["version"], ref_dt), lib["path"], line=lib["line"])
+            _add(lib["name"], lib["version"], *classify(lib["product"], lib["version"], ref_dt), lib["path"], line=lib["line"])
 
     # Composants legacy explicites (Oracle Forms, DataStage, Struts...)
     for leg in inventory_data.get("legacy_components", []):

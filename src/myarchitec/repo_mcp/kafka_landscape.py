@@ -271,6 +271,10 @@ def build_kafka_landscape(flows: Sequence[tuple[str, dict[str, Any]]], errors: d
         }
         for g, members in sorted(groups.items())
     ]
+    for row in topic_rows:
+        for c in row["consumers"]:
+            if not c.get("groups") and applications.get(c["application"], {}).get("node_type") == "streams_app":
+                c["streams"] = True
     findings = _findings(topic_rows, group_rows, partial)
     orphans = _build_orphan_report(topic_rows, group_rows)
     for row in group_rows:
@@ -458,7 +462,8 @@ def _findings(topics: list[dict[str, Any]], groups: list[dict[str, Any]], partia
                 f"Topic produit depuis {len(producer_repos)} dépôts ({producers}) : à confirmer, un topic a "
                 "d'ordinaire un seul propriétaire, et un schéma partagé doit l'être aussi.",
             ))
-        no_group = [c["application"] for c in t["consumers"] if not c.get("groups")]
+        # Kafka Streams n'a pas de group.id à écrire : son application.id en tient lieu.
+        no_group = [c["application"] for c in t["consumers"] if not c.get("groups") and not c.get("streams")]
         if no_group:
             out.append(_finding(
                 "KL-CONSUMER-NO-GROUP", "info", t["name"],
@@ -989,7 +994,7 @@ def _apps(members: list[dict[str, Any]], with_groups: bool = False) -> str:
     for m in members:
         txt = m["application"]
         if with_groups:
-            txt += f" [{', '.join(m['groups'])}]" if m.get("groups") else " [groupe non lu]"
+            txt += f" [{', '.join(m['groups'])}]" if m.get("groups") else " [application.id de Kafka Streams]" if m.get("streams") else " [groupe non lu]"
         parts.append(txt)
     return ", ".join(parts) or "—"
 
@@ -1037,7 +1042,11 @@ def landscape_tables(landscape: dict[str, Any]) -> dict[str, tuple[list[str], li
                 ]
             )
     else:
-        finding_rows = [[f["severity"], f["code"], f["subject"], f["message"]] for f in raw_findings]
+        # Le même constat sur dix topics est une ligne, pas dix.
+        alike: dict[tuple[str, str, str], list[str]] = {}
+        for f in raw_findings:
+            alike.setdefault((f["severity"], f["code"], f["message"]), []).append(str(f["subject"]))
+        finding_rows = [[sev, code, ", ".join(dict.fromkeys(subjects)), message] for (sev, code, message), subjects in alike.items()]
     tables["findings"] = (
         ["Gravité", "Code", "Sujet", "Constat"],
         finding_rows,
@@ -1116,15 +1125,17 @@ SECTIONS = (
 
 LIMITS = [
     "Topics rapprochés par nom exact : un nom paramétré par environnement (${env}.orders) reste distinct.",
-    "Java : KafkaTemplate, ProducerRecord, @KafkaListener, @SendTo, subscribe/assign, Kafka Streams, "
-    "Spring Cloud Stream, conteneurs déclarés en code (new ContainerProperties, fabrique.createContainer) "
+    "Java : KafkaTemplate, ProducerRecord, @KafkaListener (méthode ou classe), @SendTo, subscribe/assign, Kafka Streams, "
+    "Spring Cloud Stream (StreamBridge compris), Micronaut (@Topic), Quarkus (@Incoming, @Outgoing, @Channel), conteneurs déclarés en code (new ContainerProperties, fabrique.createContainer) "
     "avec le setGroupId de leur méthode.",
-    "C# (Confluent.Kafka) : Produce/Subscribe, GroupId ; IOptions<T> / IOptionsMonitor<T> relié à "
+    "C# (Confluent.Kafka, MassTransit, KafkaFlow) : Produce/Subscribe, GroupId, topics déclarés ; IOptions<T> / IOptionsMonitor<T> relié à "
     "appsettings*.json quand la section de T est liée en code (Configure<T>(GetSection(…)), "
     "AddOptions<T>().Bind(…), BindConfiguration, GetSection(…).Get<T>()). Une section liée hors du dépôt, "
     "par réflexion ou options nommées (Get(\"nom\")) reste non résolue, avec la raison.",
     "Non couverts : valeurs injectées seulement à l'exécution (variables d'environnement, Helm, Vault), "
-    "topics construits par concaténation, clients Kafka maison qui enveloppent le producteur.",
+    "topics construits par concaténation, clients Kafka maison qui enveloppent le producteur, "
+    "code Kotlin, Go et Scala, FastStream et Faust en Python.",
+    "Quand une valeur existe dans la configuration commune, celle d'un profil (application-dev.yml, appsettings.Development.json) est ignorée.",
     "Paramétrage des clients : lu dans la configuration et le code (Spring, Spring Cloud Stream, Quarkus, client Java, "
     "Confluent .NET, Python, KafkaJS). Non lus : variables SPRING_KAFKA_* des manifestes, serveur de configuration, "
     "NestJS, node-rdkafka, Go.",
@@ -1434,7 +1445,7 @@ def _add_landscape_figures(doc: Any, landscape: dict[str, Any], figures_dir: Pat
         for m in [] if config_only else t["consumers"]:
             label = ", ".join(m.get("groups") or [])
             cid = f"c:{m['application']}|{label}"
-            nodes[cid] = DiagramNode(cid, m["application"], f"groupe : {label}" if label else "groupe non lu", "app")
+            nodes[cid] = DiagramNode(cid, m["application"], f"groupe : {label}" if label else "Kafka Streams" if m.get("streams") else "groupe non lu", "app")
             edges.append(DiagramEdge(tid, cid, group=tid))
     legend = "En bleu les applications, en ambre les topics. " + (
         "Pointillé : l'application configure le topic, aucun envoi ni lecture n'a été lu." if config_only else

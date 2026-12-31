@@ -1,6 +1,6 @@
 """Cohérence d'une application faite de plusieurs dépôts : ce qui est aligné, ce qui diverge, et par rapport à quoi.
 
-Deux axes sont mesurés, le socle technique et les données. La référence est la cible de ``myarchitec.coherence.yml`` ou,
+Trois axes sont mesurés : le socle technique, les données et les contrats d'échange (voir ``contracts``). La référence est la cible de ``myarchitec.coherence.yml`` ou,
 à défaut, la pratique de plus de la moitié des composants. Une version non lue n'est pas un écart, et aucune note
 globale n'est calculée : une moyenne cacherait un écart grave derrière des versions alignées.
 """
@@ -18,7 +18,8 @@ import yaml
 
 from myarchitec.common.errors import AuditError, ErrorCode
 
-from .application_map import INFRA_RE
+from .application_map import CALLS, INFRA_RE
+from .contracts import contract_gaps
 from .dependencies import find_cycles_tarjan
 from .eol import PRODUCTS, find_cycle, support_of
 from .frontend import FLOATING, UNSPECIFIED
@@ -27,8 +28,8 @@ from .support_table import JAVA_PRODUCTS, build_support_table, support_name
 
 COHERENCE_FILENAME = "myarchitec.coherence.yml"
 MIN_COMPARED = 3  # en dessous, une majorité ne veut rien dire : les faits sont montrés sans taux
-AXES = {"stack": "Socle technique", "data": "Frontières et données"}
-DATA_SUBJECTS = {"data": "données partagées", "calls": "appels en boucle"}
+AXES = {"stack": "Socle technique", "data": "Frontières et données", "contracts": "Contrats d'échange"}
+DATA_SUBJECTS = {"data": "données partagées", "calls": "appels en boucle", "contracts": "contrats d'échange"}
 _ENTRY_KEYS = {"subject", "repositories", "reason", "review"}
 
 
@@ -58,7 +59,7 @@ def load_target(folders: Sequence[Path], repositories: Sequence[str]) -> dict[st
         if not isinstance(x, dict) or not {"subject", "reason"} <= set(x) <= _ENTRY_KEYS or not str(x["reason"] or "").strip():
             raise _fail("chaque écart accepté attend `subject` et `reason`, et peut donner `repositories` et `review`.")
         if x["subject"] not in known | set(DATA_SUBJECTS):
-            raise _fail(f"sujet inconnu `{x['subject']}`. Attendu : un produit suivi, {' ou '.join(f'`{s}`' for s in DATA_SUBJECTS)}.")
+            raise _fail(f"sujet inconnu `{x['subject']}`. Attendu : un produit suivi, {', '.join(f'`{s}`' for s in DATA_SUBJECTS)}.")
         repos = x.get("repositories") or []
         if not isinstance(repos, list) or (missing := sorted({str(r) for r in repos} - set(repositories))):
             raise _fail(f"`repositories` attend une liste de dépôts connus{' ; inconnus : ' + ', '.join(missing) if isinstance(repos, list) else ''}.")
@@ -174,29 +175,33 @@ def _data(root: Path, parts: Sequence[dict[str, Any]], links: Sequence[dict[str,
     entangled = {n for g in gaps for n in g["parts"]}
     measures = [{"axis": "data", "subject": "data", "name": "Données à un seul propriétaire", "compared": len(holders), "aligned": len(holders - entangled),
                  "parts": sorted(holders), "basis": "rule"}] if holders else []
-    calls = [(x["source"], x["target"]) for x in links if x["kind"] == "http" and not (INFRA_RE.search(x["source"]) or INFRA_RE.search(x["target"]))]
+    calls = [(x["source"], x["target"]) for x in links if x["kind"] in CALLS and not (INFRA_RE.search(x["source"]) or INFRA_RE.search(x["target"]))]
     loops = find_cycles_tarjan([p["name"] for p in parts], calls)
     for loop in loops:
-        inside = [x for x in links if x["kind"] == "http" and x["source"] in loop and x["target"] in loop]
+        inside = [x for x in links if x["kind"] in CALLS and x["source"] in loop and x["target"] in loop]
         gaps.append({"axis": "data", "subject": "calls", "name": "Appels en boucle", "parts": loop, "expected": "des appels sans boucle", "basis": "rule",
                      "observed": ", ".join(f"{x['source']} → {x['target']}" for x in inside), "evidence": [x["sends"][0] for x in inside if x["sends"]],
                      "severity": "moyenne", "advice": "Aucun de ces composants ne se livre ni ne s'arrête seul : remplacer un des appels par un message."})
     if calls:
-        measures.append({"axis": "data", "subject": "calls", "name": "Appels HTTP sans boucle", "compared": len(parts), "aligned": len(parts) - len({n for x in loops for n in x}),
+        measures.append({"axis": "data", "subject": "calls", "name": "Appels sans boucle", "compared": len(parts), "aligned": len(parts) - len({n for x in loops for n in x}),
                          "parts": [p["name"] for p in parts], "basis": "rule"})
     return measures, gaps
 
 
 def measure_coherence(root: Path, parts: Sequence[dict[str, Any]], links: Sequence[dict[str, Any]], target: Mapping[str, Any] | None = None, *,
-                      today: date | None = None, extra_excludes: Sequence[str] = ()) -> dict[str, Any]:
-    """``{"declared", "measures", "gaps", "accepted"}`` d'une application ; ``parts`` et ``links`` viennent d'``application_map``."""
+                      today: date | None = None, extra_excludes: Sequence[str] = (), contracts: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """``{"declared", "measures", "gaps", "accepted"}`` d'une application ; ``parts`` et ``links`` viennent d'``application_map``.
+
+    ``contracts`` : le résultat de ``compare_contracts`` ; sans lui, les contrats ne sont pas mesurés.
+    """
     now = today or date.today()
     target = target or {"declared": False, "reference": {}, "accepted": []}
     stack, stack_gaps = _stack(root, parts, target, now, extra_excludes)
     data, data_gaps = _data(root, parts, links, extra_excludes)
+    agreed, contract = contract_gaps(contracts, [p["name"] for p in parts]) if contracts else ([], [])
     repo_of = {p["name"]: p["repository"] for p in parts}
     gaps, accepted = [], []
-    for g in [*stack_gaps, *data_gaps]:
+    for g in [*stack_gaps, *data_gaps, *contract]:
         repos = {repo_of[n] for n in g["parts"]}
         waiver = next((w for w in target["accepted"] if w["subject"] == g["subject"] and (not w["repositories"] or repos <= set(w["repositories"]))), None)
         if waiver:
@@ -204,7 +209,7 @@ def measure_coherence(root: Path, parts: Sequence[dict[str, Any]], links: Sequen
                              "expired": bool(waiver["review"] and waiver["review"] < now)}
         (accepted if waiver and not g["accepted"]["expired"] else gaps).append(g)
     rank = {"élevée": 0, "moyenne": 1, "info": 2}
-    return {"declared": target["declared"], "measures": [*stack, *data], "gaps": sorted(gaps, key=lambda g: (rank[g["severity"]], g["subject"], g["parts"])),
+    return {"declared": target["declared"], "measures": [*stack, *data, *agreed], "gaps": sorted(gaps, key=lambda g: (rank[g["severity"]], g["subject"], g["parts"])),
             "accepted": accepted}
 
 

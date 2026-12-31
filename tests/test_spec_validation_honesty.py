@@ -170,7 +170,7 @@ def test_niveau_et_confiance_ne_sont_pas_presumes(tmp_path: Path) -> None:
     doc02 = (tmp_path / "out" / "02-functional-specifications.md").read_text(encoding="utf-8")
     assert "**Confiance globale** : `non évaluée`" in doc01
     assert "`fact`" not in doc02
-    assert "`hypothesis`" in doc02 and "| hypothesis |" in doc02
+    assert "**Niveau d'information** : Hypothèse" in doc02 and "| Hypothèse |" in doc02
 
 
 def test_le_brouillon_est_marque_dans_le_document_puis_retire(tmp_path: Path) -> None:

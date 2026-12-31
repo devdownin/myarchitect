@@ -420,7 +420,7 @@ def test_html_dashboard_compact_matrix_drawer_and_interactive_charts(tmp_path: P
     assert html_text.count('class="req-detail"') == 2
     assert '<td class="col-just">Évaluation STD-019.</td>' in html_text
     # Les contrôles de revue restent uniques et retrouvés par identifiant (export YAML).
-    assert html_text.count('data-target-type="requirement" data-target-id="STD-019"') == 2
+    assert html_text.count('data-target-type="requirement" data-target-id="STD-019"') == 3  # statut, note, fin de dérogation
     assert "document.querySelector('.review-select[data-target-type=\"requirement\"][data-target-id=\"' + rid" in html_text
     # Graphiques HTML interactifs (libellés lisibles, clic = filtre).
     assert 'id="chartComplianceByDomain"' in html_text

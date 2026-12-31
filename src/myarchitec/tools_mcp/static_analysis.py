@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 from typing import Any
 
+from myarchitec.common.dockerfiles import is_dev_dockerfile, is_dockerfile
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.common.exclusions import ensure_within_root, iter_audit_files
 from myarchitec.common.models import Confidence, EvidenceType, Severity
-from myarchitec.common.redaction import mask_secret, redact_text
+from myarchitec.common.redaction import FALLBACK_KIND, hide_secret, mask_secret, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 
 from .runner import CommandExecution, run_command_isolated, save_tool_artifact
@@ -33,7 +36,7 @@ def _relativize(raw_path: str, workdir: Path) -> str:
     try:
         return Path(raw_path).resolve().relative_to(workdir.resolve()).as_posix()
     except (OSError, ValueError):
-        return raw_path.replace("\\", "/").lstrip("./")
+        return re.sub(r"^(?:\.?/)+", "", raw_path.replace("\\", "/"))
 
 
 def parse_gitleaks_json(raw_json: str, workdir: Path) -> list[dict[str, Any]]:
@@ -111,15 +114,77 @@ def parse_semgrep_json(raw_json: str, workdir: Path) -> list[dict[str, Any]]:
     return findings
 
 
-def parse_trivy_json(raw_json: str, scan_date: str) -> list[dict[str, Any]]:
-    """Normalise une sortie JSON trivy (CVE datées et misconfigs)."""
-    if not raw_json.strip():
-        return []
+_TRIVY_ID_RE = re.compile(r"^(?:AVD-)?([A-Z]+)-?0*(\d+)$")
+# Contrôles qui portent sur un secret écrit dans la configuration, et non sur le conteneur.
+_TRIVY_SECRET_CHECKS = frozenset({"DS-31", "KSV-109"})
+_TRIVY_PROBE_CHECKS = frozenset({"DS-26"})
+_TRIVY_RESOURCE_CHECKS = frozenset({"KSV-11", "KSV-15", "KSV-16", "KSV-18"})
+_TRIVY_CLOUD_TYPES = ("terraform", "cloudformation", "azure-arm", "ansible")
+# Trivy écrit ses titres en anglais : les plus fréquents sont repris en français.
+_TRIVY_TITLES = {
+    "DS-1": "Image de base en `latest`",
+    "DS-2": "Image exécutée en root",
+    "DS-26": "Aucun HEALTHCHECK dans l'image",
+    "DS-29": "`apt-get` sans `--no-install-recommends`",
+    "DS-31": "Secret passé à l'image par ENV, ARG ou COPY",
+    "KSV-1": "Conteneur autorisé à élever ses privilèges",
+    "KSV-3": "Capacités Linux par défaut non retirées",
+    "KSV-9": "Accès au réseau du nœud",
+    "KSV-11": "Processeur non limité",
+    "KSV-12": "Conteneur exécuté en root",
+    "KSV-13": "Image en `latest`",
+    "KSV-14": "Système de fichiers racine modifiable",
+    "KSV-15": "Processeur demandé non précisé",
+    "KSV-16": "Mémoire demandée non précisée",
+    "KSV-17": "Conteneur privilégié",
+    "KSV-18": "Mémoire non limitée",
+    "KSV-104": "Profil seccomp désactivé",
+    "KSV-118": "Contexte de sécurité par défaut",
+    "AWS-107": "SSH ou RDP ouvert à toutes les adresses",
+}
+
+
+def trivy_check_id(raw: str) -> str:
+    """`DS-0002`, `DS002` et `AVD-DS-0002` désignent le même contrôle selon la version de Trivy : `DS-2`."""
+    m = _TRIVY_ID_RE.match(raw)
+    return f"{m[1]}-{m[2]}" if m else raw
+
+
+def _trivy_requirement(check: str, block_type: str) -> str:
+    if check in _TRIVY_SECRET_CHECKS:
+        return "STD-019"
+    if check in _TRIVY_PROBE_CHECKS:
+        return "STD-024"
+    if check in _TRIVY_RESOURCE_CHECKS:
+        return "STD-018"
+    # Réseau ouvert, stockage public, chiffrement : l'accès, pas le contenu de l'image.
+    return "STD-020" if block_type.startswith(_TRIVY_CLOUD_TYPES) else "STD-021"
+
+
+def _is_default_secret(workdir: Path | None, rel_path: str, line: int) -> bool:
+    """Valeur de développement ou de repli : même tri que la règle SEC-002."""
+    if workdir is None:
+        return False
+    try:
+        lines = ensure_within_root(workdir, workdir / rel_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except (OSError, AuditError):
+        return False
+    return 0 < line <= len(lines) and redact_text(lines[line - 1]).secret_types == [FALLBACK_KIND]
+
+
+def _load_trivy(raw_json: str) -> list[dict[str, Any]] | None:
+    """Blocs de résultats, ou ``None`` si la sortie n'est pas un rapport Trivy lisible."""
     try:
         payload = json.loads(raw_json)
     except json.JSONDecodeError:
-        return []
-    results = payload.get("Results", []) if isinstance(payload, dict) else []
+        return None
+    if not isinstance(payload, dict) or not payload:
+        return None
+    return [b for b in payload.get("Results") or [] if isinstance(b, dict)]
+
+
+def parse_trivy_json(raw_json: str, scan_date: str, workdir: Path | None = None) -> list[dict[str, Any]]:
+    """Normalise une sortie JSON trivy : CVE datées, erreurs de configuration et secrets (jamais leur valeur)."""
     findings: list[dict[str, Any]] = []
     sev_map = {
         "CRITICAL": Severity.CRITICAL.value,
@@ -129,10 +194,10 @@ def parse_trivy_json(raw_json: str, scan_date: str) -> list[dict[str, Any]]:
         "UNKNOWN": Severity.INFO.value,
     }
 
-    for block in results:
-        if not isinstance(block, dict):
-            continue
+    for block in _load_trivy(raw_json) or []:
         target = str(block.get("Target") or "")
+        block_type = str(block.get("Type") or "").lower()
+        base = {"tool": "trivy", "confidence": Confidence.HIGH.value, "path": target, "scan_date": scan_date}
         for vuln in block.get("Vulnerabilities") or []:
             if not isinstance(vuln, dict):
                 continue
@@ -140,42 +205,106 @@ def parse_trivy_json(raw_json: str, scan_date: str) -> list[dict[str, Any]]:
             pkg = str(vuln.get("PkgName") or "")
             installed = str(vuln.get("InstalledVersion") or "")
             fixed = str(vuln.get("FixedVersion") or "")
-            raw_sev = str(vuln.get("Severity") or "MEDIUM").upper()
             findings.append(
                 {
-                    "tool": "trivy",
+                    **base,
                     "kind": "vulnerability",
                     "cve_id": cve_id,
                     "pkg_name": pkg,
                     "installed_version": installed,
                     "fixed_version": fixed or None,
                     "req_id": "STD-021",
-                    "severity": sev_map.get(raw_sev, Severity.MEDIUM.value),
-                    "confidence": Confidence.HIGH.value,
-                    "path": target,
-                    "scan_date": scan_date,
+                    "severity": sev_map.get(str(vuln.get("Severity") or "MEDIUM").upper(), Severity.MEDIUM.value),
                     "message": f"{cve_id} sur {pkg}@{installed}"
                     + (f" (corrigé en {fixed})" if fixed else ""),
                 }
             )
         for mis in block.get("Misconfigurations") or []:
-            if not isinstance(mis, dict):
+            if not isinstance(mis, dict) or str(mis.get("Status") or "FAIL").upper() != "FAIL":
                 continue
-            raw_sev = str(mis.get("Severity") or "MEDIUM").upper()
+            if block_type == "dockerfile" and is_dev_dockerfile(target):
+                continue  # Une image de développement n'est pas livrée.
+            check = trivy_check_id(str(mis.get("ID") or ""))
+            cause = mis.get("CauseMetadata") or {}
+            title = _TRIVY_TITLES.get(check) or str(mis.get("Title") or mis.get("Message") or check)
             findings.append(
                 {
-                    "tool": "trivy",
+                    **base,
                     "kind": "misconfiguration",
-                    "rule_id": str(mis.get("ID") or ""),
-                    "req_id": "STD-021",
-                    "severity": sev_map.get(raw_sev, Severity.MEDIUM.value),
-                    "confidence": Confidence.HIGH.value,
-                    "path": target,
-                    "scan_date": scan_date,
-                    "message": redact_text(str(mis.get("Title") or mis.get("Message") or "")).text,
+                    "rule_id": check,
+                    "req_id": _trivy_requirement(check, block_type),
+                    "severity": sev_map.get(str(mis.get("Severity") or "MEDIUM").upper(), Severity.MEDIUM.value),
+                    "start_line": cause.get("StartLine") or None,
+                    "message": redact_text(title).text,
+                }
+            )
+        for sec in block.get("Secrets") or []:
+            if not isinstance(sec, dict):
+                continue
+            line = int(sec.get("StartLine") or 1)
+            default = _is_default_secret(workdir, target, line)
+            rule_id = str(sec.get("RuleID") or "secret")
+            findings.append(
+                {
+                    **base,
+                    "kind": "default_secret" if default else "secret",
+                    "rule_id": rule_id,
+                    "req_id": "STD-019",
+                    "severity": Severity.MEDIUM.value if default else sev_map.get(
+                        str(sec.get("Severity") or "CRITICAL").upper(), Severity.CRITICAL.value),
+                    "start_line": line,
+                    "message": redact_text(str(sec.get("Title") or f"Secret potentiel ({rule_id})")).text,
+                    "excerpt": hide_secret(str(sec.get("Match") or "")),
                 }
             )
     return findings
+
+
+def trivy_blind_spots(raw_json: str, workdir: Path) -> list[str]:
+    """Ce que Trivy n'a pas pu examiner et qu'il ne signale pas : zéro faille n'y veut pas dire aucune faille."""
+    notes: list[str] = []
+    targets: set[str] = set()
+    for block in _load_trivy(raw_json) or []:
+        target = str(block.get("Target") or "")
+        targets.add(target)
+        packages = [p for p in block.get("Packages") or [] if isinstance(p, dict) and p.get("Relationship") != "root"]
+        unknown = [str(p.get("Name") or "") for p in packages if not p.get("Version")]
+        if unknown:
+            notes.append(
+                f"Trivy : {len(unknown)} dépendance(s) sur {len(packages)} de `{target}` sans version connue, donc sans recherche "
+                f"de failles ({', '.join(unknown[:3])}{'…' if len(unknown) > 3 else ''}). La version vient souvent d'un parent ou d'un BOM Maven."
+            )
+
+    def _locked(folder: Path, names: tuple[str, ...]) -> bool:
+        folders = [folder, *folder.parents]
+        return any((f / n).is_file() for f in folders if f == root or root in f.parents for n in names)
+
+    root = workdir.resolve()
+    unread: dict[str, list[str]] = {}
+    for path in iter_audit_files(root):
+        rel, name = path.relative_to(root).as_posix(), path.name.lower()
+        if name.endswith((".csproj", ".fsproj", ".vbproj")):
+            marker, locks, fix = "<PackageReference", ("Directory.Packages.props",), "packages.lock.json"
+            locked = (path.parent / "packages.lock.json").is_file() or _locked(path.parent, locks)
+        elif name in ("build.gradle", "build.gradle.kts"):
+            marker, fix = "dependencies", "gradle.lockfile"
+            locked = (path.parent / "gradle.lockfile").is_file()
+        elif name == "package.json":
+            marker, fix = '"dependencies"', "package-lock.json, yarn.lock ou pnpm-lock.yaml"
+            locked = _locked(path.parent, ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock"))
+        else:
+            continue
+        if not locked and rel not in targets and marker in path.read_text(encoding="utf-8", errors="replace"):
+            unread.setdefault(fix, []).append(rel)
+    for fix, files in unread.items():
+        notes.append(
+            f"Trivy ne lit pas les dépendances de {len(files)} fichier(s) sans verrou, dont `{files[0]}` : failles non recherchées. "
+            f"Il lui faut {fix}."
+        )
+    settings = [n for n in (".trivyignore", ".trivyignore.yaml", "trivy.yaml", "trivy-secret.yaml") if (root / n).is_file()]
+    if settings:
+        notes.append(f"Trivy suit les réglages du dépôt ({', '.join(settings)}) : des alertes ont pu y être écartées.")
+    return notes
 
 
 def parse_osv_scanner_json(raw_json: str, scan_date: str) -> list[dict[str, Any]]:
@@ -591,7 +720,25 @@ def execute_static_analysis(
                     str(workdir),
                 ]
                 res = exec_fn(cmd, workdir, timeout_sec)
-                parsed = parse_trivy_json(res.stdout, scan_date=scan_date)
+                offline = False
+                if res.exit_code != 0 and _load_trivy(res.stdout) is None:
+                    # Trivy interroge les dépôts Maven pour chaque `pom.xml`. Un refus (429, réseau fermé) arrête toute l'analyse,
+                    # y compris celle des autres langages, de la configuration et des secrets.
+                    retry = exec_fn([*cmd[:-1], "--offline-scan", cmd[-1]], workdir, timeout_sec)
+                    if _load_trivy(retry.stdout) is not None:
+                        why = redact_text((res.stderr or "").strip()).text.replace("\n", " ")[:240]
+                        limitations.append(
+                            "Trivy a échoué en ligne, puis réussi sans interroger les dépôts Maven : les dépendances indirectes des "
+                            f"`pom.xml` peuvent manquer. Cause : {why or f'code {res.exit_code}'}"
+                        )
+                        res, offline = retry, True
+                report = _load_trivy(res.stdout)
+                parsed = parse_trivy_json(res.stdout, scan_date=scan_date, workdir=workdir)
+                if report is not None:
+                    limitations.extend(trivy_blind_spots(res.stdout, workdir))
+                elif res.exit_code == 0:
+                    limitations.append("Trivy n'a pas rendu de rapport lisible : ses résultats manquent.")
+                kinds = Counter(f["kind"] for f in parsed)
                 art = save_tool_artifact(out, "trivy.json", res.stdout or "{}")
                 artifacts.append(str(art))
                 exec_entry = {
@@ -601,6 +748,8 @@ def execute_static_analysis(
                     "exit_code": res.exit_code,
                     "findings_count": len(parsed),
                 }
+                if offline:
+                    exec_entry["note"] = "sans accès aux dépôts Maven"
                 _record_tool_error("trivy", res, len(parsed), limitations, exec_entry)
                 executions.append(exec_entry)
                 normalized_findings.extend(parsed)
@@ -615,7 +764,10 @@ def execute_static_analysis(
                         "command": res.command,
                         "exit_code": res.exit_code,
                         "artifact_path": str(Path(art).relative_to(out).as_posix()),
-                        "excerpt": f"{len(parsed)} résultat(s) Trivy ({scan_date}).",
+                        "excerpt": (
+                            f"Trivy ({scan_date}) : {kinds['vulnerability']} vulnérabilité(s), {kinds['misconfiguration']} erreur(s) de "
+                            f"configuration, {kinds['secret'] + kinds['default_secret']} secret(s) (valeurs masquées)."
+                        ),
                     },
                 )
 
@@ -702,7 +854,7 @@ def execute_static_analysis(
                 dockerfiles = [
                     p
                     for p in iter_audit_files(workdir.resolve(), extra_excludes=extra_excludes)
-                    if p.name == "Dockerfile" or p.name.startswith("Dockerfile.")
+                    if is_dockerfile(p.name)
                 ]
                 if not dockerfiles:
                     executions.append(
