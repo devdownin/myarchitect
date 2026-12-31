@@ -104,6 +104,35 @@ jobs:
         run: |
           myarchitec pre-audit . --out "${{ runner.temp }}/myarchitec-self-audit" --fail-on-cycles --fail-on-secrets --json
 
+  # Les faits de l'audit des documents (décembre 2026), relus sur trois dépôts publics figés.
+  reference-facts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Check the reference facts on eShop, petclinic and KafkaExplorer
+        run: python scripts/check_reference_facts.py --repos "${{ runner.temp }}/depots" --out "${{ runner.temp }}/documents"
+
+      - name: Keep the documents when a fact is lost
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: myarchitec-reference-documents
+          path: ${{ runner.temp }}/documents/
+          if-no-files-found: ignore
+
   # Les bornes basses de pyproject.toml, installées telles quelles. Les autres jobs prennent les
   # dernières versions : sous mcp 2.3, tree-sitter-c-sharp 0.24 ou tree-sitter 0.24, des tests
   # échouaient alors que pyproject annonçait ces versions compatibles — un appelant C# par `?.` perdu
@@ -263,7 +292,7 @@ jobs:
           REPOWISE_ACCEPT_AGPL_LICENSE=true docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.yml config --quiet
 
   docker-publish:
-    needs: [version, test-linux, test-windows, docker-validate]
+    needs: [version, test-linux, test-windows, docker-validate, reference-facts]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:

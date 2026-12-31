@@ -179,7 +179,7 @@ def test_compose_depends_on_in_spec_bootstrap_and_structurizr(tmp_path: Path) ->
     out = tmp_path / "specs-out"
     res = bootstrap_spec_workspace(source_path=repo, output_dir=out, render_initial_docs=False)
     draft = json.loads(Path(res["files"]["draft"]).read_text(encoding="utf-8"))
-    assert "app_compose_app --> ds_PostgreSQL" in draft["context_mermaid"]
+    assert "compose_app -.-> ds_PostgreSQL" in draft["context_mermaid"]
 
     exports = export_spec_artifacts(output_dir=out, source_path=repo, formats=("openapi", "structurizr"))
     assert Path(exports["artifacts"]["structurizr"]["path"]).is_file()

@@ -17,6 +17,7 @@ from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
 from myarchitec.repo_mcp.helm_render import chart_releases, is_subchart
 from myarchitec.dat.runtime_topology import DEV_PLATFORMS, _dict, _documents, _list, build_runtime_topology
+from myarchitec.dat.system_graph import system_graph
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.db_access import is_test_path, split_declared
 from myarchitec.repo_mcp.eol import EOL_CATALOG_DATE, classify
@@ -356,7 +357,13 @@ def _collect(root: Path, extra_excludes: Sequence[str], project: str) -> dict[st
             exposures.append(e.model_dump(mode="json"))
     identity = IdentityResolver(root).identity_of(root)
     prod_files = [d for d in inv["deployment"] if not is_test_path(d["path"]) and not PurePosixPath(d["path"]).parts[0].startswith(".")]
+    owners = sorted(((str(a.get("path") or "."), str(a["name"])) for a in apps if a.get("role") not in NOT_DEPLOYED_ROLES), key=lambda x: -len(x[0]))
+
+    def owner(evidence: str, default: str) -> str:
+        return next((n for folder, n in owners if folder == "." or evidence.startswith(folder + "/")), default)
+
     return {
+        "system_graph": system_graph(root, project, extra_excludes),
         "identity": identity if identity.get("status") == "declared" else {},
         "purpose": read_purpose(root, extra_excludes=extra_excludes),
         "runtimes": runtimes, "other_languages": others, "versions": [
@@ -372,7 +379,7 @@ def _collect(root: Path, extra_excludes: Sequence[str], project: str) -> dict[st
                                       and (not f.endswith(".json") or "appsettings" in f.lower())])],
         "brokers": [{"name": b["name"], "evidence": min(files_, key=_own_file)} for b in inv["brokers"]
                     if (files_ := [f for f in b["evidence_files"] if not is_test_path(f) and not f.startswith(".")])],
-        "topics": [{"service": e["service"], "topic": e["topic"], "kind": e["kind"], "groups": e.get("groups") or [], "evidence": e["sites"][0]}
+        "topics": [{"service": owner(e["sites"][0], e["service"]), "topic": e["topic"], "kind": e["kind"], "groups": e.get("groups") or [], "evidence": e["sites"][0]}
                    for e in kafka["edges"] if e["kind"] in ("produces", "consumes") and e.get("sites")],
         "service_links": extract_block_links(root, apps, extra_excludes), "charts": topo.unrendered_charts if topo else [],
         "jobs": jobs, "health": health, "parameters": _merge_parameters([*params, *env_params]),

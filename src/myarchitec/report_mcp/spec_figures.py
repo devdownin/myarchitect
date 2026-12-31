@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.diagram_labels import shared_prefix
 from myarchitec.common.models import ComplianceStatus
 from myarchitec.common.visual_theme import AMBER, BAR, DARK_RED, GREEN, INK, PRIMARY, RED, SLATE, TRACK
 from myarchitec.daa.figures import (
@@ -21,6 +22,7 @@ from myarchitec.daa.figures import (
     RenderedFigure,
     draw_sequence,
     render_diagram,
+    render_overview,
     render_split,
     text_width,
 )
@@ -128,13 +130,14 @@ def _parse_flowchart(src: str) -> tuple[list[DiagramNode], list[DiagramEdge]]:
         for a, b, op in zip(chain, chain[1:], parts[1::2], strict=False):
             text, dashed = _extract_arrow_label(op)
             edges.append(DiagramEdge(a, b, dashed=dashed, label=text))
-    # L'élément le plus relié est celui que le schéma décrit.
+    # L'élément que le schéma décrit est relié à tous les autres ; sans lui, aucun service ne ressort plus qu'un autre.
     degree = Counter(x for e in edges if e.source != e.target for x in (e.source, e.target))
+    linked = sum(e.source != e.target for e in edges)
     hub = max((n for n in labels if tones[n] == "component"), key=lambda n: degree[n], default="")
     nodes = []
     for nid, label in labels.items():
         name, _, note = label.partition("\n")
-        nodes.append(DiagramNode(nid, name, note.replace("\n", " "), "app" if nid == hub and degree[nid] > 1 else tones[nid]))
+        nodes.append(DiagramNode(nid, name, note.replace("\n", " "), "app" if nid == hub and degree[nid] > 1 and degree[nid] == linked else tones[nid]))
     return nodes, edges
 
 
@@ -191,9 +194,16 @@ def render_mermaid_figures(src: str, path: Path, *, landscape: bool = False) -> 
     legend = "" if states else "|"  # des états n'ont pas de rôle à expliquer
     if not nodes:
         return []
+    if not states and (prefix := shared_prefix(n.title for n in nodes if n.tone in ("app", "component"))):
+        nodes = [replace(n, title=n.title.removeprefix(prefix), full=n.full or n.title) if n.tone in ("app", "component") else n for n in nodes]
+        legend = f"|=Préfixe commun retiré : {prefix}"
     if screen:
         return [render_diagram(nodes, edges, path, legend=legend)]
     figures = render_split(nodes, edges, path.parent, path.stem, landscape=landscape or None, legend=legend)
+    if len(figures) > 1 and not states:
+        # Partagé, le schéma garde d'abord une page qui montre tout.
+        if whole := render_overview(nodes, edges, path.with_name(f"{path.stem}-00.png"), landscape=landscape, legend=legend):
+            figures = [replace(whole, note="Vue d'ensemble ; le détail suit."), *figures]
     if len(figures) == 1:
         figures = [replace(figures[0], path=figures[0].path.replace(path))]
     return figures

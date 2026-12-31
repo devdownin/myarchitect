@@ -225,4 +225,4 @@ def test_schema_de_l_audit_sans_pom_parent_ni_pilote_inutilise(tmp_path: Path) -
         "chat/src/main/java/x/Chat.java": "package x;\npublic class Chat {}\n"})
     build_architecture_map(root, output_dir=tmp_path / "out")
     drawn = (tmp_path / "out" / "evidence" / "diagrams" / "containers.mmd").read_text(encoding="utf-8")
-    assert "shop-parent" not in drawn and "orders --> ds_MySQL" in drawn and "chat --> ds_MySQL" not in drawn
+    assert "shop-parent" not in drawn and "orders -.-> ds_MySQL" in drawn and "chat -.-> ds_MySQL" not in drawn and "chat --> ds_MySQL" not in drawn

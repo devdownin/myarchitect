@@ -77,7 +77,9 @@ La section 7 du DAT montre ce que le dépôt demande : charges, images, instance
 
 ### 2.2 Ce que montrent les schémas C4
 
-- **Liens** (`block_links.py`) : adresses du code et de la configuration, clients gRPC typés, liens de l'AppHost, écran servi par son application. Le DAA, le DEX, le DAT et les spécifications lisent la même liste ; un branchement vu dans le seul Docker Compose n'est dessiné que dans le DAT, et le dit.
+- **Liens** (`block_links.py`) : adresses du code et de la configuration, clients gRPC typés, liens de l'AppHost, écran servi par son application. Un branchement vu dans le seul Docker Compose est dessiné comme déduit.
+- **Un seul graphe** (`system_graph.py`) : l'audit, le DAT, le DAA, le DEX et les spécifications dessinent les mêmes blocs et les mêmes liens. Le DAA n'en garde que les appels entre services ; le DEX remplace la messagerie par ses topics.
+- **Contrôle à chaque version** : `python scripts/check_reference_facts.py` analyse trois dépôts publics figés et relit les faits de l'audit des documents, les liens de chaque schéma et chaque citation. La CI le lance sur chaque pull request, et rien n'est publié s'il échoue. Une erreur de fond corrigée s'y ajoute dans `FACTS`.
 - **Voisins** (`declared_views.py`) : point d'entrée réseau, fournisseur d'identité et systèmes tiers ne sont dessinés que s'ils sont lus. Une bibliothèque OIDC sans émetteur donne « Fournisseur d'identité, à nommer », à confirmer.
 - **Écart entre le code et le déploiement** : un bloc ou une base que la charte Helm ne lance pas par défaut reste dessiné, en pointillés, avec une note qui cite la ligne.
 

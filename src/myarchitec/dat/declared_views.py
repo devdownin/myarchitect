@@ -27,6 +27,10 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+ENGINE_IMAGES = (("postgres", "PostgreSQL"), ("mysql", "MySQL"), ("mariadb", "MariaDB"), ("mssql", "SQL Server"), ("oracle", "Oracle DB"),
+                 ("mongo", "MongoDB"), ("redis", "Redis"), ("elasticsearch", "Elasticsearch"))
+
+
 def _is(w: RuntimeWorkload, name: str, path: str) -> bool:
     """Une charge est un bloc si elle en porte le nom, si son image le porte, ou si elle est construite depuis son dossier."""
     block = _norm(name)
@@ -85,6 +89,19 @@ def compose_links(runtime: RuntimeTopology | None, blocks: Sequence[Mapping[str,
             if x.reason.startswith("variable ") and pair[0] and pair[1] and pair[0] != pair[1] and pair not in known:
                 out.setdefault(pair, {"source": pair[0], "target": pair[1], "protocol": f"{x.reason}, Docker Compose", "status": "INFERRED"})
     return list(out.values())
+
+
+def compose_engines(runtime: RuntimeTopology | None, blocks: Sequence[Mapping[str, str]]) -> dict[str, list[str]]:
+    """Bloc → moteurs de base que Docker Compose lui fait attendre (``depends_on``), quand le code n'en nomme aucun."""
+    dev = [w for w in runtime.workloads if w.platform == "compose"] if runtime else []
+    stores = {w.name: next((label for word, label in ENGINE_IMAGES if any(word in i.casefold() for i in w.images)), None) for w in dev if w.role == "database"}
+    out: dict[str, list[str]] = {}
+    for w in dev:
+        block = next((b["name"] for b in blocks if _is(w, b["name"], b["path"])), None)
+        for x in w.depends_on:
+            if block and (engine := stores.get(x.target)) and engine not in out.setdefault(block, []):
+                out[block].append(engine)
+    return {b: engines for b, engines in out.items() if engines}
 
 
 def neighbours(hosts: Sequence[Mapping[str, Any]], dependencies: Sequence[Mapping[str, Any]], blocks: Sequence[Mapping[str, str]],

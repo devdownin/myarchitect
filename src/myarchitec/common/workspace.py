@@ -378,6 +378,8 @@ def infer_project_name(source: SourceDescriptor, *, fallback: str = "project") -
     if source.resolved_root:
         root_path = Path(source.resolved_root)
         dir_name = root_path.name.strip()
+        if dir_name.endswith("-audit-src") or dir_name.startswith(("tmp", "myarchitec-")):  # copie de travail : son nom n'est pas celui du projet
+            dir_name = _repo_name_from_url(source.location) or dir_name
         if dir_name.lower() in _GENERIC_CHECKOUT_DIRS and source.kind == SourceKind.GIT_LOCAL:
             proc = _run_git(root_path, ["config", "--get", "remote.origin.url"], timeout_sec=5)
             if proc.returncode == 0 and proc.stdout.strip():
