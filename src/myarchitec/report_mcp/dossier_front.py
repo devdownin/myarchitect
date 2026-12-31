@@ -39,7 +39,7 @@ MAX_PROBLEMS = 5
 _FIX_ROOM = 190
 SYNTHESIS_JSON = "work/synthese.json"
 # Rang (gravité, doute, -occurrences), sujet, puis ce qui s'affiche.
-Row = tuple[tuple[int, ...], str, dict[str, str]]
+Row = tuple[tuple[int, int, int, int], str, dict[str, str]]
 _GENERIC = GENERIC_FIX.split(" ;")[0]
 
 
@@ -171,7 +171,7 @@ def _noted_risks(notes: Sequence[CodeNote], judgment: Judgment, stale: Collectio
         kept = n.review == "validated"
         solid = kept or n.challenge == "stands" and n.certainty != "hypothesis"
         action, patch = _proposed_fix(n, judgment, stale)
-        rows.append(((1 if solid else 2, 0 if solid or n.challenge == "stands" else 1, 0), n.id, {
+        rows.append(((1 if solid else 2, 0 if solid or n.challenge == "stands" else 1, 1, 0), n.id, {
             "title": n.subject, "severity": "", "severity_label": "gravité à fixer", "evidence": f"`{n.evidence[0]}`", "action": action, "patch": patch,
             "source": (f"trouvé par l'IA, validé par {n.reviewer}" if kept else said.get(n.challenge, said[""])) + (", hypothèse" if n.certainty == "hypothesis" and not kept else ""),
             "why": n.postconditions or n.statement}))
@@ -237,7 +237,7 @@ def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], l
             "why": read.get("scenario") or read.get("why") or f.get("impact") or "", "action": action, "patch": "", "risk_id": risk_id}))
     high = [m for m in (daa.get("data_model") or {}).get("mismatches") or [] if m["severity"] == "high"]
     if high:
-        rows.append(((1, 0, -len(high)), "schema", {
+        rows.append(((1, 0, 0, -len(high)), "schema", {
             "title": f"{len(high)} écart{'s' if len(high) > 1 else ''} entre le code et le schéma", "severity": "high", "severity_label": _SEVERITY["high"],
             "source": "comparaison du code et du schéma", "why": high[0]["detail"],
             "evidence": f"`{high[0].get('code_evidence') or high[0].get('schema_evidence') or '–'}`",
@@ -245,7 +245,7 @@ def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], l
     for x in (dat.get("runtime") or {}).get("findings") or []:
         if x.get("severity") == "high":
             ev = (x.get("evidence") or ["–"])[0]
-            rows.append(((1, 0, -1), f"runtime:{x['title']}", {
+            rows.append(((1, 0, 0, -1), f"runtime:{x['title']}", {
                 "title": x["title"], "severity": "high", "severity_label": _SEVERITY["high"], "source": "lecture du déploiement", "why": x["detail"],
                 "evidence": f"`{ev}`", "action": _short(x["advice"], _FIX_ROOM), "patch": ""}))
     rows.sort(key=lambda r: r[0])
