@@ -12,7 +12,7 @@ from docx.shared import Pt
 
 from myarchitec.daa.blocks import split_cells
 from myarchitec.daa.docx import PAGE_CM, breakable, column_widths
-from myarchitec.daa.figures import render_split
+from myarchitec.daa.figures import render_overview, render_split
 from myarchitec.report_mcp.docx_theme import (
     add_callout_box,
     add_cover_page,
@@ -121,7 +121,10 @@ def _relations(spec: C4DiagramSpec) -> list[str]:
 
 def _figures(spec: C4DiagramSpec, folder: Path, prefix: str, landscape: bool) -> list[Any]:
     nodes, edges, legend = c4_drawing(spec)
-    return render_split(nodes, edges, folder, prefix, landscape=landscape, max_edges=40, legend=legend)
+    parts = render_split(nodes, edges, folder, prefix, landscape=landscape, max_edges=40, legend=legend)
+    # Partagé en plusieurs figures, le schéma garde d'abord une page qui montre tout.
+    whole = render_overview(nodes, edges, folder / f"{prefix}-00.png", landscape=landscape, legend=legend) if len(parts) > 1 else None
+    return [whole, *parts] if whole else parts
 
 
 def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir: Path) -> dict[str, Any]:
@@ -164,8 +167,10 @@ def write_dat_docx(model: ArchitectureKnowledgeModel, markdown: str, output_dir:
                 continue
             # Dans le sens de la page : un titre n'est jamais séparé de sa figure par un changement d'orientation.
             figs = _figures(spec, folder, f"dat-{k:03d}", is_landscape_active(doc))
-            for i, fig in enumerate(figs):
-                caption = spec.title + (f" ({i + 1}/{len(figs)})" if len(figs) > 1 else "")
+            whole = figs[0].path.stem.endswith("-00") if figs else False
+            for i, fig in enumerate(figs, 0 if whole else 1):
+                parts = len(figs) - whole
+                caption = spec.title + (", vue d'ensemble" if not i else f", détail {i}/{parts}" if whole else f" ({i}/{parts})" if parts > 1 else "")
                 number = add_figures(doc, [fig], caption, "" if legend_done else LEGEND, number)
                 legend_done = True
             for line in _relations(spec) if spec.level != "deployment" else []:

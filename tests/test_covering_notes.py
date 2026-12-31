@@ -133,7 +133,7 @@ def test_specifications_follow_intentions(shop: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     before = json.loads(Path(bootstrap_spec_workspace(shop, out / "specs")["files"]["draft"]).read_text(encoding="utf-8"))
     assert [u["title"] for u in before["use_cases"]] == [
-        "Consulter « customers new » (GET /customers/new)", "Créer « customers » (POST /customers/new)", "Consulter « customers » (GET /customers.html)"] and before["glossary"] == []
+        "Créer « customers » (POST /customers/new)", "Consulter « customers new » (GET /customers/new)", "Consulter « customers » (GET /customers.html)"] and before["glossary"] == []
     record_source_notes(shop, out, [usecase(), term()])
     after = json.loads(Path(bootstrap_spec_workspace(shop, out / "specs")["files"]["draft"]).read_text(encoding="utf-8"))
     assert [u["title"] for u in after["use_cases"]] == ["Inscrire un client", "Consulter « customers » (GET /customers.html)"], "une route non couverte garde son cas d'usage"

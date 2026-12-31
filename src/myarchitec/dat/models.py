@@ -542,6 +542,7 @@ class CompletenessAssessment(DatBaseModel):
     status: CompletenessStatus
     covered_sections: int
     total_sections: int
+    uncovered_sections: list[str] = Field(default_factory=list)
     qualified_facts_by_status: dict[str, int] = Field(default_factory=dict)
     missing_items: list[str] = Field(default_factory=list)
     conflicts_count: int = 0

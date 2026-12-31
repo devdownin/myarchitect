@@ -463,6 +463,13 @@
           "title": "Total Sections",
           "type": "integer"
         },
+        "uncovered_sections": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Uncovered Sections",
+          "type": "array"
+        },
         "qualified_facts_by_status": {
           "additionalProperties": {
             "type": "integer"

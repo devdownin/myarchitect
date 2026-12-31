@@ -27,7 +27,7 @@ from .c4_builder import render_c4_svg
 from .block_facts import names
 from .c4_builder import STATUS_FR
 from .code_reading import carry_read_adrs, chapter_markdown, placed_notes, proof, reading_notice
-from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
+from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge, uncovered_chapters
 from .models import ArchitectureKnowledgeModel, RiskItemDat, RuntimeWorkload
 from .runtime_topology import DEV_PLATFORMS, ONE_SHOT, PLATFORMS_FR, TOOLCHAIN
 from .template_engine import render_dat_template
@@ -187,6 +187,7 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["support_notes"] = support_notes(data["support"]) if data["support"] else []
     data["answered_questions"] = _sanitize_md_table_cells([
         {**a, "date": a["date"] + (" (à reconfirmer)" if a["stale"] else ""), "evidence": a["evidence"] or "—"} for a in data["answered_questions"]])
+    data["uncovered"] = ", ".join(model.completeness.uncovered_sections) if model.completeness else ""
     data["missing_count"] = str(len(model.completeness.missing_items)) if model.completeness else "0"
 
     gen_meta_payload = {"generation_metadata": data["generation_metadata"]}
@@ -824,5 +825,8 @@ def generate_dat(
         )
         if audit_results_path and (audit := _read_audit(Path(audit_results_path))):
             model.risks = [*audit_risks(audit), *(r for r in model.risks if r.source != "audit")]
+            if model.completeness:
+                model.completeness.uncovered_sections = uncovered = uncovered_chapters(model)
+                model.completeness.covered_sections = model.completeness.total_sections - len(uncovered)
         carry_dat_decisions(model, out / "dat-knowledge.json")
         return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)

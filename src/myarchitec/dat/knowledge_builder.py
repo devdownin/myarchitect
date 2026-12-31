@@ -31,6 +31,7 @@ from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_sample_path, split_declared
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.event_flows import short_event, surface_flows
 from myarchitec.repo_mcp.external_hosts import external_hosts
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
@@ -592,6 +593,45 @@ def _library_uses(apps: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str
     return out
 
 
+EXCHANGES = "Échanges asynchrones"  # dit seulement qu'un courtier existe
+_LEGEND_TERMS = frozenset({"DAT", "AKM", "DECLARED", "OBSERVED", "INFERRED", "CONFLICT", "STALE"})
+
+
+def uncovered_chapters(model: ArchitectureKnowledgeModel) -> list[str]:
+    """Chapitres sans contenu propre : rien, ou seulement ce que le gabarit ou un autre chapitre écrit déjà.
+
+    Une lecture par LLM ne couvre pas un chapitre : il faut un fait du dépôt ou une réponse de l'équipe.
+    """
+    def stated(rows: Sequence[Any]) -> list[Any]:
+        return [x for x in rows if x.qualification != FactQualification.UNKNOWN]
+
+    own = {
+        "1. Introduction et objectifs": bool(model.system or model.owner or stated([model.business_criticality] if model.business_criticality else [])),
+        "2. Contraintes": bool(model.support or [c for c in stated(model.constraints) if c.fact_id != "CONST-TECH"]),
+        "3. Contexte": any(d.level == "context" and d.relations for d in model.c4_diagrams),
+        "4. Stratégie de solution": any(s.fact_id != "STRAT-STYLE" and s.provenance.source_type != "ai" for s in stated(model.architecture_strategy)),
+        "5. Blocs": bool(stated(model.containers)),
+        "6. Vue dynamique": any(d.name != EXCHANGES for d in stated(model.dynamics) if not d.trust),
+        "7. Déploiement": model.deployment is not None or model.runtime is not None,
+        "8. Concepts transverses": bool(stated(model.security.axes) or model.kafka_clients),
+        "9. Décisions": bool(model.adrs_validated or [a for a in model.adrs_proposed if not a.trust]),
+        "10. Exigences de qualité": bool(model.quality_dex.declared_objectives or [m for m in model.quality_dex.observed_metrics if m.qualification == FactQualification.OBSERVED]),
+        "11. Risques": bool(model.risks or model.divergences),
+        "12. Glossaire": any(g.term not in _LEGEND_TERMS for g in model.glossary),
+    }
+    return [title for title, filled in own.items() if not filled]
+
+
+def _event_scenarios(root: Path, surfaces: dict[str, Any], applications: Sequence[dict[str, Any]]) -> list[FlowScenario]:
+    """Les suites d'événements qui traversent plusieurs services, une ligne chacune ; le schéma est dans le DAA."""
+    out = []
+    for f in surface_flows(root, surfaces, applications)["flows"]:
+        chain = list(dict.fromkeys(short_event(s["event"]) for s in f["steps"]))
+        out.append(FlowScenario(name=f["title"], kind="async", participants=f["services"], qualification=FactQualification.INFERRED, evidence_refs=[f["evidence"]],
+                                description=f"{count(len(chain), 'événement')} : {', '.join(chain[:8])}{'…' if len(chain) > 8 else '.'} Départ : `{f['evidence']}`."))
+    return out
+
+
 def reconcile_knowledge(
     model: ArchitectureKnowledgeModel,
     *,
@@ -778,14 +818,8 @@ def reconcile_knowledge(
 
     conflicts_count = sum(1 for d in divergences if d.category in ("git_vs_deployment", "security_gap") or d.severity == "critical")
     has_mapping_problem = bool(model.mapping_issues)
-    covered_sections = 12
-    if model.deployment is None and model.runtime is None:
-        covered_sections -= 1
-    # Une proposition écrite par un LLM ne complète pas le dossier : il faut une décision de l'équipe.
-    if not model.adrs_validated and all(a.trust for a in model.adrs_proposed):
-        covered_sections -= 1
-    if not model.quality_dex.declared_objectives:
-        covered_sections -= 1
+    uncovered = uncovered_chapters(model)
+    covered_sections = 12 - len(uncovered)
 
     if conflicts_count > 0 or stale_sources > 0 or has_mapping_problem:
         status = CompletenessStatus.NEEDS_REVIEW
@@ -798,6 +832,7 @@ def reconcile_knowledge(
         status=status,
         covered_sections=covered_sections,
         total_sections=12,
+        uncovered_sections=uncovered,
         qualified_facts_by_status=dict(sorted(qual_counts.items())),
         missing_items=missing_items[:25],
         conflicts_count=conflicts_count,
@@ -1272,10 +1307,11 @@ def build_architecture_knowledge(
                          participants=[w.name], qualification=FactQualification.DECLARED, evidence_refs=[w.evidence])
             for w in (runtime.workloads if runtime else []) if w.schedule
         ]
-        if brokers:
+        dynamics += (between := _event_scenarios(root, _surf_all, topo_apps))
+        if brokers and not between:
             dynamics.append(
                 FlowScenario(
-                    name="Échanges asynchrones",
+                    name=EXCHANGES,
                     kind="async",
                     description=f"Échanges via {', '.join(brokers)}" + (f" ({count(len(topics), 'topic Kafka lu', 'topics Kafka lus')})." if topics else "."),
                     participants=[*([c.name for c, used in zip(raw_containers, selected_comps[:14], strict=False) if used.get("brokers")]

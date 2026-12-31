@@ -183,7 +183,7 @@ Source : `{{source}}`
 
 ## 6. Vue dynamique et flux
 
-Les flux applicatifs, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
+Les schémas des flux, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
 
 {{#if scenarios}}
 _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste à valider par une personne._
@@ -554,8 +554,9 @@ Ces réponses sont déclarées par une personne, pas lues dans le dépôt.
 
 ## Annexe A — Qualité et traçabilité de la génération
 
-- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} sections arc42 couvertes)
-- **Méthode de calcul :** {{completeness.calculation_method}}
+- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} chapitres ont un contenu propre)
+{{#if uncovered}}- **Chapitres sans contenu propre :** {{uncovered}}. Le dépôt ne dit rien de plus que le gabarit : ils attendent l'équipe.
+{{/if}}- **Méthode de calcul :** {{completeness.calculation_method}}
 - **Conflits détectés :** {{completeness.conflicts_count}} · **Sources périmées :** {{completeness.stale_sources_count}}
 
 ### Sources interrogées et fraîcheur

@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **DAA et DAT : flux entre services.** Les événements publiés et reçus sont suivis d'un service à l'autre, depuis la route ou le traitement qui les déclenche (Java, C#).
+- **Schémas Word : une vue d'ensemble sur une page** précède les figures de détail quand un schéma est partagé.
 - **Audit : six risques d'architecture.** Écritures sans contrôle d'accès, application sans authentification d'après sa documentation, écritures rejouées par la passerelle ou le client HTTP, base partagée, migration jouée au démarrage. Rien n'est signalé dès qu'un contrôle global peut faire le travail.
 - **Un seul registre des risques.** Le DAT (§ 11.2) reprend ceux de l'audit, avec le même identifiant et le même niveau ; la synthèse les cite. Un secret à vérifier n'y est plus une divergence critique.
 - **Schémas : l'AppHost .NET Aspire est lu.** Le DAT, le DEX et le DAA y trouvent les bases nommées et qui s'en sert, la passerelle YARP, les points d'accès externes et la plateforme visée (Azure Container Apps, par exemple).
@@ -57,6 +59,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Trivy : ce qui n'a pas été examiné est dit** dans les limites : dépendances sans version connue, projet .NET, Gradle ou npm sans verrou, réglages du dépôt (`.trivyignore`, `trivy.yaml`).
 
 ### Modifié
+- **DAA : la supervision tient en une page.** Métriques, KPI, indicateurs et métriques métier passent dans une annexe.
+- **DAT : un chapitre n'est compté couvert que s'il a un contenu propre**, et l'annexe A nomme les autres. Le nombre affiché baisse sur la plupart des dépôts ; le statut suit la même règle.
+- **Spécifications : les cas d'usage sont choisis par importance métier.** Écritures et événements d'abord, connexion et diagnostic à la fin ; deux versions d'une route n'en font qu'un.
 - **« Indice à vérifier » au lieu de « partiellement conforme »** tant que l'outil est seul à le dire. Les codes JSON, le score et le verdict du CAT ne changent pas.
 - **Gravité des risques** : jamais au-dessus du plus grave des constats liés. Un secret qui n'est que dans une documentation, un test ou un exemple passe en gravité moyenne.
 - **Trivy : une erreur de configuration n'est plus une faille de dépendance ni une « alerte SAST ».** Droits du conteneur : STD-021 ; secret passé à l'image : STD-019 ; ressources : STD-018 ; HEALTHCHECK : STD-024 ; Terraform et autres : STD-020. Les points de gravité faible forment une observation, sans effet sur le statut. Une image de développement n'est pas jugée.
