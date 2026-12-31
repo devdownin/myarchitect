@@ -8,6 +8,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.0] — Non publié
 
 ### Ajouté
+- **Un seul graphe pour tous les schémas.** L'audit, le DAT, le DAA, le DEX et les spécifications dessinent les mêmes blocs, bases, messageries, systèmes voisins et liens. L'audit ne montre plus les modules de test, et les spécifications citent la finalité lue dans le README.
+- **Faits de référence vérifiés à chaque version.** `scripts/check_reference_facts.py` analyse eShop, petclinic microservices et KafkaExplorer à un commit figé, puis relit les erreurs déjà corrigées, les liens des schémas et chaque citation. Aucune image n'est publiée si un fait est perdu.
 - **DAA et DAT : flux entre services.** Les événements publiés et reçus sont suivis d'un service à l'autre, depuis la route ou le traitement qui les déclenche (Java, C#).
 - **Schémas Word : une vue d'ensemble sur une page** précède les figures de détail quand un schéma est partagé.
 - **Audit : six risques d'architecture.** Écritures sans contrôle d'accès, application sans authentification d'après sa documentation, écritures rejouées par la passerelle ou le client HTTP, base partagée, migration jouée au démarrage. Rien n'est signalé dès qu'un contrôle global peut faire le travail.

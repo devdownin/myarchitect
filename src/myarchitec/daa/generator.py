@@ -221,6 +221,15 @@ def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: S
         return extract_block_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes), external_hosts(root, extra_excludes)
 
 
+def _system_graph(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> dict[str, Any]:
+    from myarchitec.dat.system_graph import system_graph
+
+    source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
+        graph = system_graph(root, infer_project_name(source, fallback=root.name), extra_excludes)
+    return {key: graph[key] for key in ("style", "nodes", "links")}
+
+
 def _service_flows(source_path: str | Path, ref: str | None, k: dict[str, Any], surfaces: dict[str, Any], extra_excludes: Sequence[str]) -> dict[str, Any]:
     with IsolatedWorkspace(resolve_source(source_path, ref=ref), extra_excludes=extra_excludes) as root:
         applications = named_root(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], k["project_name"])
@@ -407,6 +416,8 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
     caches = [d["name"] for d in k["interfaces"]["datastores"] if re.search(r"redis|memcached|hazelcast", d["name"], re.I)]
     for o in k["interfaces"]["outbound"]:
         o["targets"] = sorted({t for path, t in by_file if path == o["path"]}) or (caches if o["kind"] == "cache_client" and len(caches) == 1 else [])
+    k["system_graph"] = _system_graph(source_path, ref, extra_excludes)
+    k["style"] = k["system_graph"]["style"]
     k["service_flows"] = _service_flows(source_path, ref, k, surfaces, extra_excludes)
     k["metrics"] = extract_metrics(source_path, ref=ref, extra_excludes=extra_excludes)
     k["metrics"]["unmetered"] = _unmetered(k)
@@ -542,6 +553,16 @@ def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
+def _calls(k: dict[str, Any]) -> list[dict[str, Any]]:
+    """Les liens entre blocs du graphe commun, avec la ligne qui les prouve quand le code en a une."""
+    read = {(x["source"], x["target"]): x for x in k.get("service_links") or []}
+    if "system_graph" not in k:
+        return list(read.values())
+    from myarchitec.dat.system_graph import links_between
+
+    return [read.get((x["source"], x["target"]), x) for x in links_between(k["system_graph"], "container")]
+
+
 def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     c = k["components"]
     if not c["total"]:
@@ -560,15 +581,16 @@ def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     if c.get("package_cycles"):
         out += [f"**{count(len(c['package_cycles']), 'cycle')} de dépendances entre paquets.** Les paquets d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
                 *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["package_cycles"][: caps.rows]), ""]
-    links = k.get("service_links") or []
-    if links:
-        names = list(dict.fromkeys(n for x in links for n in (x["source"], x["target"])))
-        ids = {n: f"s{i}" for i, n in enumerate(names)}
+    if links := _calls(k):
+        from myarchitec.dat.system_graph import graph_mermaid
+
+        called = {n for x in links for n in (x["source"], x["target"])}
+        graph = k.get("system_graph") or {"nodes": [{"name": n, "kind": "container", "technology": ""} for n in dict.fromkeys(n for x in links for n in (x["source"], x["target"]))],
+                                          "links": [{**x, "status": "DECLARED"} for x in links]}
         out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Chaque appel est lu dans le code, la configuration ou l'orchestration du dépôt.", ""]
-        out += _mmd("\n".join(["flowchart LR", *(f'    {i}["{n}"]' for n, i in ids.items()),
-                               *(f"    {ids[x['source']]} --> {ids[x['target']]}" for x in links)]))
+        out += _mmd(graph_mermaid(graph, kinds=("container",), hide=[n["name"] for n in graph["nodes"] if n["name"] not in called]))
         out += _table(["Appelant", "Appelé", "Protocole", "Preuve"],
-                      [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`"] for x in links[: caps.long_rows]], len(links), key="appels")
+                      [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`" if x.get("path") else "–"] for x in links[: caps.long_rows]], len(links), key="appels")
     if c["cycles"]:
         out += [f"**{count(len(c['cycles']), 'cycle')} de dépendances.** Les éléments d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
                 *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]

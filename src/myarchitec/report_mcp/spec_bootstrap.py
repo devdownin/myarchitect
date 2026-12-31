@@ -16,6 +16,7 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.dat.system_graph import graph_mermaid, links_between, names_of
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
@@ -66,14 +67,32 @@ _BACKING_IMAGES = (("postgres", "datastores", "PostgreSQL"), ("mysql", "datastor
                    ("mongo", "datastores", "MongoDB"), ("redis", "datastores", "Redis"), ("kafka", "brokers", "Kafka"), ("rabbitmq", "brokers", "RabbitMQ"))
 
 
+def _graph_context(graph: dict[str, Any], apps: list[dict[str, Any]], entry_paths: list[str]) -> str:
+    """Le graphe commun, précédé de ceux qui l'utilisent : ils arrivent là où aucun bloc n'appelle, sauf un traitement de fond."""
+    paths = {str(a.get("name")): str(a.get("path") or ".") for a in apps}
+    calls = links_between(graph, "container")
+    called, calling = {x["target"] for x in calls}, {x["source"] for x in calls}
+    behind = {x["source"] for x in links_between(graph, "container", "broker")}
+    doors = [n for n in names_of(graph, "container") if n not in called
+             and (n in calling or n not in behind or (path := paths.get(n, ".")) == "." or any(p.startswith(path + "/") for p in entry_paths))]
+    users = "Utilisateurs / Clients API"
+    return graph_mermaid(graph, before=(users,), entries=[(users, n) for n in doors])
+
+
 def _build_context_mermaid(
     project_name: str,
     topology: dict[str, Any],
     links: list[dict[str, Any]] | None = None,
     entry_paths: list[str] | None = None,
+    graph: dict[str, Any] | None = None,
 ) -> str:
-    """``links`` : appels entre applications ; ``entry_paths`` : fichiers des points d'entrée, qui disent qui reçoit un appelant."""
+    """``graph`` : le graphe commun aux documents ; ``entry_paths`` : fichiers des points d'entrée, qui disent qui reçoit un appelant.
+
+    Sans ``graph`` (surfaces lues ailleurs), le schéma vient de la topologie et de ``links``.
+    """
     apps = topology.get("applications") or []
+    if graph and graph.get("nodes"):
+        return _graph_context(graph, apps, entry_paths or [])
     inter = topology.get("inter_service_signals") or {}
     shown = spec_facts.deployed(apps)
     if len(shown) < 2:
@@ -1188,7 +1207,7 @@ def build_draft_spec_data(
         "commit": str(src.get("commit") or src.get("directory_sha256") or "N/A"),
         "generated_at": date.today().isoformat(),
         "overall_confidence": "Moyenne",
-        "purpose": (
+        "purpose": f"« {said['text']} » (`{said['evidence']}`)" if (said := facts.get("purpose")) else (
             f"À compléter : le code ne dit pas à quoi sert `{proj}`. Il montre {count(len(live), 'application')} et {entry_count}, "
             f"dans {count(len(func_domains), 'domaine')} : {domain_names}."
             if func_domains else f"À compléter : le code ne dit pas à quoi sert `{proj}`."
@@ -1197,7 +1216,7 @@ def build_draft_spec_data(
         "out_of_scope": ["Comportements dynamiques non observés statiquement (à valider en revue métier)."],
         "actors": actors,
         "external_systems": ext_systems,
-        "context_mermaid": _build_context_mermaid(proj, topology, facts.get("links"), [str(e.get("path")) for e in endpoints]),
+        "context_mermaid": _build_context_mermaid(proj, topology, facts.get("links"), [str(e.get("path")) for e in endpoints], facts.get("graph")),
         "applications": app_entries,
         "glossary": [{"term": n.subject + (f" ({', '.join(f'`{c}`' for c in n.covers)})" if n.covers else ""), "definition": n.statement,
                       "evidence": ", ".join(f"`{e}`" for e in n.evidence)}

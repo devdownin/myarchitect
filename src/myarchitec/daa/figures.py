@@ -893,6 +893,9 @@ def draw_sequence(names: dict[str, str], messages: list[tuple[str, str, str, boo
     return RenderedFigure(out, landscape, height=c.h)
 
 
+_TYPED_RE = re.compile(r'^\s*\w+(?:\[\(|\[\[|\(\[)"|-\.->', re.M)  # le graphe du système : bases, messageries, voisins, liens déduits
+
+
 def render_figure(mermaid: str, path: Path, only_landscape: bool = False) -> list[RenderedFigure]:
     """Figures imprimables d'un diagramme du DAA : une, plusieurs si le modèle est trop grand, aucune s'il est illisible.
 
@@ -901,4 +904,8 @@ def render_figure(mermaid: str, path: Path, only_landscape: bool = False) -> lis
     kind = mermaid.split(None, 1)[0]
     if kind == "erDiagram":
         return _entities(mermaid, path, only_landscape)
+    if kind == "flowchart" and _TYPED_RE.search(mermaid):
+        from myarchitec.report_mcp.spec_figures import render_mermaid_figures
+
+        return render_mermaid_figures(mermaid, path, landscape=only_landscape)
     return [_sequence(mermaid, path) if kind == "sequenceDiagram" else _components(mermaid, path, only_landscape)]
