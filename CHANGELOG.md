@@ -5,9 +5,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.10.0] — Non publié
+## [0.10.0] — 2026-12-31
 
 ### Ajouté
+- **Serveur MCP en HTTP : refus par défaut.** Hors loopback, il ne démarre plus sans jeton, OIDC ou `--allow-unauthenticated`. Une requête d'un navigateur dont l'origine n'est pas autorisée reçoit 403, et chaque appelant a un quota (120 requêtes par minute par défaut).
+- **Profil MCP `strict-read-only`** : seuls les outils sans écriture ni exécution externe sont exposés.
 - **Un seul graphe pour tous les schémas.** L'audit, le DAT, le DAA, le DEX et les spécifications dessinent les mêmes blocs, bases, messageries, systèmes voisins et liens. L'audit ne montre plus les modules de test, et les spécifications citent la finalité lue dans le README.
 - **Faits de référence vérifiés à chaque version.** `scripts/check_reference_facts.py` analyse eShop, petclinic microservices et KafkaExplorer à un commit figé, puis relit les erreurs déjà corrigées, les liens des schémas et chaque citation. Aucune image n'est publiée si un fait est perdu.
 - **DAA et DAT : flux entre services.** Les événements publiés et reçus sont suivis d'un service à l'autre, depuis la route ou le traitement qui les déclenche (Java, C#).
@@ -130,6 +132,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Le plafond de maturité suit la revue** : un constat critique contesté ne plafonne plus, une dérogation expirée ne protège plus.
 - **Routes fausses en C# et en Python.** Le préfixe d'un `MapGroup`, d'une route conventionnelle MVC, d'un `APIRouter` ou d'un `include_router` était perdu, même posé dans un autre fichier : `/{id}` redevient `/api/orders/{id}`, avec le vrai traitement, son contrôle d'accès, ses appels et ses entités.
 - **Faits faux dans les documents** : scénario et droits identiques pour toutes les routes, accès « authentifié » sur une route anonyme, `GetBasket` compté comme une écriture, relation Entity Framework en lecture seule perdue, cache dit mesuré par une métrique HTTP, durée de vie d'un jeton masquée comme un secret, titre coupé par le masquage (`reset-password : …`).
+
+---
+
+## [0.9.1] — 2026-12-31
+
+Tag posé sur `main` alors que le code annonçait déjà 0.10.0 : le contrôle de version a arrêté la publication de l'image Docker 0.9.1. Le contenu est celui de la section 0.10.0 ci-dessus, sans la sécurité du serveur MCP en HTTP ni le profil `strict-read-only`.
 
 ---
 

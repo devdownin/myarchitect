@@ -22,6 +22,8 @@ set "MYARCHITEC_PROFILE=read-only"
 
 rem Jeton Bearer optionnel pour proteger /mcp et /reports/ sur myarchitec-mcp (recommande hors 127.0.0.1)
 set "MYARCHITEC_MCP_AUTH_TOKEN="
+REM Si BIND_ADDR n'est plus 127.0.0.1 : definir le jeton et passer a false (demarrage refuse sans jeton)
+set "MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED=true"
 
 rem Gouvernance Argos Supervisor (true = approbation humaine requise, cache lecture active)
 set "KEX_GOVERN_MYARCHITEC_EXEC=true"

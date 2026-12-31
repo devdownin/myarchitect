@@ -181,7 +181,7 @@ An optional sidecar, [`compose/repowise-sidecar.yml`](compose/repowise-sidecar.y
 
 | Status | Capability |
 |---|---|
-| **Implemented** | Everything described above. The latest release is `v0.9.0` |
+| **Implemented** | Everything described above. The latest release is `v0.10.0` |
 | **Under Consideration** | SQL written outside an ORM (Dapper, JDBC, MyBatis), deeper Java and C# analysis through optional compilers, full Kustomize rendering |
 
 ## Documentation

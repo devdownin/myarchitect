@@ -160,14 +160,21 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 
 ## 5. Serveur unifié : `myarchitec-mcp` & Transports réseau
 
-- **Entrypoint :** `myarchitec-mcp [--profile read-only|full] [--toolsets ...]` (`python -m myarchitec.unified_mcp`) ou `myarchitec mcp [--profile read-only|full] [--toolsets ...]`.
-- **Filtrage par toolsets (`--toolsets`) :** permet de réduire la surface exposée au client MCP en combinant `all` (défaut, `70` outils uniques), `essential` (défaut des piles Docker avec Argos Supervisor : les outils que citent les compétences, les décisions humaines et la vue Kafka) ou une liste séparée par virgules parmi `audit`, `specs`, `dat`, `kafka`, `argos`, `exec` (les outils socles `core` restent toujours inclus ; tout toolset inconnu est signalé dans `server_info.unknown_toolsets`).
+- **Entrypoint :** `myarchitec-mcp [--profile strict-read-only|read-only|full] [--toolsets ...]` (`python -m myarchitec.unified_mcp`) ou `myarchitec mcp [--profile strict-read-only|read-only|full] [--toolsets ...]`.
+- **Profils d'autorisation (`--profile`) :**
+  - `strict-read-only` : expose exclusivement les outils annotés `readOnlyHint=True` (zéro écriture disque, zéro exécution externe).
+  - `read-only` (défaut) : coupe toute exécution de scanners/processus externes (`allow_exec=False`) tout en autorisant les écritures bornées dans le dossier de livrables (`audit-output/`).
+  - `full` (ou `--allow-exec`) : active l'exécution des outils externes isolés (`tools_mcp`).
+- **Filtrage par toolsets (`--toolsets`) :** permet de réduire la surface exposée au client MCP en combinant `all` (défaut, `78` outils uniques), `essential` (défaut des piles Docker avec Argos Supervisor : les outils que citent les compétences, les décisions humaines et la vue Kafka) ou une liste séparée par virgules parmi `audit`, `specs`, `dat`, `kafka`, `argos`, `exec` (les outils socles `core` restent toujours inclus ; tout toolset inconnu est signalé dans `server_info.unknown_toolsets`).
 - **Notifications de progression MCP :** les opérations longues (`bootstrap_audit`, `run_pre_audit`, `generate_audit_report`, `generate_dat`, `build_project_dossier`, `build_architecture_graph`, `get_documentation_impact`, `validate_dossier_consistency`, `system_landscape`) émettent des notifications de progression (`ctx.report_progress` / `ctx.info`) lorsque le client MCP le supporte.
 - **Transports supportés :**
   - `stdio` (défaut) : JSON-RPC MCP standard pour Claude, IDE ou clients locaux.
   - `streamable-http` (`--transport streamable-http --host 0.0.0.0 --port 8090 --path /mcp`) : recommandé pour Docker Compose et **Argos Supervisor** (Spring AI 2 Streamable HTTP MCP Client).
   - `sse` (`--transport sse --host 0.0.0.0 --port 8090`) : compatibilité clients SSE legacy.
 - **Healthcheck HTTP :** lorsqu'un transport HTTP/SSE est actif, tous les serveurs exposent `GET /health` retournant `{"status": "ok", ...}` (toujours public pour les sondes Docker).
+- **Sécurité HTTP fail-closed hors loopback :** lorsque `--host` n'est pas une adresse loopback (`127.0.0.1`, `localhost`, `::1`), le démarrage refuse de s'exposer sans authentification (`--auth-token` ou `--auth-mode oidc`), sauf opt-in explicite `--allow-unauthenticated` (`MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED=true`).
+- **Protection DNS rebinding (`Origin`) :** toute requête HTTP portant un en-tête `Origin` absent de `--allowed-origins` (`MYARCHITEC_ALLOWED_ORIGINS`) et `--allowed-hosts` (`MYARCHITEC_ALLOWED_HOSTS`) reçoit HTTP `403` (`mcp_origin_forbidden`) avant l'authentification (les clients CLI/serveur sans en-tête `Origin` restent autorisés).
+- **Quota & journalisation HTTP (`--rate-limit-per-minute` / `MYARCHITEC_MCP_RATE_LIMIT_PER_MINUTE`) :** limite par appelant (`120` req/min par défaut, `0` désactive, réponse HTTP `429` + `Retry-After`) et journal structuré sur chaque requête MCP (`method`, `path`, `caller`, `status`, `duration_ms`).
 - **Authentification Bearer (`--auth-token` / `MYARCHITEC_MCP_AUTH_TOKEN`) :** si défini, toutes les routes hors `GET /health` (`/mcp`, `/sse`, `/reports/*`) exigent `Authorization: Bearer <token>` (sinon HTTP `401` + `WWW-Authenticate: Bearer`).
 - **Authentification OIDC (`--auth-mode oidc` / `MYARCHITEC_MCP_AUTH_MODE=oidc`, ARGOS A4.1) :** les mêmes routes exigent un JWT signé par le fournisseur d'identité, et le jeton statique est alors **refusé au démarrage** s'il est aussi défini (deux modes exclusifs, pas de repli). Réglages : `--oidc-issuer` / `MYARCHITEC_MCP_OIDC_ISSUER` (comparé tel quel au claim `iss`, obligatoire), `--oidc-audience` / `MYARCHITEC_MCP_OIDC_AUDIENCE` (dans `aud`, obligatoire), `--oidc-scope` / `MYARCHITEC_MCP_OIDC_SCOPE` (défaut `myarchitec.read`, lu dans `scope` ou `scp` ; vide pour n'en exiger aucune), `--oidc-jwks-uri` / `MYARCHITEC_MCP_OIDC_JWKS_URI` (facultatif : sinon découvert par `<émetteur>/.well-known/openid-configuration` au premier appel). Algorithmes asymétriques seulement (`RS256`, `ES256`, `PS256`). Réponses : `401` (`error="invalid_token"`) pour un jeton absent, expiré, d'un autre émetteur ou d'une autre audience ; `403` (`error="insufficient_scope"`) si la portée manque ; `503` si les clés du fournisseur sont illisibles. Argos Architect n'est que serveur de ressources : un client (Argos Supervisor) obtient son jeton par `client_credentials` auprès du fournisseur.
 - **Serveur de livrables (`/reports/`, option `--serve-reports <dir>`) :** expose une galerie multi-projets HTML et sert en lecture seule les fichiers `.html`, `.docx`, `.md`, `.json`, `.png`, `.svg`, `.pdf`, `.yml`, `.yaml`, `.csv`, `.mmd`, `.dsl`, `.txt` de `audit-output/` (`audit-dashboard.html`, `dat.html`, `workspace.dsl`, `calm.json`, diagrammes Mermaid, graphiques) avec protection stricte contre le *path traversal* et en-têtes `X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN` et `Referrer-Policy: no-referrer`. Lorsque `--serve-reports` est actif, les outils de rendu retournent directement les URLs prêtes à cliquer dans le champ `report_urls` et les Resources dynamiques `myarchitec://audits/*` / `myarchitec://dossiers/*` résolvent ce répertoire automatiquement.
@@ -176,7 +183,7 @@ Toutes les erreurs applicatives retournées par les serveurs MCP suivent une str
 
 ---
 
-## 6. Resources (`12` + `5` templates) et Prompts (`11`) MCP natifs (`myarchitec-mcp` & `myarchitec-report-mcp`)
+## 6. Resources (`12` + `5` templates) et Prompts (`12`) MCP natifs (`myarchitec-mcp` & `myarchitec-report-mcp`)
 
 | Type | Identifiant / URI | Rôle |
 |---|---|---|

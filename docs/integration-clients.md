@@ -52,7 +52,7 @@ Vérifiez d'abord votre environnement puis générez la configuration MCP, les s
 
 Options utiles :
 - `--mode unified|split` : serveur MCP unifié `myarchitec` (défaut) ou 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`).
-- `--profile read-only|full` : lecture seule par défaut ou exécution isolée (`--allow-exec`).
+- `--profile strict-read-only|read-only|full` : lecture seule par défaut ou exécution isolée (`--allow-exec`).
 - `--scope project|user` : configuration locale au projet (défaut) ou profil utilisateur global.
 - `--transport stdio|http` et `--http-url http://127.0.0.1:8090/mcp`.
 - `--skills all|audit|specs` : `all` (défaut) copie les 15 compétences ; `audit` et `specs` se limitent à leur domaine.

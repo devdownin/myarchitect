@@ -1442,9 +1442,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_mcp.add_argument(
         "--profile",
-        choices=["read-only", "full"],
+        choices=["strict-read-only", "read-only", "full"],
         default="read-only",
-        help="Profil d'autorisation : read-only (défaut) ou full (active --allow-exec).",
+        help="Profil d'autorisation : strict-read-only (zéro écriture), read-only (défaut, sans exécution externe) ou full (active --allow-exec).",
     )
     p_mcp.add_argument(
         "--allow-exec",
@@ -2890,7 +2890,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "mcp":
         from myarchitec.unified_mcp.server import create_unified_server
 
-        profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
+        profile: Literal["strict-read-only", "read-only", "full"] = "full" if args.allow_exec else args.profile
         server = create_unified_server(profile=profile, toolsets=args.toolsets)
         run_mcp_server(server, args)
         return 0

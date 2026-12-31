@@ -477,6 +477,8 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert "build" not in pre_audit_svc
     assert "--serve-reports" in mcp_svc["command"]
     assert "MYARCHITEC_MCP_AUTH_TOKEN" in mcp_svc["environment"]
+    # Écoute 0.0.0.0 et jeton vide par défaut : sans cet accord explicite, le serveur refuse de démarrer
+    assert mcp_svc["environment"]["MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED"] == "${MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED:-true}"
     assert any(":/target:ro" in v for v in mcp_svc["volumes"])
     assert any(":/audit-output" in v for v in mcp_svc["volumes"])
     assert "/health" in " ".join(mcp_svc["healthcheck"]["test"])
