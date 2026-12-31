@@ -154,7 +154,7 @@ Ouvrir ensuite `http://localhost:8081/app` avec la clé `KEX_AGENT_API_KEY` (`ch
 
 - **Modèle :** `openai/gpt-oss-120b:free` par défaut, soumis aux quotas de l'offre gratuite. `OPENROUTER_MODEL` en choisit un autre, qui doit savoir appeler des outils.
 - **Dépense :** Argos Supervisor s'arrête à 3 millions de jetons par jour et 1,5 million par demande. `KEX_DAILY_TOKEN_LIMIT` et `KEX_TASK_TOKEN_LIMIT` changent ces plafonds ; `0` les lève. Ce sont des points de départ, à ajuster à l'usage. L'onglet Intégrations du Studio et `myarchitec kex-probe` montrent la consommation du jour. Argos Supervisor réserve une estimation avant chaque appel : ce n'est pas un plafond exact de facture. En fixer un aussi chez le fournisseur.
-- **Outils :** Argos Supervisor reçoit les outils du parcours courant (`MYARCHITEC_TOOLSETS=essential`), car leur description repart au modèle à chaque tour. Pour les autres, `all` ou par exemple `essential,argos`.
+- **Outils :** Argos Supervisor reçoit les outils du parcours courant, d'Argos et de Kafka (`MYARCHITEC_TOOLSETS=essential,argos,kafka`). Leur description repart au modèle à chaque tour : `essential` seul réduit les jetons, `all` ouvre tout.
 - **Lecture du code :** `MYARCHITEC_READING_DEPTH` (`quick`, `standard`, `full`) borne ce que l'agent est invité à lire.
 - **Confidentialité :** les demandes et les résultats d'outils, extraits de code compris, partent chez OpenRouter puis chez le fournisseur du modèle. Pour un code qui ne doit pas sortir, prendre Ollama (option A).
 - Les autres réglages du `.env` et les surcouches `compose/*.yml` s'emploient comme dans l'option A.
@@ -239,6 +239,8 @@ myarchitec validate-dossier ./audit-output --source .
 # Exécution sandboxée via Docker :
 # 1) Pré-audit air-gapped sans LLM (lecture seule sur la cible, réseau coupé)
 docker compose -f docker-compose.audit.yml up
+#    Avec semgrep et trivy, qui téléchargent leurs règles et leur base :
+docker compose -f docker-compose.audit.yml -f compose/audit-online.yml up
 
 # 2) Stack complète Argos Architect MCP (Streamable HTTP :8090) + Argos Supervisor (:8081)
 docker compose -f docker-compose.kex-anharness.yml up

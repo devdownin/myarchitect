@@ -642,3 +642,11 @@ def test_openrouter_compose_needs_only_the_key_and_ignores_other_providers() -> 
     assert env["SPRING_PROFILES_ACTIVE"] == ""
     assert env["ANTHROPIC_API_KEY"] == ""
     assert env["OPENROUTER_API_KEY"].startswith("${OPENROUTER_API_KEY:?")
+
+
+def test_env_examples_keep_the_toolsets_that_compose_enables() -> None:
+    root = Path(__file__).resolve().parents[1]
+    command = yaml.safe_load((root / "docker-compose.kex-anharness.yml").read_text(encoding="utf-8"))["services"]["myarchitec-mcp"]["command"]
+    default = command[command.index("--toolsets") + 1].removeprefix("${MYARCHITEC_TOOLSETS:-").removesuffix("}")
+    assert f"\nMYARCHITEC_TOOLSETS={default}\n" in (root / ".env.kex-anharness.example").read_text(encoding="utf-8")
+    assert f'set "MYARCHITEC_TOOLSETS={default}"' in (root / "env.kex-anharness.example.cmd").read_text(encoding="utf-8")

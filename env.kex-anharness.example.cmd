@@ -36,7 +36,7 @@ rem Cle des liens vers les livrables. Vide : les liens cessent de marcher au red
 set "KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY="
 
 rem Outils Argos Architect exposes an Argos Supervisor : essential (parcours courant), all, ou une liste parmi essential,audit,specs,dat,kafka,argos,exec
-set "MYARCHITEC_TOOLSETS=essential"
+set "MYARCHITEC_TOOLSETS=essential,argos,kafka"
 
 rem Depot / dossier cible monte en lecture seule dans /target et dossier de livrables /audit-output
 set "AUDIT_TARGET=."

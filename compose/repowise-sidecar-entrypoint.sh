@@ -12,6 +12,11 @@ if [ ! -d /target ] || [ -z "$(ls -A /target 2>/dev/null || true)" ]; then
   exit 1
 fi
 
+# Compose transmet une clé vide quand elle n'est pas renseignée ; Repowise la prend pour une clé et répond 401 à tout.
+if [ -z "${REPOWISE_API_KEY:-}" ]; then
+  unset REPOWISE_API_KEY
+fi
+
 rm -rf /work/repo
 mkdir -p /work/repo
 

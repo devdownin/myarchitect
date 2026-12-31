@@ -55,6 +55,8 @@ def test_repowise_sidecar_entrypoint_lf_and_fail_closed() -> None:
     assert '"/target"' in text
     assert '"/work/repo"' in text
     assert 'if [ ! -d /work/repo/.git ]' in text
+    # Une clé vide, transmise par Compose, ferait refuser tous les appels (401)
+    assert text.index('unset REPOWISE_API_KEY') < text.index('exec repowise mcp')
     assert 'repowise init --yes --no-prose --no-editor-setup' in text
     assert 'repowise mcp /work/repo' in text
     assert '--transport streamable-http' in text

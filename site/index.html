@@ -444,7 +444,7 @@ docker run --rm --network none -v /chemin/vers/mon-repo:/workspace:ro \
   -v /chemin/vers/audit-output:/audit-output \
   ghcr.io/devdownin/myarchitect:latest analyze /workspace --out /audit-output
 
-# Ou l'audit seul, avec les scanners embarqués
+# Ou l'audit seul, réseau coupé (ajouter -f compose/audit-online.yml pour semgrep et trivy)
 AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up</code></pre>
           </div>
         </div>
