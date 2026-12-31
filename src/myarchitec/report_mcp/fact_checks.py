@@ -46,7 +46,8 @@ def _calls(daa: dict[str, Any] | None, dat: dict[str, Any] | None, dex: dict[str
     if diagram:
         names = {e["id"]: e["name"] for e in diagram.get("elements") or [] if e.get("kind") == "container"}
         out["DAT"] = {(names[r["source_id"]], names[r["target_id"]]) for r in diagram.get("relations") or []
-                      if r["source_id"] in names and r["target_id"] in names}
+                      if r["source_id"] in names and r["target_id"] in names
+                      and not str(r.get("technology") or r.get("protocol") or "").endswith("Docker Compose")}  # un branchement local, que les autres ne lisent pas
         if len(names) >= 14:  # le diagramme est plafonné : il ne montre que des appels entre services dessinés
             out = {k: {x for x in v if set(x) <= set(names.values())} for k, v in out.items()}
     return out
@@ -97,7 +98,7 @@ def compare_facts(root: Path, audit: dict[str, Any] | None, dat: dict[str, Any] 
     if audit is not None and dat is not None:
         kinds = {str(d.get("kind")) for d in (audit.get("inventory") or {}).get("deployment") or [] if isinstance(d, dict)}
         runtime = dat.get("runtime") or {}
-        told = any(w.get("platform") != "compose" for w in runtime.get("workloads") or []) or runtime.get("unrendered_charts") or runtime.get("limits")
+        told = any(w.get("platform") not in ("compose", "aspire", "aspire-local") for w in runtime.get("workloads") or []) or runtime.get("unrendered_charts") or runtime.get("limits")
         checked += 1
         if kinds & {"kubernetes_manifest", "helm_chart"} and not told:
             warnings.append("L'audit cite des manifestes Kubernetes ou Helm que le DAT ne mentionne pas.")

@@ -300,7 +300,7 @@ def _collect(root: Path, extra_excludes: Sequence[str]) -> list[_Hit]:
             if found[0] == "tomcat" and (m := re.search(r"(?:jdk|jre|java)-?(\d+)", tag)):
                 runtime.append(_Hit("java", m[1], line, ))
     topology, _diagrams = build_runtime_topology(root)
-    rank = {"kubernetes": 0, "helm": 0, "compose": 1}
+    rank = {"kubernetes": 0, "helm": 0, "aspire": 0, "compose": 1, "aspire-local": 1}
     declared: dict[str, tuple[int, list[_Hit]]] = {}
     for w in topology.workloads if topology else ():
         if _ASIDE.search(PurePosixPath(w.evidence.rsplit(":", 1)[0]).parent.as_posix()):

@@ -221,6 +221,13 @@
           "default": null,
           "title": "Omitted Reason"
         },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
         "source": {
           "anyOf": [
             {
@@ -2232,7 +2239,9 @@
           "enum": [
             "kubernetes",
             "helm",
-            "compose"
+            "compose",
+            "aspire",
+            "aspire-local"
           ],
           "title": "Platform",
           "type": "string"
@@ -2436,7 +2445,9 @@
           "enum": [
             "kubernetes",
             "helm",
-            "compose"
+            "compose",
+            "aspire",
+            "aspire-local"
           ],
           "title": "Platform",
           "type": "string"

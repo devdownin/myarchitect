@@ -74,6 +74,10 @@ _Rien d'établi par le dépôt : voir les questions ouvertes (§ 11.3)._
 ```mermaid
 {{{c4_context.mermaid_code}}}
 ```
+{{#each c4_context.notes}}
+
+{{this}}
+{{/each}}
 {{else}}
 _Diagramme de contexte non disponible (`UNKNOWN`)._
 {{/if}}
@@ -130,6 +134,10 @@ Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; le
 ```mermaid
 {{{c4_container.mermaid_code}}}
 ```
+{{#each c4_container.notes}}
+
+{{this}}
+{{/each}}
 {{/if}}
 
 {{#if c4_component}}
@@ -207,10 +215,10 @@ _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste 
 
 {{#if runtime_view}}
 {{#if runtime_view.charts}}
-Le dépôt contient une charte Helm ({{runtime_view.charts}}) pour Kubernetes. L'outil ne la rend pas : ses charges ne sont pas détaillées ici.{{#if runtime_view.compose_only}} Seul Docker Compose l'est.{{/if}}
+Le dépôt contient une charte Helm ({{runtime_view.charts}}) pour Kubernetes. L'outil ne la rend pas : ses charges ne sont pas détaillées ici.{{#if runtime_view.dev_only}} Seul {{runtime_view.dev_only}} l'est.{{/if}}
 {{else}}
-{{#if runtime_view.compose_only}}
-Le dépôt ne décrit qu'un environnement Docker Compose. Rien ne prouve qu'il serve en production.
+{{#if runtime_view.dev_only}}
+Le dépôt ne décrit qu'un environnement {{runtime_view.dev_only}}. Rien ne prouve qu'il serve en production.
 {{else}}
 Ce que les manifestes demandent, pas ce qui tourne réellement.
 {{/if}}
@@ -253,7 +261,7 @@ _{{runtime_view.more}} charge(s) de plus dans `dat-knowledge.json`._
 {{/if}}
 
 {{#if runtime_view.dev_summary}}
-Docker Compose décrit par ailleurs {{runtime_view.dev_summary}}
+{{runtime_view.dev_name}} décrit par ailleurs {{runtime_view.dev_summary}}
 {{/if}}
 
 {{#if deployment_readings}}
@@ -276,7 +284,7 @@ _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste 
 {{/each}}
 {{/if}}
 {{else}}
-_Aucun manifeste Kubernetes, Helm ou Docker Compose dans le dépôt : voir les questions ouvertes (§ 11.3)._
+_Aucun manifeste Kubernetes, Helm ou Docker Compose, ni AppHost Aspire, dans le dépôt : voir les questions ouvertes (§ 11.3)._
 {{/if}}
 
 ### 7.1 Mapping Git ↔ Fournisseur de déploiement

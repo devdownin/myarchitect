@@ -23,7 +23,7 @@ from myarchitec.common.french import JOB_FR, count, settle_plurals
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.table_takeaways import KIND as TAKEAWAY, describe, mark, place, sort_notes
-from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import SIDE_MODULE_RE, build_architecture_map
 from myarchitec.repo_mcp.csharp_events import CONSUMER_KIND, PRODUCER_KIND
 from myarchitec.repo_mcp.data_model import extract_data_model
@@ -34,7 +34,7 @@ from myarchitec.repo_mcp.code_tables import code_tables
 from myarchitec.repo_mcp.external_hosts import external_hosts
 from myarchitec.repo_mcp.orm_tables import python_tables
 from myarchitec.repo_mcp.purpose import read_purpose
-from myarchitec.repo_mcp.service_links import extract_service_links
+from myarchitec.repo_mcp.block_links import extract_block_links, named_root
 from myarchitec.repo_mcp.support_table import collect_support_table, support_markdown
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
@@ -216,8 +216,8 @@ def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: S
     """Les appels entre services, les adresses publiques de la configuration, et les tables déclarées en Python ou créées en JDBC ou ADO.NET : celles que le modèle de données n'a pas lues sont annoncées."""
     source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
-        apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
-        return extract_service_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes), external_hosts(root, extra_excludes)
+        apps = named_root(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], infer_project_name(source, fallback=root.name))
+        return extract_block_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes), external_hosts(root, extra_excludes)
 
 
 def _engines(arch: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -556,7 +556,7 @@ def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     if links:
         names = list(dict.fromkeys(n for x in links for n in (x["source"], x["target"])))
         ids = {n: f"s{i}" for i, n in enumerate(names)}
-        out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Le nom de l'hôte est écrit dans le code ou la configuration.", ""]
+        out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Chaque appel est lu dans le code, la configuration ou l'orchestration du dépôt.", ""]
         out += _mmd("\n".join(["flowchart LR", *(f'    {i}["{n}"]' for n, i in ids.items()),
                                *(f"    {ids[x['source']]} --> {ids[x['target']]}" for x in links)]))
         out += _table(["Appelant", "Appelé", "Protocole", "Preuve"],
@@ -793,6 +793,9 @@ def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     rows = []
     for title, key in signals:
         seen_in = [a for a in apps if a["observability"][key]]
+        if key == "health" and not seen_in and (dev := [a for a in apps if a["observability"].get("health_development")]):
+            rows.append([title, "**en développement seulement**", _few([f"`{a['observability']['health_development']}`" for a in dev], short)])
+            continue
         rows.append([title, (_app_names([a["name"] for a in seen_in], len(apps), caps.names) if many else "oui") if seen_in else "**rien lu**",
                      _few([f"`{a['observability'][key]}`" for a in seen_in], short) or "–"])
     for title, key in (("Sondes Kubernetes", "probes"), ("Règles d'alerte", "alerts"), ("Tableaux de bord", "dashboards")):

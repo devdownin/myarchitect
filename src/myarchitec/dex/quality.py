@@ -35,6 +35,12 @@ class Check(NamedTuple):
     ok: bool
 
 
+def _told_hosting(f: dict[str, Any]) -> list[str]:
+    """La cible que l'AppHost Aspire déclare : connue, même si le standard n'a pas de rubrique pour elle."""
+    host = f.get("app_host") or {}
+    return list(dict.fromkeys(f"{h['target']} (`{host['path']}:{h['line']}`)" for h in host.get("hosting") or [] if not h.get("optional") and h["target"] != "Docker Compose"))
+
+
 def build_profile(d: DexInput, f: dict[str, Any]) -> dict[str, Any]:
     """Pile et hébergement retenus : la déclaration d'abord, sinon la détection. L'inconnu reste inconnu."""
     p = d.profile
@@ -56,7 +62,7 @@ def build_profile(d: DexInput, f: dict[str, Any]) -> dict[str, Any]:
             "linux": linux, "windows": windows, "iis": bool(p.iis), "production": p.production, "sections": sections,
             "origin": {"runtimes": "déclaré" if p.runtimes is not None else "détecté", "hosting": "déclaré" if p.hosting is not None else "détecté",
                        "async": "déclaré" if p.async_flows is not None else "détecté"},
-            "runtime_labels": [RUNTIMES[r] for r in runtimes] or list(f["other_languages"]), "hosting_labels": [HOSTING[h] for h in hosting]}
+            "runtime_labels": [RUNTIMES[r] for r in runtimes] or list(f["other_languages"]), "hosting_labels": [HOSTING[h] for h in hosting] or _told_hosting(f)}
 
 
 def _applies(condition: str, profile: dict[str, Any]) -> bool:
@@ -135,7 +141,7 @@ def _checks(d: DexInput, f: dict[str, Any], profile: dict[str, Any], need: dict[
     add("inventaire", "Composants recensés", comps)
     add("inventaire", "Responsable de chaque composant", comps and all(c["owner"] for c in comps))
     add("inventaire", "Version du runtime", any("$" not in str(v["version"]) and v["status"] != "commercial" for v in f["versions"]) or any(c.runtime for c in d.components))
-    add("inventaire", "Mode d'hébergement connu", profile["hosting"])
+    add("inventaire", "Mode d'hébergement connu", profile["hosting_labels"])
     prod = [e for e in d.environments if is_production(e.name, profile["production"])]
     add("inventaire", "Environnement de production décrit", any(e.version and e.hosting for e in prod))
     if profile["linux"] or profile["windows"]:
@@ -160,7 +166,7 @@ def _checks(d: DexInput, f: dict[str, Any], profile: dict[str, Any], need: dict[
     m = d.monitoring
     add("supervision", "Tableaux de bord", any(x.url for x in m.dashboards))
     add("supervision", "Emplacement, recherche et rétention des logs", m.logs.location and m.logs.search and m.logs.retention)
-    add("supervision", "Contrôle de santé", f["health"] or any(w["probes"] for w in f["workloads"]) or any(c.health for c in d.components))
+    add("supervision", "Contrôle de santé", any(not h.get("development_only") for h in f["health"]) or any(w["probes"] for w in f["workloads"]) or any(c.health for c in d.components))
     rules = {a.id: a for a in m.alerts}
     for x in need["alerts"]:
         a = rules.get(x)
@@ -231,7 +237,9 @@ def _issues(d: DexInput, f: dict[str, Any], profile: dict[str, Any], need: dict[
     for r in d.raci:
         if r.accountable != 1:
             reserves.append(f"RACI « {r.activity} » : {r.accountable} responsable final (A), il en faut exactement un.")
-    if not profile["hosting"]:
+    if not profile["hosting"] and profile["hosting_labels"]:
+        reserves.append(f"Hébergement lu : {', '.join(profile['hosting_labels'])}. Le standard n'a pas de rubrique d'exploitation pour cette plateforme (§10 à §13) : décrivez-y l'exploitation dans vos procédures.")
+    elif not profile["hosting"]:
         reserves.append("Hébergement inconnu : aucune rubrique d'exploitation par plateforme (§10 à §13) n'a pu être retenue. Renseignez `profile.hosting`.")
     if not profile["runtimes"]:
         reserves.append("Aucun runtime Java ou .NET : le standard ne couvre pas cette pile, les rubriques propres au runtime manquent.")

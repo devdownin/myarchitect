@@ -46,6 +46,7 @@ _LISTEN_RES = (
 _KEY_RE = re.compile(r"([\w.-]+)[\"']?\s*[:=](?=[\s\"'\[{(@$]|$)|(\w+)\s*\((?=\s*(?:[\"'`]|$))")
 _NOT_CALLED_RE = re.compile(r"origin|cors|redirect|logout|audience", re.I)
 _AUTH_RE = re.compile(r"authority|issuer|jwk|openid|oidc", re.I)
+_ASIDE_RE = re.compile(r"(?:\.[^/]+|docs?|scripts?|ci|tools?|evals?|bench(?:marks?)?|demos?|examples?|samples?|deploy(?:ment)?|infra)/", re.I)
 _PROTOCOLS = {"lb": "HTTP réparti", "grpc": "gRPC", "dns": "gRPC"}
 
 
@@ -57,8 +58,8 @@ def _without_comments(text: str, suffix: str) -> str:
     """Commentaires vidés, numéros de ligne conservés."""
     if suffix in _CODE and suffix != ".py":
         text = _BLOCK_RE.sub(lambda m: "\n" * m[0].count("\n"), text)
-        return re.sub(r"^\s*//.*$", "", text, flags=re.M)
-    return re.sub(r"^\s*#.*$", "", text, flags=re.M) if suffix in (".py", ".yml", ".yaml", ".properties") else text
+        return re.sub(r"^[ \t]*//.*$", "", text, flags=re.M)
+    return re.sub(r"^[ \t]*#.*$", "", text, flags=re.M) if suffix in (".py", ".yml", ".yaml", ".properties") else text
 
 
 def _declared_names(text: str, suffix: str) -> list[str]:
@@ -247,16 +248,24 @@ def extract_service_links(root: Path, applications: Sequence[dict[str, Any]], ex
     return _link(texts, names, ports)[0] if len(names) > 1 else []
 
 
+def _of_the_application(rel: str, name: str) -> bool:
+    """Un dépôt dont la racine est l'application mêle son code et ses manifestes : une adresse d'un fichier Compose n'est pas la sienne."""
+    if _ASIDE_RE.match(rel):
+        return False
+    return Path(rel).suffix.lower() in _CODE or name.startswith(("application", "bootstrap", "appsettings"))
+
+
 def _addresses(root: Path, applications: Sequence[dict[str, Any]],
                extra_excludes: Sequence[str]) -> tuple[list[tuple[str, str, str]], dict[str, set[str]], dict[str, set[int]]]:
     """Les textes qui nomment un hôte, et pour chaque application ses noms et les ports où elle écoute."""
     apps = {str(a["name"]): str(a.get("path") or ".") for a in applications if a.get("name") and a.get("role") not in ("test", "library", "orchestrator")}
     by_path = sorted(((p, n) for n, p in apps.items() if p != "."), key=lambda x: -len(x[0]))
+    whole = next((n for n, p in apps.items() if p == "."), None)
     names = {n: {_norm(n), _norm(Path(p).name)} - {""} if p != "." else {_norm(n)} for n, p in apps.items()}
     texts: list[tuple[str, str, str]] = []
     ports: dict[str, set[int]] = {}
     for rel, name, text in _sources(root, extra_excludes):
-        owner = next((n for p, n in by_path if rel.startswith(p + "/")), None)
+        owner = next((n for p, n in by_path if rel.startswith(p + "/")), whole if _of_the_application(rel, name) else None)
         if owner is None:
             continue
         if name.startswith(("application", "bootstrap")):

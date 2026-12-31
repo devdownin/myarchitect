@@ -131,7 +131,7 @@ class _Doc:
     def on_call(self) -> list[str]:
         d, prod = self.d, next((e for e in self.d.environments if e.name.lower() == self.p["production"].lower()), None)
         health = [c["health"] for c in self.comps if c["health"]]
-        health = health or [w["probes"].get("disponibilité") or w["probes"].get("vivacité") for w in self.apps] or [h["path"] for h in self.f["health"]]
+        health = health or [w["probes"].get("disponibilité") or w["probes"].get("vivacité") for w in self.apps] or [h["path"] for h in self.f["health"] if not h.get("development_only")]
         health = [h for h in dict.fromkeys(health) if h]
         names = list(dict.fromkeys(c["name"] for c in self.comps))
         support = "; ".join(f"{c.role} : {c.team}" + (f", {c.channel}" if c.channel else "") for c in d.contacts if c.team)
@@ -221,7 +221,7 @@ class _Doc:
         drawn = {b.casefold() for _a, b in edges}
         for own, every in ((self.f["service_stores"], engines(self.f)), (self.f["service_brokers"], [] if self.f["topics"] else self.f["brokers"])):
             names = {x["name"] for x in every if not any(x["name"].casefold() in b for b in drawn)}
-            edges += [(u["service"], u["name"]) for u in own if u["name"] in names]
+            edges += [(u["service"], u["name"]) for u in own if u.get("engine", u["name"]) in names]
         edges = list(dict.fromkeys(e for e in edges if e[0] != e[1]))
         if not edges:
             return ""
@@ -261,8 +261,8 @@ class _Doc:
         for usage, own, every in (("base de données ou cache", f["service_stores"], engines(f)), ("messagerie", f["service_brokers"], [] if f["topics"] else f["brokers"])):
             wanted = [x for x in every if not any(x["name"].casefold() in b for _a, b in seen)]
             for x in wanted:
-                users = [u for u in own if u["name"] == x["name"]] or [{"service": self.k["project_name"], **x}]
-                rows += [(u["service"], x["name"], STORE_PROTOCOLS.get(x["name"], ""), "", "Sortant", usage, "", "", _ev(u["evidence"])) for u in users]
+                users = [u for u in own if u.get("engine", u["name"]) == x["name"]] or [{"service": self.k["project_name"], **x}]
+                rows += [(u["service"], u["name"], STORE_PROTOCOLS.get(x["name"], ""), "", "Sortant", usage, "", "", _ev(u["evidence"])) for u in users]
         out += ["### 4.4 Dépendances et flux", ""]
         out += _table(["Source", "Destination", "Protocole", "Port", "Sens", "Usage", "Criticité", "Règle firewall", "Preuve"], rows) \
             or [f"Flux : {MISSING}", ""]
@@ -395,7 +395,8 @@ class _Doc:
             out += ["### Contrôles de santé et arrêt gracieux déclarés", ""]
             out += _table(["Composant", "Environnement", "Sonde de démarrage", "Sonde de disponibilité", "Sonde de vivacité", "Délai d'arrêt", "preStop", "Preuve"], rows)
         elif self.f["health"]:
-            out += _table(["Point de contrôle", "Preuve"], [(f"`{h['path']}`", _ev(h["evidence"])) for h in self.f["health"]])
+            out += _table(["Point de contrôle", "Servi", "Preuve"], [
+                (f"`{h['path']}`", "**en développement seulement**" if h.get("development_only") else "Oui", _ev(h["evidence"])) for h in self.f["health"]])
         out += _note("un redémarrage ne remplace pas un diagnostic ; pas d'arrêt forcé hors procédure d'urgence.")
         return out + self.reading("Comportement au démarrage, à l'arrêt et en surveillance, lu dans le code", self.notes("operation"))
 

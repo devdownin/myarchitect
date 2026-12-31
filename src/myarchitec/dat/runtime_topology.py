@@ -1,4 +1,4 @@
-"""Topologie de déploiement déclarée dans le dépôt : Kubernetes, Kustomize, Helm et Docker Compose.
+"""Topologie de déploiement déclarée dans le dépôt : Kubernetes, Kustomize, Helm, Docker Compose et AppHost .NET Aspire.
 
 Lecture seule des manifestes, sans accès à un cluster. Ce que le dépôt déclare est ``DECLARED`` ; une charte Helm,
 rendue avec les seules valeurs du dépôt, et les liens déduits d'un nom d'hôte sont ``INFERRED``.
@@ -17,6 +17,7 @@ import yaml
 
 from myarchitec.common.environments import ENVIRONMENTS, NOT_OPERATED, environment_of
 from myarchitec.common.exclusions import iter_audit_files
+from myarchitec.repo_mcp.aspire import read_app_host
 from myarchitec.repo_mcp.helm_render import WORKLOADS as WORKLOAD_KINDS
 from myarchitec.repo_mcp.helm_render import Release, chart_releases, is_subchart
 
@@ -49,6 +50,10 @@ _TEST_PATH_RE = re.compile(r"(?:^|/)(?:src/test|tests?|testdata|e2e|examples?|sa
 
 # Un outil de construction ou une tâche ponctuelle n'est pas un service qui tourne.
 ONE_SHOT, TOOLCHAIN = "tâche ponctuelle", "outil de construction"
+# Un AppHost sans cible de publication ne fait que lancer l'application sur le poste, comme Docker Compose.
+DEV_PLATFORMS = frozenset({"compose", "aspire-local"})
+PLATFORMS_FR = {"kubernetes": "Kubernetes", "helm": "Helm, valeurs par défaut", "compose": "Docker Compose", "aspire": ".NET Aspire",
+                "aspire-local": ".NET Aspire, poste de développement"}
 _TOOLCHAIN_RE = re.compile(r"(?:^|/)(?:maven|gradle|node|golang|rust|sdk|dotnet/sdk|buildpack-deps)(?::|@|$)", re.I)
 _ONE_SHOT_NAME_RE = re.compile(r"(?:^|[-_])(?:init|setup|seed|seeder|prefetch|migrate|migration|migrations|probe|bootstrap|download)(?:[-_]|$)|[-_]models?$", re.I)
 _ASIDE_ENVS = frozenset({"ci", "test", "demo"})
@@ -94,7 +99,7 @@ def _role(images: list[str], name: str) -> str:
     if re.search(r"exporter|kafka-ui|akhq|kafdrop|pgadmin|commander", repo, re.I):
         return "platform"
     # « kafka-sql-explorer » se connecte à Kafka, il n'en est pas un.
-    if re.search(r"(?:kafka|rabbitmq|postgres|mysql|redis|mongo)[\w-]*-(?:explorer|consumer|producer|gateway|service|api|app|worker)$", repo, re.I):
+    if re.search(r"(?:kafka|rabbitmq|postgres|mysql|redis|mongo)[\w-]*?-?(?:explorer|consumer|producer|gateway|service|api|app|worker)$", repo, re.I):
         return "application"
     return next((role for role, rx in _IMAGE_ROLES if rx.search(repo)), "application")
 
@@ -141,6 +146,7 @@ class _Scan:
         self.literals: dict[str, list[str]] = {}
         self.privileged: list[tuple[str, str]] = []
         self.no_tls: list[tuple[str, str]] = []
+        self.overrides: list[tuple[str, dict[str, str]]] = []  # variables d'un fichier Compose qui complète un service décrit ailleurs
         self.awaited: set[str] = set()  # services Compose dont un autre attend la fin
 
     # --- Kubernetes ------------------------------------------------------------------------------
@@ -277,6 +283,7 @@ class _Scan:
             if build in ("null", "~"):  # `build: !reset null` retire la construction du fichier de base
                 build = None
             if not image and not build:
+                self.overrides.append((str(name), _env_names(svc.get("environment"))))
                 continue  # fragment de surcharge : le service est décrit dans le fichier de base
             images = [str(image)] if image else [f"construite depuis {_dict(build).get('context') or '.' if isinstance(build, dict) else build}"]
             deploy = _dict(svc.get("deploy"))
@@ -299,6 +306,34 @@ class _Scan:
                 qualification=FactQualification.DECLARED, evidence=ref)
             self.workloads.append(w)
             self.env[id(w)] = variables
+
+    # --- .NET Aspire -----------------------------------------------------------------------------
+    def aspire(self, host: dict[str, Any]) -> None:
+        """Ressources d'un AppHost. Une image que l'AppHost ne nomme pas est celle du paquet Aspire : elle n'est pas devinée."""
+        targets = [h["target"] for h in host["hosting"] if not h["optional"]]
+        platform: Literal["aspire", "aspire-local"] = "aspire" if targets else "aspire-local"
+        rows = {n: r for n, r in host["resources"].items() if r["kind"] not in ("external",) and not r["optional"] and not r.get("server")}
+        label = {n: r["application"] or n for n, r in rows.items()}
+        kinds = {"project": "projet", "database": "conteneur", "broker": "conteneur", "gateway": "passerelle", "identity": "conteneur", "container": "conteneur"}
+        roles = {"database": "database", "broker": "broker", "identity": "platform"}
+        for n, r in rows.items():
+            named = [k for k, x in host["resources"].items() if x.get("server") == n and not x["optional"]]
+            needs = [RuntimeLink(target=label[t], reason=x["key"] or "WithReference", qualification=FactQualification.DECLARED) for x in host["links"]
+                     if x["source"] == n and not x["optional"] and (t := host["resources"][x["target"]].get("server") or x["target"]) in rows]
+            image = f"{r['image']}:{r['tag']}" if r.get("image") and r.get("tag") else r.get("image")
+            self.workloads.append(RuntimeWorkload(
+                name=label[n], kind=kinds[r["kind"]], platform=platform, namespace=targets[0] if targets else None, role=roles.get(r["kind"], "application"),  # type: ignore[arg-type]
+                images=[image] if image else [f"{r['engine']}, image fixée par le paquet Aspire" if r.get("engine") else "construite depuis le projet"],
+                volumes=[f"base {x}" for x in named], depends_on=list({x.target: x for x in needs}.values()),
+                qualification=FactQualification.DECLARED, evidence=f"{host['path']}:{r.get('image_line') or r['line']}"))
+            if r["external"]:
+                self.exposures.append(RuntimeExposure(name=label[n], kind="Point d'accès HTTP externe", platform=platform, namespace=targets[0] if targets else None,
+                                                      external=True, targets=[label[n]], evidence=f"{host['path']}:{r['line']}"))
+        optional = [n for n, r in host["resources"].items() if r["optional"]]
+        where = f"cible de publication déclarée : {', '.join(targets)}" if targets else "aucune cible de publication déclarée, il ne décrit que le poste de développement"
+        self.limits.append(f"AppHost .NET Aspire (`{host['path']}`) : {where}. Les réplicas, les sondes et les ressources se règlent ailleurs et ne sont pas lus.")
+        if optional:
+            self.limits.append(f"Ressources de l'AppHost créées sous condition, hors du schéma : {', '.join(optional)}.")
 
     # --- Helm ------------------------------------------------------------------------------------
     def helm(self, chart: dict[str, Any], values: dict[str, Any], env: str | None, ref: str) -> None:
@@ -422,8 +457,8 @@ def _near(w: RuntimeWorkload) -> tuple[int, int, str]:
 def _findings(scan: _Scan) -> list[RuntimeFinding]:
     """Constats d'exploitation. Compose, d'ordinaire un poste de développement, n'est pas jugé."""
     out: list[RuntimeFinding] = []
-    ops = [w for w in scan.workloads if w.platform != "compose" and w.environment not in NOT_OPERATED and id(w) not in scan.unjudged]
-    k8s = [w for w in ops if w.kind != "charte Helm" and w.kind not in ("Job", "CronJob")]
+    ops = [w for w in scan.workloads if w.platform not in DEV_PLATFORMS and w.environment not in NOT_OPERATED and id(w) not in scan.unjudged]
+    k8s = [w for w in ops if w.platform != "aspire" and w.kind != "charte Helm" and w.kind not in ("Job", "CronJob")]
     apps = [w for w in k8s if w.role == "application"]
 
     def add(severity: str, title: str, items: list[tuple[str, str]], advice: str) -> None:
@@ -438,7 +473,7 @@ def _findings(scan: _Scan) -> list[RuntimeFinding]:
     add("high", "Conteneur privilégié", scan.privileged, "Retirer `privileged` ou justifier l'exception.")
     add("medium", "Exposition HTTP sans TLS déclaré", scan.no_tls, "Déclarer `tls`, ou préciser où TLS est terminé.")
     add("medium", "Image sans version fixe", [(w.name, w.evidence) for w in ops for i in w.images
-                                              if re.search(r":latest$", i) or ":" not in i.rsplit("/", 1)[-1] and "@" not in i],
+                                              if re.search(r":latest$", i) or w.platform != "aspire" and ":" not in i.rsplit("/", 1)[-1] and "@" not in i],
         "Fixer une version ou une empreinte.")
     add("medium", "Une seule instance déclarée", [(w.name, w.evidence) for w in apps if w.replicas in (None, 1) and not w.autoscaling
                                                   and w.kind != "DaemonSet"], "Confirmer que l'arrêt pendant une mise à jour est accepté.")
@@ -450,13 +485,13 @@ def _findings(scan: _Scan) -> list[RuntimeFinding]:
 
 
 def _diagrams(topo: RuntimeTopology) -> list[C4DiagramSpec]:
-    rank = {"kubernetes": 0, "helm": 1, "compose": 2}
+    rank = {"kubernetes": 0, "helm": 1, "aspire": 2, "compose": 3, "aspire-local": 4}
     env_rank = {"prod": 0, "preprod": 1, "staging": 1, None: 2}
     groups: dict[tuple[str, str | None], list[RuntimeWorkload]] = {}
     for w in topo.workloads:
         groups.setdefault((w.platform, w.environment), []).append(w)
-    if any(platform != "compose" for platform, _env in groups):
-        groups = {g: ws for g, ws in groups.items() if g[0] != "compose"}  # le poste de développement est résumé en texte
+    if any(platform not in DEV_PLATFORMS for platform, _env in groups):
+        groups = {g: ws for g, ws in groups.items() if g[0] not in DEV_PLATFORMS}  # le poste de développement est résumé en texte
     if len(groups) > 1:
         aside = {g for g in groups if g[0] == "compose" and g[1] in _ASIDE_ENVS}
         if len(aside) < len(groups):
@@ -488,14 +523,16 @@ def _diagrams(topo: RuntimeTopology) -> list[C4DiagramSpec]:
         kinds = {"database": "database", "broker": "broker"}
         for w in members:
             image = re.sub(r"\$\{\w+:?-([^{}]*)\}", r"\1", w.images[0]).rsplit("/", 1)[-1]
+            if platform.startswith("aspire") and ":" not in image:
+                image = {"passerelle": "YARP", "projet": "projet .NET"}.get(w.kind, image.split(",")[0])
             count = f" ×{w.replicas}" if w.replicas and w.replicas > 1 else f" ×{w.autoscaling}" if w.autoscaling else ""
             els.append(C4Element(id=ids[w.name], name=f"{w.name}{count}", kind=kinds.get(w.role, "container"), technology=image,  # type: ignore[arg-type]
-                                 boundary=w.evidence.rsplit(":", 1)[0] if platform == "compose" and len(stacks) > 1 else w.namespace or {"kubernetes": "Kubernetes", "helm": "Helm", "compose": "Docker Compose"}[platform],
+                                 boundary=w.evidence.rsplit(":", 1)[0] if platform == "compose" and len(stacks) > 1 else w.namespace or PLATFORMS_FR[platform].split(",")[0],
                                  status="DECLARED" if w.qualification == FactQualification.DECLARED else "INFERRED",
                                  evidence_refs=[w.evidence]))
             rels += [C4Relation(source_id=ids[w.name], target_id=ids[d.target], label="Utilise", status=d.qualification.value)  # type: ignore[arg-type]
                      for d in w.depends_on if d.target in ids]
-        label = {"kubernetes": "Kubernetes", "helm": "Helm, valeurs par défaut", "compose": "Docker Compose"}[platform]
+        label = PLATFORMS_FR[platform]
         if env and platform == "helm":
             label = "Helm"
         spec = C4DiagramSpec(level="deployment", title=f"Déploiement — {label}" + (f" ({env})" if env else ""), elements=els, relations=rels)
@@ -590,8 +627,15 @@ def build_runtime_topology(root: Path) -> tuple[RuntimeTopology | None, list[C4D
             _apply_overlay(scan, k, rel_dir, bases)
             if k.get("patches") or k.get("patchesStrategicMerge") or k.get("patchesJson6902"):
                 scan.limits.append(f"{rel_dir} : correctifs Kustomize non appliqués (images, réplicas et namespace lus).")
+    # L'AppHost décrit le poste, et la cible quand il en nomme une : un manifeste écrit pour l'exploitation passe avant lui.
+    if host := read_app_host(root):
+        scan.aspire(host)
     if not scan.workloads and not scan.exposures and not charts:
         return None, []
+    for name, variables in scan.overrides:
+        for w in scan.workloads:
+            if w.platform == "compose" and w.name == name:
+                scan.env[id(w)] = {**variables, **scan.env.get(id(w), {})}
     for w in scan.workloads:
         if w.platform == "compose" and w.name in scan.awaited:
             w.kind = ONE_SHOT

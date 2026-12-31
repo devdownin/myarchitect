@@ -277,7 +277,7 @@ def test_c4_svg_unique_markers_semantic_columns_and_spec_charts_and_compare(tmp_
         datastores=["PostgreSQL"],
         brokers=["Apache Kafka"],
         external_systems=[("Stripe", "HTTPS", "DECLARED")],
-        has_oidc_or_ingress=True,
+        identity_provider=("Entra ID", "DECLARED"),
         modules_for_components=["api", "domain", "infra", "events", "batch", "security"],
     )
     svgs = {d.level: render_c4_svg(d) for d in diagrams}

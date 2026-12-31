@@ -28,8 +28,8 @@ from .block_facts import names
 from .c4_builder import STATUS_FR
 from .code_reading import carry_read_adrs, chapter_markdown, placed_notes, proof, reading_notice
 from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
-from .models import ArchitectureKnowledgeModel
-from .runtime_topology import ONE_SHOT, TOOLCHAIN
+from .models import ArchitectureKnowledgeModel, RuntimeWorkload
+from .runtime_topology import DEV_PLATFORMS, ONE_SHOT, PLATFORMS_FR, TOOLCHAIN
 from .template_engine import render_dat_template
 
 MAX_WORKLOAD_ROWS = 40
@@ -102,19 +102,23 @@ def _established_only(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _platforms(workloads: Sequence[RuntimeWorkload]) -> str:
+    return " et ".join(dict.fromkeys(PLATFORMS_FR[w.platform].split(",")[0] for w in workloads))
+
+
 def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
     """Déploiement déclaré, prêt pour le gabarit : la cible d'exploitation d'abord, Compose résumé s'il y en a une autre."""
     topo = model.runtime
     if topo is None:
         return None
     severity = {"high": "élevée", "medium": "moyenne", "low": "faible"}
-    main = [w for w in topo.workloads if w.platform != "compose"] or topo.workloads
-    dev = [w for w in topo.workloads if w.platform == "compose"] if main is not topo.workloads else []
+    main = [w for w in topo.workloads if w.platform not in DEV_PLATFORMS] or topo.workloads
+    dev = [w for w in topo.workloads if w.platform in DEV_PLATFORMS] if main is not topo.workloads else []
     roles = {"application": "application", "database": "données", "broker": "messages", "platform": "outillage"}
     rows = [{
         "name": w.name, "kind": w.kind if w.kind in (ONE_SHOT, TOOLCHAIN) else f"{w.kind}, {roles[w.role]}", "target": w.environment or w.namespace or "non précisé",
-        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "1 (défaut)"),
-        "probes": ", ".join(w.probes) or "aucune", "needs": ", ".join(d.target for d in w.depends_on) or "–",
+        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "non lu" if w.platform.startswith("aspire") else "1 (défaut)"),
+        "probes": ", ".join(w.probes) or ("non lu" if w.platform.startswith("aspire") else "aucune"), "needs": ", ".join(d.target for d in w.depends_on) or "–",
         "evidence": w.evidence, "qualification": w.qualification.value,
     } for w in sorted(main, key=lambda w: (w.kind in (ONE_SHOT, TOOLCHAIN), list(roles).index(w.role), w.environment or "", w.name))]
     exposures = [{
@@ -127,9 +131,9 @@ def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
     return {
         **view, "diagrams": [d.model_dump(mode="json") for d in model.c4_diagrams if d.level == "deployment"],
         "more": str(len(rows) - MAX_WORKLOAD_ROWS) if len(rows) > MAX_WORKLOAD_ROWS else "",
-        "compose_only": bool(topo.workloads) and all(w.platform == "compose" for w in topo.workloads),
-        "charts": ", ".join(topo.unrendered_charts) if all(w.platform == "compose" for w in topo.workloads) else "",
-        "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
+        "dev_only": _platforms(topo.workloads) if topo.workloads and all(w.platform in DEV_PLATFORMS for w in topo.workloads) else "",
+        "charts": ", ".join(topo.unrendered_charts) if all(w.platform in DEV_PLATFORMS for w in topo.workloads) else "",
+        "dev_name": _platforms(dev), "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
         "limits": topo.limits,
     }
 
