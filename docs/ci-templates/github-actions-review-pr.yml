@@ -1,0 +1,112 @@
+# Template GitHub Actions — Avis de l'IA sur chaque pull request (`myarchitec review-pr`)
+# Copiez ce fichier dans `.github/workflows/myarchitec-review-pr.yml`, puis ajoutez le secret ANTHROPIC_API_KEY.
+# Le code changé est envoyé au modèle. L'avis ne bloque aucune fusion.
+
+name: Argos Architect PR Review (IA)
+
+on:
+  # Jamais `pull_request_target` : le code d'une PR venue d'un fork y côtoierait vos secrets.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: myarchitec-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review-pr:
+    name: Avis sur le code changé
+    # Une PR de fork n'a pas accès à la clé, rien à lancer.
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # À remplacer par une version publiée (0.10.0 ou plus) : `main` change sans prévenir.
+      MYARCHITEC_REF: main
+      CLAUDE_CODE_VERSION: "2.1.358"
+      MYARCHITEC_AI_BUDGET: "1"
+      OUT_DIR: ${{ github.workspace }}/audit-output/pr-review
+
+    steps:
+      - name: Récupérer le dépôt (historique complet)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Installés hors du dépôt : rien de ce que contient la PR n'est exécuté.
+      - name: Installer Argos Architect et Claude Code
+        working-directory: ${{ runner.temp }}
+        run: |
+          pip install "git+https://github.com/devdownin/myarchitect@${MYARCHITEC_REF}"
+          npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+
+      # Le passage précédent sur cette PR : un fichier inchangé n'est pas relu, ni repayé.
+      - uses: actions/cache@v4
+        with:
+          path: audit-output/pr-review
+          key: myarchitec-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          restore-keys: myarchitec-review-${{ github.event.pull_request.number }}-
+
+      # Avec `github-actions-dossier.yml` : les risques déjà connus sur la branche principale ne sont pas répétés.
+      - uses: actions/cache/restore@v4
+        with:
+          path: audit-output/dossier
+          key: myarchitec-baseline-${{ github.event.pull_request.base.sha }}
+          restore-keys: myarchitec-baseline-
+
+      - name: Relire la PR
+        id: review
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "::notice::Secret ANTHROPIC_API_KEY absent : pas d'avis de l'IA."
+            exit 0
+          fi
+          myarchitec review-pr "${GITHUB_WORKSPACE}" \
+            --base "origin/${BASE_REF}" \
+            --head "${HEAD_SHA}" \
+            --out "${OUT_DIR}" \
+            --known "${GITHUB_WORKSPACE}/audit-output/dossier" \
+            --ai-budget "${MYARCHITEC_AI_BUDGET}"
+
+      - name: Poster ou mettre à jour le commentaire
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          script: |
+            const fs = require('fs');
+            const file = process.env.OUT_DIR + '/pr-review.md';
+            const state = process.env.OUT_DIR + '/pr-review.json';
+            // Un avis repris du cache décrit un autre commit : ne pas le republier.
+            if (!fs.existsSync(file) || JSON.parse(fs.readFileSync(state, 'utf8')).head !== process.env.HEAD_SHA) {
+              core.info('Aucun avis pour ce commit.');
+              return;
+            }
+            const marker = '<!-- myarchitec-pr-review -->';
+            const body = fs.readFileSync(file, 'utf8').slice(0, 60000);
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find(c => c.user?.type === 'Bot' && (c.body || '').startsWith(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }

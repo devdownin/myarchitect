@@ -19,18 +19,20 @@ from uuid import uuid4
 from myarchitec.common.application_story import CHAPTERS, load_story, story_names
 from myarchitec.common.architecture_judgment import (MAX_CHANGED, MAX_CHOICES, MAX_FILES, MAX_TRADEOFFS, PATCHES_DIR, Fix, choices_basis, fix_is_current, history, introduced, load_judgment, patch_name, record_choices, record_fixes, was_judged,
                                                      write_patches)
-from myarchitec.common.code_notes import KIND_TITLES, QUALITIES, CodeNote, current_notes, dismissed, load_notes, note_id, parse_ref, record_challenges, record_notes, without_dismissed
+from myarchitec.common.code_notes import KIND_TITLES, MAX_RANGE, QUALITIES, CodeNote, current_notes, dismissed, load_notes, note_id, parse_ref, record_challenges, record_notes, without_dismissed
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.llm_usage import check_depth, resolve_depth
 from myarchitec.common.governance import is_open_finding
 from myarchitec.common.models import AuditResults, Severity, SourceKind
+from myarchitec.common.project import use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 from myarchitec.mission_exam import DOCUMENTS, ENOUGH, QUESTIONS, QUIZ_RULES, check_question, document_text, mark, questions_schema, questions_task, quiz_step, report_lines, results, signature
 from myarchitec.repo_mcp.callers import callers_text, find_callers
 from myarchitec.repo_mcp.reading_plan import block_names, build_reading_plan, reading_targets, record_source_notes, search_code, source_reader, whole_span
 from myarchitec.repo_mcp.storytelling import record_application_story, story_brief
+from myarchitec.report_mcp.dossier_front import write_dossier_front
 from myarchitec.report_mcp.examination import build_audit_plan, record_examinations
 from myarchitec.report_mcp.requirement_probes import probe
 from myarchitec.report_mcp.requirements import all_requirements
@@ -344,7 +346,8 @@ def _widen(root: Path, spans: Sequence[str]) -> list[str]:
                 merged[-1][1] = max(merged[-1][1], end)
             else:
                 merged.append([start, end])
-        out += [f"{path}:{a}-{b}" for a, b in merged]
+        # Des passages voisins réunis peuvent dépasser ce qu'une référence a le droit de couvrir.
+        out += [f"{path}:{x}-{min(x + MAX_RANGE - 1, b)}" for a, b in merged for x in range(a, b + 1, MAX_RANGE)]
     return out
 
 
@@ -968,6 +971,10 @@ def submit_mission_step(output_dir: str | Path, step_id: str, answer: dict[str, 
             # Un test que le budget a coupé reprend où il en était, tant que les documents disent la même chose.
             same = state.get("exam_of") == signature(folder)
             state |= {"drafted": True, "retouched": False, "exam": (state.get("exam") or {}) if same else {}}
+        if ready:
+            # Les documents sont gardés tels quels, mais la synthèse dit ce que la mission a laissé de côté depuis.
+            with use_project(state["source"], ref=state["ref"], output_dirs=(folder,)):
+                write_dossier_front(folder)
         if phase == "documents":
             state |= {"status": "done", "exam_of": signature(folder)}
         _save(folder, state)
@@ -1056,7 +1063,7 @@ def write_mission_report(output_dir: str | Path) -> Path:
     lines += ["", f"## Risques écartés ({len(gone)})", ""]
     lines += [f"- `{n.id}` {n.subject} ({', '.join(n.evidence)}) : {n.challenge_why}" + (f" Avis de {n.challenger}." if n.challenger else "") for n in gone] or ["Aucun."]
     if gone:
-        lines += ["", "Un modèle les a réfutés, citation à l'appui : ils ne figurent pas dans les documents. Pour en garder un : `myarchitec notes --out DOSSIER --validate ID --author NOM`."]
+        lines += ["", "Un modèle les a réfutés, citation à l'appui : ils ne figurent pas dans les documents. Pour en garder un : `myarchitec code-notes DOSSIER --validate ID --author NOM`, ou l'onglet « Propositions de l'IA » du Studio."]
     if unseen := sum(not n.challenge for n in risks):
         lines += ["", f"{unseen} risque(s) non contre-vérifié(s), gardé(s) dans les documents."]
     book = load_judgment(folder)
