@@ -7,7 +7,8 @@ from pathlib import Path
 from myarchitec.common.dockerfiles import is_dev_dockerfile, is_dockerfile
 from myarchitec.common.redaction import FALLBACK_KIND, contains_unredacted_secret, html_secret_error, redact_text
 from myarchitec.daa.generator import generate_daa
-from myarchitec.dat.knowledge_builder import _build_security_posture, _declared_open
+from myarchitec.dat.knowledge_builder import _build_security_posture
+from myarchitec.repo_mcp.architecture_risks import declared_open
 from myarchitec.repo_mcp.code_tables import code_tables
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.report_mcp.kafka_findings import kafka_flow_signals
@@ -68,7 +69,7 @@ def test_tables_created_in_jdbc_are_named_in_the_daa(tmp_path: Path) -> None:
 
 def _posture(tmp_path: Path, boundaries: list[dict], deps: list[dict] | None = None, signals: dict | None = None) -> dict[str, tuple[str, str]]:
     posture = _build_security_posture({"heuristics": []}, signals or {}, {"dependencies": deps or []}, None,
-                                      security_boundaries=boundaries, declared_open=_declared_open(tmp_path))
+                                      security_boundaries=boundaries, declared_open=declared_open(tmp_path))
     return {a.axis: (a.qualification.value, a.summary) for a in posture.axes}
 
 
@@ -88,7 +89,7 @@ def test_documented_absence_of_authentication_is_quoted(tmp_path: Path) -> None:
     assert axes["RBAC & permissions"][0] == "UNKNOWN"
     assert _posture(tmp_path, [])["Authentification & autorisation"][0] == "DECLARED"
     _write(tmp_path, "SECURITY.md", "No authentication is required to read the documentation.\n")
-    assert _declared_open(tmp_path) is None
+    assert declared_open(tmp_path) is None
 
 
 HISTORY = """package shop;

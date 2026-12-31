@@ -1855,7 +1855,7 @@ const RV = {
   filter: 'all', search: '', undoAvailable: false, pendingExportCount: 0
 };
 const STATUS_FR = {
-  compliant: 'Conforme', partially_compliant: 'Partiellement conforme', non_compliant: 'Non conforme',
+  compliant: 'Conforme', partially_compliant: 'Indice ou écart partiel', non_compliant: 'Non conforme',
   not_verifiable: 'Non vérifiable', not_applicable: 'Non applicable'
 };
 const SEV_FR = { critical: 'Critique', high: 'Élevée', medium: 'Moyenne', low: 'Faible', info: 'Information' };
@@ -1950,7 +1950,7 @@ function renderReviewHead() {
   const st = s.stats || {};
   const tot = st.total || 1;
   const seg = (cls, n) => n ? '<span class="' + cls + '" style="width:' + (100 * n / tot).toFixed(2) + '%"></span>' : '';
-  const parts = [['seg-c', st.compliant, 'conformes'], ['seg-p', st.partially_compliant, 'partielles'], ['seg-n', st.non_compliant, 'non conformes'],
+  const parts = [['seg-c', st.compliant, 'conformes'], ['seg-p', st.partially_compliant, 'avec un indice ou un écart partiel'], ['seg-n', st.non_compliant, 'non conformes'],
     ['seg-a', st.not_applicable, 'sans objet'], ['seg-v', st.not_verifiable, 'à instruire']].filter(p => p[1]);
   head.innerHTML = '<div><div class="muted">Couverture de l’évaluation</div><strong style="font-size:1.3rem;">' + Number(s.coverage_pct).toFixed(0) + ' %</strong> <span class="muted">· ' + escHtml(s.score_label) + '</span>'
     + '<div class="cov-bar">' + parts.map(p => seg(p[0], p[1])).join('') + '</div>'

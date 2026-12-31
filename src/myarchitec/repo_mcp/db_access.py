@@ -73,6 +73,15 @@ URL_ENGINES: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 
+def is_sample_path(rel: str) -> bool:
+    """Test, documentation, exemple ou valeurs d'essai d'une charte Helm (``ci/``) : la valeur ne sert pas à l'application livrée."""
+    low = rel.lower()
+    parts = low.split("/")[:-1]
+    return low.endswith((".md", ".adoc", ".rst", ".txt", ".example", ".sample", ".template")) or ".example." in low or ".md." in low or is_test_path(rel) or any(
+        p in ("docs", "doc", "samples", "sample", "examples", "example", "integration-test", "tests") for p in parts) or (
+        "ci" in parts and any(p in ("charts", "chart", "helm") for p in parts))
+
+
 def is_test_path(rel: str) -> bool:
     low = f"/{rel}".lower()
     return any(seg in low for seg in ("/src/test/", "/tests/", "/test/", "/__tests__/")) or bool(

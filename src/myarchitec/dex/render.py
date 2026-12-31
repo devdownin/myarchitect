@@ -349,7 +349,9 @@ class _Doc:
         out += ["### 7.4 Migrations de données", ""]
         for m in f["migrations"]:
             out.append(f"- {m['tool']} : {count(m['files'], 'fichier', 'fichiers')} dans `{m['folder']}`" if m["tool"] != "Entity Framework Core" else f"- {m['tool']} : migrations dans `{m['folder']}`")
-        out += [""] if f["migrations"] else []
+        if f["startup_migrations"]:
+            out.append(f"- Jouées par l'application à son démarrage ({_md_list(f['startup_migrations'][:3])}) : son compte peut modifier le schéma, et une migration en échec l'empêche de démarrer.")
+        out += [""] if f["migrations"] or f["startup_migrations"] else []
         out += [f"{_line(dep.data_migrations)}" if dep.data_migrations else f"{'Moment, ordre et retour arrière des migrations' if f['migrations'] else 'Migrations'} : {MISSING}" if engines(f) else "Aucune base détectée.", ""]
         out += _note("revenir à la version applicative précédente n'annule pas une migration de données. Les deux retours arrière se préparent séparément.")
         return out

@@ -24,6 +24,7 @@ from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow
 from myarchitec.repo_mcp.metrics import extract_metrics
 from myarchitec.repo_mcp.purpose import read_purpose
+from myarchitec.repo_mcp.architecture_risks import startup_migrations
 from myarchitec.repo_mcp.aspire import databases, read_app_host
 from myarchitec.repo_mcp.csharp_env import development_only
 from myarchitec.repo_mcp.block_links import extract_block_links, named_root
@@ -363,7 +364,7 @@ def _collect(root: Path, extra_excludes: Sequence[str], project: str) -> dict[st
             {"technology": c["name"], "version": c["version"], "status": "commercial", "eol_date": None, "evidence_path": c["evidence_files"][0]}
             for c in inv["commercial_components"]],
         "modules": _modules(inv, apps), "service_stores": _named_stores(_stores(root, inv, apps, "datastores"), host), "service_brokers": _stores(root, inv, apps, "brokers"),
-        "migrations": list(migrations.values()), "observed": observed, "workloads": list(workloads.values()), "exposures": exposures,
+        "migrations": list(migrations.values()), "startup_migrations": startup_migrations(files), "observed": observed, "workloads": list(workloads.values()), "exposures": exposures,
         "app_host": {"path": host["path"], "hosting": host["hosting"], "resources": len(host["resources"])} if host else None,
         "compose": sorted({w.name for w in every if w.platform == "compose"}),
         "datastores": [{"name": d["name"], "evidence": min(files_, key=_own_file)} for d in inv["datastores"]

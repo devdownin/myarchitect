@@ -530,6 +530,7 @@ class RiskItemDat(DatBaseModel):
     recommendation: str
     qualification: FactQualification = FactQualification.INFERRED
     evidence_refs: list[str] = Field(default_factory=list)
+    source: Literal["dat", "audit"] = "dat"  # « audit » : même identifiant, même criticité que dans le rapport d'audit
 
 
 class GlossaryEntry(DatBaseModel):

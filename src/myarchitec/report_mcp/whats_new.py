@@ -23,7 +23,7 @@ from .carry_over import finding_key
 
 STATE_NAME = "dossier-state.json"
 _SCHEMA = 1
-_STATUS = {"compliant": "conforme", "partially_compliant": "partiellement conforme", "non_compliant": "non conforme",
+_STATUS = {"compliant": "conforme", "partially_compliant": "indice ou écart partiel", "non_compliant": "non conforme",
            "not_applicable": "non applicable", "not_verifiable": "sans preuve", "waived": "sous dérogation"}
 _SEVERITY = {"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible", "info": "info"}
 _RANK = {s: i for i, s in enumerate(_SEVERITY)}

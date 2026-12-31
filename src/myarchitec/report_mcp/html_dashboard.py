@@ -20,11 +20,11 @@ from myarchitec.common.governance import (
     format_score,
 )
 from myarchitec.common.labels import (
-    COMPLIANCE_STATUS_FR,
     CONFIDENCE_FR,
-    FINDING_STATUS_FR,
     HUMAN_REVIEW_FR,
     SEVERITY_FR,
+    compliance_label,
+    finding_label,
 )
 from myarchitec.common.models import AuditResults, ComplianceStatus, Finding, HumanReview
 from myarchitec.common.project import current_project
@@ -1101,7 +1101,7 @@ def _build_next_steps_html(results: AuditResults, cat: Any, score_is_ns: bool) -
 
     segs = [
         ("seg-c", stats.compliant, "conforme(s)"),
-        ("seg-p", stats.partially_compliant, "partielle(s)"),
+        ("seg-p", stats.partially_compliant, "avec un indice ou un écart partiel"),
         ("seg-n", stats.non_compliant, "non conforme(s)"),
         ("seg-a", stats.not_applicable, "N/A"),
         ("seg-v", stats.not_verifiable, "à instruire"),
@@ -1307,7 +1307,7 @@ def build_html_dashboard(
 
     matrix_rows: list[str] = []
     for c in results.compliance_matrix:
-        st_fr = COMPLIANCE_STATUS_FR[c.status]
+        st_fr = compliance_label(c)
         sev_fr = SEVERITY_FR[c.severity]
         conf_fr = CONFIDENCE_FR[c.confidence]
         rev_fr = HUMAN_REVIEW_FR[c.human_review.status]
@@ -1376,7 +1376,7 @@ def build_html_dashboard(
     finding_cards: list[str] = []
     for f in results.findings:
         sev_fr = SEVERITY_FR[f.severity]
-        st_fr = FINDING_STATUS_FR[f.status]
+        st_fr = finding_label(f)
         rev_fr = HUMAN_REVIEW_FR[f.human_review.status]
         is_new_f = baseline_results is not None and (
             f.title.strip().lower(),
@@ -1638,7 +1638,7 @@ def build_html_dashboard(
         <select id="matrixStatus" onchange="filterMatrix()">
           <option value="">Tous statuts</option>
           <option value="compliant">CONFORME</option>
-          <option value="partially_compliant">PARTIELLEMENT CONFORME</option>
+          <option value="partially_compliant">INDICE OU ÉCART PARTIEL</option>
           <option value="non_compliant">NON CONFORME</option>
           <option value="not_verifiable">NON VÉRIFIABLE</option>
           <option value="not_applicable">NON APPLICABLE</option>

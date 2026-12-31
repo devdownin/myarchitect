@@ -2212,6 +2212,15 @@
           },
           "title": "Evidence Refs",
           "type": "array"
+        },
+        "source": {
+          "default": "dat",
+          "enum": [
+            "dat",
+            "audit"
+          ],
+          "title": "Source",
+          "type": "string"
         }
       },
       "required": [

@@ -213,7 +213,7 @@ flowchart TD
 
 ### Statuts de conformité (Audit)
 - **`compliant` (Conforme)** : des preuves vérifiées démontrent le respect de l'exigence.
-- **`partially_compliant` (Partiellement conforme)** : respect partiel avec constat(s) lié(s).
+- **`partially_compliant` (Partiellement conforme)** : respect partiel avec constat(s) lié(s). Posé par l'outil et pas encore relu, il s'affiche « Indice à vérifier ».
 - **`non_compliant` (Non conforme)** : écart avéré prouvé par au moins un constat vérifié.
 - **`not_verifiable` (Non vérifiable)** : information absente ou outil non exécuté — **l'absence de preuve n'est jamais assimilée à une conformité**.
 - **`not_applicable` (Non applicable)** : hors périmètre, avec justification écrite obligatoire.

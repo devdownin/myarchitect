@@ -1015,6 +1015,7 @@ def _analyze(
             output_dir=out / "dat",
             ref=ref,
             strict_mode=strict,
+            audit_results_path=boot["files"]["audit_results"],
         )
         daa_res = generate_daa(source_path, out / "daa", ref=ref)
         dex_res = generate_dex(source_path, out / "dex", ref=ref, project_name=config.project_name)

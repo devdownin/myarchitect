@@ -492,7 +492,7 @@ Relevées par un LLM qui a relu les dossiers contre le code. Une ligne disparaî
 {{#if risks}}
 | ID | Risque | Criticité | Probabilité | Constat et conseil |
 |---|---|---|---|---|
-{{#each risks}}| `{{risk_id}}` | {{title}} | {{criticality}} | {{probability}} | voir `{{origin}}` au § 11.1 |
+{{#each risks}}| `{{risk_id}}` | {{title}} | {{criticality}} | {{probability}} | {{{told}}} |
 {{/each}}
 {{else}}
 _Aucun risque critique ou élevé consolidé._
