@@ -190,6 +190,16 @@ def graph_hygiene_and_ontology(d: Dossier) -> str | None:
     return None
 
 
+def arch_diff_self_idempotent(d: Dossier) -> str | None:
+    """Comparer un dossier avec lui-même via ARCH-DIFF ne doit jamais signaler de changement."""
+    from myarchitec.report_mcp.arch_diff import compare_architecture_runs
+
+    res = compare_architecture_runs(d.out, d.out)
+    if (res.get("summary") or {}).get("has_changes"):
+        return "compare_architecture_runs(d, d) a signalé un changement sur un dossier identique"
+    return None
+
+
 Check = Callable[[Dossier], "str | bool | None"]
 # Un contrôle rend None ou True quand le fait est dit, sinon False ou ce qui manque.
 EVERYWHERE: list[tuple[str, Check]] = [
@@ -200,6 +210,7 @@ EVERYWHERE: list[tuple[str, Check]] = [
     ("Les spécifications et le DAA donnent la même finalité", purpose_everywhere),
     ("Aucune passerelle ni fournisseur d'identité inventé dans le contexte", lambda d: "Passerelle Ingress / IdP" not in d.dat),
     ("Graphe AKM v2 sans auto-boucle ni cycle CONTAINS et ontologie sans boilerplate", graph_hygiene_and_ontology),
+    ("ARCH-DIFF idempotent sur un dossier comparé à lui-même", arch_diff_self_idempotent),
 ]
 FACTS: dict[str, list[tuple[str, Check]]] = {
     "eShop": [

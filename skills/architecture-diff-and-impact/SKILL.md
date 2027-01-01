@@ -11,10 +11,11 @@ description: Explique les différences architecturales entre deux commits/PR et 
 - `base_ref` (optionnel) et `head_ref` (défaut `HEAD`).
 
 ## Procédure
-1. Appeler `get_documentation_impact(repo_path=..., baseline_dir=..., base_ref=..., head_ref=...)`.
-2. Si un audit courant existe, passer `current_audit_results_path` pour obtenir le delta de maturité et les régressions.
-3. Présenter les composants `modified` / `impacted` / `possibly_impacted`, puis les `RG-*`, `UC-*`, `FEAT-*`, `STD-*`, `ADR-*` et sections arc42 passés `STALE`.
-4. Si demandé, relancer avec `apply_stale=True` vers un nouveau dossier de sortie (jamais en écrasant le baseline sans accord).
+1. **Impact d'une PR sur une baseline** : appeler `get_documentation_impact(repo_path=..., baseline_dir=..., base_ref=..., head_ref=...)`.
+2. **Diff multi-artefacts entre deux dossiers d'analyse (branches ou releases)** : appeler `diff_architecture_runs(baseline_dir=..., current_dir=..., include_mermaid=True)` (ou CLI `myarchitec diff <baseline> <current> [--from-source] [--output <dir>]`) pour obtenir le delta d'audit (score + verdict CAT), le diff du graphe AKM v2, les surfaces API/Kafka/SQL, l'ontologie (`SL-CONCEPT-DRIFT`) et le diagramme Mermaid en diff visuel.
+3. Si un audit courant existe, passer `current_audit_results_path` pour obtenir le delta de maturité et les régressions.
+4. Présenter les composants `modified` / `impacted` / `possibly_impacted`, puis les `RG-*`, `UC-*`, `FEAT-*`, `STD-*`, `ADR-*` et sections arc42 passés `STALE`.
+5. Si demandé, relancer avec `apply_stale=True` vers un nouveau dossier de sortie (jamais en écrasant le baseline sans accord).
 
 ## Sorties attendues
 - Synthèse PR Markdown (composants, éléments `STALE`, régressions, actions recommandées).

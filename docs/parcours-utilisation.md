@@ -36,7 +36,7 @@ flowchart TD
     S4["4. Unifier, Valider & Consolider\ngraph build · validate-dossier · dossier · ui\n→ Tout est-il cohérent et présentable ?"]
     S4 -->|"myarchitec-graph.json (AKM v2)\n6 contrôles croisés, dossier full/executive"| S5
 
-    S5["5. Gouverner en continu sur chaque PR\nimpact-pr · compare · get_audit_history\n→ Qu'est-ce qui dérive ? (STALE)"]
+    S5["5. Gouverner en continu sur chaque PR\nimpact-pr · diff · get_audit_history\n→ Qu'est-ce qui dérive ? (STALE / ARCH-DIFF)"]
     S5 -->|"Commentaire PR sans LLM\nCourbes de tendance multi-audits"| S6
 
     S6["6. Piloter le SI & Superviser (ARGOS)\nsystem-landscape · kafka-landscape · supervision-manifest\n→ Comment s'intègre-t-il dans le SI ?"]
@@ -139,10 +139,14 @@ flowchart TD
   # Impact architectural & documentaire déterministe sur une PR (sans LLM)
   myarchitec impact-pr ./mon-projet --baseline ./audit-output --base main --head HEAD --out ./pr-impact
 
+  # Diff d'architecture complet entre deux dossiers d'analyse ou directement deux dépôts sources (avec schéma Mermaid diff)
+  myarchitec diff ./audit-v1 ./audit-v2 --output ./arch-diff
+  myarchitec diff ./repo-main ./repo-feature --from-source --output ./arch-diff
+
   # Comparer deux instantanés DAT dans le temps
   myarchitec dat compare ./audit-v1/dat/dat-knowledge.json ./audit-v2/dat/dat-knowledge.json
   ```
-- **Outils MCP équivalents :** `get_documentation_impact`, `commit_impact`, `compare_audits`, `get_audit_history`, `compare_dat`.
+- **Outils MCP équivalents :** `get_documentation_impact`, `commit_impact`, `diff_architecture_runs`, `compare_audits`, `get_audit_history`, `compare_dat`.
 - **Automatisation CI :** workflow réutilisable [`.github/workflows/architecture-pr-impact.yml`](../.github/workflows/architecture-pr-impact.yml).
 
 ---
@@ -183,8 +187,8 @@ flowchart TD
   myarchitec supervision-manifest ./mon-projet --out ./manifests-out
   ```
   *(Astuce dossiers sans `.git` : `kafka-landscape` et `system-landscape` découvrent automatiquement les projets imbriqués par manifeste build / `.sln` ; un dossier sans `.git` est retenu même à côté de dépôts Git. Utilisez `--no-discover` pour forcer une liste explicite.)*
-- **Livrables produits :** `system-landscape.{html,docx,md,json,mmd}` et `kafka-landscape.{html,docx,md,json}`. Le graphe producteurs / consommateurs figure dans le HTML et dans le Word.
-- **Outils MCP équivalents (`--toolsets kafka,argos`) :** `system_landscape`, `kafka_landscape`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`.
+- **Livrables produits :** `system-landscape.{html,docx,md,json,mmd}` (incluant l'ontologie polyglotte Java / .NET / Python et `domain_synonyms.yml`) et `kafka-landscape.{html,docx,md,json}`. Le graphe producteurs / consommateurs figure dans le HTML et dans le Word.
+- **Outils MCP équivalents (`--toolsets kafka,argos`) :** `system_landscape`, `kafka_landscape`, `align_polyglot_concepts`, `get_ontology_arbitration_brief`, `record_ontology_arbitrations`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`.
 - **Guide détaillé :** [`supervision-manifest.md`](./supervision-manifest.md).
 
 ---

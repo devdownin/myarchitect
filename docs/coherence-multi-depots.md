@@ -91,7 +91,7 @@ En complément des liens techniques, `system_landscape` et l'outil MCP lecture s
 
 ## Diff d'architecture entre deux analyses (`ARCH-DIFF`)
 
-`myarchitec diff <baseline_dir> <current_dir> [--output <dir>] [--json]`, l'outil MCP lecture seule `diff_architecture_runs` et le Studio (`POST /api/arch-diff` + panneau enrichi `/api/compare`) comparent deux dossiers d'analyse complets sur tous les artefacts disponibles :
+`myarchitec diff <baseline_dir> <current_dir> [--from-source] [--output <dir>] [--json]`, l'outil MCP lecture seule `diff_architecture_runs` et le Studio (`POST /api/arch-diff` + panneau enrichi `/api/compare`) comparent deux dossiers d'analyse complets sur tous les artefacts disponibles (si les chemins fournis sont directement des dépôts sources ou des dossiers enveloppes à sous-dossier unique, `myarchitec diff` les analyse automatiquement en lecture seule avant de calculer le diff) :
 - **Audit** (`audit-results.json`) : delta de score de maturité, verdict CAT avant/après, exigences améliorées/régressées, constats nouveaux/résolus.
 - **Graphe unifié AKM v2** (`myarchitec-graph.json`) : nœuds ajoutés/supprimés/modifiés et liens ajoutés/supprimés.
 - **Surfaces DAA** (`daa/daa-knowledge.json`) : routes HTTP/gRPC, topics/messages, jobs, datastores et tables SQL.

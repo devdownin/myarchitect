@@ -66,9 +66,17 @@ myarchitec dossier ./docs/architecture/baseline
 
 ---
 
-## 4. Combiner avec le gate CAT en pré-release
+## 4. Combiner avec le gate CAT et `myarchitec diff` en pré-release
 
 En complément du contrôle léger `impact-pr` sur chaque PR, il est recommandé de lancer un pré-audit complet (`myarchitec pre-audit`) sur la branche de release ou en nuitée afin de rafraîchir la baseline, vérifier le verdict **Go/No-Go CAT** et alimenter l'onglet **Portefeuille SI** d'**Argos Architect Studio** (`myarchitec ui`).
+
+Pour comparer deux releases, deux branches ou deux dossiers d'analyse (audit + verdict CAT, graphe AKM v2, endpoints API, topics Kafka, tables SQL et dérives d'ontologie `SL-CONCEPT-DRIFT`) avec un schéma Mermaid en diff visuel :
+
+```bash
+myarchitec diff ./docs/architecture/baseline ./audit-output/current --output ./audit-output/arch-diff
+```
+
+Si vous passez directement deux dépôts sources sans analyse préalable, ajoutez `--from-source` (ou laissez l'auto-détection les analyser en lecture seule) : `arch-diff.{html,md,mmd,json}` peut ensuite être publié en artefact CI.
 
 ---
 
