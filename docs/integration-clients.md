@@ -253,6 +253,8 @@ Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml`, `.github/
 
 ## 9. Intégration ARCH-DIFF & ONTO-4 dans Argos Supervisor (`Kex-anHarness`)
 
+> Spécification détaillée, contrats JSON complets, diagramme de séquence et feuille de route par lots pour le dépôt `Kex-anHarness` : [`kex-anharness-evolutions.md`](./kex-anharness-evolutions.md).
+
 ### Point 1 — Cache lecture & gouvernance MCP (`compose/kex-myarchitec.yml`)
 - **Cache lecture (`read-cache.ttl`)** : `align_polyglot_concepts: 5m`, `get_ontology_arbitration_brief: 2m`, `diff_architecture_runs: 5m`.
 - **Gouvernance `governed-only`** : `record_ontology_arbitrations` reste appelable par le modèle car il n'écrit que des propositions (`status: "proposed"`). Toute action de validation humaine ou d'écriture dans `domain_synonyms.yml` doit rester `governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}`.
