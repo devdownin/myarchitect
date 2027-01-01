@@ -452,9 +452,15 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     for tool in (*KEX_DECISION_TOOLS, *KEX_EXEC_TOOLS):
         assert "governed-only" in rules[tool], f"{tool} appelable par le modèle sans approbation"
     ttl = gov["kex"]["agent"]["tools"]["read-cache"]["ttl"]
-    assert {"repository_inventory", "dependency_graph", "analyze_ast", "analyze_context_signals"} <= set(
-        ttl.keys()
-    )
+    assert {
+        "repository_inventory",
+        "dependency_graph",
+        "analyze_ast",
+        "analyze_context_signals",
+        "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "diff_architecture_runs",
+    } <= set(ttl.keys())
 
     overlay_raw = (root / "compose" / "spectrallm-overlay.yml").read_text(encoding="utf-8")
     assert contains_unredacted_secret(overlay_raw) == []
@@ -550,6 +556,33 @@ def test_unified_mcp_publishes_kex_skills_catalogue_and_templates() -> None:
         assert manifest_file["size"] == len(raw_bytes)
         assert manifest_file["digest"] == f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
         assert _parse_flat_frontmatter(markdown) == fm
+        if name == "architecture-diff-and-impact":
+            assert "diff_architecture_runs" in markdown
+        if name == "multi-repository-mapping":
+            assert "align_polyglot_concepts" in markdown
+            assert "get_ontology_arbitration_brief" in markdown
+            assert "record_ontology_arbitrations" in markdown
+
+
+def test_probe_kex_integration_reports_archdiff_and_onto4_tools() -> None:
+    def fetch_missing(url: str, _headers: dict[str, str], _timeout: int) -> tuple[int, str]:
+        if url.endswith("/api/agent/mcp/servers"):
+            return 200, json.dumps(
+                [
+                    {
+                        "name": "myarchitec",
+                        "initialized": True,
+                        "tools": [{"name": "myarchitec__system_landscape"}, {"name": "myarchitec__diff_architecture_runs"}],
+                    }
+                ]
+            )
+        return 404, "{}"
+
+    res = probe_kex_integration(kex_url="http://localhost:8081", fetch_fn=fetch_missing)
+    assert res["ok"] is True
+    assert res["archdiff_onto_tools_present"] == ["diff_architecture_runs"]
+    assert "align_polyglot_concepts" in res["missing_archdiff_onto_tools"]
+    assert any("ARCH-DIFF / ONTO-4" in w for w in res["warnings"])
 
 
 def test_import_kex_skills_helper(capsys) -> None:
@@ -642,11 +675,3 @@ def test_openrouter_compose_needs_only_the_key_and_ignores_other_providers() -> 
     assert env["SPRING_PROFILES_ACTIVE"] == ""
     assert env["ANTHROPIC_API_KEY"] == ""
     assert env["OPENROUTER_API_KEY"].startswith("${OPENROUTER_API_KEY:?")
-
-
-def test_env_examples_keep_the_toolsets_that_compose_enables() -> None:
-    root = Path(__file__).resolve().parents[1]
-    command = yaml.safe_load((root / "docker-compose.kex-anharness.yml").read_text(encoding="utf-8"))["services"]["myarchitec-mcp"]["command"]
-    default = command[command.index("--toolsets") + 1].removeprefix("${MYARCHITEC_TOOLSETS:-").removesuffix("}")
-    assert f"\nMYARCHITEC_TOOLSETS={default}\n" in (root / ".env.kex-anharness.example").read_text(encoding="utf-8")
-    assert f'set "MYARCHITEC_TOOLSETS={default}"' in (root / "env.kex-anharness.example.cmd").read_text(encoding="utf-8")

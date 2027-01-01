@@ -248,3 +248,21 @@ docker compose -f docker-compose.openrouter.yml up
 ```
 
 Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml`, `.github/workflows/architecture-pre-audit.yml` et `.github/workflows/architecture-pr-impact.yml`.
+
+---
+
+## 9. Intégration ARCH-DIFF & ONTO-4 dans Argos Supervisor (`Kex-anHarness`)
+
+### Point 1 — Cache lecture & gouvernance MCP (`compose/kex-myarchitec.yml`)
+- **Cache lecture (`read-cache.ttl`)** : `align_polyglot_concepts: 5m`, `get_ontology_arbitration_brief: 2m`, `diff_architecture_runs: 5m`.
+- **Gouvernance `governed-only`** : `record_ontology_arbitrations` reste appelable par le modèle car il n'écrit que des propositions (`status: "proposed"`). Toute action de validation humaine ou d'écriture dans `domain_synonyms.yml` doit rester `governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}`.
+- **Diagnostic** : `myarchitec kex-probe` vérifie automatiquement `archdiff_onto_tools_present` et signale tout outil manquant si `system_landscape` est exposé.
+
+### Point 2 — Contrats Argos RAG (`AS-RAG`) & Cartes A2UI (`Kex-anHarness`, Lot 1)
+- **Nouvelles facettes `argos_doc_type` (`argos-rag-doc/v1`)** : `ONTOLOGY` (`domain-ontology.md`), `ARCH_DIFF` (`arch-diff.md`), `SYSTEM_LANDSCAPE` (`system-landscape.md`) et `APPLICATION_DOSSIER` (`applications/*/application.md`). Utiliser `domain-ontology.md` pour l'expansion de requête (*query expansion*) sur les synonymes polyglottes validés.
+- **Carte A2UI `ARCH-DIFF`** (sur la sortie de `diff_architecture_runs`) : bandeau delta CAT + score de maturité (`summary.score_delta`), compteurs (`endpoints_added/removed`, `topics_added/removed`, `tables_changed`, `nodes_added/removed`, `concept_drifts_new`), rendu Mermaid diff coloré (`mermaid`) et lien signé vers `arch-diff.html`.
+- **Carte A2UI `Ontologie`** (sur `align_polyglot_concepts` / `record_ontology_arbitrations`) : table des concepts canoniques + alertes `SL-CONCEPT-DRIFT` et paires ambiguës (`AMB-NNN`) avec boutons gouvernés **Valider + Synonyme** / **Écarter**.
+
+### Point 3 — Arbitrage IA bande grise & Alerte proactive (`Kex-anHarness`, Lot 2)
+- **Orchestrateur d'arbitrage bande grise** : `get_ontology_arbitration_brief(landscape_path, repos_root)` → lots de 3–5 paires au modèle lecteur (JSON strict conforme à `response_schema`) → contre-vérification par modèle challenger sur les `SAME_CONCEPT` → `record_ontology_arbitrations(..., model=..., challenger_model=...)` (`status: "proposed"`).
+- **Veille proactive post-mission** : en fin d'analyse d'un composant déjà audité, exécuter `diff_architecture_runs(previous_run, current_run)` et lever une alerte gouvernée si le verdict CAT régresse, si un endpoint/topic disparaît ou si `concept_drifts_new > 0`.

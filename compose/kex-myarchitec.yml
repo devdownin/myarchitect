@@ -71,6 +71,9 @@ kex:
           validate_dossier_consistency: 5m
           system_landscape: 5m
           kafka_landscape: 5m
+          align_polyglot_concepts: 5m
+          get_ontology_arbitration_brief: 2m
+          diff_architecture_runs: 5m
           get_overview: 5m
           get_context: 5m
           get_symbol: 5m

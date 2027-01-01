@@ -39,7 +39,11 @@ Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/a
 3. **Évaluation :** suivre `get_audit_plan(limit=5)` : relire, chercher ce qui contredit, rendre par `record_examination`. Puis `record_audit_evidence`, `upsert_finding`, puis `set_compliance_status` par exigence.
 4. **Risques et plan :** `upsert_risk`, `upsert_remediation_action` (P0–P3).
 5. **QA bloquante :** `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == true`.
-6. **Livraison :** `generate_audit_report(formats=["docx", "md", "html"])` et `export_review_sheet` pour la validation humaine.""".strip()
+6. **Livraison :** `generate_audit_report(formats=["docx", "md", "html"])` et `export_review_sheet` pour la validation humaine.
+
+## Diff & Ontologie polyglotte
+- Comparer deux dossiers : `diff_architecture_runs` (lecture seule, schéma Mermaid diff).
+- Ontologie multi-dépôts : `align_polyglot_concepts`, puis `get_ontology_arbitration_brief` et `record_ontology_arbitrations` (`proposed` uniquement).""".strip()
 
     return {
         "name": "software-architecture-audit",
@@ -124,6 +128,12 @@ KEX_DECISION_TOOLS = (
     "manage_dat_mapping",
 )
 KEX_EXEC_TOOLS = ("run_static_analysis", "run_architecture_rules")
+KEX_ARCHDIFF_ONTO_TOOLS = (
+    "diff_architecture_runs",
+    "align_polyglot_concepts",
+    "get_ontology_arbitration_brief",
+    "record_ontology_arbitrations",
+)
 
 
 def _items(value: Any) -> list[dict[str, Any]]:
@@ -229,6 +239,15 @@ def probe_kex_integration(
             "Mettre ces outils en governed-only : compose/kex-myarchitec.yml à jour, "
             "KEX_GOVERN_MYARCHITEC_REVIEW=true et KEX_GOVERN_MYARCHITEC_EXEC=true."
         )
+    archdiff_onto_present = sorted(t for t in KEX_ARCHDIFF_ONTO_TOOLS if t in names)
+    missing_archdiff_onto = [t for t in KEX_ARCHDIFF_ONTO_TOOLS if t not in names]
+    if "system_landscape" in names and missing_archdiff_onto:
+        warnings.append(
+            "Outils ARCH-DIFF / ONTO-4 absents de la connexion MCP : " + ", ".join(missing_archdiff_onto) + "."
+        )
+        next_steps.append(
+            "Mettre à jour l'image myarchitec-mcp et vérifier MYARCHITEC_TOOLSETS (essential ou all)."
+        )
 
     published = {entry["frontmatter"]["name"] for entry in build_kex_skills_catalog()[0]}
 
@@ -264,6 +283,8 @@ def probe_kex_integration(
         "tools_reported": reported,
         "tools_withheld": max(0, reported - len(tools)),
         "ungoverned_tools": exposed,
+        "archdiff_onto_tools_present": archdiff_onto_present,
+        "missing_archdiff_onto_tools": missing_archdiff_onto,
         "resources_count": resources_count,
         "prompts_count": prompts_count,
         "skills_published": len(published),
