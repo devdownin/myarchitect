@@ -1264,10 +1264,10 @@ function renderPortfolioSystem(sls) {
         const cid = escHtml(c.concept_id || '');
         const actions = sl.rel_json
           ? '<div class="row-inline" style="gap:4px;flex-wrap:wrap;">'
-            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'validated\', false)">Valider</button>'
-            + (qual === 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'validated\', true)">Valider + Synonyme</button>' : '')
-            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'contested\', false)">Contester</button>'
-            + (qual !== 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'pending\', false)">Réinitialiser</button>' : '')
+            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\\'' + relJ + '\\', \\'' + cid + '\\', \\'validated\\', false)">Valider</button>'
+            + (qual === 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\\'' + relJ + '\\', \\'' + cid + '\\', \\'validated\\', true)">Valider + Synonyme</button>' : '')
+            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\\'' + relJ + '\\', \\'' + cid + '\\', \\'contested\\', false)">Contester</button>'
+            + (qual !== 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\\'' + relJ + '\\', \\'' + cid + '\\', \\'pending\\', false)">Réinitialiser</button>' : '')
             + '</div>'
           : '<span class="muted">—</span>';
         return '<tr>'
@@ -1291,9 +1291,9 @@ function renderPortfolioSystem(sls) {
               const pStatus = a.review_status === 'contested' ? ' <span class="pill pill-bad">Écartée</span>' : '';
               const pBtns = sl.rel_json
                 ? ' <span class="row-inline" style="gap:4px;display:inline-flex;margin-left:6px;">'
-                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\'' + relJ + '\', \'' + pid + '\', \'validated\', true)">Fusionner + Synonyme</button>'
-                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\'' + relJ + '\', \'' + pid + '\', \'validated\', false)">Valider</button>'
-                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\'' + relJ + '\', \'' + pid + '\', \'contested\', false)">Écarter</button>'
+                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\\'' + relJ + '\\', \\'' + pid + '\\', \\'validated\\', true)">Fusionner + Synonyme</button>'
+                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\\'' + relJ + '\\', \\'' + pid + '\\', \\'validated\\', false)">Valider</button>'
+                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\\'' + relJ + '\\', \\'' + pid + '\\', \\'contested\\', false)">Écarter</button>'
                   + '</span>'
                 : '';
               return '<li style="margin-bottom:6px;"><strong>' + escHtml(a.left.app + ':' + a.left.name) + '</strong> ↔ <strong>' + escHtml(a.right.app + ':' + a.right.name) + '</strong> (score ' + escHtml(a.score) + ' · champs : ' + escHtml((a.shared_fields || []).slice(0, 5).join(', ') || '—') + ')' + pStatus + pBtns + aiHtml + '</li>';

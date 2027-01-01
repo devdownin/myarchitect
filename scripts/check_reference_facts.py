@@ -159,6 +159,9 @@ def purpose_everywhere(d: Dossier) -> str | None:
 def graph_hygiene_and_ontology(d: Dossier) -> str | None:
     """Vérifie l'absence d'auto-boucles/cycles CONTAINS dans le graphe AKM v2 et l'absence de boilerplate en ontologie."""
     graph_path = d.out / "myarchitec-graph.json"
+    sl_path = d.out / "system-landscape.json"
+    if not graph_path.is_file() and not sl_path.is_file() and not (d.out / "audit-results.json").is_file():
+        return "aucun document d'architecture trouvé"
     if graph_path.is_file():
         graph = json.loads(graph_path.read_text(encoding="utf-8"))
         edges = graph.get("edges") or []
@@ -180,7 +183,6 @@ def graph_hygiene_and_ontology(d: Dossier) -> str | None:
                     seen.add(cur)
                     stack.extend(adj.get(cur, ()))
 
-    sl_path = d.out / "system-landscape.json"
     if sl_path.is_file():
         sl = json.loads(sl_path.read_text(encoding="utf-8"))
         bad_names = {"program", "startup", "globalusings", "appdbcontext"}
@@ -192,8 +194,10 @@ def graph_hygiene_and_ontology(d: Dossier) -> str | None:
 
 def arch_diff_self_idempotent(d: Dossier) -> str | None:
     """Comparer un dossier avec lui-même via ARCH-DIFF ne doit jamais signaler de changement."""
-    from myarchitec.report_mcp.arch_diff import compare_architecture_runs
+    from myarchitec.report_mcp.arch_diff import compare_architecture_runs, has_comparable_artifacts
 
+    if not has_comparable_artifacts(d.out):
+        return "aucun artefact comparable trouvé"
     res = compare_architecture_runs(d.out, d.out)
     if (res.get("summary") or {}).get("has_changes"):
         return "compare_architecture_runs(d, d) a signalé un changement sur un dossier identique"

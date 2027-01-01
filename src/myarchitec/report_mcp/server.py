@@ -116,6 +116,8 @@ IMPLEMENTED_TOOLS = [
     "validate_audit_results",
     "generate_audit_report",
     "compare_audits",
+    "diff_architecture_runs",
+    "record_ontology_arbitrations",
     "import_sarif",
     "import_kafka_crosscheck",
     "validate_and_render_specs",
@@ -146,8 +148,6 @@ IMPLEMENTED_TOOLS = [
     "build_architecture_graph",
     "get_audit_history",
     "apply_batch_review",
-    "diff_architecture_runs",
-    "record_ontology_arbitrations",
 ]
 
 PLANNED_TOOLS: list[str] = []

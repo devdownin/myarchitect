@@ -108,6 +108,7 @@ def test_toolsets_filtering_and_new_resources_prompts() -> None:
         "get_component_context",
         "get_documentation_impact",
         "validate_dossier_consistency",
+        "diff_architecture_runs",
     }
     info = _payload(asyncio.run(dat_srv.call_tool("server_info", {})))
     assert info["active_toolsets"] == ["dat"]
