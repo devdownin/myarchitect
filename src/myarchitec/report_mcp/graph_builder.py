@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from myarchitec.common.domain_filter import normalize_concept_stem
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.graph_models import (
     GRAPH_SCHEMA_VERSION,
@@ -66,6 +67,120 @@ def _load_json(path: Path) -> Any:
             f"Fichier JSON invalide '{path}': {exc}",
             {"path": str(path)},
         ) from exc
+
+
+_SPECIFIC_EDGE_KINDS = frozenset(
+    {
+        GraphEdgeKind.STORED_IN,
+        GraphEdgeKind.ACCESSES,
+        GraphEdgeKind.IMPLEMENTS,
+        GraphEdgeKind.RELATES_TO,
+        GraphEdgeKind.VIOLATES,
+        GraphEdgeKind.IMPACTS,
+        GraphEdgeKind.EVALUATED_BY,
+        GraphEdgeKind.DECIDED_BY,
+        GraphEdgeKind.DERIVED_FROM,
+    }
+)
+
+
+def repair_graph_consistency(
+    nodes: dict[str, GraphNode],
+    edges: list[GraphEdge],
+    warnings: list[str],
+) -> tuple[list[GraphEdge], dict[str, int]]:
+    """Passe d'hygiène & réparation taxonomique AKM v2 (ONTO-2).
+
+    1. Supprime les auto-boucles et dédoublonne les arêtes ``(source_id, target_id, kind)``.
+    2. Élague les arêtes génériques ``DEPENDS_ON`` lorsqu'une arête sémantique plus précise existe entre les mêmes nœuds.
+    3. Détecte et brise les cycles taxonomiques ``CONTAINS`` en émettant un avertissement explicite.
+    4. Signale les nœuds ``DATA_ENTITY`` partageant le même radical normalisé (doublons potentiels).
+    """
+    removed_self_loops = 0
+    deduped_edges = 0
+    pruned_redundant_depends_on = 0
+    broken_taxonomy_cycles = 0
+
+    # 1. Auto-boucles & déduplication exacte
+    merged: dict[tuple[str, str, GraphEdgeKind], GraphEdge] = {}
+    ordered_keys: list[tuple[str, str, GraphEdgeKind]] = []
+    for e in edges:
+        if e.source_id == e.target_id:
+            removed_self_loops += 1
+            continue
+        key = (e.source_id, e.target_id, e.kind)
+        if key in merged:
+            deduped_edges += 1
+            existing = merged[key]
+            if e.evidence_refs:
+                combined_refs = list(dict.fromkeys([*existing.evidence_refs, *e.evidence_refs]))
+                merged[key] = existing.model_copy(update={"evidence_refs": combined_refs})
+        else:
+            merged[key] = e
+            ordered_keys.append(key)
+
+    deduped = [merged[k] for k in ordered_keys]
+
+    # 2. Élagage des DEPENDS_ON génériques redondants
+    specific_pairs = {(e.source_id, e.target_id) for e in deduped if e.kind in _SPECIFIC_EDGE_KINDS}
+    cleaned: list[GraphEdge] = []
+    for e in deduped:
+        if e.kind == GraphEdgeKind.DEPENDS_ON and (e.source_id, e.target_id) in specific_pairs:
+            pruned_redundant_depends_on += 1
+            continue
+        cleaned.append(e)
+
+    # 3. Détection & rupture des cycles taxonomiques CONTAINS (DFS)
+    adj: dict[str, list[str]] = {}
+    repaired: list[GraphEdge] = []
+
+    def _reaches(start: str, target: str) -> bool:
+        visited: set[str] = set()
+        stack = [start]
+        while stack:
+            cur = stack.pop()
+            if cur == target:
+                return True
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(adj.get(cur, ()))
+        return False
+
+    for e in cleaned:
+        if e.kind == GraphEdgeKind.CONTAINS:
+            if _reaches(e.target_id, e.source_id):
+                broken_taxonomy_cycles += 1
+                warnings.append(
+                    f"Cycle taxonomique CONTAINS rompu : '{e.source_id}' -> '{e.target_id}'."
+                )
+                continue
+            adj.setdefault(e.source_id, []).append(e.target_id)
+        repaired.append(e)
+
+    # 4. Détection des entités DATA_ENTITY potentiellement dupliquées (même radical normalisé)
+    entities_by_stem: dict[str, list[str]] = {}
+    for node in nodes.values():
+        if node.kind == GraphNodeKind.DATA_ENTITY:
+            stem = normalize_concept_stem(node.label)
+            if stem:
+                entities_by_stem.setdefault(stem, []).append(node.label)
+    duplicate_entity_stems = 0
+    for stem, labels in sorted(entities_by_stem.items()):
+        distinct = sorted(set(labels))
+        if len(distinct) >= 2:
+            duplicate_entity_stems += 1
+            warnings.append(
+                f"Entités potentiellement dupliquées sur le radical '{stem}' : {', '.join(distinct)}."
+            )
+
+    return repaired, {
+        "removed_self_loops": removed_self_loops,
+        "deduped_edges": deduped_edges,
+        "pruned_redundant_depends_on": pruned_redundant_depends_on,
+        "broken_taxonomy_cycles": broken_taxonomy_cycles,
+        "duplicate_entity_stems": duplicate_entity_stems,
+    }
 
 
 def _stats(nodes: list[GraphNode], edges: list[GraphEdge]) -> GraphStats:
@@ -701,6 +816,9 @@ def build_unified_graph(
     if isinstance(daa_data, dict):
         _add_data_model(daa_data, app_id, commit, nodes, add_node, add_edge, warnings)
 
+    # 7. Passe de réparation & hygiène taxonomique AKM v2 (ONTO-2)
+    edges, repair_stats = repair_graph_consistency(nodes, edges, warnings)
+
     node_list = sorted(nodes.values(), key=lambda n: (n.kind.value, n.id))
     stats = _stats(node_list, edges)
 
@@ -746,6 +864,7 @@ def build_unified_graph(
         "project_slug": graph.project_slug,
         "graph_path": written_path,
         "stats": stats.model_dump(mode="json"),
+        "repair_stats": repair_stats,
         "source_artifacts": [a.model_dump(mode="json") for a in source_artifacts],
         "warnings": warnings,
     }

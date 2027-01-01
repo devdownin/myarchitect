@@ -62,6 +62,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_story_brief",
         "system_landscape",
         "list_application_repositories",
+        "align_polyglot_concepts",
         "run_static_analysis",
         "run_architecture_rules",
         "bootstrap_audit",
@@ -156,6 +157,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_audit_history",
         "apply_batch_review",
         "system_landscape",
+        "align_polyglot_concepts",
     },
     "specs": {
         "server_info",
@@ -182,6 +184,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "validate_dossier_consistency",
         "build_architecture_graph",
         "apply_batch_review",
+        "align_polyglot_concepts",
     },
     "dat": {
         "server_info",
@@ -214,6 +217,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "kafka_landscape",
         "import_kafka_crosscheck",
         "system_landscape",
+        "align_polyglot_concepts",
     },
     "argos": {
         "server_info",

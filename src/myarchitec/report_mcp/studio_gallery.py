@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 import html
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score, is_open_finding
 from myarchitec.common.project import PLACES_FILENAME, PROJECTS_DIR
+from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.visual_theme import app_icon_uri, font_face_css
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
 from myarchitec.report_mcp.project_views import project_profile, source_segments
@@ -773,6 +776,7 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
             continue
         folder = sl_file.parent.resolve()
         rel_folder = "." if folder == root else folder.relative_to(root).as_posix()
+        domain_onto = sl_data.get("domain_ontology") or {}
         system_landscapes.append(
             {
                 "name": rel_folder,
@@ -780,6 +784,7 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
                 "shared_datastores": sl_data.get("shared_datastores") or [],
                 "edges_preview": (sl_data.get("edges") or [])[:30],
                 "findings": (sl_data.get("findings") or [])[:20],
+                "domain_ontology": domain_onto,
                 "rel_json": _rel_posix(sl_file, root),
                 "rel_html": _rel_posix(folder / "system-landscape.html", root),
                 "rel_docx": _rel_posix(folder / "system-landscape.docx", root),
@@ -788,6 +793,15 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
             }
         )
 
+    kpis["canonical_concepts_total"] = sum(
+        len(((sl.get("domain_ontology") or {}).get("canonical_concepts")) or [])
+        for sl in system_landscapes
+    )
+    kpis["concept_drifts_total"] = sum(
+        len(((sl.get("domain_ontology") or {}).get("drift_findings")) or [])
+        for sl in system_landscapes
+    )
+
     return {
         "reports_dir": str(root),
         "kpis": kpis,
@@ -795,3 +809,56 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
         "kafka_landscapes": kafka_landscapes,
         "system_landscapes": system_landscapes,
     }
+
+
+def apply_ontology_review_decision(
+    sl_file: Path,
+    *,
+    concept_id: str,
+    decision: Literal["validated", "contested", "pending"],
+    reviewer: str = "",
+    notes: str = "",
+) -> dict[str, Any]:
+    """Enregistre une décision de revue humaine sur un concept de `system-landscape.json` (ONTO-3)."""
+    if decision not in ("validated", "contested", "pending"):
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"Décision invalide '{decision}' (attendu : validated, contested ou pending).",
+        )
+    if not sl_file.is_file():
+        raise AuditError(ErrorCode.INVALID_INPUT, "Fichier system-landscape.json introuvable.")
+
+    try:
+        data = json.loads(sl_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise AuditError(ErrorCode.INVALID_INPUT, f"JSON invalide : {exc}") from exc
+
+    onto = data.get("domain_ontology")
+    if not isinstance(onto, dict):
+        raise AuditError(ErrorCode.INVALID_INPUT, "Aucune section domain_ontology dans ce system-landscape.json.")
+    concepts = onto.get("canonical_concepts")
+    if not isinstance(concepts, list):
+        raise AuditError(ErrorCode.INVALID_INPUT, "Aucun concept canonique dans ce system-landscape.json.")
+
+    target = next((c for c in concepts if isinstance(c, dict) and str(c.get("concept_id") or "") == concept_id), None)
+    if target is None:
+        raise AuditError(ErrorCode.INVALID_INPUT, f"Concept '{concept_id}' introuvable.")
+
+    qual_map = {"validated": "VALIDATED", "contested": "CONFLICT", "pending": "INFERRED"}
+    target["qualification"] = qual_map[decision]
+    target["human_review"] = {
+        "status": decision,
+        "reviewer": reviewer.strip() or None,
+        "notes": notes.strip() or None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    serialized = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    leaked = contains_unredacted_secret(serialized)
+    if leaked:
+        raise AuditError(
+            ErrorCode.SECRET_EXPOSURE_BLOCKED,
+            f"Secret détecté lors de la sauvegarde de {sl_file.name}: {', '.join(leaked)}.",
+        )
+    sl_file.write_text(serialized, encoding="utf-8")
+    return {"concept": target, "summary": onto.get("summary") or {}}

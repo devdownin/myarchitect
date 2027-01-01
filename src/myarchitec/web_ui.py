@@ -47,6 +47,7 @@ from myarchitec.report_mcp.spec_bootstrap import bootstrap_spec_workspace
 from myarchitec.report_mcp.proposals import decide_proposal, list_proposals, waiting
 from myarchitec.report_mcp.project_views import VIEWS_CSS, VIEWS_JS, views_toolbar
 from myarchitec.report_mcp.studio_gallery import (
+    apply_ontology_review_decision,
     build_project_history,
     render_reports_gallery_html,
     scan_portfolio_overview,
@@ -1235,8 +1236,80 @@ function renderPortfolioSystem(sls) {
         + shared.map(d => '<tr><td><strong>' + escHtml(d.datastore || d.name || '') + '</strong></td><td>' + escHtml((d.applications || []).join(', ')) + '</td></tr>').join('')
         + '</tbody></table>'
       : '<p class="muted" style="margin-top:8px;">Aucune base de données partagée détectée.</p>';
-    return '<div class="card" style="margin-bottom:12px;"><div class="card-head"><h3>' + escHtml(sl.name) + '</h3><div class="row-inline">' + links.join('') + '</div></div>' + kpiHtml + sharedHtml + '</div>';
+    const onto = sl.domain_ontology || {};
+    const ontoConcepts = onto.canonical_concepts || [];
+    const ontoAmbig = onto.ambiguous_candidates || [];
+    const ontoSum = onto.summary || {};
+    let ontoHtml = '';
+    if (ontoConcepts.length || ontoAmbig.length) {
+      const oKpis = '<div class="kpi-row" style="margin-top:8px;">' + [
+        { v: ontoConcepts.length, l: 'Concepts alignés' },
+        { v: ontoSum.cross_language_concepts_count ?? ontoConcepts.filter(c => c.cross_language).length, l: 'Inter-langages' },
+        { v: ontoSum.concept_drifts_count ?? (onto.drift_findings || []).length, l: 'Dérives de type' },
+        { v: ontoSum.boilerplate_filtered_count ?? 0, l: 'Boilerplate filtré' },
+        { v: ontoAmbig.length, l: 'Paires à arbitrer' },
+      ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+      const cRows = ontoConcepts.map(c => {
+        const qual = String(c.qualification || 'INFERRED');
+        const qCls = qual === 'VALIDATED' ? 'pill-ok' : (qual === 'CONFLICT' ? 'pill-bad' : 'pill-warn');
+        const langBadge = c.cross_language ? ' <span class="pill pill-ok">Polyglotte</span>' : '';
+        const drifts = c.field_divergences || [];
+        const driftTxt = drifts.length ? '<div style="color:#B45309;font-size:0.78rem;margin-top:2px;">Dérive : ' + escHtml(drifts.map(d => d.field + ' (' + d.left.type + ' vs ' + d.right.type + ')').slice(0, 3).join(', ')) + '</div>' : '';
+        const chOrF = ((c.shared_channels || []).concat((c.shared_fields || []).slice(0, 4))).join(', ') || '—';
+        const relJ = escHtml(sl.rel_json || '');
+        const cid = escHtml(c.concept_id || '');
+        const actions = sl.rel_json
+          ? '<div class="row-inline" style="gap:4px;">'
+            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'validated\')">Valider</button>'
+            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'contested\')">Contester</button>'
+            + (qual !== 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'pending\')">Réinitialiser</button>' : '')
+            + '</div>'
+          : '<span class="muted">—</span>';
+        return '<tr>'
+          + '<td><strong>' + escHtml(c.canonical_name) + '</strong> <span class="muted">(' + cid + ')</span>' + driftTxt + '</td>'
+          + '<td>' + escHtml((c.applications || []).join(', ')) + '<div class="muted">' + escHtml((c.languages || []).join(' / ')) + langBadge + '</div></td>'
+          + '<td>' + escHtml(c.score) + '</td>'
+          + '<td>' + escHtml(chOrF) + '</td>'
+          + '<td><span class="pill ' + qCls + '">' + escHtml(qual) + '</span></td>'
+          + '<td>' + actions + '</td>'
+          + '</tr>';
+      }).join('');
+      const cTable = ontoConcepts.length
+        ? '<table style="margin-top:8px;"><thead><tr><th>Concept canonique</th><th>Applications &amp; Langages</th><th>Score</th><th>Canaux / Champs</th><th>Statut</th><th>Revue humaine</th></tr></thead><tbody>' + cRows + '</tbody></table>'
+        : '<p class="muted">Aucun concept aligné au-dessus du seuil de confiance automatique.</p>';
+      const ambigDet = ontoAmbig.length
+        ? '<details style="margin-top:8px;"><summary style="cursor:pointer;font-weight:600;">Paires ambiguës à arbitrer (' + ontoAmbig.length + ')</summary><ul style="margin-top:6px;">'
+          + ontoAmbig.slice(0, 15).map(a => '<li><strong>' + escHtml(a.left.app + ':' + a.left.name) + '</strong> ↔ <strong>' + escHtml(a.right.app + ':' + a.right.name) + '</strong> (score ' + escHtml(a.score) + ' · champs : ' + escHtml((a.shared_fields || []).slice(0, 5).join(', ') || '—') + ')</li>').join('')
+          + '</ul></details>'
+        : '';
+      ontoHtml = '<div class="si-ontology-box" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">'
+        + '<h4 style="margin:0 0 6px 0;">Ontologie &amp; Concepts Métier Partagés (Java ↔ .NET / Python)</h4>'
+        + oKpis + cTable + ambigDet + '</div>';
+    }
+    return '<div class="card" style="margin-bottom:12px;"><div class="card-head"><h3>' + escHtml(sl.name) + '</h3><div class="row-inline">' + links.join('') + '</div></div>' + kpiHtml + sharedHtml + ontoHtml + '</div>';
   }).join('');
+}
+
+async function submitOntologyDecision(relJson, conceptId, decision) {
+  if (!relJson || !conceptId) return;
+  const reviewer = (document.getElementById('rvReviewer')?.value || '').trim();
+  try {
+    const resp = await fetch('/api/portfolio/ontology/decision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rel_json: relJson, concept_id: conceptId, decision, reviewer })
+    });
+    const res = await resp.json();
+    if (!resp.ok) {
+      toast(res.message || 'Erreur lors de la mise à jour du concept.', true);
+      return;
+    }
+    if (res.portfolio) renderPortfolio(res.portfolio);
+    const lbl = decision === 'validated' ? 'validé' : (decision === 'contested' ? 'contesté' : 'réinitialisé');
+    toast('Concept ' + conceptId + ' ' + lbl + '.');
+  } catch (e) {
+    toast('Erreur réseau lors de la revue d’ontologie.', true);
+  }
 }
 
 async function refreshPortfolio() {
@@ -3027,6 +3100,35 @@ def create_studio_app(
     async def api_portfolio(_request: Request) -> Response:
         return JSONResponse(scan_portfolio_overview(root))
 
+    async def api_portfolio_ontology_decision(request: Request) -> Response:
+        data = await request.json()
+        rel_json = str(data.get("rel_json") or "").strip()
+        concept_id = str(data.get("concept_id") or "").strip()
+        decision = str(data.get("decision") or "").strip()
+        reviewer = str(data.get("reviewer") or "").strip()
+        notes = str(data.get("notes") or "").strip()
+        if not rel_json or not concept_id or not decision:
+            return JSONResponse(
+                {"error": "invalid_input", "message": "rel_json, concept_id et decision requis."},
+                status_code=400,
+            )
+        try:
+            sl_file = _safe_file_within_root(root, rel_json)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        try:
+            with review_lock:
+                res = apply_ontology_review_decision(
+                    sl_file,
+                    concept_id=concept_id,
+                    decision=decision,  # type: ignore[arg-type]
+                    reviewer=reviewer,
+                    notes=notes,
+                )
+        except AuditError as exc:
+            return _audit_error_response(exc)
+        return JSONResponse({"concept": res["concept"], "portfolio": scan_portfolio_overview(root)})
+
     async def api_source_inspect(request: Request) -> Response:
         from myarchitec.cli import inspect_source_target
 
@@ -3744,6 +3846,7 @@ def create_studio_app(
         Route("/api/health", api_health, methods=["GET"]),
         Route("/api/projects", api_projects, methods=["GET"]),
         Route("/api/portfolio", api_portfolio, methods=["GET"]),
+        Route("/api/portfolio/ontology/decision", api_portfolio_ontology_decision, methods=["POST"]),
         Route("/api/source/inspect", api_source_inspect, methods=["POST"]),
         Route("/api/packs", api_packs, methods=["GET"]),
         Route("/api/packs/recommend", api_packs_recommend, methods=["POST"]),

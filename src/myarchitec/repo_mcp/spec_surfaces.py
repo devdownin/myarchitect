@@ -13,6 +13,7 @@ import tree_sitter_c_sharp as ts_csharp
 import tree_sitter_java as ts_java
 import yaml
 
+from myarchitec.common.domain_filter import is_framework_boilerplate, normalize_concept_stem
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
@@ -1686,11 +1687,24 @@ def extract_specification_surfaces(
         truncated[k] = len(unique) > cap
         surfaces[k] = unique[:cap]
 
+    boilerplate_models_count = 0
+    for it in surfaces.get("data_models") or []:
+        sym = str(it.get("symbol") or "")
+        path_str = str(it.get("path") or "")
+        det = it.setdefault("details", {})
+        if isinstance(det, dict):
+            det["canonical_stem"] = normalize_concept_stem(sym)
+            is_bp = is_framework_boilerplate(sym, path=path_str)
+            det["is_boilerplate"] = is_bp
+            if is_bp:
+                boilerplate_models_count += 1
+
     return {
         "topology": topology["topology"],
         "source": topology["source"],
         "files_scanned": files_scanned,
         "counts": counts,
         "truncated": truncated,
+        "boilerplate_models_count": boilerplate_models_count,
         "surfaces": surfaces,
     }

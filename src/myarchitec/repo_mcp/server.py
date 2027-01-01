@@ -79,6 +79,7 @@ IMPLEMENTED_TOOLS = [
     "get_story_brief",
     "system_landscape",
     "list_application_repositories",
+    "align_polyglot_concepts",
 ]
 
 
@@ -854,6 +855,88 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 "applications_count": len(apps),
                 "applications": [a.as_dict() for a in apps],
             }
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="align_polyglot_concepts",
+        description=(
+            "Aligne de façon déterministe les concepts métier entre plusieurs dépôts polyglottes "
+            "(Java, C#/.NET, Python) en combinant filtrage boilerplate, normalisation des radicaux, "
+            "similarité de forme de données (tree-sitter) et canaux partagés (Kafka, bus .NET, tables). "
+            "Retourne les concepts canoniques (INFERRED), les dérives de types SL-CONCEPT-DRIFT, "
+            "les relations sémantiques induites et la bande grise ambiguë à arbitrer."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def align_polyglot_concepts_tool(
+        sources: list[str],
+        discover: bool = True,
+        threshold: float = 0.72,
+        review_threshold: float = 0.48,
+        synonyms_path: str | None = None,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        from pathlib import Path
+
+        from myarchitec.common.domain_filter import load_domain_synonyms
+
+        from .concept_alignment import align_polyglot_concepts
+        from .kafka_landscape import discover_repositories, extract_kafka_landscape
+
+        try:
+            raw_sources = [str(s) for s in sources if str(s).strip()]
+            if not raw_sources:
+                raise AuditError(ErrorCode.VALIDATION_FAILED, "Au moins une source est requise pour align_polyglot_concepts.")
+
+            repo_paths: list[Path] = []
+            if discover:
+                for src in raw_sources:
+                    p = Path(src).expanduser().resolve()
+                    if p.is_dir():
+                        found = discover_repositories(p)
+                        if found:
+                            repo_paths.extend(Path(f) for f in found)
+                        else:
+                            subs = [d for d in sorted(p.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+                            repo_paths.extend(subs if subs else [p])
+            else:
+                repo_paths = [Path(s).expanduser().resolve() for s in raw_sources if Path(s).expanduser().resolve().is_dir()]
+
+            unique_repos = list(dict.fromkeys(rp for rp in repo_paths if rp.is_dir()))
+            if not unique_repos:
+                raise AuditError(ErrorCode.REPO_INACCESSIBLE, "Aucun dépôt ou dossier analysable trouvé.")
+
+            excludes = tuple(extra_excludes or ())
+            folders = {rp.name: [rp] for rp in unique_repos}
+            repo_to_app = {rp.name: rp.name for rp in unique_repos}
+            kafka_data = extract_kafka_landscape(unique_repos, output_dir=None, extra_excludes=excludes, discover=False)
+            edges: list[dict[str, Any]] = []
+            for topic in kafka_data.get("topics") or []:
+                tname = str(topic.get("name") or "")
+                for prod in topic.get("producers") or []:
+                    for cons in topic.get("consumers") or []:
+                        if prod.get("repository") and cons.get("repository"):
+                            edges.append(
+                                {
+                                    "source": prod["repository"],
+                                    "target": cons["repository"],
+                                    "kind": "kafka",
+                                    "detail": f"topic:{tname}",
+                                    "evidence": list(prod.get("sites") or [])[:3],
+                                }
+                            )
+            synonyms = load_domain_synonyms(synonyms_path)
+            return align_polyglot_concepts(
+                folders,
+                edges=edges,
+                kafka_data=kafka_data,
+                repo_to_app=repo_to_app,
+                extra_excludes=excludes,
+                threshold=threshold,
+                review_threshold=review_threshold,
+                synonyms=synonyms,
+            )
         except AuditError as exc:
             return exc.to_dict()
 

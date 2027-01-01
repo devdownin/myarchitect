@@ -8,6 +8,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 ## [0.10.1] — Non publié
 
 ### Ajouté
+- **Ontologie polyglotte & alignement de concepts métier Java / C# / Python (ONTO-1, ONTO-2 & ONTO-3)** :
+  - **Filtre boilerplate & normalisation (`common/domain_filter.py`)** : filtrage déterministe des classes d'infrastructure (`@Configuration`, `IEntityTypeConfiguration`, `*Options`, `*Extensions`, `GlobalUsings`, `Migrations/*`), normalisation des radicaux métier (`OrderEntity` ↔ `OrderDto` ↔ `order_record`) avec support de synonymes YAML, et annotation `canonical_stem` / `is_boilerplate` dans `extract_spec_surfaces`.
+  - **Alignement polyglotte déterministe (`repo_mcp/concept_alignment.py`)** : score composite explicable 100 % offline (`0.40` forme de données `tree-sitter` + `0.35` lexical + `0.25` canal partagé Kafka/bus/tables) + clustering Union-Find (`INFERRED`), détection des dérives de types (`SL-CONCEPT-DRIFT`), induction de relations sémantiques et bande grise `ambiguous_candidates`, intégrés dans `system_landscape` (JSON, Markdown, HTML, Word).
+  - **Hygiène & réparation taxonomique AKM v2 (`repair_graph_consistency`)** : suppression des auto-boucles, déduplication des arêtes, élagage des `DEPENDS_ON` génériques redondants, rupture des cycles `CONTAINS` et signalement des entités dupliquées par radical.
+  - **Outil MCP `align_polyglot_concepts`** (`79` outils uniques) & **revue humaine Studio** dans l'onglet *Portefeuille SI* (`POST /api/portfolio/ontology/decision` : `Valider` / `Contester` / `Réinitialiser`).
 - **Audit Docker connecté** : `compose/audit-online.yml` rend le réseau à `docker-compose.audit.yml` pour semgrep et trivy, qui téléchargent leurs règles et leur base. L'audit reste isolé par défaut.
 
 ### Corrigé
