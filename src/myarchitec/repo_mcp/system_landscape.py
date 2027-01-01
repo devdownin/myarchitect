@@ -11,6 +11,7 @@ from typing import Any
 
 import yaml
 
+from myarchitec.common.domain_filter import DOMAIN_SYNONYMS_FILENAME, load_domain_synonyms
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
@@ -286,7 +287,24 @@ def extract_system_landscape(
             }
         )
 
-    # 3bis. Alignement polyglotte de concepts métier (ONTO-2)
+    # 3bis. Alignement polyglotte de concepts métier (ONTO-2 / ONTO-4)
+    synonyms: dict[str, str] = {}
+    syn_candidates: list[Path] = []
+    for raw_src in sources:
+        sp = Path(raw_src).expanduser().resolve()
+        if sp.is_dir():
+            syn_candidates.append(sp / DOMAIN_SYNONYMS_FILENAME)
+    for rp in unique_repos:
+        syn_candidates.append(rp / DOMAIN_SYNONYMS_FILENAME)
+        syn_candidates.append(rp.parent / DOMAIN_SYNONYMS_FILENAME)
+    if output_dir is not None:
+        syn_candidates.append(Path(output_dir).expanduser().resolve() / DOMAIN_SYNONYMS_FILENAME)
+    seen_syn: set[Path] = set()
+    for cand in syn_candidates:
+        if cand not in seen_syn and cand.is_file():
+            seen_syn.add(cand)
+            synonyms.update(load_domain_synonyms(cand))
+
     domain_ontology = align_polyglot_concepts(
         folders,
         edges=edges,
@@ -294,6 +312,7 @@ def extract_system_landscape(
         shared_datastores=shared_datastores,
         repo_to_app=app_by_repo,
         extra_excludes=extra_excludes,
+        synonyms=synonyms or None,
     )
     for drift in domain_ontology.get("drift_findings") or []:
         findings.append(dict(drift))

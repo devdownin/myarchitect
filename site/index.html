@@ -69,7 +69,7 @@
           </div>
           <div class="stat-card">
             <div class="stat-value">75 · 12 · 12</div>
-            <div class="stat-label">79 outils MCP · 12 Resources (+ 5 templates) · 12 Prompts &amp; 15 Agent Skills</div>
+            <div class="stat-label">82 outils MCP · 12 Resources (+ 5 templates) · 12 Prompts &amp; 15 Agent Skills</div>
           </div>
         </div>
       </div>
@@ -444,7 +444,7 @@ docker run --rm --network none -v /chemin/vers/mon-repo:/workspace:ro \
   -v /chemin/vers/audit-output:/audit-output \
   ghcr.io/devdownin/myarchitect:latest analyze /workspace --out /audit-output
 
-# Ou l'audit seul, réseau coupé (ajouter -f compose/audit-online.yml pour semgrep et trivy)
+# Ou l'audit seul, avec les scanners embarqués
 AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up</code></pre>
           </div>
         </div>
@@ -459,7 +459,7 @@ AUDIT_TARGET=/chemin/vers/mon-repo docker compose -f docker-compose.audit.yml up
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Architecture &amp; Protocole MCP</div>
-          <h2>Explorateur des 79 outils MCP, 12 Resources &amp; 12 Prompts</h2>
+          <h2>Explorateur des 82 outils MCP, 12 Resources &amp; 12 Prompts</h2>
           <p class="section-sub">Trois serveurs isolés par niveau de privilège (<code>read_only</code>, <code>isolated_exec</code> opt-in, <code>state_write_output_only</code>) réunis dans un point d'entrée unique filtrable par domaine.</p>
         </div>
 

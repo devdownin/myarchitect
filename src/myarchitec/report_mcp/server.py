@@ -146,6 +146,8 @@ IMPLEMENTED_TOOLS = [
     "build_architecture_graph",
     "get_audit_history",
     "apply_batch_review",
+    "diff_architecture_runs",
+    "record_ontology_arbitrations",
 ]
 
 PLANNED_TOOLS: list[str] = []
@@ -767,6 +769,56 @@ def register_tools(
             return compare_audit_results(
                 baseline_results_path=baseline_results_path,
                 current_results_path=current_results_path,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="diff_architecture_runs",
+        description=(
+            "Compare deux dossiers d'analyse en lecture seule (audit, graphe AKM v2, surfaces DAA API/Kafka/SQL, "
+            "paysage système et ontologie polyglotte) et retourne le diff structuré, le résumé Markdown "
+            "et le schéma Mermaid en diff visuel (vert/rouge/orange)."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def diff_architecture_runs_tool(
+        baseline_dir: str,
+        current_dir: str,
+        include_mermaid: bool = True,
+    ) -> dict[str, Any]:
+        from .arch_diff import compare_architecture_runs
+
+        try:
+            res = compare_architecture_runs(baseline_dir=baseline_dir, current_dir=current_dir, output_dir=None)
+            if not include_mermaid:
+                res.pop("mermaid", None)
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="record_ontology_arbitrations",
+        description=(
+            "Enregistre les propositions d'arbitrage IA (`status='proposed'`, jamais auto-validées) sur les paires "
+            "ambiguës (`ambiguous_candidates`) d'un `system-landscape.json` pour validation humaine dans le Studio."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def record_ontology_arbitrations_tool(
+        landscape_path: str,
+        decisions: list[dict[str, Any]],
+        model: str = "",
+        challenger_model: str = "",
+    ) -> dict[str, Any]:
+        from myarchitec.repo_mcp.ontology_arbitration import record_ontology_arbitrations
+
+        try:
+            return record_ontology_arbitrations(
+                landscape_path=landscape_path,
+                decisions=decisions,
+                model=model,
+                challenger_model=challenger_model,
             )
         except AuditError as exc:
             return exc.to_dict()

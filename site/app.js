@@ -28,6 +28,9 @@
     { name: "get_story_brief", server: "repo", toolsets: ["audit", "specs", "dat"], desc: "Matière du récit : parties de l'application, échanges, lectures enregistrées, chapitres à écrire et règles d'écriture." },
     { name: "system_landscape", server: "repo", toolsets: ["audit", "kafka"], desc: "Cartographie multi-dépôts généralisée (Kafka, HTTP/REST, BDD partagées SL-SHARED-DB et Backstage catalog-info.yaml)." },
     { name: "align_polyglot_concepts", server: "repo", toolsets: ["audit", "specs", "kafka"], desc: "Alignement polyglotte déterministe des concepts métier Java/C#/Python (forme de données, radicaux, canaux Kafka/BDD), détection SL-CONCEPT-DRIFT et bande de revue humaine/LLM." },
+    { name: "get_ontology_arbitration_brief", server: "repo", toolsets: ["audit", "specs", "kafka"], desc: "Prépare un brief ciblé (lecture seule) pour arbitrer les paires ambiguës d'un system-landscape.json avec extraits sources masqués." },
+    { name: "diff_architecture_runs", server: "report", toolsets: ["audit", "dat", "specs"], desc: "Compare deux dossiers d'analyse (audit, graphe AKM v2, DAA, paysage système & ontologie) avec schéma Mermaid en diff visuel." },
+    { name: "record_ontology_arbitrations", server: "report", toolsets: ["audit", "specs", "kafka"], desc: "Enregistre les propositions d'arbitrage IA (statut proposed) sur les paires ambiguës d'ontologie pour validation humaine dans le Studio." },
     { name: "list_application_repositories", server: "repo", toolsets: ["core", "audit", "specs", "dat"], desc: "Liste les applications et leurs dépôts/services constitutifs (manifeste myarchitec.applications.yml, --source, métadonnées ou échanges)." },
 
     // tools_mcp (3 unique tools beyond server_info)
@@ -300,7 +303,7 @@
     { label: "Étape 6 : Piloter le SI & ARGOS (Multi-dépôts)", meta: "#etape-6", action: () => { location.hash = "#etape-6"; } },
     { label: "Section : 5 piliers fonctionnels", meta: "#piliers", action: () => { location.hash = "#piliers"; } },
     { label: "Section : Démarrage rapide (IA, Studio, Docker)", meta: "#demarrage", action: () => { location.hash = "#demarrage"; } },
-    { label: "Section : Explorateur des 79 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
+    { label: "Section : Explorateur des 82 outils MCP", meta: "#mcp", action: () => { location.hash = "#mcp"; } },
     { label: "Section : 12 Resources (+ 5 templates) & 12 Prompts MCP", meta: "#resources-prompts", action: () => { location.hash = "#resources-prompts"; } },
     { label: "Section : Intégrations IA & Sécurité", meta: "#integrations", action: () => { location.hash = "#integrations"; } },
     { label: "Section : ARGOS, manifeste de supervision", meta: "#argos", action: () => { location.hash = "#argos"; } },

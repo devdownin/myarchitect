@@ -510,14 +510,17 @@ def align_polyglot_concepts(
                             }
                         )
 
-    ambiguous.sort(key=lambda x: x["score"], reverse=True)
+    ambiguous.sort(key=lambda x: (-float(x["score"]), x["left"]["app"], x["left"]["name"], x["right"]["app"], x["right"]["name"]))
+    top_ambiguous: list[dict[str, Any]] = []
+    for idx, item in enumerate(ambiguous[:30], 1):
+        top_ambiguous.append({"pair_id": f"AMB-{idx:03d}", **item})
     summary = {
         "candidates_extracted": len(all_candidates),
         "boilerplate_filtered_count": boilerplate_total,
         "canonical_concepts_count": len(canonical_concepts),
         "cross_language_concepts_count": sum(1 for c in canonical_concepts if c["cross_language"]),
         "semantic_relations_count": len(semantic_relations),
-        "ambiguous_candidates_count": len(ambiguous),
+        "ambiguous_candidates_count": len(top_ambiguous),
         "concept_drifts_count": len(drift_findings),
     }
 
@@ -525,7 +528,7 @@ def align_polyglot_concepts(
         "summary": summary,
         "canonical_concepts": canonical_concepts,
         "semantic_relations": semantic_relations,
-        "ambiguous_candidates": ambiguous[:30],
+        "ambiguous_candidates": top_ambiguous,
         "drift_findings": drift_findings,
     }
 

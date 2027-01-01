@@ -80,6 +80,7 @@ IMPLEMENTED_TOOLS = [
     "system_landscape",
     "list_application_repositories",
     "align_polyglot_concepts",
+    "get_ontology_arbitration_brief",
 ]
 
 
@@ -936,6 +937,33 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 threshold=threshold,
                 review_threshold=review_threshold,
                 synonyms=synonyms,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_ontology_arbitration_brief",
+        description=(
+            "Prépare un brief ciblé (lecture seule) pour arbitrer les paires ambiguës (`ambiguous_candidates`) "
+            "d'un fichier `system-landscape.json` avec les extraits sources masqués des deux classes côte à côte "
+            "et le schéma JSON de décision attendu (`SAME_CONCEPT`, `SUBTYPE`, `DISTINCT_CONCEPT`)."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_ontology_arbitration_brief_tool(
+        landscape_path: str,
+        repos_root: str | None = None,
+        max_pairs: int = 12,
+        max_lines_per_class: int = 80,
+    ) -> dict[str, Any]:
+        from .ontology_arbitration import build_ontology_arbitration_brief
+
+        try:
+            return build_ontology_arbitration_brief(
+                landscape_path=landscape_path,
+                repos_root=repos_root,
+                max_pairs=max_pairs,
+                max_lines_per_class=max_lines_per_class,
             )
         except AuditError as exc:
             return exc.to_dict()

@@ -14,6 +14,11 @@ from typing import Any
 
 import yaml
 
+from myarchitec.common.errors import AuditError, ErrorCode
+from myarchitec.common.redaction import contains_unredacted_secret
+
+DOMAIN_SYNONYMS_FILENAME = "domain_synonyms.yml"
+
 # Noms exacts de classes/symboles d'infrastructure non-métier
 _EXACT_BOILERPLATE_NAMES = frozenset(
     {
@@ -312,6 +317,57 @@ def load_domain_synonyms(path: str | Path | None) -> dict[str, str]:
     return mapping
 
 
+def save_domain_synonym(
+    path: str | Path,
+    canonical: str,
+    aliases: Sequence[str],
+) -> dict[str, list[str]]:
+    """Enregistre ou enrichit une règle de synonyme métier dans ``domain_synonyms.yml`` (écriture atomique)."""
+    target = Path(path).expanduser()
+    canon_norm = _strip_accents(str(canonical or "").strip().lower())
+    if not canon_norm:
+        raise AuditError(ErrorCode.INVALID_INPUT, "Le radical canonique ne peut pas être vide.")
+
+    grouped: dict[str, set[str]] = {}
+    if target.is_file():
+        raw = yaml.safe_load(target.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                kn = _strip_accents(str(k).strip().lower())
+                if not kn:
+                    continue
+                if isinstance(v, list):
+                    grouped.setdefault(kn, set()).update(
+                        _strip_accents(str(al).strip().lower())
+                        for al in v
+                        if str(al or "").strip()
+                    )
+                elif isinstance(v, str) and v.strip():
+                    vn = _strip_accents(v.strip().lower())
+                    grouped.setdefault(vn, set()).add(kn)
+
+    entry = grouped.setdefault(canon_norm, set())
+    for alias in aliases:
+        al = _strip_accents(str(alias or "").strip().lower())
+        if al and al != canon_norm:
+            entry.add(al)
+
+    ordered: dict[str, list[str]] = {
+        k: sorted(v) for k, v in sorted(grouped.items()) if v
+    }
+    serialized = yaml.safe_dump(ordered, allow_unicode=True, sort_keys=True)
+    if leaked := contains_unredacted_secret(serialized):
+        raise AuditError(
+            ErrorCode.SECRET_EXPOSURE_BLOCKED,
+            f"Secret détecté lors de la sauvegarde de {target.name} : {', '.join(leaked)}.",
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(serialized, encoding="utf-8")
+    tmp.replace(target)
+    return ordered
+
+
 def concept_tokens(
     name: str,
     *,
@@ -364,10 +420,12 @@ def normalize_concept_stem(
 
 
 __all__ = [
+    "DOMAIN_SYNONYMS_FILENAME",
     "boilerplate_reason",
     "concept_tokens",
     "filter_domain_symbols",
     "is_framework_boilerplate",
     "load_domain_synonyms",
     "normalize_concept_stem",
+    "save_domain_synonym",
 ]

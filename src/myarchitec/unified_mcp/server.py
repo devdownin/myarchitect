@@ -63,6 +63,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "system_landscape",
         "list_application_repositories",
         "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
+        "diff_architecture_runs",
         "run_static_analysis",
         "run_architecture_rules",
         "bootstrap_audit",
@@ -158,6 +161,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "apply_batch_review",
         "system_landscape",
         "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
+        "diff_architecture_runs",
     },
     "specs": {
         "server_info",
@@ -185,6 +191,9 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "build_architecture_graph",
         "apply_batch_review",
         "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
+        "diff_architecture_runs",
     },
     "dat": {
         "server_info",
@@ -207,6 +216,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_component_context",
         "get_documentation_impact",
         "validate_dossier_consistency",
+        "diff_architecture_runs",
     },
     "kafka": {
         "server_info",
@@ -218,6 +228,8 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "import_kafka_crosscheck",
         "system_landscape",
         "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
     },
     "argos": {
         "server_info",

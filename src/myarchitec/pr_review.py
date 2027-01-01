@@ -8,7 +8,7 @@ aucune fusion et n'approuve rien.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
@@ -318,7 +318,8 @@ def _resume(folder: Path, files: Sequence[Changed], read: Any) -> tuple[set[str]
 
 
 def review_pr(repo: str | Path, base: str, engine: Engine, *, head: str = "HEAD", output_dir: str | Path, known_dir: str | Path | None = None, budget_usd: float | None = None,
-              challenger: Engine | None = None, progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+              challenger: Engine | None = None, progress: Callable[[str], None] | None = None,
+              baseline_dossier_dir: str | Path | None = None, current_dossier_dir: str | Path | None = None) -> dict[str, Any]:
     """Relit ce qu'une PR change. Relancé sur le même dossier, ne relit que les fichiers changés depuis."""
     if budget_usd is not None and not 0 < budget_usd <= 100:
         raise AuditError(ErrorCode.INVALID_INPUT, "Budget attendu : de 0 à 100 dollars.")
@@ -357,7 +358,13 @@ def review_pr(repo: str | Path, base: str, engine: Engine, *, head: str = "HEAD"
         done |= {f.path: f.digest for f in files if f.path not in {x["path"] for x in left}}
         run.challenge(work)
     result = _result(run, base=start, head=sha, files=files, done=done, reused=reused, left=left, skipped=skipped)
-    text = render_review(result, link=ctx.linker.url if ctx.linker else None)
+    arch_diff_data: dict[str, Any] | None = None
+    if baseline_dossier_dir and current_dossier_dir:
+        from myarchitec.report_mcp.arch_diff import compare_architecture_runs
+
+        arch_diff_data = compare_architecture_runs(baseline_dossier_dir, current_dossier_dir)
+        result["arch_diff"] = arch_diff_data.get("summary")
+    text = render_review(result, link=ctx.linker.url if ctx.linker else None, arch_diff=arch_diff_data)
     if leak := contains_unredacted_secret(text):
         raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, f"Secret non masqué détecté dans {REVIEW_MD} : {', '.join(leak)}.")
     (folder / REVIEW_JSON).write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -415,7 +422,7 @@ def _grouped(rows: Collection[dict[str, str]]) -> list[str]:
     return [f"- {_plain(why)} : {', '.join(_ref(p, None) for p in paths[:8])}" + (f" et {len(paths) - 8} autres" if len(paths) > 8 else "") for why, paths in by.items()]
 
 
-def render_review(result: dict[str, Any], *, link: Callable[[str], str | None] | None = None) -> str:
+def render_review(result: dict[str, Any], *, link: Callable[[str], str | None] | None = None, arch_diff: Mapping[str, Any] | None = None) -> str:
     """Le commentaire de la PR : les points à regarder, puis ce qui n'a pas été relu."""
     defects, done, total = result["defects"], len(result["reviewed"]), result["to_review"]
     lines = [MARKER, "## Argos Architect : avis de l'IA sur cette PR", ""]
@@ -435,6 +442,29 @@ def render_review(result: dict[str, Any], *, link: Callable[[str], str | None] |
         lines += [f"\n**Piste :** {_plain(d['fix'])}"] if d["fix"] else []
     if len(defects) > _MAX_SHOWN:
         lines += ["", f"Et {len(defects) - _MAX_SHOWN} autres, dans `{REVIEW_JSON}`."]
+    if isinstance(arch_diff, Mapping) and (arch_diff.get("summary") or {}).get("has_changes"):
+        ad_sum = arch_diff["summary"]
+        ad_bullets: list[str] = []
+        if ad_sum.get("score_delta") not in (None, 0, 0.0):
+            sign = "+" if float(ad_sum["score_delta"]) > 0 else ""
+            ad_bullets.append(f"Score de maturité : **{sign}{ad_sum['score_delta']} pts** ({ad_sum.get('baseline_cat_verdict') or '—'} → {ad_sum.get('current_cat_verdict') or '—'})")
+        if ad_sum.get("findings_new") or ad_sum.get("findings_resolved"):
+            ad_bullets.append(f"Constats : **+{ad_sum.get('findings_new', 0)}** nouveau(x), **-{ad_sum.get('findings_resolved', 0)}** résolu(s)")
+        if ad_sum.get("endpoints_added") or ad_sum.get("endpoints_removed"):
+            ad_bullets.append(f"Endpoints API : **+{ad_sum.get('endpoints_added', 0)}** / **-{ad_sum.get('endpoints_removed', 0)}**")
+        if ad_sum.get("topics_added") or ad_sum.get("topics_removed"):
+            ad_bullets.append(f"Topics / messages : **+{ad_sum.get('topics_added', 0)}** / **-{ad_sum.get('topics_removed', 0)}**")
+        if ad_sum.get("tables_changed"):
+            ad_bullets.append(f"Tables SQL modifiées : **{ad_sum['tables_changed']}**")
+        if ad_sum.get("nodes_added") or ad_sum.get("nodes_removed") or ad_sum.get("edges_added") or ad_sum.get("edges_removed"):
+            ad_bullets.append(
+                f"Graphe AKM v2 : nœuds **+{ad_sum.get('nodes_added', 0)}/-{ad_sum.get('nodes_removed', 0)}**, "
+                f"liens **+{ad_sum.get('edges_added', 0)}/-{ad_sum.get('edges_removed', 0)}**"
+            )
+        if ad_sum.get("concept_drifts_new"):
+            ad_bullets.append(f"Dérives de concepts polyglottes (`SL-CONCEPT-DRIFT`) : **+{ad_sum['concept_drifts_new']}**")
+        if ad_bullets:
+            lines += ["", "### Impact architectural (ARCH-DIFF)", "", *(f"- {b}" for b in ad_bullets)]
     if left := result["not_reviewed"]:
         lines += ["", f"### Non relu ({len(left)})", "", *_grouped(left)]
     details = []

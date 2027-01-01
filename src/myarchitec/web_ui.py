@@ -1242,6 +1242,10 @@ function renderPortfolioSystem(sls) {
     const ontoSum = onto.summary || {};
     let ontoHtml = '';
     if (ontoConcepts.length || ontoAmbig.length) {
+      const synCount = Number(sl.synonyms_count || 0);
+      const aiCount = Number(sl.ai_proposals_count || 0);
+      const synBadge = synCount > 0 ? ' <span class="pill pill-ok">' + synCount + ' synonyme(s) YAML</span>' : '';
+      const aiBadge = aiCount > 0 ? ' <span class="pill pill-warn">' + aiCount + ' proposition(s) IA</span>' : '';
       const oKpis = '<div class="kpi-row" style="margin-top:8px;">' + [
         { v: ontoConcepts.length, l: 'Concepts alignés' },
         { v: ontoSum.cross_language_concepts_count ?? ontoConcepts.filter(c => c.cross_language).length, l: 'Inter-langages' },
@@ -1249,6 +1253,7 @@ function renderPortfolioSystem(sls) {
         { v: ontoSum.boilerplate_filtered_count ?? 0, l: 'Boilerplate filtré' },
         { v: ontoAmbig.length, l: 'Paires à arbitrer' },
       ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('') + '</div>';
+      const relJ = escHtml(sl.rel_json || '');
       const cRows = ontoConcepts.map(c => {
         const qual = String(c.qualification || 'INFERRED');
         const qCls = qual === 'VALIDATED' ? 'pill-ok' : (qual === 'CONFLICT' ? 'pill-bad' : 'pill-warn');
@@ -1256,13 +1261,13 @@ function renderPortfolioSystem(sls) {
         const drifts = c.field_divergences || [];
         const driftTxt = drifts.length ? '<div style="color:#B45309;font-size:0.78rem;margin-top:2px;">Dérive : ' + escHtml(drifts.map(d => d.field + ' (' + d.left.type + ' vs ' + d.right.type + ')').slice(0, 3).join(', ')) + '</div>' : '';
         const chOrF = ((c.shared_channels || []).concat((c.shared_fields || []).slice(0, 4))).join(', ') || '—';
-        const relJ = escHtml(sl.rel_json || '');
         const cid = escHtml(c.concept_id || '');
         const actions = sl.rel_json
-          ? '<div class="row-inline" style="gap:4px;">'
-            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'validated\')">Valider</button>'
-            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'contested\')">Contester</button>'
-            + (qual !== 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'pending\')">Réinitialiser</button>' : '')
+          ? '<div class="row-inline" style="gap:4px;flex-wrap:wrap;">'
+            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'validated\', false)">Valider</button>'
+            + (qual === 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'validated\', true)">Valider + Synonyme</button>' : '')
+            + '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'contested\', false)">Contester</button>'
+            + (qual !== 'INFERRED' ? '<button type="button" class="btn" style="padding:3px 7px;font-size:0.74rem;" onclick="submitOntologyDecision(\'' + relJ + '\', \'' + cid + '\', \'pending\', false)">Réinitialiser</button>' : '')
             + '</div>'
           : '<span class="muted">—</span>';
         return '<tr>'
@@ -1279,25 +1284,38 @@ function renderPortfolioSystem(sls) {
         : '<p class="muted">Aucun concept aligné au-dessus du seuil de confiance automatique.</p>';
       const ambigDet = ontoAmbig.length
         ? '<details style="margin-top:8px;"><summary style="cursor:pointer;font-weight:600;">Paires ambiguës à arbitrer (' + ontoAmbig.length + ')</summary><ul style="margin-top:6px;">'
-          + ontoAmbig.slice(0, 15).map(a => '<li><strong>' + escHtml(a.left.app + ':' + a.left.name) + '</strong> ↔ <strong>' + escHtml(a.right.app + ':' + a.right.name) + '</strong> (score ' + escHtml(a.score) + ' · champs : ' + escHtml((a.shared_fields || []).slice(0, 5).join(', ') || '—') + ')</li>').join('')
+          + ontoAmbig.slice(0, 15).map((a, idx) => {
+              const pid = escHtml(a.pair_id || ('AMB-' + String(idx + 1).padStart(3, '0')));
+              const ai = a.ai_proposal || null;
+              const aiHtml = ai ? '<div style="font-size:0.8rem;margin:3px 0;"><span class="pill pill-warn">Proposition IA : ' + escHtml(ai.verdict || '') + '</span> ' + escHtml(ai.rationale || '') + '</div>' : '';
+              const pStatus = a.review_status === 'contested' ? ' <span class="pill pill-bad">Écartée</span>' : '';
+              const pBtns = sl.rel_json
+                ? ' <span class="row-inline" style="gap:4px;display:inline-flex;margin-left:6px;">'
+                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\'' + relJ + '\', \'' + pid + '\', \'validated\', true)">Fusionner + Synonyme</button>'
+                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\'' + relJ + '\', \'' + pid + '\', \'validated\', false)">Valider</button>'
+                  + '<button type="button" class="btn" style="padding:2px 6px;font-size:0.72rem;" onclick="submitAmbiguousDecision(\'' + relJ + '\', \'' + pid + '\', \'contested\', false)">Écarter</button>'
+                  + '</span>'
+                : '';
+              return '<li style="margin-bottom:6px;"><strong>' + escHtml(a.left.app + ':' + a.left.name) + '</strong> ↔ <strong>' + escHtml(a.right.app + ':' + a.right.name) + '</strong> (score ' + escHtml(a.score) + ' · champs : ' + escHtml((a.shared_fields || []).slice(0, 5).join(', ') || '—') + ')' + pStatus + pBtns + aiHtml + '</li>';
+            }).join('')
           + '</ul></details>'
         : '';
       ontoHtml = '<div class="si-ontology-box" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">'
-        + '<h4 style="margin:0 0 6px 0;">Ontologie &amp; Concepts Métier Partagés (Java ↔ .NET / Python)</h4>'
+        + '<h4 style="margin:0 0 6px 0;">Ontologie &amp; Concepts Métier Partagés (Java ↔ .NET / Python)' + synBadge + aiBadge + '</h4>'
         + oKpis + cTable + ambigDet + '</div>';
     }
     return '<div class="card" style="margin-bottom:12px;"><div class="card-head"><h3>' + escHtml(sl.name) + '</h3><div class="row-inline">' + links.join('') + '</div></div>' + kpiHtml + sharedHtml + ontoHtml + '</div>';
   }).join('');
 }
 
-async function submitOntologyDecision(relJson, conceptId, decision) {
+async function submitOntologyDecision(relJson, conceptId, decision, saveSynonym = false) {
   if (!relJson || !conceptId) return;
   const reviewer = (document.getElementById('rvReviewer')?.value || '').trim();
   try {
     const resp = await fetch('/api/portfolio/ontology/decision', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rel_json: relJson, concept_id: conceptId, decision, reviewer })
+      body: JSON.stringify({ rel_json: relJson, concept_id: conceptId, decision, reviewer, save_synonym: !!saveSynonym })
     });
     const res = await resp.json();
     if (!resp.ok) {
@@ -1305,10 +1323,32 @@ async function submitOntologyDecision(relJson, conceptId, decision) {
       return;
     }
     if (res.portfolio) renderPortfolio(res.portfolio);
-    const lbl = decision === 'validated' ? 'validé' : (decision === 'contested' ? 'contesté' : 'réinitialisé');
+    const lbl = decision === 'validated' ? (saveSynonym ? 'validé + synonyme enregistré' : 'validé') : (decision === 'contested' ? 'contesté' : 'réinitialisé');
     toast('Concept ' + conceptId + ' ' + lbl + '.');
   } catch (e) {
     toast('Erreur réseau lors de la revue d’ontologie.', true);
+  }
+}
+
+async function submitAmbiguousDecision(relJson, pairId, decision, saveSynonym = false) {
+  if (!relJson || !pairId) return;
+  const reviewer = (document.getElementById('rvReviewer')?.value || '').trim();
+  try {
+    const resp = await fetch('/api/portfolio/ontology/decision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rel_json: relJson, pair_id: pairId, decision, reviewer, save_synonym: !!saveSynonym })
+    });
+    const res = await resp.json();
+    if (!resp.ok) {
+      toast(res.message || 'Erreur lors de l’arbitrage de la paire.', true);
+      return;
+    }
+    if (res.portfolio) renderPortfolio(res.portfolio);
+    const lbl = decision === 'validated' ? (saveSynonym ? 'fusionnée + synonyme enregistré' : 'fusionnée') : 'écartée';
+    toast('Paire ' + pairId + ' ' + lbl + '.');
+  } catch (e) {
+    toast('Erreur réseau lors de l’arbitrage de la paire.', true);
   }
 }
 
@@ -1322,6 +1362,7 @@ async function refreshPortfolio() {
     toast('Impossible d’actualiser le Portefeuille SI.', true);
   }
 }
+let ARCH_DIFF_MERMAID = '';
 async function runCompare() {
   const b = document.getElementById('cmpBase').value;
   const c = document.getElementById('cmpCurr').value;
@@ -1338,14 +1379,45 @@ async function runCompare() {
   const md = data.maturity_delta || {};
   const rd = data.requirements_diff || {};
   const fd = data.findings_diff || {};
+  const ad = data.architecture_diff || null;
   const sign = (md.score_delta || 0) > 0 ? '+' : '';
   const basePct = Math.max(0, Math.min(100, Number(md.baseline_score || 0)));
   const currPct = Math.max(0, Math.min(100, Number(md.current_score || 0)));
+  let archHtml = '';
+  if (ad && ad.summary) {
+    const as = ad.summary;
+    ARCH_DIFF_MERMAID = ad.mermaid || '';
+    const pills = [
+      { l: 'API', v: '+' + (as.endpoints_added || 0) + ' / -' + (as.endpoints_removed || 0) },
+      { l: 'Topics', v: '+' + (as.topics_added || 0) + ' / -' + (as.topics_removed || 0) },
+      { l: 'Tables SQL', v: String(as.tables_changed || 0) },
+      { l: 'Graphe AKM v2', v: '+' + (as.nodes_added || 0) + '/-' + (as.nodes_removed || 0) + ' nœuds' },
+      { l: 'Dérives ontologie', v: '+' + (as.concept_drifts_new || 0) + ' / -' + (as.concept_drifts_resolved || 0) },
+    ].map(x => '<div class="kpi-card"><div class="k-val">' + escHtml(x.v) + '</div><div class="k-lbl">' + escHtml(x.l) + '</div></div>').join('');
+    const sd = ad.surfaces_diff || {};
+    const gd = ad.graph_diff || {};
+    const od = (ad.landscape_diff || {}).ontology_diff || {};
+    archHtml = '<div class="card" style="margin-top:12px;">'
+      + '<div class="card-head"><h3>Delta architectural (Graphe AKM v2, API, Kafka, SQL &amp; Ontologie)</h3>'
+      + (ARCH_DIFF_MERMAID ? '<button type="button" class="btn" onclick="copyTextSafe(ARCH_DIFF_MERMAID, &quot;Mermaid diff copié.&quot;)">Copier le Mermaid diff</button>' : '')
+      + '</div><div class="kpi-row">' + pills + '</div>'
+      + compareTable('Endpoints ajoutés', ((sd.endpoints || {}).added || []), x => ['+ ' + x.name, x.evidence || ''])
+      + compareTable('Endpoints supprimés', ((sd.endpoints || {}).removed || []), x => ['- ' + x.name, x.evidence || ''])
+      + compareTable('Topics / messages ajoutés', ((sd.messages || {}).added || []), x => ['+ ' + x.name, x.evidence || ''])
+      + compareTable('Topics / messages supprimés', ((sd.messages || {}).removed || []), x => ['- ' + x.name, x.evidence || ''])
+      + compareTable('Tables SQL modifiées', sd.tables || [], x => [x.table || '', (x.kind || '') + (x.detail ? ' — ' + x.detail : '')])
+      + compareTable('Nœuds graphe AKM v2 ajoutés', (gd.added_nodes || []).slice(0, 20), x => [x.kind || '', x.label || x.id || ''])
+      + compareTable('Nœuds graphe AKM v2 supprimés', (gd.removed_nodes || []).slice(0, 20), x => [x.kind || '', x.label || x.id || ''])
+      + compareTable('Nouvelles dérives ontologie (SL-CONCEPT-DRIFT)', od.drifts_new || [], x => [x.subject || '', x.message || ''])
+      + (ARCH_DIFF_MERMAID ? '<details style="margin-top:8px;"><summary style="cursor:pointer;font-weight:600;">Schéma Mermaid diff visuel</summary><pre style="max-height:280px;overflow:auto;">' + escHtml(ARCH_DIFF_MERMAID) + '</pre></details>' : '')
+      + '</div>';
+  }
   outEl.innerHTML = '<div class="step-box"><strong>Delta maturité :</strong> ' + sign + (md.score_delta || 0) + ' pts (' + (md.baseline_score || 0) + ' → ' + (md.current_score || 0) + ') · '
     + '<strong>Améliorées :</strong> ' + (rd.improved || []).length + ' · <strong>Régressées :</strong> ' + (rd.regressed || []).length
     + ' · <strong>Constats résolus :</strong> ' + (fd.resolved || []).length + ' · <strong>Nouveaux :</strong> ' + (fd.new || []).length
     + '<div class="cmp-bars"><div><div class="muted">Baseline : ' + basePct + '/100</div><div class="cmp-bar-wrap"><div class="cmp-bar-fill" style="width:' + basePct + '%;opacity:0.6;"></div></div></div>'
     + '<div><div class="muted">Courant : ' + currPct + '/100</div><div class="cmp-bar-wrap"><div class="cmp-bar-fill" style="width:' + currPct + '%;"></div></div></div></div></div>'
+    + archHtml
     + compareTable('Exigences régressées', rd.regressed || [], r => [r.req_id, r.baseline_status + ' → ' + r.current_status])
     + compareTable('Exigences améliorées', rd.improved || [], r => [r.req_id, r.baseline_status + ' → ' + r.current_status])
     + compareTable('Nouveaux constats', fd.new || [], f => [f.finding_id, f.title + ' (' + f.severity + ')'])
@@ -3104,12 +3176,15 @@ def create_studio_app(
         data = await request.json()
         rel_json = str(data.get("rel_json") or "").strip()
         concept_id = str(data.get("concept_id") or "").strip()
+        pair_id = str(data.get("pair_id") or "").strip()
         decision = str(data.get("decision") or "").strip()
         reviewer = str(data.get("reviewer") or "").strip()
         notes = str(data.get("notes") or "").strip()
-        if not rel_json or not concept_id or not decision:
+        save_synonym = bool(data.get("save_synonym", False))
+        canonical_name = str(data.get("canonical_name") or "").strip()
+        if not rel_json or (not concept_id and not pair_id) or not decision:
             return JSONResponse(
-                {"error": "invalid_input", "message": "rel_json, concept_id et decision requis."},
+                {"error": "invalid_input", "message": "rel_json, decision et concept_id ou pair_id requis."},
                 status_code=400,
             )
         try:
@@ -3121,13 +3196,20 @@ def create_studio_app(
                 res = apply_ontology_review_decision(
                     sl_file,
                     concept_id=concept_id,
+                    pair_id=pair_id,
                     decision=decision,  # type: ignore[arg-type]
                     reviewer=reviewer,
                     notes=notes,
+                    save_synonym=save_synonym,
+                    canonical_name=canonical_name,
                 )
         except AuditError as exc:
             return _audit_error_response(exc)
-        return JSONResponse({"concept": res["concept"], "portfolio": scan_portfolio_overview(root)})
+        payload = {"concept": res["concept"], "portfolio": scan_portfolio_overview(root)}
+        if "synonyms_path" in res:
+            payload["synonyms_path"] = res["synonyms_path"]
+            payload["synonyms_count"] = res["synonyms_count"]
+        return JSONResponse(payload)
 
     async def api_source_inspect(request: Request) -> Response:
         from myarchitec.cli import inspect_source_target
@@ -3238,6 +3320,8 @@ def create_studio_app(
         return JSONResponse(job_record, status_code=202)
 
     async def api_compare(request: Request) -> Response:
+        from myarchitec.report_mcp.arch_diff import compare_architecture_runs
+
         data = await request.json()
         b_rel = str(data.get("baseline_rel_path") or "").strip()
         c_rel = str(data.get("current_rel_path") or "").strip()
@@ -3247,7 +3331,33 @@ def create_studio_app(
         except PermissionError as exc:
             return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
         try:
-            return JSONResponse(compare_audit_results(b_file, c_file))
+            cmp = compare_audit_results(b_file, c_file)
+            try:
+                cmp["architecture_diff"] = compare_architecture_runs(b_file.parent, c_file.parent)
+            except AuditError:
+                pass
+            return JSONResponse(cmp)
+        except AuditError as exc:
+            return _audit_error_response(exc)
+
+    async def api_arch_diff(request: Request) -> Response:
+        from myarchitec.report_mcp.arch_diff import compare_architecture_runs
+
+        data = await request.json()
+        b_rel = str(data.get("baseline_rel_dir") or "").strip()
+        c_rel = str(data.get("current_rel_dir") or "").strip()
+        if not b_rel or not c_rel:
+            return JSONResponse(
+                {"error": "invalid_input", "message": "baseline_rel_dir et current_rel_dir requis."},
+                status_code=400,
+            )
+        try:
+            b_dir = root if b_rel == "." else _safe_subdir_within_root(root, b_rel)
+            c_dir = root if c_rel == "." else _safe_subdir_within_root(root, c_rel)
+        except PermissionError as exc:
+            return JSONResponse({"error": "forbidden", "message": str(exc)}, status_code=403)
+        try:
+            return JSONResponse(compare_architecture_runs(b_dir, c_dir))
         except AuditError as exc:
             return _audit_error_response(exc)
 
@@ -3857,6 +3967,7 @@ def create_studio_app(
         Route("/api/jobs", api_jobs_create, methods=["POST"]),
         Route("/api/jobs/{job_id}", api_job_detail, methods=["GET"]),
         Route("/api/compare", api_compare, methods=["POST"]),
+        Route("/api/arch-diff", api_arch_diff, methods=["POST"]),
         Route("/api/dat/mappings", api_dat_mappings_get, methods=["GET"]),
         Route("/api/dat/mappings", api_dat_mappings_post, methods=["POST"]),
         Route("/api/dat/compare", api_dat_compare, methods=["POST"]),

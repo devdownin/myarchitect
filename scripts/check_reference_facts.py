@@ -156,6 +156,40 @@ def purpose_everywhere(d: Dossier) -> str | None:
     return "la finalité lue par le DAA manque dans les spécifications" if said and said not in d.specs else None
 
 
+def graph_hygiene_and_ontology(d: Dossier) -> str | None:
+    """Vérifie l'absence d'auto-boucles/cycles CONTAINS dans le graphe AKM v2 et l'absence de boilerplate en ontologie."""
+    graph_path = d.out / "myarchitec-graph.json"
+    if graph_path.is_file():
+        graph = json.loads(graph_path.read_text(encoding="utf-8"))
+        edges = graph.get("edges") or []
+        self_loops = [e for e in edges if e.get("source_id") and e.get("source_id") == e.get("target_id")]
+        if self_loops:
+            return f"{len(self_loops)} auto-boucle(s) dans myarchitec-graph.json"
+        adj: dict[str, list[str]] = {}
+        for e in edges:
+            if str(e.get("kind") or "").lower() == "contains":
+                adj.setdefault(str(e["source_id"]), []).append(str(e["target_id"]))
+        for start in adj:
+            seen: set[str] = set()
+            stack = list(adj[start])
+            while stack:
+                cur = stack.pop()
+                if cur == start:
+                    return f"cycle taxonomique CONTAINS sur '{start}' dans myarchitec-graph.json"
+                if cur not in seen:
+                    seen.add(cur)
+                    stack.extend(adj.get(cur, ()))
+
+    sl_path = d.out / "system-landscape.json"
+    if sl_path.is_file():
+        sl = json.loads(sl_path.read_text(encoding="utf-8"))
+        bad_names = {"program", "startup", "globalusings", "appdbcontext"}
+        for c in ((sl.get("domain_ontology") or {}).get("canonical_concepts")) or []:
+            if str(c.get("canonical_name") or "").strip().lower() in bad_names:
+                return f"symbole boilerplate '{c.get('canonical_name')}' présent dans domain_ontology"
+    return None
+
+
 Check = Callable[[Dossier], "str | bool | None"]
 # Un contrôle rend None ou True quand le fait est dit, sinon False ou ce qui manque.
 EVERYWHERE: list[tuple[str, Check]] = [
@@ -165,6 +199,7 @@ EVERYWHERE: list[tuple[str, Check]] = [
     ("Le DAA et le DAT donnent le même style d'architecture", one_style),
     ("Les spécifications et le DAA donnent la même finalité", purpose_everywhere),
     ("Aucune passerelle ni fournisseur d'identité inventé dans le contexte", lambda d: "Passerelle Ingress / IdP" not in d.dat),
+    ("Graphe AKM v2 sans auto-boucle ni cycle CONTAINS et ontologie sans boilerplate", graph_hygiene_and_ontology),
 ]
 FACTS: dict[str, list[tuple[str, Check]]] = {
     "eShop": [

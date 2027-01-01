@@ -1238,7 +1238,7 @@ def main(argv: list[str] | None = None) -> int:
             "Parcours recommandés :\n"
             "  Démarrer       : myarchitec analyze <repo_ou_dossier> --open  |  myarchitec ui --open  |  myarchitec doctor\n"
             "  Analyser       : pre-audit, spec-discover, dat, kafka-flow, dossier, validate-dossier\n"
-            "  Portefeuille   : kafka-landscape, system-landscape, graph\n"
+            "  Portefeuille   : kafka-landscape, system-landscape, graph, diff\n"
             "  CI/CD & IA     : impact-pr, review-pr, setup, mcp, packs, export-issues, supervision-candidates, supervision-manifest"
         ),
     )
@@ -1863,7 +1863,83 @@ def main(argv: list[str] | None = None) -> int:
     p_sland.add_argument("--no-discover", action="store_true", help="Traite chaque source directement sans découverte de sous-dépôts.")
     p_sland.add_argument("--json", action="store_true", help="Affiche la sortie JSON.")
 
+    p_diff = sub.add_parser(
+        "diff",
+        help="Compare deux dossiers d'analyse (ou directement deux dépôts sources) avec schéma Mermaid diff.",
+    )
+    p_diff.add_argument("baseline_dir", help="Dossier d'analyse ou dépôt source de référence (baseline).")
+    p_diff.add_argument("current_dir", help="Dossier d'analyse ou dépôt source courant à comparer.")
+    p_diff.add_argument("--output", "--out", dest="output", default=None, help="Dossier de sortie pour arch-diff.{json,md,mmd,html}.")
+    p_diff.add_argument(
+        "--from-source",
+        action="store_true",
+        help="Force l'analyse préalable des deux chemins comme dépôts sources (détecté automatiquement sinon).",
+    )
+    p_diff.add_argument("--json", action="store_true", help="Affiche la sortie JSON complète.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "diff":
+        import tempfile
+
+        from myarchitec.report_mcp.arch_diff import compare_architecture_runs, has_comparable_artifacts
+
+        def _unwrap_single_repo_dir(folder: Path) -> Path:
+            if not folder.is_dir():
+                return folder
+            entries = [p for p in folder.iterdir() if not p.name.startswith(".")]
+            if len(entries) == 1 and entries[0].is_dir():
+                return entries[0]
+            return folder
+
+        try:
+            b_in = Path(args.baseline_dir).expanduser().resolve()
+            c_in = Path(args.current_dir).expanduser().resolve()
+            need_b = bool(args.from_source) or (b_in.is_dir() and not has_comparable_artifacts(b_in))
+            need_c = bool(args.from_source) or (c_in.is_dir() and not has_comparable_artifacts(c_in))
+
+            with tempfile.TemporaryDirectory(prefix="myarchitec-diff-") as tmp_root:
+                b_run = b_in
+                c_run = c_in
+                if need_b:
+                    b_src = _unwrap_single_repo_dir(b_in)
+                    b_run = Path(tmp_root) / "baseline"
+                    run_analyze(source_path=str(b_src), output_dir=str(b_run), profile="full", allow_exec=False)
+                    if not (b_run / "myarchitec-graph.json").is_file():
+                        build_unified_graph(b_run)
+                if need_c:
+                    c_src = _unwrap_single_repo_dir(c_in)
+                    c_run = Path(tmp_root) / "current"
+                    run_analyze(source_path=str(c_src), output_dir=str(c_run), profile="full", allow_exec=False)
+                    if not (c_run / "myarchitec-graph.json").is_file():
+                        build_unified_graph(c_run)
+
+                diff_res = compare_architecture_runs(b_run, c_run, output_dir=args.output)
+        except AuditError as exc:
+            if args.json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"Erreur [{exc.code.value}]: {exc.message}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(diff_res, indent=2, ensure_ascii=False))
+        else:
+            s = diff_res["summary"]
+            lines = [
+                f"Diff d'architecture : {diff_res['baseline_dir']} -> {diff_res['current_dir']}",
+                f"- Constats : +{s['findings_new']} nouveau(x) / -{s['findings_resolved']} résolu(s)",
+                f"- Graphe AKM v2 : nœuds +{s['nodes_added']}/-{s['nodes_removed']}/~{s['nodes_modified']} · liens +{s['edges_added']}/-{s['edges_removed']}",
+                f"- Surfaces : API +{s['endpoints_added']}/-{s['endpoints_removed']} · Topics +{s['topics_added']}/-{s['topics_removed']} · Tables modifiées : {s['tables_changed']}",
+                f"- Ontologie : +{s['concepts_added']} concept(s) · dérives +{s['concept_drifts_new']}/-{s['concept_drifts_resolved']}",
+            ]
+            if s.get("score_delta") is not None:
+                sign = "+" if float(s["score_delta"]) > 0 else ""
+                lines.insert(1, f"- Maturité / CAT : {sign}{s['score_delta']} pts ({s.get('baseline_cat_verdict') or '—'} -> {s.get('current_cat_verdict') or '—'})")
+            if diff_res.get("output_files"):
+                for k, v in diff_res["output_files"].items():
+                    lines.append(f"- Fichier {k.upper()} : {v}")
+            print("\n".join(lines))
+        return 0
 
     if args.command == "init":
         target = Path(args.path).expanduser() / CONFIG_FILENAME
