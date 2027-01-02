@@ -452,9 +452,15 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     for tool in (*KEX_DECISION_TOOLS, *KEX_EXEC_TOOLS):
         assert "governed-only" in rules[tool], f"{tool} appelable par le modèle sans approbation"
     ttl = gov["kex"]["agent"]["tools"]["read-cache"]["ttl"]
-    assert {"repository_inventory", "dependency_graph", "analyze_ast", "analyze_context_signals"} <= set(
-        ttl.keys()
-    )
+    assert {
+        "repository_inventory",
+        "dependency_graph",
+        "analyze_ast",
+        "analyze_context_signals",
+        "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "diff_architecture_runs",
+    } <= set(ttl.keys())
 
     overlay_raw = (root / "compose" / "spectrallm-overlay.yml").read_text(encoding="utf-8")
     assert contains_unredacted_secret(overlay_raw) == []
@@ -477,6 +483,8 @@ def test_kex_anharness_compose_env_governance_and_overlay_valid() -> None:
     assert "build" not in pre_audit_svc
     assert "--serve-reports" in mcp_svc["command"]
     assert "MYARCHITEC_MCP_AUTH_TOKEN" in mcp_svc["environment"]
+    # Écoute 0.0.0.0 et jeton vide par défaut : sans cet accord explicite, le serveur refuse de démarrer
+    assert mcp_svc["environment"]["MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED"] == "${MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED:-true}"
     assert any(":/target:ro" in v for v in mcp_svc["volumes"])
     assert any(":/audit-output" in v for v in mcp_svc["volumes"])
     assert "/health" in " ".join(mcp_svc["healthcheck"]["test"])
@@ -522,6 +530,7 @@ def test_unified_mcp_publishes_kex_skills_catalogue_and_templates() -> None:
         "architecture-diff-and-impact",
         "cross-deliverable-validation",
         "adr-lifecycle",
+        "architecture-decision-session",
         "architecture-review-brief",
         "multi-repository-mapping",
         "project-dossiers",
@@ -547,6 +556,33 @@ def test_unified_mcp_publishes_kex_skills_catalogue_and_templates() -> None:
         assert manifest_file["size"] == len(raw_bytes)
         assert manifest_file["digest"] == f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
         assert _parse_flat_frontmatter(markdown) == fm
+        if name == "architecture-diff-and-impact":
+            assert "diff_architecture_runs" in markdown
+        if name == "multi-repository-mapping":
+            assert "align_polyglot_concepts" in markdown
+            assert "get_ontology_arbitration_brief" in markdown
+            assert "record_ontology_arbitrations" in markdown
+
+
+def test_probe_kex_integration_reports_archdiff_and_onto4_tools() -> None:
+    def fetch_missing(url: str, _headers: dict[str, str], _timeout: int) -> tuple[int, str]:
+        if url.endswith("/api/agent/mcp/servers"):
+            return 200, json.dumps(
+                [
+                    {
+                        "name": "myarchitec",
+                        "initialized": True,
+                        "tools": [{"name": "myarchitec__system_landscape"}, {"name": "myarchitec__diff_architecture_runs"}],
+                    }
+                ]
+            )
+        return 404, "{}"
+
+    res = probe_kex_integration(kex_url="http://localhost:8081", fetch_fn=fetch_missing)
+    assert res["ok"] is True
+    assert res["archdiff_onto_tools_present"] == ["diff_architecture_runs"]
+    assert "align_polyglot_concepts" in res["missing_archdiff_onto_tools"]
+    assert any("ARCH-DIFF / ONTO-4" in w for w in res["warnings"])
 
 
 def test_import_kex_skills_helper(capsys) -> None:

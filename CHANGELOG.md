@@ -5,11 +5,55 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 
 ---
 
-## [0.10.0] — Non publié
+## [0.10.1] — Non publié
 
 ### Ajouté
+- **Ontologie polyglotte & alignement de concepts métier Java / C# / Python (ONTO-1, ONTO-2 & ONTO-3)** :
+  - **Filtre boilerplate & normalisation (`common/domain_filter.py`)** : filtrage déterministe des classes d'infrastructure (`@Configuration`, `IEntityTypeConfiguration`, `*Options`, `*Extensions`, `GlobalUsings`, `Migrations/*`), normalisation des radicaux métier (`OrderEntity` ↔ `OrderDto` ↔ `order_record`) avec support de synonymes YAML, et annotation `canonical_stem` / `is_boilerplate` dans `extract_spec_surfaces`.
+  - **Alignement polyglotte déterministe (`repo_mcp/concept_alignment.py`)** : score composite explicable 100 % offline (`0.40` forme de données `tree-sitter` + `0.35` lexical + `0.25` canal partagé Kafka/bus/tables) + clustering Union-Find (`INFERRED`), détection des dérives de types (`SL-CONCEPT-DRIFT`), induction de relations sémantiques et bande grise `ambiguous_candidates`, intégrés dans `system_landscape` (JSON, Markdown, HTML, Word).
+  - **Hygiène & réparation taxonomique AKM v2 (`repair_graph_consistency`)** : suppression des auto-boucles, déduplication des arêtes, élagage des `DEPENDS_ON` génériques redondants, rupture des cycles `CONTAINS` et signalement des entités dupliquées par radical.
+  - **Outil MCP `align_polyglot_concepts`** & **revue humaine Studio** dans l'onglet *Portefeuille SI* (`POST /api/portfolio/ontology/decision` : `Valider` / `Contester` / `Réinitialiser`).
+- **Boucle complète Ontologie polyglotte (ONTO-4)** :
+  - **Persistance des synonymes (`save_domain_synonym`)** : enregistrement atomique dans `domain_synonyms.yml` en 1 clic depuis le Studio (`Valider + Synonyme` / `Fusionner + Synonyme` sur les paires `AMB-NNN`), auto-chargé par `system_landscape` et `generate_application_dossiers`.
+  - **Arbitrage IA ciblé de la bande grise (`repo_mcp/ontology_arbitration.py`)** : outils MCP `get_ontology_arbitration_brief` (lecture seule, extraits masqués) et `record_ontology_arbitrations` (propositions IA au statut `proposed`, jamais auto-validées sans humain).
+  - **Dossier d'Application, Argos RAG & Garde-fou** : injection du glossaire et des `SL-CONCEPT-DRIFT` dans `application.{md,json,docx,html}`, synthèse automatique `domain-ontology.md` (`argos_doc_type: "ONTOLOGY"`) dans `export_rag_corpus`, et garde-fou `graph_hygiene_and_ontology` dans `scripts/check_reference_facts.py`.
+- **Diff d'architecture multi-artefacts (`ARCH-DIFF`)** :
+  - **Moteur `report_mcp/arch_diff.py`** : comparaison déterministe de deux dossiers d'analyse (audit + verdict CAT, graphe AKM v2, surfaces DAA API/Kafka/SQL, paysage système & ontologie) avec schéma Mermaid en diff visuel (vert/rouge/orange) et exports `arch-diff.{json,md,mmd,html}`.
+  - **CLI `myarchitec diff`** (y compris auto-analyse depuis deux dépôts sources `--from-source`), **outil MCP lecture seule `diff_architecture_runs`** (`82` outils uniques), **Studio** (`POST /api/arch-diff` + panneau enrichi dans `/api/compare`) et intégration optionnelle dans `pr_review.py`.
+- **Audit Docker connecté** : `compose/audit-online.yml` rend le réseau à `docker-compose.audit.yml` pour semgrep et trivy, qui téléchargent leurs règles et leur base. L'audit reste isolé par défaut.
+
+### Corrigé
+- **Sidecar Repowise** : sans `REPOWISE_API_KEY`, il répondait 401 à tous les appels.
+- **`docker-compose.audit.yml`** respecte `AUDIT_OUTPUT_DIR`.
+- **Fichiers d'exemple Kex** (`.env`, `.cmd`) : ils retiraient les outils Argos et Kafka que la pile active par défaut.
+
+## [0.10.0] — 2026-12-31
+
+### Ajouté
+- **Serveur MCP en HTTP : refus par défaut.** Hors loopback, il ne démarre plus sans jeton, OIDC ou `--allow-unauthenticated`. Une requête d'un navigateur dont l'origine n'est pas autorisée reçoit 403, et chaque appelant a un quota (120 requêtes par minute par défaut).
+- **Profil MCP `strict-read-only`** : seuls les outils sans écriture ni exécution externe sont exposés.
+- **Un seul graphe pour tous les schémas.** L'audit, le DAT, le DAA, le DEX et les spécifications dessinent les mêmes blocs, bases, messageries, systèmes voisins et liens. L'audit ne montre plus les modules de test, et les spécifications citent la finalité lue dans le README.
+- **Faits de référence vérifiés à chaque version.** `scripts/check_reference_facts.py` analyse eShop, petclinic microservices et KafkaExplorer à un commit figé, puis relit les erreurs déjà corrigées, les liens des schémas et chaque citation. Aucune image n'est publiée si un fait est perdu.
+- **DAA et DAT : flux entre services.** Les événements publiés et reçus sont suivis d'un service à l'autre, depuis la route ou le traitement qui les déclenche (Java, C#).
+- **Schémas Word : une vue d'ensemble sur une page** précède les figures de détail quand un schéma est partagé.
+- **Audit : six risques d'architecture.** Écritures sans contrôle d'accès, application sans authentification d'après sa documentation, écritures rejouées par la passerelle ou le client HTTP, base partagée, migration jouée au démarrage. Rien n'est signalé dès qu'un contrôle global peut faire le travail.
+- **Un seul registre des risques.** Le DAT (§ 11.2) reprend ceux de l'audit, avec le même identifiant et le même niveau ; la synthèse les cite. Un secret à vérifier n'y est plus une divergence critique.
+- **Schémas : l'AppHost .NET Aspire est lu.** Le DAT, le DEX et le DAA y trouvent les bases nommées et qui s'en sert, la passerelle YARP, les points d'accès externes et la plateforme visée (Azure Container Apps, par exemple).
+- **Schémas : liens gRPC, liens de l'AppHost et écran servi par son application**, les mêmes dans chaque document. Sans hôte écrit dans le code, ces liens manquaient.
+- **Schémas : l'écart entre le code et la charte Helm est montré.** Un bloc ou une base que les valeurs par défaut ne lancent pas est dessiné en pointillés, avec la ligne qui le dit.
 - **Mission IA : un agent pilote l'audit et les documents.** `myarchitec analyze --ai` confie à Claude Code, ou à Argos Supervisor (`--ai argos`), la lecture du code, la relecture de l'audit et le récit. Argos Architect donne chaque étape (`start_mission`, `next_mission_step`, `submit_mission_step`), contrôle les réponses, compte le coût et reprend après un arrêt. Budget par défaut : 5 dollars. `ai: false` dans `myarchitec.yml` l'interdit. Voir `docs/mission-ia.md`.
 - **Preuve trouvée par un LLM pour une exigence** (`evidence_found`) : le statut reste proposé, avec sa citation, jusqu'à ce qu'une personne tranche.
+- **Chaque risque signalé par l'IA est contre-vérifié.** Un modèle, un autre si possible (`--ai-challenger`), tente de le réfuter. Réfuté avec une citation exacte, le risque quitte les documents et reste listé avec sa raison dans `mission.md` ; dans le doute, il reste. Une personne peut le remettre (`notes --validate`). Le jeu d'essai mesure cette étape (`--challenge`).
+- **Une enquête par exigence.** La mission cherche d'avance les indices de chaque exigence sans preuve et montre les lignes trouvées et les textes absents. Une exigence bloquante est instruite seule. Proposer « conforme » demande désormais d'avoir cherché l'exception (`counter_terms`). Un jeu de 12 petits dépôts mesure cette étape (`python -m myarchitec.requirement_eval`).
+- **DAA et DAT testés par des questions.** Un lecteur neuf répond avec le seul document à des questions tirées du code ; l'outil corrige sans modèle. Les réponses manquantes entrent dans le document, et `mission.md` donne le taux.
+- **Choix d'architecture, compromis et correctifs proposés par l'IA.** La mission rapproche les risques de même cause et propose des options, avec leur effort et le coût de ne rien faire ; une personne tranche (`myarchitec decide`), et le choix devient une décision validée du DAT. Chaque correctif est un patch construit et contrôlé par l'outil (`correctifs/`), avec son test ; rien n'est appliqué ni exécuté.
+- **Avis de l'IA sur une pull request.** `myarchitec review-pr` lit le code changé, garde les défauts qui citent une ligne changée, les fait réfuter et tient à jour un seul commentaire. 1 dollar par passage au plus, aucun effet sur la fusion ; modèles GitHub et GitLab dans `docs/ci-templates`.
+- **Trancher les propositions de l'IA dans le Studio.** L'onglet « Propositions de l'IA » réunit choix d'architecture, correctifs, risques et autres lectures ; chaque décision est signée et peut être revue.
+- **Savoir qui appelle un code.** `find_callers` donne les appelants d'une méthode ou d'une classe, à travers une interface aussi, ce qu'elle appelle et ce qui l'implémente (Java, C#, Python, TypeScript). Un appel non résolu est rendu à part, comme possible. La mission IA peut le demander (`callers`) avant d'écrire qu'une donnée est perdue.
+- **Trancher les choix d'architecture en discutant.** La compétence `architecture-decision-session` présente les choix un par un, les vérifie dans le code, pose les questions qui manquent et enregistre la décision de la personne (`get_architecture_choices`, `decide_architecture_choice`). Dans Argos Supervisor, cet enregistrement demande une approbation.
+- **Une relecture d'audit trop longue n'est plus perdue.** Le texte est raccourci à la dernière phrase entière au lieu d'être refusé, et `mission.md` liste ce qui a été payé sans résultat.
+- **Histoire des décisions retrouvées.** Le DAT donne le premier commit connu des lignes qui portent une décision ; les messages de commit aident le modèle à en trouver la raison.
+- **Budget de la mission partagé entre les étapes.** Lecture 40 % au plus, 55 % avec l'audit, 80 % avec les choix et correctifs ; ce qui est laissé de côté est compté dans `mission.md`. Un sujet n'est plus relu en boucle.
 - **Jeu d'essai de la mission** : 30 codes dont la réponse est connue, dont 10 pièges, pour mesurer un modèle (`python -m myarchitec.mission_eval`).
 - **Kafka : Quarkus, Micronaut, MassTransit et KafkaFlow** entrent dans la carte des flux, avec leurs groupes de lecture.
 - **Contrats comparés entre dépôts.** Le dossier d'application et l'audit de chaque dépôt signalent un appel HTTP ou gRPC, ou un message, qui ne correspond plus à ce que l'autre dépôt attend : chemin, verbe, champ, type, en Java, C# et Python, avec Avro et protobuf. Rien n'est signalé si un des deux côtés n'a pas été lu ; le dossier le dit. Un écart s'accepte avec `subject: contracts`. Voir `docs/coherence-multi-depots.md`.
@@ -41,6 +85,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Trivy : ce qui n'a pas été examiné est dit** dans les limites : dépendances sans version connue, projet .NET, Gradle ou npm sans verrou, réglages du dépôt (`.trivyignore`, `trivy.yaml`).
 
 ### Modifié
+- **DAA : la supervision tient en une page.** Métriques, KPI, indicateurs et métriques métier passent dans une annexe.
+- **DAT : un chapitre n'est compté couvert que s'il a un contenu propre**, et l'annexe A nomme les autres. Le nombre affiché baisse sur la plupart des dépôts ; le statut suit la même règle.
+- **Spécifications : les cas d'usage sont choisis par importance métier.** Écritures et événements d'abord, connexion et diagnostic à la fin ; deux versions d'une route n'en font qu'un.
+- **« Indice à vérifier » au lieu de « partiellement conforme »** tant que l'outil est seul à le dire. Les codes JSON, le score et le verdict du CAT ne changent pas.
+- **Gravité des risques** : jamais au-dessus du plus grave des constats liés. Un secret qui n'est que dans une documentation, un test ou un exemple passe en gravité moyenne.
 - **Trivy : une erreur de configuration n'est plus une faille de dépendance ni une « alerte SAST ».** Droits du conteneur : STD-021 ; secret passé à l'image : STD-019 ; ressources : STD-018 ; HEALTHCHECK : STD-024 ; Terraform et autres : STD-020. Les points de gravité faible forment une observation, sans effet sur le statut. Une image de développement n'est pas jugée.
 - **Vue système** : chaque lien porte sa preuve (`evidence` dans le JSON, colonne dans les tableaux), les appels d'une même source se regroupent dans le graphe, et les colonnes toujours vides disparaissent. Le chiffre « liens Kafka » devient « appels » et « liens par message ».
 - **Carte Kafka** : un constat identique sur plusieurs topics tient en une ligne.
@@ -57,6 +106,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Paramétrage des clients Kafka** : une même liste de valeurs par défaut n'est écrite qu'une fois.
 
 ### Corrigé
+- **DAT : la boîte « Passerelle Ingress / IdP OIDC » n'est plus dessinée d'office.** Un point d'entrée ou un fournisseur d'identité figure au schéma seulement s'il est lu dans le dépôt.
+- **Contrôle de santé : une route servie sous `IsDevelopment()` ne compte plus.** Le DEX et le DAA disent « en développement seulement », et le DAA propose de la servir en production.
+- **Ordre des étapes d'un cas d'usage.** Les appels suivent l'ordre d'exécution : une commande MediatR enveloppée passe par le traitement de l'enveloppe avant le sien.
+- **STD-034 n'est plus « conforme » quand une base ou un composant n'a pas de version fixée** ; il est nommé.
+- **Audit, schéma des conteneurs :** le POM parent, l'AppHost et un pilote de base laissé sans usage ne sont plus dessinés comme des utilisateurs de la base.
+- **Preuves décalées d'une ou deux lignes** pour des appels précédés d'un commentaire.
+- **Application rangée à la racine d'un dépôt cloné dans `src` :** elle porte le nom du projet dans tous les documents.
+- **Mission IA : un sujet accepté au second essai n'est plus listé « mis de côté »** dans `mission.md`.
 - **Mission IA : une réponse coupée par la limite de sortie du modèle** fait revenir les mêmes sujets par plus petits lots, sans user d'essai, et sa consommation est comptée.
 - **Kafka : des producteurs et des consommateurs manquaient au graphe sans être signalés.** Sont lus maintenant : `@KafkaListener` posé sur une classe ou par partitions, en-tête `KafkaHeaders.TOPIC`, topic par défaut, `StreamBridge`, constantes de Kafka Streams, `global using Confluent.Kafka`, champs et variables C#, collections `["a", "b"]`, variables Python. La clé de configuration n'a plus besoin de contenir « topic », et une valeur de profil ne rend plus le nom ambigu. Un binding RabbitMQ n'est plus pris pour un topic.
 - **Dossier d'application : routes perdues quand le projet est rangé dans un sous-dossier du dépôt**, comme `Ordering/Ordering.API`. Le code récepteur d'un appel n'était pas donné.
@@ -97,6 +154,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 - **Le plafond de maturité suit la revue** : un constat critique contesté ne plafonne plus, une dérogation expirée ne protège plus.
 - **Routes fausses en C# et en Python.** Le préfixe d'un `MapGroup`, d'une route conventionnelle MVC, d'un `APIRouter` ou d'un `include_router` était perdu, même posé dans un autre fichier : `/{id}` redevient `/api/orders/{id}`, avec le vrai traitement, son contrôle d'accès, ses appels et ses entités.
 - **Faits faux dans les documents** : scénario et droits identiques pour toutes les routes, accès « authentifié » sur une route anonyme, `GetBasket` compté comme une écriture, relation Entity Framework en lecture seule perdue, cache dit mesuré par une métrique HTTP, durée de vie d'un jeton masquée comme un secret, titre coupé par le masquage (`reset-password : …`).
+
+---
+
+## [0.9.1] — 2026-12-31
+
+Tag posé sur `main` alors que le code annonçait déjà 0.10.0 : le contrôle de version a arrêté la publication de l'image Docker 0.9.1. Le contenu est celui de la section 0.10.0 ci-dessus, sans la sécurité du serveur MCP en HTTP ni le profil `strict-read-only`.
 
 ---
 

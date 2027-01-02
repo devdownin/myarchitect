@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from myarchitec.common.application_story import CHAPTERS, WRITING_RULES, load_story, outdated, record_story
-from myarchitec.common.code_notes import current_notes, load_notes
+from myarchitec.common.code_notes import current_notes, load_notes, without_dismissed
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.llm_usage import record_usage
 from myarchitec.common.pagination import paginate_items
@@ -38,7 +38,7 @@ def story_brief(source_path: str | Path, output_dir: str | Path, *, application:
         amap = map_root(Path(root), label=source_label(source_path), folders=[folder], repositories=repositories_of(source_path))
         name = _pick(amap, application)
         view = application_view(amap, name) if name else {"parts": amap["parts"], "links": amap["links"]}
-        notes, _stale = current_notes(load_notes(folder), read)
+        notes, _stale = current_notes(without_dismissed(load_notes(folder)), read)
         story = load_story(folder, name)
         old = sorted(outdated(story, read)) if story else []
     if name:
@@ -75,7 +75,7 @@ def record_application_story(source_path: str | Path, output_dir: str | Path, ch
         read = source_reader(Path(root))
         amap = map_root(Path(root), label=source_label(source_path), folders=[folder], repositories=repositories_of(source_path))
         name = _pick(amap, application)
-        notes, _stale = current_notes(load_notes(folder), read)
+        notes, _stale = current_notes(without_dismissed(load_notes(folder)), read)
         result = record_story(folder, chapters, read, notes=notes, parts=[p["name"] for p in amap["parts"]],
                               links={(x["source"], x["target"]) for x in amap["links"]}, application=name, author=author)
     record_usage(folder, "story", model=author, accepted=len(result["accepted"]), refused=len(result["refused"]))

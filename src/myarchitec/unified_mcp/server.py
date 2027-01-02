@@ -43,7 +43,7 @@ READ_ONLY_ANNOTATIONS = ToolAnnotations(
 
 
 TOOLSET_GROUPS: dict[str, set[str]] = {
-    "core": {"server_info", "read_source_slice", "search_code"},
+    "core": {"server_info", "read_source_slice", "search_code", "find_callers"},
     # Le parcours courant : ce que citent les compétences, les décisions humaines et la vue Kafka. Le reste s'ajoute par son toolset.
     "essential": {
         "server_info",
@@ -57,10 +57,15 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "data_model_graph",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "get_story_brief",
         "system_landscape",
         "list_application_repositories",
+        "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
+        "diff_architecture_runs",
         "run_static_analysis",
         "run_architecture_rules",
         "bootstrap_audit",
@@ -93,6 +98,8 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "manage_dat_mapping",
         "get_review_queue",
         "review_dat_decision",
+        "get_architecture_choices",
+        "decide_architecture_choice",
         "list_audits",
         "get_audit_summary",
         "get_component_context",
@@ -104,6 +111,7 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "record_code_notes",
         "get_story_brief",
@@ -129,6 +137,8 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "start_mission",
         "next_mission_step",
         "submit_mission_step",
+        "get_architecture_choices",
+        "decide_architecture_choice",
         "upsert_risk",
         "upsert_remediation_action",
         "set_human_review",
@@ -150,11 +160,16 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "get_audit_history",
         "apply_batch_review",
         "system_landscape",
+        "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
+        "diff_architecture_runs",
     },
     "specs": {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "record_code_notes",
         "get_story_brief",
@@ -175,11 +190,16 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "validate_dossier_consistency",
         "build_architecture_graph",
         "apply_batch_review",
+        "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
+        "diff_architecture_runs",
     },
     "dat": {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "get_reading_plan",
         "record_code_notes",
         "get_story_brief",
@@ -190,24 +210,32 @@ TOOLSET_GROUPS: dict[str, set[str]] = {
         "compare_dat",
         "manage_dat_mapping",
         "review_dat_decision",
+        "get_architecture_choices",
+        "decide_architecture_choice",
         "build_architecture_graph",
         "get_component_context",
         "get_documentation_impact",
         "validate_dossier_consistency",
+        "diff_architecture_runs",
     },
     "kafka": {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "kafka_flow_graph",
         "kafka_landscape",
         "import_kafka_crosscheck",
         "system_landscape",
+        "align_polyglot_concepts",
+        "get_ontology_arbitration_brief",
+        "record_ontology_arbitrations",
     },
     "argos": {
         "server_info",
         "read_source_slice",
         "search_code",
+        "find_callers",
         "commit_impact",
         "propose_nfr_candidates",
         "extract_nfr_specs",
@@ -285,14 +313,24 @@ def _unknown_toolsets(toolsets: Sequence[str] | str | None) -> list[str]:
 
 
 def get_unified_server_info(
-    profile: Literal["read-only", "full"],
+    profile: Literal["strict-read-only", "read-only", "full"],
     toolsets: Sequence[str] | str | None = None,
     server: MCPServer | None = None,
 ) -> dict[str, Any]:
     """Retourne les métadonnées du serveur MCP unifié."""
     allow_exec = profile == "full"
     active_ts, allowed = resolve_allowed_tools(toolsets)
-    tools = _unique_tools_list(allowed)
+    if server is not None:
+        tool_mgr = getattr(server, "_tool_manager", None)
+        tools_dict = getattr(tool_mgr, "_tools", None)
+        tools = sorted(tools_dict.keys()) if isinstance(tools_dict, dict) else _unique_tools_list(allowed)
+    else:
+        tools = _unique_tools_list(allowed)
+    permission_mode = (
+        "unified_full"
+        if allow_exec
+        else ("unified_strict_read_only" if profile == "strict-read-only" else "unified_read_only")
+    )
     return {
         "name": "myarchitec-mcp",
         "version": __version__,
@@ -301,7 +339,7 @@ def get_unified_server_info(
         "active_toolsets": active_ts,
         "available_toolsets": sorted(TOOLSET_GROUPS.keys()),
         "unknown_toolsets": _unknown_toolsets(toolsets),
-        "permission_mode": "unified_full" if allow_exec else "unified_read_only",
+        "permission_mode": permission_mode,
         "tools_count": len(tools),
         "implemented_tools": tools,
         "planned_tools": [],
@@ -312,7 +350,7 @@ def get_unified_server_info(
 
 
 def create_unified_server(
-    profile: Literal["read-only", "full"] = "read-only",
+    profile: Literal["strict-read-only", "read-only", "full"] = "read-only",
     toolsets: Sequence[str] | str | None = None,
 ) -> MCPServer:
     """Construit le serveur MCP unifié selon le profil de sécurité et les toolsets demandés."""
@@ -339,12 +377,18 @@ def create_unified_server(
     register_exec_tools(server, allow_exec=allow_exec, include_server_info=False)
     register_report_tools(server, allow_exec=allow_exec, include_server_info=False)
 
-    if allowed is not None:
-        tool_mgr = getattr(server, "_tool_manager", None)
-        tools_dict = getattr(tool_mgr, "_tools", None)
-        if isinstance(tools_dict, dict):
+    tool_mgr = getattr(server, "_tool_manager", None)
+    tools_dict = getattr(tool_mgr, "_tools", None)
+    if isinstance(tools_dict, dict):
+        if allowed is not None:
             for name in list(tools_dict.keys()):
                 if name not in allowed:
+                    del tools_dict[name]
+        if profile == "strict-read-only":
+            for name, tool_obj in list(tools_dict.items()):
+                ann = getattr(tool_obj, "annotations", None)
+                is_ro = getattr(ann, "read_only_hint", getattr(ann, "readOnlyHint", False))
+                if is_ro is not True:
                     del tools_dict[name]
 
     _slim_schemas(server)
@@ -360,9 +404,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Serveur MCP unifié Argos Architect")
     parser.add_argument(
         "--profile",
-        choices=["read-only", "full"],
+        choices=["strict-read-only", "read-only", "full"],
         default="read-only",
-        help="Profil d'autorisation : read-only (défaut) ou full (active --allow-exec).",
+        help="Profil d'autorisation : strict-read-only (zéro écriture), read-only (défaut, sans exécution externe) ou full (active --allow-exec).",
     )
     parser.add_argument(
         "--allow-exec",
@@ -377,7 +421,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     add_transport_args(parser)
     args = parser.parse_args(argv)
-    profile: Literal["read-only", "full"] = "full" if args.allow_exec else args.profile
+    profile: Literal["strict-read-only", "read-only", "full"] = "full" if args.allow_exec else args.profile
     server = create_unified_server(profile=profile, toolsets=args.toolsets)
     run_mcp_server(server, args)
 

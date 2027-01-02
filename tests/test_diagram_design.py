@@ -53,7 +53,7 @@ def test_deux_manifestes_dans_un_dossier_font_un_seul_module(tmp_path: Path) -> 
     (repo / "build.gradle").write_text("dependencies { runtimeOnly 'com.mysql:mysql-connector-j' }\n", encoding="utf-8")
     build_architecture_map(repo, output_dir=tmp_path / "out", render_png=True)
     svg = (tmp_path / "out/evidence/diagrams/containers.svg").read_text(encoding="utf-8")
-    assert re.findall(r'class="node" data-a="([^"]+)"', svg) == ["spring-pet", "MySQL"]
+    assert re.findall(r'data-component-name="([^"]+)"', svg) == ["pet", "MySQL"]
 
 
 def test_une_base_sans_module_identifie_reste_sans_lien(tmp_path: Path) -> None:
@@ -101,7 +101,7 @@ def test_c4_ne_perd_ni_nom_ni_lien() -> None:
 def test_couleur_par_role_et_mode_sombre() -> None:
     specs = build_c4_diagrams(component_id="x", component_name="X", system_name=None, identity_declared=True,
                               containers=[{"name": "x", "status": "DECLARED", "datastores": ["MySQL"]}], datastores=["MySQL"], brokers=["Kafka"],
-                              external_systems=[], has_oidc_or_ingress=False, modules_for_components=[])
+                              external_systems=[], modules_for_components=[])
     svg = render_c4_svg(next(d for d in specs if d.level == "container"))
     colors = set(re.findall(r'(?:fill|stroke)="([^"]+)"', svg)) - {"none"}
     # Toute couleur passe par une variable : le mode sombre peut la changer.

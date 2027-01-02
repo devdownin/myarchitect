@@ -6,7 +6,7 @@ Tout vient des JSON déjà écrits dans le dossier : rien n'est recalculé, rien
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import date
 import json
 from pathlib import Path
@@ -15,13 +15,17 @@ from typing import Any
 
 from myarchitec import __version__
 from myarchitec.common.answers import ANSWERS_FILENAME, TOPIC_REQUIREMENTS, TOPICS, AnswerBook, write_answers_template
+from myarchitec.common.architecture_judgment import PATCHES_DIR, Judgment, Option, load_judgment, patch_name
+from myarchitec.common.code_notes import CodeNote, dismissed, folder_notes
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.governance import CAT_GO, CAT_GO_WITH_RESERVES, CAT_NO_GO, CAT_UNDETERMINED, compute_cat_verdict, format_score
+from myarchitec.common.governance import CAT_GO, CAT_GO_WITH_RESERVES, CAT_NO_GO, CAT_UNDETERMINED, compute_cat_verdict, format_score, is_unconfirmed_hint
 from myarchitec.common.project import current_project
-from myarchitec.common.redaction import contains_unredacted_secret
+from myarchitec.common.redaction import contains_unredacted_secret, html_secret_error
 
+from .portal_theme import refresh_portal_navs
 from .pre_evaluation import _is_secondary
 from .remediation_guide import EXAMPLE, GENERIC_FIX
+from .synthesis_page import render_synthesis_html, unexamined
 from .whats_new import compare_dossiers, dossier_facts, render_whats_new, synthesis_line, update_state
 
 _BY_DOMAIN = {
@@ -31,6 +35,11 @@ _BY_DOMAIN = {
 }
 _RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 _SEVERITY = {"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible", "info": "info"}
+MAX_PROBLEMS = 5
+_FIX_ROOM = 190
+SYNTHESIS_JSON = "work/synthese.json"
+# Rang (gravité, doute, -occurrences), sujet, puis ce qui s'affiche.
+Row = tuple[tuple[int, int, int, int], str, dict[str, str]]
 _GENERIC = GENERIC_FIX.split(" ;")[0]
 
 
@@ -133,52 +142,121 @@ def _ref(path: str, line: Any = None) -> str:
     return f"`{path}{f':{line}' if line else ''}`"
 
 
-def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], limit: int = 3) -> tuple[list[dict[str, str]], int]:
-    """Risques les plus graves, sur des sujets différents, et le nombre total de risques élevés ou critiques."""
-    rows: list[tuple[tuple[int, int, int], str, dict[str, str]]] = []
+def _option(option: Option) -> str:
+    return _short(f"{option.name.rstrip('.')} : {option.change}", _FIX_ROOM)
+
+
+def _proposed_fix(note: CodeNote, judgment: Judgment, stale: Collection[str]) -> tuple[str, str]:
+    """Ce qui est proposé pour un risque lu par l'IA : le patch d'abord, sinon l'option conseillée. Rien n'est inventé s'il n'y a rien."""
+    choice = next((c for c in judgment.choices if note.id in c.addresses and c.id not in stale and not (c.verdict and not c.verdict.option)), None)
+    decided = choice.options[choice.verdict.option - 1] if choice and choice.verdict else None
+    # Une personne a tranché : son choix passe avant tout ce que l'IA conseille.
+    if choice and decided:
+        return f"{_option(decided)} Décidé par {choice.verdict.by}." if choice.verdict else "", ""
+    fix = next((f for f in judgment.fixes if f.id == note.id and f.id not in stale and not (f.verdict and not f.verdict.option)), None)
+    if fix:
+        return _short(fix.summary, _FIX_ROOM), f"{PATCHES_DIR}/{patch_name(fix)}"
+    if choice:
+        return f"{_option(choice.options[choice.recommended - 1])} Conseillé, à trancher (`{choice.id}`).", ""
+    return "Aucun correctif rédigé pour l'instant : corriger la cause aux lignes citées.", ""
+
+
+def _noted_risks(notes: Sequence[CodeNote], judgment: Judgment, stale: Collection[str]) -> list[Row]:
+    """Risques lus dans le code par l'IA. Leur gravité n'est pas notée : seule une personne la donne."""
+    said = {"stands": "trouvé par l'IA, contre-vérifié", "unsure": "trouvé par l'IA, contesté", "": "trouvé par l'IA, non contre-vérifié"}
+    rows: list[Row] = []
+    for n in notes:
+        if n.kind != "risk" or n.review == "rejected" or dismissed(n):
+            continue
+        kept = n.review == "validated"
+        solid = kept or n.challenge == "stands" and n.certainty != "hypothesis"
+        action, patch = _proposed_fix(n, judgment, stale)
+        rows.append(((1 if solid else 2, 0 if solid or n.challenge == "stands" else 1, 1, 0), n.id, {
+            "title": n.subject, "severity": "", "severity_label": "gravité à fixer", "evidence": f"`{n.evidence[0]}`", "action": action, "patch": patch,
+            "source": (f"trouvé par l'IA, validé par {n.reviewer}" if kept else said.get(n.challenge, said[""])) + (", hypothèse" if n.certainty == "hypothesis" and not kept else ""),
+            "why": n.postconditions or n.statement}))
+    return rows
+
+
+# À gravité et preuve égales : ce qui touche à l'architecture ou à la sécurité, puis le reste, puis le style du code et la chaîne de livraison.
+_FIRST_THEMES = frozenset({"secrets", "intrusion", "rgpd", "cascade", "messages", "contrats", "donnees"})
+_LAST_THEMES = frozenset({"evolution"})
+
+
+def _weight(theme: str, proofs: Sequence[dict[str, Any]]) -> int:
+    if theme in _LAST_THEMES or all(p["path"].startswith((".github/", ".gitlab", "scripts/", "build/")) for p in proofs):
+        return 2
+    return int(theme not in _FIRST_THEMES)
+
+
+def top_risks(audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], limit: int = MAX_PROBLEMS, *, notes: Sequence[CodeNote] = (),
+              judgment: Judgment | None = None, stale: Collection[str] = ()) -> tuple[list[dict[str, str]], int]:
+    """Problèmes les plus graves, sur des sujets différents, et le nombre total de constats élevés ou critiques.
+
+    À gravité égale, ce qui a été vérifié dans le code passe avant un indice de règle automatique. Un risque lu par l'IA et
+    contre-vérifié se place avec les constats élevés, sans recevoir de gravité.
+    """
+    rows = _noted_risks(notes, judgment or Judgment(), stale)
     # Ce qui motive un NO-GO passe avant le reste.
     blocking = {i for e in compute_cat_verdict(audit.get("compliance_matrix") or []).non_compliant for i in e.get("finding_ids") or []}
     today = date.today().isoformat()
+    register = {i: r["risk_id"] for r in audit.get("risks") or [] for i in r.get("related_findings") or []}
     for f in audit.get("findings") or []:
         review = f.get("human_review") or {}
         if review.get("status") == "contested" or review.get("status") == "waived" and (review.get("waiver_expires_at") or "9999") >= today:
             continue
         proof = f["proofs"][0]
+        auto = f.get("origin") == "deterministic"
         # Toutes les occurrences sont dans la documentation, les tests ou des exemples : rarement un risque réel.
-        aside = f.get("origin") == "deterministic" and (f.get("occurrences") or 1) <= len(f["proofs"]) and all(_is_secondary(p["path"]) for p in f["proofs"])
-        pending = f.get("origin") == "deterministic" and review.get("status") != "validated"
+        aside = auto and (f.get("occurrences") or 1) <= len(f["proofs"]) and all(_is_secondary(p["path"]) for p in f["proofs"])
         read = f.get("examination") or {}
         action = f["recommendation"]
         if action.startswith(_GENERIC):
             action = "Confirmer, puis corriger ou accorder une dérogation."
-        action = action.split(EXAMPLE)[0]
+        action = _short(action.split(EXAMPLE)[0], _FIX_ROOM)
         if read.get("verdict") == "confirmed":
-            action = read["fix"]
+            action = _short(read["fix"], _FIX_ROOM)
         elif read:
             action = f"Trancher : la relecture par un LLM {'écarte' if read['verdict'] == 'refuted' else 'nuance'} ce constat."
-        rows.append(((-1 if f["finding_id"] in blocking else _RANK[f["severity"]] + 2 * aside, int(f.get("confidence") == "low"), -(f.get("occurrences") or 1)), f["domain"], {
-            "title": f["title"].removeprefix("[Indice automatique] ") + (" (à confirmer)" if pending and f.get("confidence") == "low" and not read else ""),
-            "severity": f["severity"], "evidence": _ref(proof["path"], proof.get("start_line")), "action": action}))
+        source = "règle automatique" if auto else "scanner" if f.get("origin") == "tool" else "constat d'audit"
+        if review.get("status") == "validated":
+            source += ", validé par une personne"
+        elif read:
+            source += {"confirmed": ", confirmé par l'IA", "refuted": ", écarté par l'IA"}.get(read["verdict"], ", nuancé par l'IA")
+        elif auto:
+            source += ", à confirmer"
+        # Vérifié, puis indice, puis indice faible, puis écarté par la relecture.
+        doubt = 0 if review.get("status") == "validated" or read.get("verdict") == "confirmed" or not (auto or read) else 3 if read.get("verdict") == "refuted" else 2 if f.get("confidence") == "low" else 1
+        times = f.get("occurrences") or 1
+        risk_id = register.get(f["finding_id"], "")
+        weight = _weight(risk_id.removeprefix("R-").lower(), f["proofs"])
+        source += f", risque {risk_id}" if risk_id else ""
+        rows.append(((-1 if f["finding_id"] in blocking else _RANK[f["severity"]] + 2 * aside, doubt, weight, -times), risk_id or f["domain"], {
+            "title": f["title"].removeprefix("[Indice automatique] ") + (f" ({times} endroits)" if times > 1 else ""),
+            "severity": f["severity"], "severity_label": _SEVERITY[f["severity"]], "source": source, "evidence": _ref(proof["path"], proof.get("start_line")),
+            "why": read.get("scenario") or read.get("why") or f.get("impact") or "", "action": action, "patch": "", "risk_id": risk_id}))
     high = [m for m in (daa.get("data_model") or {}).get("mismatches") or [] if m["severity"] == "high"]
     if high:
-        rows.append(((1, 0, -len(high)), "schema", {
-            "title": f"{len(high)} écart{'s' if len(high) > 1 else ''} entre le code et le schéma. {high[0]['detail']}", "severity": "high",
+        rows.append(((1, 0, 0, -len(high)), "schema", {
+            "title": f"{len(high)} écart{'s' if len(high) > 1 else ''} entre le code et le schéma", "severity": "high", "severity_label": _SEVERITY["high"],
+            "source": "comparaison du code et du schéma", "why": high[0]["detail"],
             "evidence": f"`{high[0].get('code_evidence') or high[0].get('schema_evidence') or '–'}`",
-            "action": "Ajouter la migration manquante, ou corriger le modèle."}))
+            "action": "Ajouter la migration manquante, ou corriger le modèle.", "patch": ""}))
     for x in (dat.get("runtime") or {}).get("findings") or []:
         if x.get("severity") == "high":
             ev = (x.get("evidence") or ["–"])[0]
-            rows.append(((1, 0, -1), f"runtime:{x['title']}", {
-                "title": f"{x['title']} : {x['detail']}", "severity": "high",
-                "evidence": f"`{ev}`", "action": x["advice"]}))
+            rows.append(((1, 0, 0, -1), f"runtime:{x['title']}", {
+                "title": x["title"], "severity": "high", "severity_label": _SEVERITY["high"], "source": "lecture du déploiement", "why": x["detail"],
+                "evidence": f"`{ev}`", "action": _short(x["advice"], _FIX_ROOM), "patch": ""}))
     rows.sort(key=lambda r: r[0])
-    chosen: list[tuple[tuple[int, int, int], str, dict[str, str]]] = []
-    for fresh in (True, False):  # d'abord un risque par sujet, puis les suivants
-        for r in rows:
-            if len(chosen) < limit and r not in chosen and (not fresh or r[1] not in {c[1] for c in chosen}) and r[0][0] <= 2:
-                chosen.append(r)
+    chosen: list[Row] = []
+    for rank in range(-1, 3):  # le plus grave d'abord ; à gravité égale, un problème par sujet, puis les suivants
+        for fresh in (True, False):
+            for r in rows:
+                if len(chosen) < limit and r[0][0] == rank and r not in chosen and (not fresh or r[1] not in {c[1] for c in chosen}):
+                    chosen.append(r)
     chosen.sort(key=lambda r: r[0])
-    return [r[2] for r in chosen], sum(r[0][0] <= 1 for r in rows)
+    return [r[2] for r in chosen], sum(r[0][0] <= 1 and bool(r[2]["severity"]) for r in rows)
 
 
 def _ids(entries: Sequence[dict[str, Any]], most: int = 5) -> str:
@@ -188,58 +266,64 @@ def _ids(entries: Sequence[dict[str, Any]], most: int = 5) -> str:
 
 def _short(text: str, limit: int) -> str:
     text = re.sub(r"\s+", " ", text).strip()
-    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+    if len(text) <= limit:
+        return text
+    # Une phrase entière vaut mieux qu'une phrase coupée, tant qu'il reste de quoi comprendre.
+    whole = re.match(rf"(.{{{limit // 3},{limit - 1}}}[.!?])\s", text)
+    return whole[1] if whole else text[:limit].rsplit(" ", 1)[0] + "…"
 
 
 def _sum(n: int, one: str, many: str) -> str:
     return f"{n} {one if n < 2 else many}"
 
 
-def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], found: dict[str, list[dict[str, Any]]],
-                     news: str = "") -> str:
-    """Une page : ce que fait l'application, où elle en est, trois risques, les décisions attendues."""
+def build_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], dat: dict[str, Any], found: dict[str, list[dict[str, Any]]],
+                    news: str = "", *, folder: Path | None = None) -> dict[str, Any]:
+    """Une page : où en est l'audit, cinq problèmes avec preuve et correctif, ce qui n'a pas été examiné, les décisions attendues."""
     meta, src = audit.get("metadata") or {}, daa.get("source") or {}
     commit, branch = str(meta.get("commit") or src.get("commit") or ""), meta.get("branch") or src.get("branch")
-    out = [f"# Synthèse : {project}", "", "_" + ", ".join(x for x in (f"{date.today().isoformat()}", f"branche {branch}" if branch else "",
-                                                                       f"commit {commit[:8]}" if commit else "") if x) + "_", ""]
-    out += [news, ""] if news else []
+    ctx = current_project()
+    notes = ctx.code_notes if ctx else folder_notes(folder) if folder else []
+    judgment = ctx.judgment if ctx else load_judgment(folder) if folder else Judgment()
+    application: list[str] = []
     said = next((a for a in daa.get("answers") or [] if a["topic"] == "application.objet"), None)
     purpose = daa.get("purpose")
-    if daa:
-        out += ["## L'application", ""]
     if said:
-        out += [f"{_short(said['answer'], 420)} ({said['author']}, {said['date']})", ""]
+        application.append(f"{_short(said['answer'], 300)} ({said['author']}, {said['date']})")
     elif told := (daa.get("story") or {}).get("essentiel"):
         by = "validé par une personne" if daa["story"].get("reviewer") else "à valider"
-        out += [f"{told[0]['text']} (rédigé par un LLM à partir du code, {by}, `{told[0]['evidence'][0]}`)", ""]
+        application.append(f"{_short(told[0]['text'], 300)} (rédigé par un LLM à partir du code, {by}, `{told[0]['evidence'][0]}`)")
     elif read := next((n for n in daa.get("code_notes") or [] if n["kind"] == "purpose"), None):
-        out += [f"{_short(read['statement'], 420)} (lecture du code par un LLM{'' if read['review'] == 'validated' else ', à valider'}, `{read['evidence'][0]}`)", ""]
+        application.append(f"{_short(read['statement'], 300)} (lecture du code par un LLM{'' if read['review'] == 'validated' else ', à valider'}, `{read['evidence'][0]}`)")
     elif purpose:
-        out += [f"« {_short(purpose['text'], 420)} » (`{purpose['evidence']}`)", ""]
+        application.append(f"« {_short(purpose['text'], 300)} » (`{purpose['evidence']}`)")
     elif daa:
-        out += ["Le dépôt ne dit pas à quoi elle sert : c'est la première question à poser.", ""]
+        application.append("Le dépôt ne dit pas à quoi elle sert : c'est la première question à poser.")
     if daa:
         s, i = daa["data_model"]["summary"], daa["interfaces"]
         size = [_sum(n, a, b) for n, a, b in ((daa["components"]["total"], "composant", "composants"), (len(i["endpoints"]), "point d'entrée", "points d'entrée"),
                                               (s["entities"], "entité", "entités"), (len(i["messages"]), "échange de messages", "échanges de messages")) if n]
         names = [d["name"] for d in daa["domains"]]
-        out += [", ".join(size) + "." + (f" Principaux domaines : {', '.join(names[:5])}" + (f", et {len(names) - 5} autres." if len(names) > 5 else ".")
-                                         if names else ""), ""]
+        application.append(", ".join(size) + "." + (f" Principaux domaines : {', '.join(names[:5])}" + (f", et {len(names) - 5} autres." if len(names) > 5 else ".")
+                                         if names else ""))
     decisions: list[str] = []
+    verdict: list[str] = []
     if audit:
         cat = compute_cat_verdict(audit.get("compliance_matrix") or [])
         stats = audit["summary"]["compliance_stats"]
         score, label = format_score(audit["summary"])
-        out += ["## Où en est l'audit", "",
-                *([f"**{cat.verdict}** : sur {_sum(len(cat.entries), 'exigence bloquante', 'exigences bloquantes')}, "
-                   + (", ".join(t for n, t in ((len(cat.non_compliant), _sum(len(cat.non_compliant), "non conforme", "non conformes")),
-                                               (len(cat.partial), _sum(len(cat.partial), "en partie satisfaite", "en partie satisfaites")),
-                                               (len(cat.not_verifiable), f"{len(cat.not_verifiable)} sans preuve"),
-                                               (len(cat.waived), f"{len(cat.waived)} sous dérogation" + (f" (dont {len(cat.undated)} sans date de fin)" if cat.undated else "")),
-                                               (len(cat.unconfirmed), _sum(len(cat.unconfirmed), "conforme d'après l'outil, à confirmer", "conformes d'après l'outil, à confirmer"))) if n) or "toutes satisfaites") + "."]
-                  if cat.entries else []),
-                f"{stats['evaluable']} exigences évaluées sur {stats['total'] - stats['not_applicable']}. "
-                + (f"Score : {score}." if score != "N/S" else f"{label} : aucun score n'est publié."), ""]
+        if cat.entries:
+            hints = sum(map(is_unconfirmed_hint, cat.partial))
+            states = ((len(cat.non_compliant), _sum(len(cat.non_compliant), "non conforme", "non conformes")),
+                      (hints, f"{hints} avec un indice à vérifier"),
+                      (len(cat.partial) - hints, _sum(len(cat.partial) - hints, "en partie satisfaite", "en partie satisfaites")),
+                      (len(cat.not_verifiable), f"{len(cat.not_verifiable)} sans preuve"),
+                      (len(cat.waived), f"{len(cat.waived)} sous dérogation" + (f" (dont {len(cat.undated)} sans date de fin)" if cat.undated else "")),
+                      (len(cat.unconfirmed), _sum(len(cat.unconfirmed), "conforme d'après l'outil, à confirmer", "conformes d'après l'outil, à confirmer")))
+            verdict.append(f"**{cat.verdict}** : sur {_sum(len(cat.entries), 'exigence bloquante', 'exigences bloquantes')}, "
+                           + (", ".join(t for n, t in states if n) or "toutes satisfaites") + ".")
+        verdict.append(f"{stats['evaluable']} exigences évaluées sur {stats['total'] - stats['not_applicable']}. "
+                       + (f"Score : {score}." if score != "N/S" else f"{label} : aucun score n'est publié."))
         if cat.verdict == CAT_NO_GO:
             decisions.append(f"**Corriger ou déroger** : {_sum(len(cat.non_compliant), 'exigence bloquante non conforme', 'exigences bloquantes non conformes')} ({_ids(cat.non_compliant)}).")
         elif cat.verdict == CAT_UNDETERMINED:
@@ -256,38 +340,62 @@ def render_synthesis(project: str, audit: dict[str, Any], daa: dict[str, Any], d
             decisions.append(f"**Dater** {_sum(len(cat.undated), 'dérogation', 'dérogations')} sans fin ({_ids(cat.undated)}).")
         if cat.expired:
             decisions.append(f"**Renouveler ou lever** {_sum(len(cat.expired), 'dérogation expirée', 'dérogations expirées')} ({_ids(cat.expired)}).")
-    risks, total = top_risks(audit, daa, dat)
-    if risks:
-        title = {1: "Le risque à traiter", 2: "Les deux risques à traiter", 3: "Les trois risques à traiter"}[len(risks)]
-        out += [f"## {title}", "", *_table(["Risque", "Gravité", "Preuve", "Action"],
-                [[_short(r["title"], 190), _SEVERITY[r["severity"]], r["evidence"], _short(r["action"], 110)] for r in risks])]
-        if total > 1:
-            decisions.append(f"**Dater la correction** des {total} risques élevés ou critiques, ou accorder une dérogation.")
-        elif total == 1:
-            decisions.append("**Dater la correction** du risque élevé, ou accorder une dérogation.")
-    else:
-        out += ["## Risques", "", "Aucun risque critique, élevé ou moyen n'a été relevé dans le code.", ""]
+    risks, total = top_risks(audit, daa, dat, notes=notes, judgment=judgment, stale=ctx.judgment_stale if ctx else ())
+    if total > 1:
+        decisions.append(f"**Dater la correction** des {total} constats élevés ou critiques, ou accorder une dérogation.")
+    elif total == 1:
+        decisions.append("**Dater la correction** du constat élevé, ou accorder une dérogation.")
+    if open_choices := [c for c in judgment.choices if not c.verdict]:
+        decisions.append(f"**Trancher {_sum(len(open_choices), 'choix', 'choix')} d'architecture** ({', '.join(f'`{c.id}`' for c in open_choices)}) avec `myarchitec decide`. Options dans le DAT, chapitre 9.")
     if unneeded := [r for r in found["requirements"] if r.get("not_applicable")]:
         decisions.append(f"**Confirmer** que {_sum(len(unneeded), 'exigence est', 'exigences sont')} sans objet ({', '.join(r['topic'] for r in unneeded[:5])}"
                          + (f" et {_sum(len(unneeded) - 5, 'autre', 'autres')}" if len(unneeded) > 5 else "") + "), comme le propose la relecture par un LLM.")
     if found["questions"]:
         who = ", ".join(f"{w} ({len(r)})" for w, r in _by_recipient(found["questions"])[:4])
         decisions.append(f"**Répondre à {_sum(len(found['questions']), 'question ouverte', 'questions ouvertes')}** : {who}. Liste dans `questions.md`.")
-    if decisions:
-        out += ["## Décisions attendues", "", *(f"{n}. {d}" for n, d in enumerate(decisions, 1)), ""]
+    return {
+        "project": project, "subtitle": ", ".join(x for x in (date.today().isoformat(), f"branche {branch}" if branch else "", f"commit {commit[:8]}" if commit else "") if x),
+        "news": news, "application": [x for x in application if x], "verdict": verdict, "decisions": decisions,
+        "problems": [{**r, "title": _short(r["title"], 140), "why": _short(r["why"], 190), "action": r["action"],
+                      "patch": r["patch"] if folder and r["patch"] and (folder / r["patch"]).is_file() else ""} for r in risks],
+        "problems_title": "Le problème à traiter" if len(risks) == 1 else f"Les {len(risks)} problèmes à traiter" if risks else "Problèmes",
+        "no_problem": "Aucun problème critique, élevé ou moyen n'a été relevé dans le code." if audit else
+        "Aucun problème élevé dans le schéma de données ni dans le déploiement. Le reste n'a pas été audité.",
+        "unexamined": unexamined(folder, audit, daa, examined=bool(notes), stale=len(ctx.stale_notes) if ctx else 0,
+                                 unchallenged=sum(n.kind == "risk" and n.review == "pending" and not n.challenge for n in notes)),
+    }
+
+
+def _brief_path(evidence: str) -> str:
+    """``src/…/Fichier.java:12`` : dans le Word, un chemin Java entier ferait déborder la synthèse sur une seconde page."""
+    parts = evidence.strip("`").split("/")
+    return f"`{parts[0]}/…/{parts[-1]}`" if len(parts) > 3 else evidence
+
+
+def render_synthesis(data: dict[str, Any], *, brief: bool = False) -> str:
+    """La synthèse en Markdown. ``brief`` : la version dont vient le Word, qui tient sur une page A4."""
+    def section(title: str, rows: Sequence[str], numbered: bool = False) -> list[str]:
+        return [f"## {title}", "", *(f"{n}. {x}" if numbered else f"- {x}" for n, x in enumerate(rows, 1)), ""] if rows else []
+
+    out = [f"# Synthèse : {data['project']}", "", f"_{data['subtitle']}_", ""]
+    for x in (data["news"], *([" ".join(data["verdict"])] if brief else data["verdict"])):
+        out += [x, ""] if x else []
+    out += [f"## {data['problems_title']}", ""]
+    out += _table(["Problème", "Preuve", "Correctif proposé"], [
+        [f"**{p['title']}** ({p['severity_label']} ; {p['source']}). {p['why']}", _brief_path(p["evidence"]) if brief else p["evidence"], p["action"] + (f" Patch à relire : `{p['patch']}`." if p["patch"] else "")]
+        for p in data["problems"]]) if data["problems"] else [data["no_problem"], ""]
+    out += section("Ce qui n'a pas été examiné", data["unexamined"]) + section("Décisions attendues", data["decisions"], numbered=True)
+    if data["application"]:
+        out += ["## L'application", "", *(x for line in data["application"][:1 if brief else None] for x in (line, ""))]
     return "\n".join(out).rstrip() + "\n"
 
 
-def _linked(md: str) -> str:
-    project = current_project()
-    if project is None or project.linker is None:
-        return md
-    linker = project.linker
-    return re.sub(r"(?<!\[)`([^`\n]+)`", lambda m: f"[{m[0]}]({u})" if m[1] != ANSWERS_FILENAME and (u := linker.url(m[1])) else m[0], md)
+def _linked(md: str, url: Callable[[str], str | None]) -> str:
+    return re.sub(r"(?<!\[)`([^`\n]+)`", lambda m: f"[{m[0]}]({u})" if m[1] != ANSWERS_FILENAME and (u := url(m[1])) else m[0], md)
 
 
-def write_front_docx(md: str, path: Path, project: str) -> str:
-    """Version Word de ces documents courts : sans page de garde ni sommaire."""
+def write_front_docx(md: str, path: Path, project: str, *, compact: bool = False) -> str:
+    """Version Word de ces documents courts : sans page de garde ni sommaire. ``compact`` : marges et texte resserrés, pour une seule page."""
     from docx import Document
     from docx.shared import Cm, Pt
 
@@ -303,13 +411,15 @@ def write_front_docx(md: str, path: Path, project: str) -> str:
             doc.element.body.remove(el)
     section = doc.sections[0]
     ensure_a4_section(section)
-    section.top_margin, section.bottom_margin = Cm(1.7), Cm(1.5)
+    section.top_margin, section.bottom_margin = Cm(1.3 if compact else 1.7), Cm(1.2 if compact else 1.5)
+    if compact:
+        section.left_margin = section.right_margin = Cm(1.7)
     set_header_text(section, f"Argos Architect — {project}")
     first = True
     for kind, body in parse_blocks(md):
         if kind == "table":
             head, rows = body
-            fixed = {("Risque", "Gravité", "Preuve", "Action"): [6.2, 1.8, 4.8, 4.0], ("Identifiant", "Exigence", "Bloquante"): [2.8, 11.8, 2.2],
+            fixed = {("Problème", "Preuve", "Correctif proposé"): [7.6, 3.7, 6.3], ("Identifiant", "Exigence", "Bloquante"): [2.8, 11.8, 2.2],
                      ("Exigence", "Avant", "Maintenant"): [10.8, 3.0, 3.0], ("Constat", "Gravité", "Preuve"): [9.0, 1.8, 6.0],
                      ("Constat", "Gravité"): [15.0, 1.8], ("Constat", "Décision"): [13.6, 3.2],
                      ("Table", "Changement", "Détail", "Preuve"): [3.4, 2.7, 6.2, 4.5], ("Charge", "Changement", "Détail", "Preuve"): [3.4, 2.7, 6.2, 4.5],
@@ -321,44 +431,89 @@ def write_front_docx(md: str, path: Path, project: str) -> str:
             continue
         if kind[0] == "h" and kind[1:].isdigit():
             p = doc.add_heading(re.sub(r"[`*]", "", body), level=max(1, int(kind[1:])) if kind != "h0" else 1)
-            p.paragraph_format.space_before = Pt(0 if first else 8)
+            p.paragraph_format.space_before = Pt(0 if first else 5 if compact else 8)
             p.paragraph_format.space_after = Pt(3)
             first = False
             continue
         bullet = kind == "bullet" or bool(re.match(r"\d+\. ", body))
         p = doc.add_paragraph(style="List Bullet") if kind == "bullet" else doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(3 if bullet else 5)
+        p.paragraph_format.space_after = Pt((1 if compact else 3) if bullet else 3 if compact else 5)
         italic = body.startswith("_") and body.endswith("_")
-        add_rich_runs(p, body.strip("_") if italic else body, font_size=8.8 if italic else 10)
+        add_rich_runs(p, body.strip("_") if italic else body, font_size=8.8 if italic else 9 if compact else 10)
     saved, _warning = safe_save_docx(doc, path)
     verify_docx_no_secrets(saved, label="de synthèse")
     return str(saved)
 
 
-def write_dossier_front(output_dir: Path, project: str | None = None) -> dict[str, str]:
-    """Écrit ``synthese.md``, ``quoi-de-neuf.md``, ``questions.md``, leurs versions Word et le fichier de réponses à compléter."""
-    out = Path(output_dir)
+def _load(out: Path, project: str | None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]:
     audit = _read(out / "audit-results.json")
     daa = _read(out / "daa" / "daa-knowledge.json", out / "daa-knowledge.json")
     dat = _read(out / "dat" / "dat-knowledge.json", out / "dat-knowledge.json")
+    return audit, daa, dat, project or (audit.get("metadata") or {}).get("project") or daa.get("project_name") or dat.get("component_name") or out.name
+
+
+def _guard(text: str, name: str) -> None:
+    if contains_unredacted_secret(text):
+        raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, f"Secret détecté dans {name}.")
+
+
+def write_synthesis(output_dir: str | Path, project: str | None = None, *, news: str = "", url: Callable[[str], str | None] | None = None) -> dict[str, str]:
+    """La synthèse d'une page, en HTML pour un téléphone, en Word et en Markdown. ``{}`` si le dossier ne contient aucune analyse."""
+    out = Path(output_dir)
+    audit, daa, dat, name = _load(out, project)
     if not (audit or daa or dat):
         return {}
-    name = project or (audit.get("metadata") or {}).get("project") or daa.get("project_name") or dat.get("component_name") or out.name
+    ctx = current_project()
+    url = url or (ctx.linker.url if ctx and ctx.linker else lambda _ref: None)
+    data = build_synthesis(name, audit, daa, dat, collect_questions(audit, daa, dat), news, folder=out)
+    md = render_synthesis(data)
+    _guard(md, "synthese.md")
+    page = render_synthesis_html(data, url, out / "synthese.html")
+    if leak := html_secret_error(page, "synthese.html"):
+        raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, leak)
+    (out / "work").mkdir(parents=True, exist_ok=True)
+    (out / SYNTHESIS_JSON).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (out / "synthese.html").write_text(page, encoding="utf-8")
+    (out / "synthese.md").write_text(_linked(md, url), encoding="utf-8")
+    refresh_portal_navs(out)
+    return {"synthesis_html": str(out / "synthese.html"), "synthesis_md": str(out / "synthese.md"),
+            "synthesis_docx": write_front_docx(render_synthesis(data, brief=True), out / "synthese.docx", name, compact=True)}
+
+
+def synthesis_lines(output_dir: str | Path) -> list[str]:
+    """La synthèse en quelques lignes, pour la fin d'une commande : les problèmes, ce qui manque, où lire la suite."""
+    data = _read(Path(output_dir) / SYNTHESIS_JSON)
+    if not data:
+        return []
+    plain = [re.sub(r"\*\*", "", x) for x in data["unexamined"]]
+    lines = ["", f"{data['problems_title']} :" if data["problems"] else data["no_problem"]]
+    for n, p in enumerate(data["problems"], 1):
+        lines += [f"  {n}. {p['title']} [{p['severity_label']}, {p['source']}]", f"     Preuve : {p['evidence'].strip('`')}", f"     Correctif : {p['action']}" + (f" Patch : {p['patch']}" if p["patch"] else "")]
+    if plain:
+        lines += ["Ce qui n'a pas été examiné :", *(f"  - {x}" for x in plain)]
+    return [*lines, "", f"À lire d'abord : {Path(output_dir) / 'synthese.html'}"]
+
+
+def write_dossier_front(output_dir: Path, project: str | None = None) -> dict[str, str]:
+    """Écrit la synthèse, ``quoi-de-neuf.md``, ``questions.md``, leurs versions Word et le fichier de réponses à compléter."""
+    out = Path(output_dir)
+    audit, daa, dat, name = _load(out, project)
+    if not (audit or daa or dat):
+        return {}
     ctx = current_project()
     found = collect_questions(audit, daa, dat)
-    files: dict[str, str] = {}
     previous = update_state(out, audit, daa, dat)
     diff = compare_dossiers(previous, dossier_facts(audit, daa, dat, __version__)) if previous else None
     if diff is None:
         for old in (out / "quoi-de-neuf.md", out / "quoi-de-neuf.docx"):
             old.unlink(missing_ok=True)
-    for key, md in (("synthesis", render_synthesis(name, audit, daa, dat, found, synthesis_line(diff) if diff else "")),
-                    *([("news", render_whats_new(name, diff))] if diff else []),
+    files = write_synthesis(out, name, news=synthesis_line(diff) if diff else "")
+    url = ctx.linker.url if ctx and ctx.linker else lambda _ref: None
+    for key, md in (*([("news", render_whats_new(name, diff))] if diff else []),
                     ("questions", render_questions(name, found, [*ctx.answers.problems, *(unused_answers(ctx.answers, daa, dat) if daa and dat else [])] if ctx else ()))):
-        stem = {"synthesis": "synthese", "news": "quoi-de-neuf", "questions": "questions"}[key]
-        if contains_unredacted_secret(md):
-            raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, f"Secret détecté dans {stem}.md.")
-        (out / f"{stem}.md").write_text(_linked(md), encoding="utf-8")
+        stem = {"news": "quoi-de-neuf", "questions": "questions"}[key]
+        _guard(md, f"{stem}.md")
+        (out / f"{stem}.md").write_text(_linked(md, url), encoding="utf-8")
         files[f"{key}_md"] = str(out / f"{stem}.md")
         files[f"{key}_docx"] = write_front_docx(md, out / f"{stem}.docx", name)
     write_answers_template(out / ANSWERS_FILENAME, [*found["questions"], *found["requirements"]])
@@ -367,4 +522,4 @@ def write_dossier_front(output_dir: Path, project: str | None = None) -> dict[st
     return files
 
 
-__all__ = ["collect_questions", "render_questions", "render_synthesis", "top_risks", "write_dossier_front"]
+__all__ = ["build_synthesis", "collect_questions", "render_questions", "render_synthesis", "synthesis_lines", "top_risks", "write_dossier_front", "write_synthesis"]

@@ -36,8 +36,8 @@ NON_MYARCHITEC_TOOLS = {
     "validate_results", "read_only", "get_review_queue_tool",
 }
 TOOL_PREFIXES = (
-    "analyze_", "apply_", "architecture_", "bootstrap_", "build_", "commit_", "compare_", "dependency_",
-    "discover_", "export_", "extract_", "generate_", "get_", "import_", "kafka_", "list_", "load_",
+    "analyze_", "apply_", "architecture_", "bootstrap_", "build_", "commit_", "compare_", "decide_", "dependency_",
+    "discover_", "export_", "extract_", "find_", "generate_", "get_", "import_", "kafka_", "list_", "load_",
     "manage_", "propose_", "read_", "record_", "repository_", "review_", "run_", "scan_", "set_",
     "upsert_", "validate_",
 )

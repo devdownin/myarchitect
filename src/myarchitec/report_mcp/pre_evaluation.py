@@ -36,11 +36,11 @@ from myarchitec.common.models import (
 )
 from myarchitec.common.redaction import HIDDEN_VALUE, hide_secret, redact_text
 
-from myarchitec.repo_mcp.db_access import is_test_path
+from myarchitec.repo_mcp.db_access import is_sample_path, is_test_path
 from myarchitec.repo_mcp.heuristics import LEAD_RULES
 
 from .contract_findings import contract_signals
-from .eol_findings import eol_signals, std034_status
+from .eol_findings import eol_signals, std034_status, unfixed_versions
 from .evidence import verify_source_slice
 from .kafka_findings import kafka_flow_signals
 from .remediation_guide import GENERIC_FIX, GENERIC_IMPACT, acceptance, guide_for, recommendation
@@ -102,11 +102,14 @@ def _hidden_proof(source_root: Path, path: str, line: int, excerpt: str) -> Find
 def _verified_proofs(
     source_root: Path | None,
     matches: Iterable[dict[str, Any]],
+    aside: Callable[[str], bool] | None = None,
 ) -> list[FindingProof]:
+    """``aside`` : preuves à montrer après les autres, la documentation et les tests par défaut."""
+    aside = aside or _is_secondary
     proofs: list[FindingProof] = []
     if source_root is None:
         return proofs
-    for match in sorted(matches, key=lambda m: _is_secondary(str(m.get("path") or ""))):
+    for match in sorted(matches, key=lambda m: aside(str(m.get("path") or ""))):
         path = match.get("path")
         if not path:
             continue
@@ -195,6 +198,16 @@ def _is_secondary(path: str) -> bool:
     low = path.lower()
     return low.endswith((".md", ".adoc", ".rst", ".txt", ".gotmpl")) or is_test_path(path) or any(
         part in ("docs", "doc", "samples", "examples", "integration-test") for part in low.split("/")[:-1])
+
+
+# Un secret se montre d'abord là où l'application le lit ; la phrase de SECURITY.md passe avant les routes qu'elle concerne.
+_PROOF_ORDER: dict[str, Callable[[str], bool]] = {
+    **dict.fromkeys(("SEC-001", "SEC-002"), lambda path: is_sample_path(path) or path.startswith(".")), "ARCH-002": lambda path: False}
+
+
+def _samples_only(sig: dict[str, Any]) -> bool:
+    """Toutes les occurrences sont connues, et aucune ne sert à l'application livrée."""
+    return bool(sig["matches"]) and sig["occurrences"] <= len(sig["matches"]) and all(is_sample_path(str(m.get("path") or "")) for m in sig["matches"])
 
 
 def _signals(heuristics: dict[str, Any], ast_analysis: dict[str, Any]) -> list[dict[str, Any]]:
@@ -398,10 +411,12 @@ def pre_evaluate(
     conformity: dict[str, Any] | None = None,
     unproven: list[str] | None = None,
     contracts: Sequence[dict[str, Any]] = (),
+    architecture: Sequence[dict[str, Any]] = (),
 ) -> tuple[list[ComplianceEntry], list[Finding], list[str]]:
     """Retourne (matrice mise à jour, constats candidats, points forts détectés).
 
     ``contracts`` : écarts avec les dépôts voisins, lus par le dossier d'application (``application_dossier.write_places``).
+    ``architecture`` : risques lus dans l'ensemble du dépôt (``architecture_risks.architecture_signals``).
     ``unproven`` reçoit les règles déclenchées dont aucune preuve n'a pu être relue dans la source.
     """
     by_req = {e.req_id: e for e in matrix}
@@ -420,11 +435,12 @@ def pre_evaluate(
         + _cycle_signals(dep_graph)
         + _static_analysis_signals(static_analysis, heuristics)
         + contract_signals(contracts)
+        + list(architecture)
     ):
         reqs = [r for r in sig["requirements"] if r in by_req]
         if not reqs:
             continue
-        proofs = _verified_proofs(source_root, sig["matches"])
+        proofs = _verified_proofs(source_root, sig["matches"], _PROOF_ORDER.get(sig["rule_id"]))
         if not proofs:
             for req in reqs:
                 lost.setdefault(req, []).append(sig["rule_id"])
@@ -435,6 +451,8 @@ def pre_evaluate(
         confidence = Confidence.MEDIUM if structural else Confidence.LOW
         primary = by_req[reqs[0]]
         cap = sig.get("severity_cap") or (Severity.HIGH if structural else Severity.MEDIUM)
+        if sig["rule_id"] in ("SEC-001", "SEC-002") and _samples_only(sig):
+            cap = _cap_severity(cap, Severity.MEDIUM)
         severity = _cap_severity(primary.severity, cap)
         if severity == Severity.CRITICAL and confidence == Confidence.LOW:
             confidence = Confidence.MEDIUM
@@ -513,7 +531,7 @@ def pre_evaluate(
                 origin="deterministic",
             )
             strengths.append("Aucune dépendance circulaire entre modules ni entre packages (algorithme de Tarjan).")
-        elif entry.req_id == "STD-034" and (eol_status := std034_status(eol_assessment)):
+        elif entry.req_id == "STD-034" and (eol_status := std034_status(eol_assessment, unfixed_versions(source_root))):
             status, justification = eol_status
             data.update(
                 status=status,

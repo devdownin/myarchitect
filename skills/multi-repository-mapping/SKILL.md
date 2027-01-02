@@ -17,7 +17,9 @@ description: Cartographie les dépendances inter-applications multi-dépôts (Ka
    - **RabbitMQ** (celui qui publie → file → celui qui la lit).
    - **Bases partagées** (`SL-SHARED-DB` : couplage fort entre ≥ 2 applications).
    - **Backstage** (`catalog-info.yaml` : `spec.dependsOn`, `providesApis`, `consumesApis`, écarts `SL-UNDECLARED-DEP`).
-3. Synthétiser les couplages à risque et proposer un plan de découplage (API dédiée, événementiel, alignement `catalog-info.yaml`).
+   - **Ontologie polyglotte Java / C# / Python** (`domain_ontology` ou outil `align_polyglot_concepts`) : concepts canoniques (`INFERRED`), dérives de types (`SL-CONCEPT-DRIFT`), relations sémantiques induites et paires ambiguës (`AMB-NNN`).
+3. **Arbitrage ciblé de la bande grise (optionnel)** : appeler `get_ontology_arbitration_brief(landscape_path=..., repos_root=...)` pour examiner les extraits masqués des paires ambiguës, puis enregistrer les propositions au statut `proposed` via `record_ontology_arbitrations(...)` (jamais auto-validé : la validation humaine et la persistance dans `domain_synonyms.yml` se font dans le Studio, onglet *Portefeuille SI*).
+4. Synthétiser les couplages à risque et proposer un plan de découplage (API dédiée, événementiel, alignement `catalog-info.yaml`, harmonisation des contrats et types partagés).
 
 ## Sorties attendues
 - `system-landscape.html` et `system-landscape.docx` à remettre au lecteur, graphe Mermaid consolidé + table des dépendances inter-applications + constats `SL-*` / `KL-*`.

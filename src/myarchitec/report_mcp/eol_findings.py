@@ -10,10 +10,13 @@ par le catalogue EOL embarqué. On en tire :
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from myarchitec.common.models import Severity
+from myarchitec.repo_mcp.frontend import COMMERCIAL, FLOATING, UNSPECIFIED
+from myarchitec.repo_mcp.support_table import build_support_table, support_name
 
 REQ_ID = "STD-034"
 
@@ -82,7 +85,16 @@ def eol_signals(eol: dict[str, Any] | None, source_root: Path | None) -> list[di
     return signals
 
 
-def std034_status(eol: dict[str, Any] | None) -> tuple[str, str] | None:
+def unfixed_versions(source_root: Path | None) -> list[str]:
+    """Composants dont le dépôt ne fixe pas la version : leur fin de support ne se lit pas."""
+    if source_root is None:
+        return []
+    rows = build_support_table(source_root)
+    return list(dict.fromkeys(f"{support_name(r)} {r['version']} ({r['evidence']})" for r in rows
+                              if r["version"] in (UNSPECIFIED, FLOATING) and r["product"] not in COMMERCIAL))
+
+
+def std034_status(eol: dict[str, Any] | None, unfixed: Sequence[str] = ()) -> tuple[str, str] | None:
     """Statut provisoire de STD-034 hors indices : ("compliant" | "not_verifiable", justification).
 
     Retourne None si aucune version n'a été détectée (rien à dire de plus que l'initialisation).
@@ -99,6 +111,12 @@ def std034_status(eol: dict[str, Any] | None) -> tuple[str, str] | None:
             "Pré-évaluation déterministe : version(s) absente(s) du catalogue EOL "
             f"{eol.get('catalog_version')} ({', '.join(_label(it) for it in unknown)}) ; "
             "vérifier leur fin de support ou mettre à jour le catalogue (`eol_sync`).",
+        )
+    if unfixed:
+        return (
+            "not_verifiable",
+            f"Pré-évaluation déterministe : les versions lues sont supportées ({', '.join(_label(it) for it in items)}), mais le dépôt n'en fixe pas toutes : "
+            f"{', '.join(unfixed[:6])}. Fixer ces versions, ou les relever en production.",
         )
     return (
         "compliant",

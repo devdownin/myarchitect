@@ -20,7 +20,7 @@
 - **Prête à l'emploi & isolée (*air-gapped*)** — Tourne sans accès Internet (`--network none`), avec votre dépôt cible monté en lecture seule (`:ro`) et sous un utilisateur non-root (`auditor`).
 - **Chaque fait est traçable** — Chaque constat, cas d'usage (`UC-*`) ou règle métier (`RG-*`) cite un chemin et des lignes vérifiés ; les secrets potentiels sont masqués automatiquement et bloqués par la QA (`SECRET_EXPOSURE_BLOCKED`).
 - **Conformité modulaire & sectorielle** — **35 exigences** par défaut extensibles à **60 exigences** via **10 packs YAML** (`DORA`, `HDS`, `NIS2`, `RGAA`, `FinOps / GreenIT`, `AI / MCP`, `Souveraineté`, `Release Ops`).
-- **IA-natif (MCP) ET autonome en CI/CD sans LLM** — Expose **75 outils MCP**, **12 Resources**, **12 Prompts** et **14 Agent Skills** pour Gemini, Claude, ChatGPT, Codex et [Argos Supervisor](https://github.com/devdownin/Kex-anHarness), tout en fonctionnant de façon 100 % déterministe en pipeline CI/CD.
+- **IA-natif (MCP) ET autonome en CI/CD sans LLM** — Expose **82 outils MCP**, **12 Resources**, **12 Prompts** et **15 Agent Skills** pour Gemini, Claude, ChatGPT, Codex et [Argos Supervisor](https://github.com/devdownin/Kex-anHarness), tout en fonctionnant de façon 100 % déterministe en pipeline CI/CD.
 - **Chaîne d'approvisionnement signée** — Image publiée avec **SBOM**, provenance **SLSA** et signature **Cosign (keyless)**.
 
 ---
@@ -49,7 +49,7 @@ Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-ins
 
 | Catégorie | Outils inclus |
 |---|---|
-| **Cœur Argos Architect** | CLI `myarchitec`, serveur MCP unifié (`myarchitec-mcp`, 75 outils), moteurs DAA, DAT et DEX, graphe AKM v2, Argos Architect Studio |
+| **Cœur Argos Architect** | CLI `myarchitec` (dont `diff` multi-artefacts), serveur MCP unifié (`myarchitec-mcp`, 82 outils), moteurs DAA, DAT et DEX, graphe AKM v2, ontologie polyglotte, Argos Architect Studio |
 | **Sécurité & Secrets** | `gitleaks`, `trufflehog`, `semgrep` *(venv isolé)*, `hadolint` |
 | **Supply Chain & CVE** | `trivy`, `osv-scanner`, `syft` *(SBOM CycloneDX)* |
 | **Restitution & Git** | `libreoffice-writer` *(conversion PDF)*, `git`, graphiques haute résolution & portails HTML 100 % offline |
@@ -63,9 +63,9 @@ Basée sur `python:3.12-slim` (utilisateur non-root `auditor`), l'image pré-ins
 | **1. Découvrir & Spécifier** | Domaines métier (`FEAT-*`), cas d'usage (`UC-*`), règles (`RG-*`) et contrats SI | `01/02/03-*.md`, OpenAPI 3.1, Structurizr C4, FINOS CALM, TechDocs |
 | **2. Documenter** | Architecture applicative (DAA), technique (DAT **arc42**) et exploitation (DEX) | `daa.docx`, `dat.docx`, `dex.docx`, leurs portails HTML, ADR MADR |
 | **3. Auditer & Prioriser** | Évaluation 13 axes (AST, Tarjan, hotspots, EOL), verdict **Go/No-Go CAT** | Rapport Word 13 sections (ou exécutif), `audit-dashboard.html`, `human-review.yml` |
-| **4. Unifier & Valider** | Contrôle des contradictions entre l'audit, le DAA, le DAT et le DEX | `synthese.docx`, `quoi-de-neuf.docx`, `questions.docx`, `dossier-index.md`, Argos Architect Studio |
-| **5. Gouverner les PR** | Détection déterministe **sans LLM** des dérives documentaires (`STALE`) | Rapport d'impact PR, tendances multi-audits |
-| **6. Piloter le SI & ARGOS** | Topologie multi-dépôts (Kafka SVG interactif, trace par méthode, fusion cluster, Avro/Protobuf, REST, BDD partagées) & supervision | `system-landscape`, `kafka-landscape` (HTML SVG/DOT), manifeste ARGOS signé RFC 8785 |
+| **4. Unifier & Valider** | Contrôle des contradictions entre l'audit, le DAA, le DAT et le DEX | `synthese.html`, `synthese.docx`, `quoi-de-neuf.docx`, `questions.docx`, `dossier-index.md`, Argos Architect Studio |
+| **5. Gouverner les PR** | Détection déterministe **sans LLM** des dérives documentaires (`STALE`) et diff multi-artefacts (`myarchitec diff`) | Rapport d'impact PR, `arch-diff.{html,md,mmd,json}`, tendances multi-audits |
+| **6. Piloter le SI & ARGOS** | Topologie multi-dépôts (Kafka SVG interactif, ontologie polyglotte Java/.NET/Python & `domain_synonyms.yml`, Avro/Protobuf, REST, BDD partagées) & supervision | `system-landscape`, `kafka-landscape` (HTML SVG/DOT), manifeste ARGOS signé RFC 8785 |
 
 ---
 
@@ -86,7 +86,7 @@ docker run --rm --network none \
   compagnonsdudev/myarchitect:latest analyze /workspace --out /audit-output
 ```
 
-Ouvrez ensuite `synthese.docx` et `dossier-index.md`. Pour l'audit seul avec les scanners embarqués, remplacez `analyze /workspace --out /audit-output` par `pre-audit /workspace --out /audit-output --allow-exec` *(aussi en une commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml))*.
+Ouvrez ensuite `synthese.html` et `dossier-index.md`. Pour l'audit seul avec les scanners embarqués, remplacez `analyze /workspace --out /audit-output` par `pre-audit /workspace --out /audit-output --allow-exec` *(aussi en une commande via [`docker-compose.audit.yml`](https://github.com/devdownin/myarchitect/blob/main/docker-compose.audit.yml))*.
 
 ### 3. Démarrer le serveur MCP Streamable HTTP (port `8090`)
 
@@ -117,7 +117,7 @@ docker run --rm -p 8090:8090 \
 
 ## Documentation & liens
 
-- **Site web & explorateur des 75 outils MCP :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/)
+- **Site web & explorateur des 82 outils MCP :** [devdownin.github.io/myarchitect](https://devdownin.github.io/myarchitect/)
 - **Guide de parcours en 6 étapes :** [docs/parcours-utilisation.md](https://github.com/devdownin/myarchitect/blob/main/docs/parcours-utilisation.md)
 - **Intégration Clients IA (Gemini, Claude, ChatGPT, Codex, Argos Supervisor) & Docker :** [docs/integration-clients.md](https://github.com/devdownin/myarchitect/blob/main/docs/integration-clients.md)
 - **Réglages, réponses aux questions et « quoi de neuf » :** [reglages-et-reponses.md](https://github.com/devdownin/myarchitect/blob/main/docs/reglages-et-reponses.md)

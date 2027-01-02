@@ -23,7 +23,7 @@ from myarchitec.common.french import JOB_FR, count, settle_plurals
 from myarchitec.common.project import current_project, use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.table_takeaways import KIND as TAKEAWAY, describe, mark, place, sort_notes
-from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import SIDE_MODULE_RE, build_architecture_map
 from myarchitec.repo_mcp.csharp_events import CONSUMER_KIND, PRODUCER_KIND
 from myarchitec.repo_mcp.data_model import extract_data_model
@@ -34,9 +34,10 @@ from myarchitec.repo_mcp.code_tables import code_tables
 from myarchitec.repo_mcp.external_hosts import external_hosts
 from myarchitec.repo_mcp.orm_tables import python_tables
 from myarchitec.repo_mcp.purpose import read_purpose
-from myarchitec.repo_mcp.service_links import extract_service_links
+from myarchitec.repo_mcp.block_links import extract_block_links, named_root
 from myarchitec.repo_mcp.support_table import collect_support_table, support_markdown
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
+from myarchitec.repo_mcp.event_flows import short_event, surface_flows
 from myarchitec.repo_mcp.topology import discover_project_topology
 from myarchitec.report_mcp.spec_bootstrap import _assign_http_domains, _split_rules, _topic_of
 
@@ -216,8 +217,23 @@ def _workspace_facts(source_path: str | Path, ref: str | None, extra_excludes: S
     """Les appels entre services, les adresses publiques de la configuration, et les tables déclarées en Python ou créées en JDBC ou ADO.NET : celles que le modèle de données n'a pas lues sont annoncées."""
     source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
     with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
-        apps = discover_project_topology(root, extra_excludes=extra_excludes)["applications"]
-        return extract_service_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes), external_hosts(root, extra_excludes)
+        apps = named_root(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], infer_project_name(source, fallback=root.name))
+        return extract_block_links(root, apps, extra_excludes), python_tables(root, extra_excludes) + code_tables(root, extra_excludes), external_hosts(root, extra_excludes)
+
+
+def _system_graph(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str]) -> dict[str, Any]:
+    from myarchitec.dat.system_graph import system_graph
+
+    source = resolve_source(source_path, ref=ref, extra_excludes=extra_excludes)
+    with IsolatedWorkspace(source, extra_excludes=extra_excludes) as root:
+        graph = system_graph(root, infer_project_name(source, fallback=root.name), extra_excludes)
+    return {key: graph[key] for key in ("style", "nodes", "links")}
+
+
+def _service_flows(source_path: str | Path, ref: str | None, k: dict[str, Any], surfaces: dict[str, Any], extra_excludes: Sequence[str]) -> dict[str, Any]:
+    with IsolatedWorkspace(resolve_source(source_path, ref=ref), extra_excludes=extra_excludes) as root:
+        applications = named_root(root, discover_project_topology(root, extra_excludes=extra_excludes)["applications"], k["project_name"])
+        return surface_flows(root, surfaces, applications, extra_excludes)
 
 
 def _engines(arch: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -400,6 +416,9 @@ def build_daa_knowledge(source_path: str | Path, ref: str | None = None, extra_e
     caches = [d["name"] for d in k["interfaces"]["datastores"] if re.search(r"redis|memcached|hazelcast", d["name"], re.I)]
     for o in k["interfaces"]["outbound"]:
         o["targets"] = sorted({t for path, t in by_file if path == o["path"]}) or (caches if o["kind"] == "cache_client" and len(caches) == 1 else [])
+    k["system_graph"] = _system_graph(source_path, ref, extra_excludes)
+    k["style"] = k["system_graph"]["style"]
+    k["service_flows"] = _service_flows(source_path, ref, k, surfaces, extra_excludes)
     k["metrics"] = extract_metrics(source_path, ref=ref, extra_excludes=extra_excludes)
     k["metrics"]["unmetered"] = _unmetered(k)
     k["supervision_advice"] = supervision_advice(k)
@@ -534,6 +553,16 @@ def _scope(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
+def _calls(k: dict[str, Any]) -> list[dict[str, Any]]:
+    """Les liens entre blocs du graphe commun, avec la ligne qui les prouve quand le code en a une."""
+    read = {(x["source"], x["target"]): x for x in k.get("service_links") or []}
+    if "system_graph" not in k:
+        return list(read.values())
+    from myarchitec.dat.system_graph import links_between
+
+    return [read.get((x["source"], x["target"]), x) for x in links_between(k["system_graph"], "container")]
+
+
 def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     c = k["components"]
     if not c["total"]:
@@ -552,15 +581,16 @@ def _render_components(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     if c.get("package_cycles"):
         out += [f"**{count(len(c['package_cycles']), 'cycle')} de dépendances entre paquets.** Les paquets d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
                 *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["package_cycles"][: caps.rows]), ""]
-    links = k.get("service_links") or []
-    if links:
-        names = list(dict.fromkeys(n for x in links for n in (x["source"], x["target"])))
-        ids = {n: f"s{i}" for i, n in enumerate(names)}
-        out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Le nom de l'hôte est écrit dans le code ou la configuration.", ""]
-        out += _mmd("\n".join(["flowchart LR", *(f'    {i}["{n}"]' for n, i in ids.items()),
-                               *(f"    {ids[x['source']]} --> {ids[x['target']]}" for x in links)]))
+    if links := _calls(k):
+        from myarchitec.dat.system_graph import graph_mermaid
+
+        called = {n for x in links for n in (x["source"], x["target"])}
+        graph = k.get("system_graph") or {"nodes": [{"name": n, "kind": "container", "technology": ""} for n in dict.fromkeys(n for x in links for n in (x["source"], x["target"]))],
+                                          "links": [{**x, "status": "DECLARED"} for x in links]}
+        out += ["### Appels entre services", "", "Une flèche va de l'appelant vers l'appelé. Chaque appel est lu dans le code, la configuration ou l'orchestration du dépôt.", ""]
+        out += _mmd(graph_mermaid(graph, kinds=("container",), hide=[n["name"] for n in graph["nodes"] if n["name"] not in called]))
         out += _table(["Appelant", "Appelé", "Protocole", "Preuve"],
-                      [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`"] for x in links[: caps.long_rows]], len(links), key="appels")
+                      [[f"`{x['source']}`", f"`{x['target']}`", x["protocol"], f"`{x['path']}:{x['line']}`" if x.get("path") else "–"] for x in links[: caps.long_rows]], len(links), key="appels")
     if c["cycles"]:
         out += [f"**{count(len(c['cycles']), 'cycle')} de dépendances.** Les éléments d'une ligne dépendent les uns des autres, directement ou non ; l'ordre ne dit rien.", "",
                 *(f"- {', '.join(f'`{x}`' for x in cyc)}" for cyc in c["cycles"][: caps.rows]), ""]
@@ -638,11 +668,40 @@ def _render_interfaces(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
     return out
 
 
-def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
-    if not k["flows"]:
+def _render_service_flows(k: dict[str, Any], caps: Caps) -> list[str]:
+    found = k.get("service_flows") or {}
+    flows, untraced = found.get("flows") or [], found.get("untraced") or []
+    if not flows:
         return []
+    shown = flows[: caps.diagrams]
+    out = ["### Flux entre services", "",
+           "Un service publie un événement, un autre y réagit et publie à son tour. Les événements issus d'un même traitement peuvent s'exclure : "
+           "le schéma montre tous les cas."
+           + (f" Les {len(shown)} plus étendus sont ici ; les {len(flows)} sont dans `daa-knowledge.json`." if len(shown) < len(flows) else ""), ""]
+    for f in shown:
+        start = f"**{f['title']}**, dans `{f['service']}` (`{f['evidence']}`), touche {count(len(f['services']) - 1, 'autre service', 'autres services')}."
+        if f.get("also"):
+            start += f" Une partie de cette suite part aussi de {_few([f'`{a}`' for a in f['also']], 4)}."
+        out += [start, "", *_mmd(f["mermaid"])]
+        rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for s in f["steps"]:
+            rows[s["event"]].append(s)
+        # Une ligne par événement ; la preuve de réception est au chapitre des interfaces.
+        out += _table(["Événement", "Publié par", "Reçu par", "Événements qui suivent", "Preuve"],
+                      [[f"`{event}`", f"`{each[0]['from']}`", ", ".join(f"`{s['to']}`" for s in each),
+                        ", ".join(dict.fromkeys(f"`{short_event(e)}`" for s in each for e in s["then"])) or "–", f"`{each[0]['sent']}`"] for event, each in rows.items()])
+    if untraced:
+        out += ["Le déclencheur de ces événements n'a pas été suivi jusqu'à une route ou un traitement : "
+                + _few([f"`{u['event']}` (de `{u['from']}`, `{u['evidence']}`)" for u in untraced], caps.names) + ".", ""]
+    return out
+
+
+def _render_flows(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    between = _render_service_flows(k, caps)
+    if not k["flows"]:
+        return between
     shown = k["flows"][: caps.flows]
-    out = ["Un flux par domaine, celui qui traverse le plus de classes. Les appels sont suivis sur deux niveaux."
+    out = [*between, *(["### Flux dans un service", ""] if between else []), "Un flux par domaine, celui qui traverse le plus de classes. Les appels sont suivis sur deux niveaux."
            + (f" Les {len(shown)} plus étendus sont ici ; les {len(k['flows'])} sont dans `daa-knowledge.json`."
               if len(shown) < len(k["flows"]) else ""), ""]
     for f in shown:
@@ -732,8 +791,50 @@ def _app_names(names: Sequence[str], total: int, cap: int | None) -> str:
     return "toutes" if len(names) == total else _few(names, cap) or "aucune reconnue"
 
 
+def _health_rows(k: dict[str, Any], short: int | None, names: int | None) -> list[list[Any]]:
+    m = k["metrics"]
+    apps, many = m["applications"], len(m["applications"]) > 1
+    signals = (("Contrôle de santé", "health"), ("Journaux structurés", "logs"), ("Traces distribuées", "traces"))
+    rows = []
+    for title, key in signals:
+        seen_in = [a for a in apps if a["observability"][key]]
+        if key == "health" and not seen_in and (dev := [a for a in apps if a["observability"].get("health_development")]):
+            rows.append([title, "**en développement seulement**", _few([f"`{a['observability']['health_development']}`" for a in dev], short)])
+            continue
+        rows.append([title, (_app_names([a["name"] for a in seen_in], len(apps), names) if many else "oui") if seen_in else "**rien lu**",
+                     _few([f"`{a['observability'][key]}`" for a in seen_in], short) or "–"])
+    for title, key in (("Sondes Kubernetes", "probes"), ("Règles d'alerte", "alerts"), ("Tableaux de bord", "dashboards")):
+        found = m["platform"][key]
+        if key != "probes" or found or m["platform"]["workloads"]:
+            rows.append([title, f"{len(found)} fichier(s)" if found else "**rien lu**", _few([f"`{e}`" for e in found], short) or "–"])
+    return rows
+
+
+def _render_supervision(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
+    """Une page : ce qui est observé, ce qu'il faut faire d'abord. Le reste est en annexe."""
+    m, advice = k["metrics"], k["supervision_advice"]
+    if not m["applications"]:
+        return []
+    out = [f"**{len(m['custom'])} métrique(s) spécifique(s)** écrite(s) dans le code et **{len(m['packages'])} ensemble(s)** fourni(s) par des librairies. "
+           "Le détail est en annexe.", "",
+           "### Santé, journaux, traces et alertes", "", *_table(["Signal", "Lu dans le dépôt", "Preuve"], _health_rows(k, 2, 3))]
+    if advice["actions"]:
+        out += ["### Recommandations de supervision", "", ADVICE_NOTE, "",
+                *_table(["N°", "Action recommandée", "Pourquoi ici", "Comment"],
+                        [[a["id"], a["action"], a["why"] + (f" (`{a['evidence']}`)" if a["evidence"] else ""), a["how"]] for a in advice["actions"][:5]],
+                        len(advice["actions"]))]
+    if advice["indicators"]:
+        out += [f"Indicateurs à suivre d'abord : {', '.join(i['subject'][:1].lower() + i['subject'][1:] for i in advice['indicators'][:5])}. "
+                "Leurs alertes, les KPI et les métriques métier proposées sont en annexe.", ""]
+    return out
+
+
+ADVICE_NOTE = ("**Ce qui suit est une recommandation d'Argos Architect, pas un état des lieux.** Elle est déduite de ce que fait le code et de ce qui n'y a pas été lu. "
+               "L'équipe et l'exploitation la valident ; les seuils viennent de leurs objectifs de service et de leurs mesures.")
+
+
 def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
-    """Supervision : métriques du code (toutes, sans plafond), ensembles des librairies, exposition et absences."""
+    """Annexe : métriques du code (toutes, sans plafond), ensembles des librairies, exposition et absences."""
     m = k["metrics"]
     apps, custom, packages = m["applications"], m["custom"], m["packages"]
     if not apps:
@@ -788,18 +889,6 @@ def _render_metrics(k: dict[str, Any], caps: Caps = PAPER) -> list[str]:
         if nameless:
             rows.append([f"{len(nameless)} métrique(s) spécifique(s) sur {len(custom)} sans description.", "–", "–"])
         out += _table(["Constat", "Applications", "Preuve"], rows)
-    out += ["### Santé, journaux, traces et alertes", ""]
-    signals = (("Contrôle de santé", "health"), ("Journaux structurés", "logs"), ("Traces distribuées", "traces"))
-    rows = []
-    for title, key in signals:
-        seen_in = [a for a in apps if a["observability"][key]]
-        rows.append([title, (_app_names([a["name"] for a in seen_in], len(apps), caps.names) if many else "oui") if seen_in else "**rien lu**",
-                     _few([f"`{a['observability'][key]}`" for a in seen_in], short) or "–"])
-    for title, key in (("Sondes Kubernetes", "probes"), ("Règles d'alerte", "alerts"), ("Tableaux de bord", "dashboards")):
-        found = m["platform"][key]
-        if key != "probes" or found or m["platform"]["workloads"]:
-            rows.append([title, f"{len(found)} fichier(s)" if found else "**rien lu**", _few([f"`{e}`" for e in found], short) or "–"])
-    out += _table(["Signal", "Lu dans le dépôt", "Preuve"], rows)
     if m["unmetered"]:
         total = len(m["unmetered"])
         out += ["### Traitements sans métrique spécifique", "",
@@ -821,13 +910,7 @@ def _render_supervision_advice(k: dict[str, Any], caps: Caps = PAPER) -> list[st
     def where(names: Sequence[str]) -> list[str]:
         return [_app_names(names, len(apps), 3 if caps.names else None)] if many else []
 
-    out = ["### Recommandations de supervision", "",
-           "**Ce qui suit est une recommandation d'Argos Architect, pas un état des lieux.** Elle est déduite de ce que fait le code et de ce qui n'y a pas été lu. "
-           "L'équipe et l'exploitation la valident ; les seuils viennent de leurs objectifs de service et de leurs mesures.", "", advice["summary"], ""]
-    if advice["actions"]:
-        out += ["### Recommandation : mise en place, dans l'ordre", ""]
-        out += _table(["N°", "Action recommandée", "Pourquoi ici", *(["Applications"] if many else []), "Comment"],
-                      [[a["id"], a["action"], a["why"] + (f" (`{a['evidence']}`)" if a["evidence"] else ""), *where(a["apps"]), a["how"]] for a in advice["actions"]])
+    out = [ADVICE_NOTE, "", advice["summary"], ""]
     if advice["kpis"]:
         out += ["### Recommandation : KPI à suivre", "",
                 "Un KPI se compare à un objectif et se lit sur la durée ; un indicateur, plus bas, sert à alerter. "
@@ -883,6 +966,9 @@ def _render_answers(answers: list[dict[str, Any]]) -> list[str]:
                      for a in answers])]
 
 
+SUPERVISION_ANNEX = "Annexe : supervision en détail"
+
+
 def _sections(k: dict[str, Any], caps: Caps) -> list[tuple[str, list[str]]]:
     # Accordé ici : la phrase à retenir d'un tableau se rattache au texte tel qu'il est imprimé.
     return [(title, [settle_plurals(line) for line in body]) for title, body in _bodies(k, caps)]
@@ -898,13 +984,14 @@ def _bodies(k: dict[str, Any], caps: Caps) -> list[tuple[str, list[str]]]:
         ("Flux principaux", _render_flows(k, caps)),
         ("Règles de gestion et contrôles d'accès", _render_rules(k, caps)),
         ("Lecture du code par un LLM", _render_reading(k)),
-        ("Supervision applicative", [*_render_metrics(k, caps), *_render_supervision_advice(k, caps)]),
+        ("Supervision applicative", _render_supervision(k, caps)),
         ("Écarts et dettes", _render_gaps(k, caps)),
         ("Réponses apportées", _render_answers(k.get("answers", []))),
         ("Questions ouvertes", ["Le code ne répond pas à ces questions. Chacune a un destinataire.", "",
                                *_table(["N°", "Question", "À poser à", "Pourquoi"],
                                        [[q["id"], q["question"], q["recipient"], q["why"]] for q in k["questions"]])]
          if k["questions"] else []),
+        (SUPERVISION_ANNEX, [*_render_metrics(k, caps), *_render_supervision_advice(k, caps)]),
     ]
 
 

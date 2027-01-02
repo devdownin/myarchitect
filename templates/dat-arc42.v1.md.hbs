@@ -74,6 +74,10 @@ _Rien d'établi par le dépôt : voir les questions ouvertes (§ 11.3)._
 ```mermaid
 {{{c4_context.mermaid_code}}}
 ```
+{{#each c4_context.notes}}
+
+{{this}}
+{{/each}}
 {{else}}
 _Diagramme de contexte non disponible (`UNKNOWN`)._
 {{/if}}
@@ -130,6 +134,10 @@ Les responsabilités suivies d'une preuve sont lues dans le code par un LLM ; le
 ```mermaid
 {{{c4_container.mermaid_code}}}
 ```
+{{#each c4_container.notes}}
+
+{{this}}
+{{/each}}
 {{/if}}
 
 {{#if c4_component}}
@@ -175,7 +183,7 @@ Source : `{{source}}`
 
 ## 6. Vue dynamique et flux
 
-Les flux applicatifs, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
+Les schémas des flux, lus dans le code, sont dans le dossier d'architecture applicative (DAA).
 
 {{#if scenarios}}
 _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste à valider par une personne._
@@ -207,10 +215,10 @@ _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste 
 
 {{#if runtime_view}}
 {{#if runtime_view.charts}}
-Le dépôt contient une charte Helm ({{runtime_view.charts}}) pour Kubernetes. L'outil ne la rend pas : ses charges ne sont pas détaillées ici.{{#if runtime_view.compose_only}} Seul Docker Compose l'est.{{/if}}
+Le dépôt contient une charte Helm ({{runtime_view.charts}}) pour Kubernetes. L'outil ne la rend pas : ses charges ne sont pas détaillées ici.{{#if runtime_view.dev_only}} Seul {{runtime_view.dev_only}} l'est.{{/if}}
 {{else}}
-{{#if runtime_view.compose_only}}
-Le dépôt ne décrit qu'un environnement Docker Compose. Rien ne prouve qu'il serve en production.
+{{#if runtime_view.dev_only}}
+Le dépôt ne décrit qu'un environnement {{runtime_view.dev_only}}. Rien ne prouve qu'il serve en production.
 {{else}}
 Ce que les manifestes demandent, pas ce qui tourne réellement.
 {{/if}}
@@ -253,7 +261,7 @@ _{{runtime_view.more}} charge(s) de plus dans `dat-knowledge.json`._
 {{/if}}
 
 {{#if runtime_view.dev_summary}}
-Docker Compose décrit par ailleurs {{runtime_view.dev_summary}}
+{{runtime_view.dev_name}} décrit par ailleurs {{runtime_view.dev_summary}}
 {{/if}}
 
 {{#if deployment_readings}}
@@ -276,7 +284,7 @@ _Lu dans le code par un LLM. Les lignes citées sont vérifiées, le sens reste 
 {{/each}}
 {{/if}}
 {{else}}
-_Aucun manifeste Kubernetes, Helm ou Docker Compose dans le dépôt : voir les questions ouvertes (§ 11.3)._
+_Aucun manifeste Kubernetes, Helm ou Docker Compose, ni AppHost Aspire, dans le dépôt : voir les questions ouvertes (§ 11.3)._
 {{/if}}
 
 ### 7.1 Mapping Git ↔ Fournisseur de déploiement
@@ -406,9 +414,14 @@ Propositions écrites par un LLM à partir du code. Le code montre le choix, pas
 - **Contexte :** {{context}}
 - **Conséquences :** {{consequences}}
 {{#if considered_options}}- **Autres voies possibles :** {{options}}
+{{/if}}{{#if since}}- **Dans le code :** {{{since}}}
 {{/if}}- **Preuve :** {{trust}}, {{source_ref}}
 
 {{/each}}
+{{/if}}
+{{#if choices}}
+
+{{{choices}}}
 {{/if}}
 
 ---
@@ -479,7 +492,7 @@ Relevées par un LLM qui a relu les dossiers contre le code. Une ligne disparaî
 {{#if risks}}
 | ID | Risque | Criticité | Probabilité | Constat et conseil |
 |---|---|---|---|---|
-{{#each risks}}| `{{risk_id}}` | {{title}} | {{criticality}} | {{probability}} | voir `{{origin}}` au § 11.1 |
+{{#each risks}}| `{{risk_id}}` | {{title}} | {{criticality}} | {{probability}} | {{{told}}} |
 {{/each}}
 {{else}}
 _Aucun risque critique ou élevé consolidé._
@@ -541,8 +554,9 @@ Ces réponses sont déclarées par une personne, pas lues dans le dépôt.
 
 ## Annexe A — Qualité et traçabilité de la génération
 
-- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} sections arc42 couvertes)
-- **Méthode de calcul :** {{completeness.calculation_method}}
+- **État de complétude :** **`{{completeness.status}}`** ({{completeness.covered_sections}} / {{completeness.total_sections}} chapitres ont un contenu propre)
+{{#if uncovered}}- **Chapitres sans contenu propre :** {{uncovered}}. Le dépôt ne dit rien de plus que le gabarit : ils attendent l'équipe.
+{{/if}}- **Méthode de calcul :** {{completeness.calculation_method}}
 - **Conflits détectés :** {{completeness.conflicts_count}} · **Sources périmées :** {{completeness.stale_sources_count}}
 
 ### Sources interrogées et fraîcheur

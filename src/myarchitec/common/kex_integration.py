@@ -25,7 +25,7 @@ def build_kex_compact_skill() -> dict[str, Any]:
 - Ne jamais exposer de secret en clair ni marquer `CONFORME` sans preuve vérifiée (`fichier:lignes`).
 - Avant tout constat `critical`/`high`, effectuer la passe de contre-vérification avec `analyze_context_signals` (ADR + mécanismes transverses globaux).
 
-- Trancher reste à un humain : `set_human_review`, `apply_batch_review`, `apply_human_review` et `review_dat_decision` passent par une action approuvée dans Argos Supervisor. Proposer la décision, ne pas la prendre.
+- Trancher reste à un humain : `set_human_review`, `apply_batch_review`, `apply_human_review`, `review_dat_decision` et `decide_architecture_choice` demandent une approbation dans Argos Supervisor. Proposer, ne pas décider.
 
 ## Audit déjà fait
 Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/audit-output")`, puis `get_audit_summary` et `get_review_queue(limit=10)`. Citer `score_label`, pas `score_0_100` : sous 60 % de couverture le score est `N/S`.
@@ -39,7 +39,11 @@ Pour une question sur son état, ne rien relancer : `list_audits(reports_dir="/a
 3. **Évaluation :** suivre `get_audit_plan(limit=5)` : relire, chercher ce qui contredit, rendre par `record_examination`. Puis `record_audit_evidence`, `upsert_finding`, puis `set_compliance_status` par exigence.
 4. **Risques et plan :** `upsert_risk`, `upsert_remediation_action` (P0–P3).
 5. **QA bloquante :** `validate_audit_results(rewrite_summary=True)` puis `rewrite_summary=False` jusqu'à `valid == true`.
-6. **Livraison :** `generate_audit_report(formats=["docx", "md", "html"])` et `export_review_sheet` pour la validation humaine.""".strip()
+6. **Livraison :** `generate_audit_report(formats=["docx", "md", "html"])` et `export_review_sheet` pour la validation humaine.
+
+## Diff & Ontologie polyglotte
+- Comparer deux dossiers : `diff_architecture_runs` (lecture seule, schéma Mermaid diff).
+- Ontologie multi-dépôts : `align_polyglot_concepts`, puis `get_ontology_arbitration_brief` et `record_ontology_arbitrations` (`proposed` uniquement).""".strip()
 
     return {
         "name": "software-architecture-audit",
@@ -76,7 +80,7 @@ def build_kex_spec_skill() -> dict[str, Any]:
 ## Procédure MCP en 5 phases
 1. **Topologie :** appeler `discover_topology(source_path="/target")` (5 modes : distant, local, dossier brut, monorepo, multi-microservices).
 2. **Collecte :** appeler `extract_spec_surfaces` + `repository_inventory` + `architecture_map` (et les outils lecture seule Repowise si connectés : `get_overview`, `get_execution_flows`, `get_dead_code`).
-3. **Lecture du code :** répéter `get_reading_plan(source_path="/target", output_dir="/audit-output", limit=5)`, lire une fois les passages de `read_once[]` (`read_source_slice`, `search_code`), puis `record_code_notes` avec un extrait copié mot pour mot. Un flux porte ses étapes, préconditions, erreurs et effets. Un `usecase` réunit dans `covers` les routes d'une même intention (« Inscrire un propriétaire ») ; un `term` définit un mot du métier. S'arrêter quand `coverage` est complet ; dire ce que `budget.left_out` laisse de côté. Raconter ensuite l'application en phrases (`get_story_brief`, `record_application_story`). Puis `bootstrap_spec_workspace` : le brouillon reprend le tout.
+3. **Lecture du code :** répéter `get_reading_plan(source_path="/target", output_dir="/audit-output", limit=5)`, lire une fois les passages de `read_once[]` (`read_source_slice`, `search_code`, `find_callers`), puis `record_code_notes` avec un extrait copié mot pour mot. Un flux porte ses étapes, préconditions, erreurs et effets. Un `usecase` réunit dans `covers` les routes d'une même intention (« Inscrire un propriétaire ») ; un `term` définit un mot du métier. S'arrêter quand `coverage` est complet ; dire ce que `budget.left_out` laisse de côté. Raconter ensuite l'application en phrases (`get_story_brief`, `record_application_story`). Puis `bootstrap_spec_workspace` : le brouillon reprend le tout.
 4. **Rédaction :** compléter `01-project-overview.md`, `02-functional-specifications.md`, `03-technical-specifications.md` (ou passer `spec_data`).
 5. **QA & Livraison :** exécuter `validate_and_render_specs(..., verify_references=True, generate_docx=True)` pour produire le Word `.docx`, `specs-dashboard.html` et `spec-traceability.json`, puis `build_project_dossier` si un audit existe.""".strip()
 
@@ -120,9 +124,16 @@ KEX_DECISION_TOOLS = (
     "apply_batch_review",
     "apply_human_review",
     "review_dat_decision",
+    "decide_architecture_choice",
     "manage_dat_mapping",
 )
 KEX_EXEC_TOOLS = ("run_static_analysis", "run_architecture_rules")
+KEX_ARCHDIFF_ONTO_TOOLS = (
+    "diff_architecture_runs",
+    "align_polyglot_concepts",
+    "get_ontology_arbitration_brief",
+    "record_ontology_arbitrations",
+)
 
 
 def _items(value: Any) -> list[dict[str, Any]]:
@@ -228,6 +239,15 @@ def probe_kex_integration(
             "Mettre ces outils en governed-only : compose/kex-myarchitec.yml à jour, "
             "KEX_GOVERN_MYARCHITEC_REVIEW=true et KEX_GOVERN_MYARCHITEC_EXEC=true."
         )
+    archdiff_onto_present = sorted(t for t in KEX_ARCHDIFF_ONTO_TOOLS if t in names)
+    missing_archdiff_onto = [t for t in KEX_ARCHDIFF_ONTO_TOOLS if t not in names]
+    if "system_landscape" in names and missing_archdiff_onto:
+        warnings.append(
+            "Outils ARCH-DIFF / ONTO-4 absents de la connexion MCP : " + ", ".join(missing_archdiff_onto) + "."
+        )
+        next_steps.append(
+            "Mettre à jour l'image myarchitec-mcp et vérifier MYARCHITEC_TOOLSETS (essential ou all)."
+        )
 
     published = {entry["frontmatter"]["name"] for entry in build_kex_skills_catalog()[0]}
 
@@ -263,6 +283,8 @@ def probe_kex_integration(
         "tools_reported": reported,
         "tools_withheld": max(0, reported - len(tools)),
         "ungoverned_tools": exposed,
+        "archdiff_onto_tools_present": archdiff_onto_present,
+        "missing_archdiff_onto_tools": missing_archdiff_onto,
         "resources_count": resources_count,
         "prompts_count": prompts_count,
         "skills_published": len(published),
@@ -350,6 +372,7 @@ def build_kex_skills_catalog(
             "architecture-diff-and-impact",
             "cross-deliverable-validation",
             "adr-lifecycle",
+            "architecture-decision-session",
             "architecture-review-brief",
             "multi-repository-mapping",
             "project-dossiers",

@@ -91,9 +91,22 @@ def test_missing_evidence_is_documented_not_judged(audit: tuple[Path, Path]) -> 
     refused = record_examinations(results, repo, [{"id": need, "verdict": "refuted"}])
     assert "set_compliance_status" in refused["refused"][0]["reason"]
     raw = {"id": need, "verdict": "nothing_found", "counter": "Ni configuration ni script du dépôt ne traite ce sujet.", "counter_terms": ["flyway", "liquibase"]}
+    # Une ligne citée comme repère n'a pas d'extrait à prouver ; un extrait faux reste refusé. Douze textes cherchés valent mieux que deux.
+    raw |= {"evidence": ["pom.xml:1"], "counter_terms": [f"absent{i}" for i in range(12)]}
+    assert "`quote`" in record_examinations(results, repo, [{**raw, "quote": "inventé de toutes pièces"}])["refused"][0]["reason"]
     assert record_examinations(results, repo, [raw])["accepted"] == [need]
     entry = next(c for c in _load(results)["compliance_matrix"] if c["req_id"] == need)
     assert entry["status"] == "not_verifiable" and entry["examination"]["verdict"] == "nothing_found"
+
+
+def test_a_long_text_is_shortened_not_paid_twice(audit: tuple[Path, Path]) -> None:
+    """Essai réel sur KafkaExplorer : une enquête entière refusée pour quelques caractères de trop."""
+    repo, results = audit
+    need = next(x for x in build_audit_plan(results, repo, limit=20)["next"] if x["kind"] == "requirement")["id"]
+    raw = {"id": need, "verdict": "nothing_found", "counter": "Aucun script de reprise dans ce dépôt. " * 30, "counter_terms": ["absent1", "absent2"]}
+    assert record_examinations(results, repo, [raw])["accepted"] == [need]
+    kept = next(c for c in _load(results)["compliance_matrix"] if c["req_id"] == need)["examination"]["counter"]
+    assert len(kept) <= 900 and kept.endswith("dépôt. […]")
 
 
 def test_report_explains_in_this_code(audit: tuple[Path, Path]) -> None:

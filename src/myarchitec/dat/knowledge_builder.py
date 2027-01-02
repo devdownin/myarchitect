@@ -3,46 +3,45 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import subprocess
 from typing import Any
 import urllib.error
 
 from myarchitec import __version__
+from myarchitec.common.architecture_judgment import decided_adrs, introduced
 from myarchitec.common.errors import AuditError, ErrorCode
-from myarchitec.common.french import ROLE_FR, TOPOLOGY_FR, count
-from myarchitec.common.project import current_project
+from myarchitec.common.french import count
+from myarchitec.common.models import SourceKind
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
+from myarchitec.repo_mcp.architecture_risks import declared_open as find_declared_open
 from myarchitec.repo_mcp.catalog_info import IdentityResolver
 from myarchitec.repo_mcp.conformity import delivery_proofs
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
 from myarchitec.repo_mcp.data_model import extract_data_model
-from myarchitec.repo_mcp.db_access import split_declared
+from myarchitec.repo_mcp.db_access import is_sample_path
 from myarchitec.repo_mcp.dependencies import extract_dependency_graph
+from myarchitec.repo_mcp.event_flows import short_event, surface_flows
 from myarchitec.repo_mcp.heuristics import run_heuristics_scan
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.kafka_flow import extract_kafka_flow, kafka_client_tables
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.nfr_specs import extract_nfr_specs
-from myarchitec.repo_mcp.service_links import extract_service_links
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.support_table import build_support_table
-from myarchitec.repo_mcp.topology import NOT_DEPLOYED_ROLES, discover_project_topology
+from myarchitec.repo_mcp.topology import discover_project_topology
 
-from .block_facts import LANGUAGES, block_role, block_technology
-from .c4_builder import build_c4_diagrams
 from .code_reading import (
     chapter_readings,
     contradictions,
     deployment_readings,
-    describe_blocks,
-    external_systems,
     proposed_adrs,
     reading_state,
     scenarios,
@@ -58,7 +57,6 @@ from .models import (
     CompletenessAssessment,
     CompletenessStatus,
     ConfidenceLevel,
-    ContainerBlock,
     DeploymentConnectorMetadata,
     DeploymentMapping,
     DeploymentSnapshot,
@@ -91,7 +89,8 @@ from .octopus import (
     load_deployment_snapshot,
     resolve_component_mapping,
 )
-from .runtime_topology import build_runtime_topology
+from .runtime_topology import DEV_PLATFORMS, build_runtime_topology
+from .system_graph import read_system, system_style
 
 
 def _now_iso() -> str:
@@ -225,28 +224,24 @@ def _extract_adrs(root: Path) -> tuple[list[AdrEntry], list[AdrEntry]]:
 
 
 _AUTH_LIBRARY_RE = re.compile(r"(?i)oauth|oidc|openid|keycloak|jwt|jose\b|spring-security|starter-security|auth0|\bmsal|passport|Microsoft\.Identity|AspNetCore\.Authentication")
-_NO_AUTH_RE = re.compile(
-    r"(?i)\b(?:no|without(?:\s+any)?)\s+(?:built-in\s+)?(?:authentication|login)\b(?!\s+(?:is\s+)?(?:required|needed|for|on|to|when|if|error|issue)\b)"
-    r"|\b(?:sans|aucune?|pas d['’])\s*(?:authentification|contrôle d['’]accès)\b(?!\s+(?:n['’]est\s+)?(?:requise?|nécessaire|pour|sur|si)\b)")
 
 
-def _nested_in(path: str, parent: str) -> bool:
-    return path not in ("", ".") and (parent in ("", ".") or path.startswith(parent.rstrip("/") + "/"))
+def _names(names: Sequence[str]) -> str:
+    return ", ".join(f"`{n}`" for n in dict.fromkeys(names))
 
 
-def _declared_open(root: Path) -> dict[str, str] | None:
-    """La phrase de SECURITY.md ou du README qui dit que l'application n'authentifie pas ses utilisateurs."""
-    for name in ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md", "README.md"):
-        path = root / name
-        if not path.is_file():
-            continue
-        lines = [(n, re.sub(r"[*_`]{1,3}", "", line).strip()) for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1)]
-        found = [(n, line) for n, line in lines if _NO_AUTH_RE.search(line)]
-        # Une phrase plutôt qu'un titre.
-        for n, line in sorted(found, key=lambda x: (x[1].startswith("#"), x[0])):
-            quote = redact_text(re.sub(r"^(?:#+|[-+>]|\d+\.)\s+", "", line).rstrip(" .:")).text
-            return {"quote": quote if len(quote) <= 200 else quote[:199] + "…", "ref": f"{name}:{n}"}
-    return None
+def _secret_risks(heuristics: dict[str, Any]) -> list[RiskItemDat]:
+    """Le risque ``R-SECRETS`` d'un DAT produit sans audit ; avec un audit, ceux de l'audit le remplacent."""
+    hits = next((h for h in heuristics.get("heuristics") or [] if h.get("rule_id") == "SEC-001"), None)
+    if not hits or not hits.get("total_occurrences"):
+        return []
+    matches = sorted(hits.get("matches") or [], key=lambda m: is_sample_path(str(m.get("path"))))
+    level: Any = "medium" if int(hits["total_occurrences"]) <= len(matches) and all(is_sample_path(str(m.get("path"))) for m in matches) else "high"
+    return [RiskItemDat(
+        risk_id="R-SECRETS", title="Secrets exposés", criticality=level, probability=level,
+        impact=f"{count(int(hits['total_occurrences']), 'ligne ressemble', 'lignes ressemblent')} à un secret écrit dans le dépôt.",
+        recommendation="Vérifier ces lignes ; retirer du code tout vrai secret et le changer.",
+        evidence_refs=[f"{m.get('path')}:{m.get('line') or 1}" for m in matches[:5]], source="audit")]
 
 
 def _build_security_posture(
@@ -258,13 +253,16 @@ def _build_security_posture(
     runtime: RuntimeTopology | None = None,
     declared_open: dict[str, str] | None = None,
     delivery: tuple[list[Any], list[Any]] = ([], []),
+    token_links: Sequence[dict[str, Any]] = (),
 ) -> SecurityPosture:
     """``declared_open`` : la phrase de la documentation qui dit que l'application n'authentifie pas (``quote``, ``ref``)."""
-    workloads = [w for w in runtime.workloads if w.platform != "compose"] if runtime else []
+    workloads = [w for w in runtime.workloads if w.platform not in DEV_PLATFORMS] if runtime else []
     accounts = sorted({w.service_account for w in workloads if w.service_account})
     with_secrets = [w for w in workloads if w.secrets]
     exposed = [e for e in runtime.exposures if e.external] if runtime else []
-    with_tls = [e for e in exposed if e.tls]
+    # Un AppHost ouvre une ressource sans dire où TLS est terminé : il ne répond pas à la question.
+    judged = [e for e in exposed if e.platform not in ("aspire", "aspire-local")]
+    with_tls = [e for e in judged if e.tls]
     policies = runtime.network_policies if runtime else []
     hits = heuristics.get("heuristics", [])
     by_rule = {h.get("rule_id"): h for h in hits if isinstance(h, dict)}
@@ -352,9 +350,12 @@ def _build_security_posture(
         ),
         _axis(
             "Authentification interservices",
-            "Mode d'authentification interservices (mTLS, client credentials, API key) non prouvé par le code seul.",
-            FactQualification.UNKNOWN,
-            ConfidenceLevel.NONE,
+            f"{_names([str(x['source']) for x in token_links])} {'reçoivent' if len({x['source'] for x in token_links}) > 1 else 'reçoit'} l'adresse de "
+            f"{_names([str(x['target']) for x in token_links])}, qui délivre les jetons. Les appels qui exigent un jeton sont à confirmer." if token_links
+            else "Mode d'authentification interservices (mTLS, client credentials, API key) non prouvé par le code seul.",
+            FactQualification.INFERRED if token_links else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if token_links else ConfidenceLevel.NONE,
+            refs=list(dict.fromkeys(f"{x['path']}:{x['line']}" for x in token_links))[:5],
             gaps=["Préciser le mécanisme d'authentification entre microservices et vers les systèmes externes."],
         ),
         _axis(
@@ -378,9 +379,10 @@ def _build_security_posture(
                 else "Gestion et politique de rotation des secrets non documentées."
             )
             + (f" ATTENTION : {count(sec_hits, 'ligne ressemble', 'lignes ressemblent')} à un secret écrit en dur (règle SEC-001)." if sec_hits else ""),
-            FactQualification.CONFLICT if sec_hits else (FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.UNKNOWN),
-            ConfidenceLevel.HIGH if (sec_hits or sens_vars or with_secrets) else ConfidenceLevel.NONE,
-            refs=([f"{e.get('path')}:{e.get('line') or 1}" for e in sorted((by_rule.get("SEC-001") or {}).get("matches") or [], key=lambda e: str(e.get("path")).startswith("."))]
+            # Un secret à vérifier est un risque de l'audit (R-SECRETS), pas une contradiction entre deux sources.
+            FactQualification.DECLARED if sens_vars or with_secrets else FactQualification.INFERRED if sec_hits else FactQualification.UNKNOWN,
+            ConfidenceLevel.HIGH if sens_vars or with_secrets else ConfidenceLevel.LOW if sec_hits else ConfidenceLevel.NONE,
+            refs=([f"{e.get('path')}:{e.get('line') or 1}" for e in sorted((by_rule.get("SEC-001") or {}).get("matches") or [], key=lambda e: is_sample_path(str(e.get("path"))))]
                   + [w.evidence for w in with_secrets])[:5],
             gaps=(["Vérifier ces lignes ; retirer du code tout vrai secret et le changer."] if sec_hits else [])
             + ["Documenter le coffre de secrets (Vault/KeyVault/KMS) et la fréquence de rotation."],
@@ -394,17 +396,17 @@ def _build_security_posture(
         ),
         _axis(
             "Chiffrement au repos et en transit",
-            f"TLS déclaré sur {len(with_tls)} exposition(s) externe(s) sur {len(exposed)} ; chiffrement au repos non vérifiable ici." if exposed
+            f"TLS déclaré sur {len(with_tls)} exposition(s) externe(s) sur {len(judged)} ; chiffrement au repos non vérifiable ici." if judged
             else "Indices TLS/HTTPS détectés en transit ; chiffrement au repos non vérifiable par analyse statique." if has_tls
             else "Chiffrement en transit et au repos non prouvé.",
-            FactQualification.DECLARED if exposed else FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
-            ConfidenceLevel.MEDIUM if exposed else ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
-            refs=[e.evidence for e in exposed][:5],
+            FactQualification.DECLARED if judged else FactQualification.INFERRED if has_tls else FactQualification.UNKNOWN,
+            ConfidenceLevel.MEDIUM if judged else ConfidenceLevel.LOW if has_tls else ConfidenceLevel.NONE,
+            refs=[e.evidence for e in judged][:5],
             gaps=["Confirmer TLS 1.2+/1.3 sur tous les flux et le chiffrement au repos des stockages."],
         ),
         _axis(
             "Exposition réseau & segmentation",
-            f"Exposé hors du cluster : {', '.join(f'{e.name} ({e.kind})' for e in exposed[:6]) or 'rien de déclaré'} ; "
+            f"{'Exposé hors du cluster' if judged or not exposed else 'Ouvert par AppHost Aspire'} : {', '.join(f'{e.name} ({e.kind})' for e in exposed[:6]) or 'rien de déclaré'} ; "
             f"{len(policies)} NetworkPolicy déclarée(s)." if exposed or policies
             else "Exposition réseau et règles de filtrage non déclarées dans le dépôt.",
             FactQualification.DECLARED if exposed or policies else FactQualification.UNKNOWN,
@@ -475,11 +477,6 @@ def _kafka_clients(kafka: dict[str, Any], root_name: str = "", app_name: str = "
         findings=[KafkaClientFinding(severity=r[0], service=label(r[1]), client=r[2], observation=r[3], risk=r[4], recommendation=r[5])
                   for _, _, _, rows in tables[1:] for r in rows],
     )
-
-
-def _broker_name(raw: str) -> str:
-    low = raw.strip().lower()
-    return "Apache Kafka" if "kafka" in low else "RabbitMQ" if "rabbit" in low or "amqp" in low else raw.strip()
 
 
 def _build_quality_dex_posture(
@@ -559,22 +556,42 @@ def _build_quality_dex_posture(
     )
 
 
-# Un nom de répertoire de sources n'est pas un composant.
-_DIRECTORY_NAMES = frozenset({"src", "app", "source", "sources", "main", "code", "."})
+EXCHANGES = "Échanges asynchrones"  # dit seulement qu'un courtier existe
+_LEGEND_TERMS = frozenset({"DAT", "AKM", "DECLARED", "OBSERVED", "INFERRED", "CONFLICT", "STALE"})
 
 
-def _library_uses(apps: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, list[str]]:
-    """Bloc → dossiers des bibliothèques du dépôt dont il est le seul usager : leur code est le sien."""
-    paths = {str(a.get("name")): str(a.get("path") or "") for a in apps if a.get("role") == "library" and a.get("path") not in (None, "", ".")}
-    ignored = {str(a.get("name")) for a in apps if a.get("role") in ("test", "orchestrator")} | set(paths)
-    users: dict[str, set[str]] = {}
-    for e in (graph.get("module_graph") or {}).get("edges") or []:
-        if e["to"] in paths and e["from"] not in ignored:
-            users.setdefault(e["to"], set()).add(str(e["from"]))
-    out: dict[str, list[str]] = {}
-    for lib, who in users.items():
-        if len(who) == 1:
-            out.setdefault(next(iter(who)), []).append(paths[lib])
+def uncovered_chapters(model: ArchitectureKnowledgeModel) -> list[str]:
+    """Chapitres sans contenu propre : rien, ou seulement ce que le gabarit ou un autre chapitre écrit déjà.
+
+    Une lecture par LLM ne couvre pas un chapitre : il faut un fait du dépôt ou une réponse de l'équipe.
+    """
+    def stated(rows: Sequence[Any]) -> list[Any]:
+        return [x for x in rows if x.qualification != FactQualification.UNKNOWN]
+
+    own = {
+        "1. Introduction et objectifs": bool(model.system or model.owner or stated([model.business_criticality] if model.business_criticality else [])),
+        "2. Contraintes": bool(model.support or [c for c in stated(model.constraints) if c.fact_id != "CONST-TECH"]),
+        "3. Contexte": any(d.level == "context" and d.relations for d in model.c4_diagrams),
+        "4. Stratégie de solution": any(s.fact_id != "STRAT-STYLE" and s.provenance.source_type != "ai" for s in stated(model.architecture_strategy)),
+        "5. Blocs": bool(stated(model.containers)),
+        "6. Vue dynamique": any(d.name != EXCHANGES for d in stated(model.dynamics) if not d.trust),
+        "7. Déploiement": model.deployment is not None or model.runtime is not None,
+        "8. Concepts transverses": bool(stated(model.security.axes) or model.kafka_clients),
+        "9. Décisions": bool(model.adrs_validated or [a for a in model.adrs_proposed if not a.trust]),
+        "10. Exigences de qualité": bool(model.quality_dex.declared_objectives or [m for m in model.quality_dex.observed_metrics if m.qualification == FactQualification.OBSERVED]),
+        "11. Risques": bool(model.risks or model.divergences),
+        "12. Glossaire": any(g.term not in _LEGEND_TERMS for g in model.glossary),
+    }
+    return [title for title, filled in own.items() if not filled]
+
+
+def _event_scenarios(root: Path, surfaces: dict[str, Any], applications: Sequence[dict[str, Any]]) -> list[FlowScenario]:
+    """Les suites d'événements qui traversent plusieurs services, une ligne chacune ; le schéma est dans le DAA."""
+    out = []
+    for f in surface_flows(root, surfaces, applications)["flows"]:
+        chain = list(dict.fromkeys(short_event(s["event"]) for s in f["steps"]))
+        out.append(FlowScenario(name=f["title"], kind="async", participants=f["services"], qualification=FactQualification.INFERRED, evidence_refs=[f["evidence"]],
+                                description=f"{count(len(chain), 'événement')} : {', '.join(chain[:8])}{'…' if len(chain) > 8 else '.'} Départ : `{f['evidence']}`."))
     return out
 
 
@@ -728,8 +745,8 @@ def reconcile_knowledge(
 
     model.divergences = divergences
 
-    # Générer les risques architecturaux consolidés à partir des divergences critiques/élevées
-    risks: list[RiskItemDat] = []
+    # Un seul registre : les risques de l'audit, sous leur identifiant, puis les divergences critiques ou élevées.
+    risks: list[RiskItemDat] = [r for r in model.risks if r.source == "audit"]
     for idx, div in enumerate(divergences, start=1):
         if div.severity in ("critical", "high"):
             risks.append(
@@ -764,14 +781,8 @@ def reconcile_knowledge(
 
     conflicts_count = sum(1 for d in divergences if d.category in ("git_vs_deployment", "security_gap") or d.severity == "critical")
     has_mapping_problem = bool(model.mapping_issues)
-    covered_sections = 12
-    if model.deployment is None and model.runtime is None:
-        covered_sections -= 1
-    # Une proposition écrite par un LLM ne complète pas le dossier : il faut une décision de l'équipe.
-    if not model.adrs_validated and all(a.trust for a in model.adrs_proposed):
-        covered_sections -= 1
-    if not model.quality_dex.declared_objectives:
-        covered_sections -= 1
+    uncovered = uncovered_chapters(model)
+    covered_sections = 12 - len(uncovered)
 
     if conflicts_count > 0 or stale_sources > 0 or has_mapping_problem:
         status = CompletenessStatus.NEEDS_REVIEW
@@ -784,6 +795,7 @@ def reconcile_knowledge(
         status=status,
         covered_sections=covered_sections,
         total_sections=12,
+        uncovered_sections=uncovered,
         qualified_facts_by_status=dict(sorted(qual_counts.items())),
         missing_items=missing_items[:25],
         conflicts_count=conflicts_count,
@@ -859,7 +871,7 @@ def build_architecture_knowledge(
         adrs_val, adrs_prop = _extract_adrs(root)
         _surf_all: dict[str, Any] = {}
         entities = extract_data_model(root)["entities"]
-        declared_open = _declared_open(root)
+        declared_open = find_declared_open(root)
         home = source_desc.git_root or source_desc.resolved_root
         delivery = delivery_proofs(root, Path(home) if home else None)
         try:
@@ -986,226 +998,21 @@ def build_architecture_knowledge(
             )
         )
 
-        # Conteneurs, stockages, brokers et systèmes externes
-        raw_mods = inv.get("modules")
-        mods_list: list[Any] = []
-        if isinstance(raw_mods, dict):
-            for eco_key, v in raw_mods.items():
-                if eco_key == "dotnet_solutions":
-                    continue
-                if isinstance(v, list):
-                    mods_list.extend(v)
-                elif v:
-                    mods_list.append(v)
-        elif isinstance(raw_mods, list):
-            mods_list = list(raw_mods)
-        modules: list[str] = []
-        block_dirs = {str(a.get("path") or ".") for a in topo.get("applications") or [] if a.get("role") not in ("test", "library")} | {"."}
-        for m in mods_list:
-            # Le manifeste d'un bloc, ou de la racine, peut porter un autre nom que lui : ce n'est pas un module de plus.
-            if isinstance(m, dict) and m.get("type") == "node" and PurePosixPath(str(m.get("path") or "")).parent.as_posix() in block_dirs:
-                continue
-            mname = str(m.get("name") or m.get("path") or "").strip() if isinstance(m, dict) else str(m or "").strip()
-            if mname and mname not in modules:
-                modules.append(mname)
-        non_test_mods = [m for m in modules if "test" not in m.lower()]
-        if len(non_test_mods) >= 2:
-            modules = non_test_mods
-
-        # Stacks : compatibilité `inv["stacks"]` + clés réelles `frameworks` & `languages`
-        stacks: list[str] = []
-        for raw_s in inv.get("stacks") or []:
-            s_val = str(raw_s).strip()
-            if s_val and s_val not in stacks:
-                stacks.append(s_val)
-        for fw in inv.get("frameworks") or []:
-            fw_name = str(fw.get("name") if isinstance(fw, dict) else fw).strip()
-            if fw_name and fw_name not in stacks:
-                stacks.append(fw_name)
-        for app in topo.get("applications") or []:
-            if app.get("role") not in NOT_DEPLOYED_ROLES:
-                stacks += [fw for fw in app.get("frameworks") or [] if fw not in stacks]
-        for lang in inv.get("languages") or []:
-            lang_name = str(lang.get("name") if isinstance(lang, dict) else lang).strip()
-            if lang_name in LANGUAGES and lang_name not in stacks:
-                stacks.append(lang_name)
-
-        topo_apps = [
-            c for c in (topo.get("components") or topo.get("applications") or [])
-            if isinstance(c, dict)
-        ]
-        # Compléter les modules C4 Niveau 3 avec les sous-projets non-tests si l'inventaire n'a pas déjà >= 2 modules
-        if len(modules) < 2:
-            for app in topo_apps:
-                if str(app.get("role") or "") == "test":
-                    continue
-                aname = str(app.get("name") or app.get("id") or "").strip()
-                if aname and aname not in modules:
-                    modules.append(aname)
-
-        deployable_comps = [
-            c for c in topo_apps if str(c.get("role") or "") not in ("test", "library", "orchestrator")
-        ]
-        selected_comps = (
-            deployable_comps
-            or [c for c in topo_apps if str(c.get("role") or "") != "test"]
-            or topo_apps
-        )
-
-        service_links = extract_service_links(root, selected_comps)
-        uses = _library_uses(topo_apps, deps_graph)
-        raw_containers: list[ContainerBlock] = []
-        for comp in selected_comps[:14]:
-            cname = str(comp.get("name") or comp.get("id") or resolved_cid)
-            if len(selected_comps) == 1 and cname.lower() in _DIRECTORY_NAMES:
-                cname = resolved_cid
-            cpath = str(comp.get("path") or ".")
-            raw_containers.append(
-                ContainerBlock(
-                    name=cname,
-                    kind="application cliente" if ".NET MAUI" in (comp.get("frameworks") or [])
-                    else "service" if comp.get("role") == "module" and len(selected_comps) > 1
-                    else ROLE_FR.get(kind := str(comp.get("kind") or comp.get("role") or "service"), kind),
-                    technology=block_technology(comp, stacks, len(selected_comps) == 1),
-                    responsibility=block_role([cpath, *uses.get(cname, [])], _surf_all, entities,
-                                              calls=[str(x["target"]) for x in service_links if x["source"] == cname],
-                                              brokers=[_broker_name(str(b)) for b in comp.get("brokers") or []],
-                                              nested=[p for c in selected_comps if (p := str(c.get("path") or ".")) != cpath and _nested_in(p, cpath)]),
-                    qualification=FactQualification.DECLARED if identity_declared else FactQualification.INFERRED,
-                    evidence_refs=[f"{cpath}"] if cpath else [],
-                )
-            )
-        if not raw_containers:
-            raw_containers.append(
-                ContainerBlock(
-                    name=resolved_cid,
-                    kind="application",
-                    technology=", ".join(stacks[:3]) if stacks else "Application",
-                    responsibility="Application principale analysée.",
-                    qualification=id_qual,
-                    evidence_refs=id_refs,
-                )
-            )
-
-        dep_names_low = " ".join(str(d.get("name", "")).lower() for d in inv.get("dependencies", []) if isinstance(d, dict))
-        ds_norm_map = {
-            "postgres": "PostgreSQL",
-            "postgresql": "PostgreSQL",
-            "mysql": "MySQL",
-            "oracle": "Oracle DB",
-            "oracle db": "Oracle DB",
-            "sqlserver": "SQL Server",
-            "sql server": "SQL Server",
-            "mongo": "MongoDB",
-            "mongodb": "MongoDB",
-            "redis": "Redis",
-            "elastic": "Elasticsearch",
-            "elasticsearch": "Elasticsearch",
-            "h2": "H2",
-        }
-        datastores: list[str] = []
-
-        def _add_ds(raw_label: str) -> None:
-            low = raw_label.strip().lower()
-            if not low:
-                return
-            canonical = ds_norm_map.get(low, raw_label.strip())
-            if canonical not in datastores:
-                datastores.append(canonical)
-
-        for ds_item in inv.get("datastores") or []:
-            _add_ds(str(ds_item.get("name") if isinstance(ds_item, dict) else ds_item))
-        for app in topo_apps:
-            for ds_item in app.get("datastores") or []:
-                _add_ds(str(ds_item))
-        for kw, label in (
-            ("postgres", "PostgreSQL"),
-            ("mysql", "MySQL"),
-            ("oracle", "Oracle DB"),
-            ("sqlserver", "SQL Server"),
-            ("mongo", "MongoDB"),
-            ("redis", "Redis"),
-            ("elastic", "Elasticsearch"),
-        ):
-            if kw in dep_names_low:
-                _add_ds(label)
-
-        # Un cluster qui déploie un moteur relationnel tranche entre ceux que le code sait utiliser.
-        deployed = {engine for w in (runtime.workloads if runtime else []) if w.platform != "compose" for i in w.images
-                    for token, engine in (("postgres", "PostgreSQL"), ("mysql", "MySQL"), ("mariadb", "MySQL"),
-                                          ("mssql", "SQL Server"), ("oracle", "Oracle DB")) if token in i.lower()}
-        if deployed & set(datastores):
-            relational = {"PostgreSQL", "MySQL", "SQL Server", "Oracle DB", "H2"}
-            datastores = [d for d in datastores if d not in relational or d in deployed]
-
-        brokers: list[str] = []
-
-        def _add_broker(raw_label: str) -> None:
-            low = raw_label.strip().lower()
-            if not low:
-                return
-            canonical = _broker_name(raw_label)
-            if canonical not in brokers:
-                brokers.append(canonical)
-
-        for br_item in inv.get("brokers") or []:
-            _add_broker(str(br_item.get("name") if isinstance(br_item, dict) else br_item))
-        for app in topo_apps:
-            for br_item in app.get("brokers") or []:
-                _add_broker(str(br_item))
-        if kafka.get("topics") or kafka.get("has_kafka") or "kafka" in dep_names_low:
-            _add_broker("Apache Kafka")
-        if "rabbit" in dep_names_low or "amqp" in dep_names_low:
-            _add_broker("RabbitMQ")
-
-        # Ce qu'un LLM a lu dans le code précise les blocs et nomme les systèmes tiers.
-        project = current_project()
-        notes = project.code_notes if project else []
-        block_names = [c.name for c in raw_containers]
-        describe_blocks(raw_containers, notes)
-        read_externals = external_systems(notes, block_names)
-        external_links: list[tuple[str, str, str]] = []
-        if deployment_snap is not None:
-            external_links.append(("Octopus Deploy", "CD / REST", "OBSERVED"))
-        if "Apache Kafka" not in brokers:
-            for topic in [str(t.get("name") or t) for t in (kafka.get("topics") or [])[:4]]:
-                if topic:
-                    external_links.append((f"Topic {topic}", "Kafka", "INFERRED"))
-
-        ctx_dump = json.dumps(ctx_sig, ensure_ascii=False).lower()
-        has_oidc_or_ingress = any(k in dep_names_low or k in ctx_dump for k in ("oidc", "oauth", "keycloak", "ingress"))
-
-        libraries = [root / str(c.get("path") or ".") for c in topo_apps if str(c.get("role") or "") == "library"]
-
-        # Un pilote déclaré sans accès lu ne relie pas un bloc à une base, dès lors qu'un autre bloc y accède vraiment.
-        # Si aucun accès n'est lu nulle part, les pilotes restent le seul indice.
-        declared = [[str(d) for d in c.get("datastores") or []] for c in selected_comps[:14]]
-        read = [split_declared(root / str(c.get("path") or "."), d, libraries=libraries)[0] for c, d in zip(selected_comps, declared, strict=False)]
-        proven = {d for stores in read for d in stores}
-        reached = [[d for d in all_ if d in got or d not in proven] for all_, got in zip(declared, read, strict=True)] or [[]]
-
-        roles = {str(c.get("name")): str(c.get("role") or "") for c in topo_apps}
-        topics = kafka.get("topics") or []
-        c4_diagrams = build_c4_diagrams(
-            component_id=resolved_cid,
-            component_name=resolved_cid,
-            system_name=system_name,
-            identity_declared=identity_declared,
-            containers=[
-                {"name": c.name, "technology": c.technology or "Service", "status": c.qualification.value,
-                 "datastores": [ds_norm_map.get(str(d).strip().lower(), str(d).strip()) for d in stores],
-                 "brokers": [_broker_name(str(b)) for b in used.get("brokers") or []]}
-                for c, used, stores in zip(raw_containers, selected_comps[:14] or [{}], reached, strict=False)
-            ],
-            service_links=service_links,
-            datastores=datastores,
-            brokers=brokers,
-            external_systems=external_links + [(x.name, "Système tiers", "INFERRED") for x in read_externals if x.name not in {*datastores, *brokers}],
-            external_callers={x.name: x.callers for x in read_externals},
-            has_oidc_or_ingress=has_oidc_or_ingress,
-            modules_for_components=[m for m in modules if m.lower() not in _DIRECTORY_NAMES and m != resolved_cid and roles.get(m) != "orchestrator"],
-            module_links=[(str(e["from"]), str(e["to"])) for e in (deps_graph.get("module_graph") or {}).get("edges") or []],
-        ) + runtime_diagrams
+        # Blocs, bases, messageries, voisins et liens : le graphe dont tous les documents tirent leurs schémas
+        view = read_system(root, name=resolved_cid, project_name=infer_project_name(source_desc, fallback=root.name), inv=inv, topo=topo, surfaces=_surf_all, deps_graph=deps_graph, kafka=kafka, entities=entities,
+                           runtime=runtime, declared_identity=identity_declared, identity_refs=id_refs, system_name=system_name, deployment_snap=deployment_snap)
+        brokers = view.brokers
+        mods_list = view.mods_list
+        notes = view.notes
+        project = view.project
+        raw_containers = view.raw_containers
+        read_externals = view.read_externals
+        selected_comps = view.selected_comps
+        service_links = view.service_links
+        stacks = view.stacks
+        topics = view.topics
+        topo_apps = view.topo_apps
+        c4_diagrams, block_names = view.c4_diagrams + runtime_diagrams, [c.name for c in raw_containers]
 
         # Scénarios dynamiques
         # Aucun scénario type : les flux lus dans le code sont dans le DAA.
@@ -1214,10 +1021,11 @@ def build_architecture_knowledge(
                          participants=[w.name], qualification=FactQualification.DECLARED, evidence_refs=[w.evidence])
             for w in (runtime.workloads if runtime else []) if w.schedule
         ]
-        if brokers:
+        dynamics += (between := _event_scenarios(root, _surf_all, topo_apps))
+        if brokers and not between:
             dynamics.append(
                 FlowScenario(
-                    name="Échanges asynchrones",
+                    name=EXCHANGES,
                     kind="async",
                     description=f"Échanges via {', '.join(brokers)}" + (f" ({count(len(topics), 'topic Kafka lu', 'topics Kafka lus')})." if topics else "."),
                     participants=[*([c.name for c, used in zip(raw_containers, selected_comps[:14], strict=False) if used.get("brokers")]
@@ -1226,7 +1034,11 @@ def build_architecture_knowledge(
                 )
             )
         dynamics += scenarios(notes)
-        adrs_prop += proposed_adrs(notes, [*adrs_val, *adrs_prop])
+        if project:
+            adrs_val += [AdrEntry(**a) for a in decided_adrs(project.judgment)]
+        # L'historique reste dans le dépôt d'origine : la copie analysée n'en a pas.
+        past = Path(source_desc.resolved_root) if source_desc.kind == SourceKind.GIT_LOCAL and source_desc.resolved_root else None
+        adrs_prop += proposed_adrs(notes, [*adrs_val, *adrs_prop], (lambda refs: introduced(past, refs, source_desc.commit)) if past else lambda _refs: "")
 
         # Faits qualifiés transverses
         facts: list[QualifiedFact] = [
@@ -1307,8 +1119,7 @@ def build_architecture_knowledge(
                 fact_id="STRAT-STYLE",
                 domain="strategy",
                 label="Style architectural",
-                value=(TOPOLOGY_FR.get(shape := str(topo.get("mode") or topo.get("topology") or "un dépôt"), shape)
-                       + f" ({count(len(raw_containers), 'bloc livrable', 'blocs livrables')})"),
+                value=system_style(topo, raw_containers),
                 qualification=FactQualification.INFERRED,
                 confidence=ConfidenceLevel.MEDIUM,
                 provenance=Provenance(
@@ -1322,7 +1133,7 @@ def build_architecture_knowledge(
         ]
 
         security = _build_security_posture(heur, ctx_sig, inv, deployment_snap, security_boundaries=sec_surfaces, runtime=runtime, declared_open=declared_open,
-                                           delivery=delivery)
+                                           delivery=delivery, token_links=[x for x in service_links if x.get("auth")])
         quality_dex = _build_quality_dex_posture(nfr_specs_res, nfr_cand_res, ctx_sig)
 
         mapping_status_label = resolved_mapping.status.value if resolved_mapping else "MISSING"
@@ -1395,6 +1206,7 @@ def build_architecture_knowledge(
             adrs_validated=adrs_val,
             adrs_proposed=adrs_prop,
             glossary=glossary,
+            risks=_secret_risks(heur),
             generation_warnings=warnings,
         )
 

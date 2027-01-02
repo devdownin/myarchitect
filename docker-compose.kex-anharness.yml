@@ -39,6 +39,9 @@ services:
       - /audit-output
     environment:
       MYARCHITEC_MCP_AUTH_TOKEN: ${MYARCHITEC_MCP_AUTH_TOKEN:-}
+      # Dans le conteneur, l'écoute est toujours 0.0.0.0 : c'est BIND_ADDR (127.0.0.1 par défaut) qui limite
+      # l'accès au poste local. Si BIND_ADDR est ouvert, définir un jeton et passer cette variable à false.
+      MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED: ${MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED:-true}
       # Budget de lecture du code par le modèle : quick, standard ou full
       MYARCHITEC_READING_DEPTH: ${MYARCHITEC_READING_DEPTH:-standard}
     ports:

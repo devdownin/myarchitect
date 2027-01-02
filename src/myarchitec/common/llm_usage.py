@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .code_notes import DOCUMENT_KINDS, NOTES_FILENAME, CodeNote, load_notes, parse_ref
+from .code_notes import DOCUMENT_KINDS, NOTES_FILENAME, CodeNote, dismissed, load_notes, parse_ref
 from .errors import AuditError, ErrorCode
 
 USAGE_FILENAME = "llm-usage.json"
@@ -111,7 +111,7 @@ def usage_report(folder: str | Path, stale: Sequence[CodeNote] | None = None) ->
     gone = None if stale is None else {n.id for n in stale}
     documents = []
     for name, kinds in _DOCUMENTS:
-        mine = [n for n in notes if n.kind in kinds and n.review != "rejected"]
+        mine = [n for n in notes if n.kind in kinds and n.review != "rejected" and not dismissed(n)]
         documents.append({"document": name, "notes": len(mine), "validated": sum(n.review == "validated" for n in mine),
                           "stale": None if gone is None else sum(n.id in gone for n in mine),
                           "lines": cited_lines(e for n in mine for e in n.evidence), "models": sorted({n.reader for n in mine if n.reader})})

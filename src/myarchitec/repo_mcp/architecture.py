@@ -13,16 +13,12 @@ import subprocess
 from typing import Any
 
 from myarchitec.common.exclusions import iter_audit_files
-from myarchitec.common.models import SourceDescriptor, SourceKind
-from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
+from myarchitec.common.models import SourceKind
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.common.scan_cache import digest, remember, tree_digest
 
 from .dependencies import extract_dependency_graph
-from .diagram_renderer import (
-    render_containers_diagram,
-    render_context_diagram,
-    render_dependency_graph,
-)
+from .diagram_renderer import render_dependency_graph, render_system_view
 from .inventory import collect_repository_inventory
 from .kafka_flow import extract_kafka_flow
 from .sequence import extract_critical_sequences
@@ -65,40 +61,12 @@ LAYER_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _safe_id(value: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", value)
-    if not cleaned or cleaned[0].isdigit():
-        return f"n_{cleaned}"
-    return cleaned
-
-
 def _infer_layer(rel_posix: str) -> str | None:
     parts = [p.lower() for p in Path(rel_posix).parts[:-1]]
     for layer, keywords in LAYER_KEYWORDS.items():
         if any(kw in parts for kw in keywords):
             return layer
     return None
-
-
-def _derive_project_label(descriptor: SourceDescriptor, inventory: dict[str, Any]) -> str:
-    """Déduit un nom lisible de projet sans jamais exposer le nom d'un dossier temporaire."""
-    if descriptor.kind == SourceKind.GIT_REMOTE:
-        raw = str(descriptor.location).strip().rstrip("/")
-        tail = raw.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
-        if tail.endswith(".git"):
-            tail = tail[:-4]
-        if tail:
-            return tail
-
-    loc_name = Path(descriptor.resolved_root or descriptor.location).name
-    if loc_name.endswith("-audit-src") or loc_name.startswith(("tmp", "myarchitec-")):
-        loc_base = Path(str(descriptor.location).rstrip("/\\")).name
-        if loc_base and not loc_base.endswith("-audit-src") and not loc_base.startswith(("tmp", "myarchitec-")):
-            return loc_base
-        modules = inventory.get("modules") or []
-        if modules and modules[0].get("name"):
-            return str(modules[0]["name"])
-    return loc_name or "Projet"
 
 
 def _find_symbol_near(lines: list[str], idx: int) -> str | None:
@@ -189,41 +157,6 @@ def _module_dirs(inventory: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-def _drawn_modules(inventory: dict[str, Any], nodes: list[str], edges: list[dict[str, str]]) -> tuple[list[str], list[dict[str, str]]]:
-    """Un dossier qui porte deux manifestes (Maven et Gradle) est un seul module, dessiné une fois sous le nom Maven."""
-    dirs = _module_dirs(inventory)
-    first: dict[str, str] = {}
-    for name, folder in dirs.items():
-        if name in nodes:
-            first.setdefault(folder, name)
-    alias = {n: first.get(dirs.get(n, ""), n) for n in nodes}
-    pairs = dict.fromkeys((alias[e["from"]], alias[e["to"]]) for e in edges if e["from"] in alias and e["to"] in alias)
-    return list(dict.fromkeys(alias.values())), [{"from": a, "to": b} for a, b in pairs if a != b]
-
-
-def _module_owners(inventory: dict[str, Any], modules: list[str]) -> dict[str, list[str]]:
-    """Modules dont un fichier cite chaque base ou broker. Un fichier appartient au module le plus profond qui le contient.
-
-    Un module qui en contient d'autres n'est retenu que si aucun d'eux n'est cité : sa preuve est souvent un fichier commun.
-    """
-    dirs = _module_dirs(inventory)
-    parts = {m: () if dirs[m] == "." else PurePosixPath(dirs[m]).parts for m in modules if m in dirs}
-    parents = {m for m, p in parts.items() if any(o != m and q != p and q[: len(p)] == p for o, q in parts.items())}
-    out: dict[str, list[str]] = {}
-    for item in [*inventory.get("datastores", []), *inventory.get("brokers", [])]:
-        users: set[str] = set()
-        for f in item.get("evidence_files", []):
-            path = PurePosixPath(f).parts
-            inside = [m for m, p in parts.items() if path[: len(p)] == p]
-            depth = max((len(parts[m]) for m in inside), default=0)
-            users |= {m for m in inside if len(parts[m]) == depth}
-        users = users - parents or users
-        if parents and users <= parents:
-            users = set()  # fichier commun (Compose, Helm) : il ne dit pas quel module s'en sert
-        out[item["name"]] = [m for m in modules if m in users] if len(modules) > 1 else modules[:1] or ["app"]
-    return out
-
-
 def _forget_previous_sequences(out: Path, diagrams_dir: Path, slugs: list[str]) -> None:
     """Retire les séquences que l'outil avait dessinées et ne retient plus. Celles d'un auditeur ne sont pas touchées."""
     listing = out / "work" / "generated-sequences.json"
@@ -263,6 +196,9 @@ def build_architecture_map(
         else nullcontext(Path(descriptor.resolved_root))
     )
 
+    from myarchitec.dat.models import C4DiagramSpec  # le DAT lit ce paquet : importé ici pour ne pas tourner en rond
+    from myarchitec.dat.system_graph import graph_mermaid, graph_of, system_graph
+
     with ctx as root:
         root_path = Path(root)
         content = tree_digest(root_path, extra_excludes)
@@ -270,62 +206,14 @@ def build_architecture_map(
             digest("layers", content), lambda: _scan_layers(root_path, extra_excludes))
         critical_flows = remember(digest("critical-sequences", content),
                                   lambda: extract_critical_sequences(root_path, extra_excludes=extra_excludes))
+        module_graph = dep_graph.get("module_graph", {})
+        module_nodes: list[str] = module_graph.get("nodes", [])
+        graph = system_graph(root_path, infer_project_name(descriptor, fallback=root_path.name), extra_excludes)
+        context_spec, container_spec = C4DiagramSpec(**graph["context"]), C4DiagramSpec(**graph["container"])
 
-    module_graph = dep_graph.get("module_graph", {})
-    module_nodes: list[str] = module_graph.get("nodes", [])
-    module_edges: list[dict[str, str]] = module_graph.get("edges", [])
-
-    drawn_nodes, drawn_edges = _drawn_modules(inventory, module_nodes, module_edges)
-
-    # Inférence prudente du style architectural
-    delivered = [n for n in module_nodes if not SIDE_MODULE_RE.search(n)]
-    if len(delivered) > 1:
-        style_hypothesis = f"Système multi-modules ({len(delivered)} modules, tests exclus)"
-    elif any(f["name"] in ("Spring Boot", "ASP.NET Core") for f in inventory.get("frameworks", [])):
-        style_hypothesis = "Service/application web en couches"
-    else:
-        style_hypothesis = "Application logicielle (style à confirmer par lecture métier)"
-
-    # Génération context.mmd
-    project_label = _derive_project_label(descriptor, inventory)
-    ctx_lines = [
-        "flowchart LR",
-        '    Clients["Clients / Consommateurs API"] -.-> System',
-        f'    System["{project_label}"]',
-    ]
-    for ds in inventory.get("datastores", []):
-        ds_id = _safe_id(f"ds_{ds['name']}")
-        ctx_lines.append(f'    {ds_id}[("{ds["name"]}")]')
-        ctx_lines.append(f"    System --> {ds_id}")
-    for br in inventory.get("brokers", []):
-        br_id = _safe_id(f"br_{br['name']}")
-        ctx_lines.append(f'    {br_id}[["{br["name"]}"]]')
-        ctx_lines.append(f"    System --> {br_id}")
-    if any(o["kind"] == "http_client" for o in outbound_integrations):
-        ctx_lines.append('    ExtHTTP["Services externes HTTP"]')
-        ctx_lines.append("    System -.-> ExtHTTP")
-    context_mmd = "\n".join(ctx_lines) + "\n"
-
-    # Génération containers.mmd
-    cnt_lines = ["flowchart TD"]
-    if drawn_nodes:
-        for mod in drawn_nodes:
-            cnt_lines.append(f'    {_safe_id(mod)}["{mod}"]')
-        for edge in drawn_edges:
-            cnt_lines.append(f"    {_safe_id(edge['from'])} --> {_safe_id(edge['to'])}")
-    else:
-        cnt_lines.append(f'    app["{project_label}"]')
-
-    owners = _module_owners(inventory, drawn_nodes)
-    for ds in inventory.get("datastores", []):
-        ds_id = _safe_id(f"ds_{ds['name']}")
-        cnt_lines.append(f'    {ds_id}[("{ds["name"]}")]')
-        cnt_lines += [f"    {_safe_id(m) if drawn_nodes else 'app'} --> {ds_id}" for m in owners.get(ds["name"], [])]
-    for br in inventory.get("brokers", []):
-        br_id = _safe_id(f"br_{br['name']}")
-        cnt_lines.append(f'    {br_id}[["{br["name"]}"]]')
-        cnt_lines += [f"    {_safe_id(m) if drawn_nodes else 'app'} --> {br_id}" for m in owners.get(br["name"], [])]
-    containers_mmd = "\n".join(cnt_lines) + "\n"
+    # Les deux vues viennent du graphe commun aux documents : le DAT, le DAA et le DEX montrent les mêmes blocs et les mêmes liens.
+    context_mmd = graph_mermaid(graph_of(context_spec)) + "\n"
+    containers_mmd = graph_mermaid(graph) + "\n"
 
     artifacts: dict[str, Any] = {"mmd_files": [], "png_files": [], "svg_files": [], "limitations": []}
     if output_dir is not None:
@@ -376,22 +264,8 @@ def build_architecture_map(
             for suffix, key in ((".png", "png_files"), (".svg", "svg_files")):
                 if not mmdc_ok:
                     artifacts[key] += [
-                        str(render_context_diagram(
-                            project_name=project_label,
-                            datastores=inventory.get("datastores", []),
-                            brokers=inventory.get("brokers", []),
-                            has_external_http=any(o["kind"] == "http_client" for o in outbound_integrations),
-                            output_path=diagrams_dir / f"context{suffix}",
-                        )),
-                        str(render_containers_diagram(
-                            module_nodes=drawn_nodes or [project_label],
-                            module_edges=drawn_edges,
-                            module_cycles=module_graph.get("cycles", []),
-                            datastores=inventory.get("datastores", []),
-                            brokers=inventory.get("brokers", []),
-                            owners=owners if drawn_nodes else {k: [project_label] for k in owners},
-                            output_path=diagrams_dir / f"containers{suffix}",
-                        )),
+                        str(render_system_view(context_spec, diagrams_dir / f"context{suffix}")),
+                        str(render_system_view(container_spec, diagrams_dir / f"containers{suffix}")),
                     ]
                     artifacts["renderer"] = "native_matplotlib"
 
@@ -440,7 +314,7 @@ def build_architecture_map(
 
     return {
         "source": descriptor.model_dump(mode="json"),
-        "architectural_style_observation": style_hypothesis,
+        "architectural_style_observation": graph["style"],
         "layers_distribution": dict(sorted(layer_counts.items())),
         "layer_leak_signals": layer_leaks,
         "entry_points": entry_points,

@@ -17,6 +17,7 @@ from myarchitec.common.application_scope import (
 from myarchitec.daa import generate_daa
 from myarchitec.dat import generate_dat
 from myarchitec.dex import generate_dex
+from myarchitec.report_mcp.dossier_front import write_synthesis
 
 
 def _provenance_block(spec: ApplicationSpec, resolved: Sequence[ResolvedService]) -> dict[str, Any]:
@@ -183,7 +184,7 @@ def generate_application_suite(
     out = Path(output_dir).expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     chosen_dat = tuple(dat_formats) if dat_formats is not None else DAT_FORMATS
-    with ApplicationWorkspace(spec, extra_excludes=extra_excludes) as (workspace_root, resolved, _linker):
+    with ApplicationWorkspace(spec, extra_excludes=extra_excludes) as (workspace_root, resolved, linker):
         daa = _stamp_outputs(
             generate_daa(workspace_root, out / "daa", project_name=spec.title, extra_excludes=extra_excludes, formats=daa_formats),
             spec,
@@ -205,6 +206,7 @@ def generate_application_suite(
             spec,
             resolved,
         )
+        front = write_synthesis(out, spec.title, url=linker.url if linker else None)
     prov = _provenance_block(spec, resolved)
     return {
         "application": prov,
@@ -216,6 +218,7 @@ def generate_application_suite(
             **{f"daa_{k}": v for k, v in (daa.get("generated_files") or {}).items()},
             **{f"dat_{k}": v for k, v in (dat.get("generated_files") or {}).items()},
             **{f"dex_{k}": v for k, v in (dex.get("generated_files") or {}).items()},
+            **front,
         },
         "primary_html": (dat.get("generated_files") or {}).get("html") or (daa.get("generated_files") or {}).get("html"),
     }

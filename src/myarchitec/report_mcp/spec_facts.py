@@ -12,14 +12,16 @@ from typing import Any
 
 from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.french import CI_FR, ECOSYSTEM_FR, count
-from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
+from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, resolve_source
+from myarchitec.dat.system_graph import system_graph
 from myarchitec.repo_mcp.data_model import extract_data_model
 from myarchitec.repo_mcp.db_access import is_test_path
 from myarchitec.repo_mcp.inventory import collect_repository_inventory
 from myarchitec.repo_mcp.metrics import extract_metrics
-from myarchitec.repo_mcp.service_links import extract_service_links
+from myarchitec.repo_mcp.block_links import extract_block_links, named_root
 from myarchitec.repo_mcp.support_table import collect_support_table, support_name, support_rows
 from myarchitec.repo_mcp.topology import NOT_DEPLOYED_ROLES
+from myarchitec.repo_mcp.purpose import read_purpose
 
 MAX_ENTITIES = 60
 MAX_REFS = 3
@@ -34,9 +36,14 @@ def collect_spec_facts(source_path: str | Path, ref: str | None = None, apps: li
     inventory = collect_repository_inventory(source_path, ref=ref, include_git_hotspots=False)
     source = resolve_source(source_path, ref=ref)
     with IsolatedWorkspace(source) as root:
-        links = extract_service_links(root, apps or [])
+        name = infer_project_name(source, fallback=root.name)
+        links = extract_block_links(root, named_root(root, apps or [], name))
+        graph = system_graph(root, name)
+        purpose = read_purpose(root)
     return {
         "links": links,
+        "graph": graph,
+        "purpose": purpose,
         "support": collect_support_table(source_path, ref=ref),
         "entities": extract_data_model(source_path, ref=ref)["entities"],
         "metrics": extract_metrics(source_path, ref=ref),
@@ -145,7 +152,8 @@ def observability(facts: dict[str, Any]) -> str | None:
         if refs:
             parts.append(label + _where(refs, len(apps)))
         else:
-            missing.append(absent)
+            served = next((e for a in apps if key == "health" and (e := (a.get("observability") or {}).get("health_development"))), None)
+            missing.append(f"{absent} hors du mode développement (`{served}`)" if served else absent)
     text = " ; ".join(parts)
     text = text[:1].upper() + text[1:] + "." if text else ""
     return (text + (" Non trouvé dans le code : " + ", ".join(missing) + "." if missing else "")).strip()

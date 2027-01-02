@@ -29,6 +29,7 @@ from .compare import compare_audit_results
 from .cross_validator import validate_dossier_consistency as validate_dossier_consistency_impl
 from .doc_impact import compute_documentation_impact, render_pr_impact_markdown
 from .dossier import build_project_dossier
+from .dossier_front import write_synthesis
 from .examination import build_audit_plan, record_examinations
 from .evidence import get_evidence, record_evidence
 from .graph_builder import build_unified_graph, migrate_dossier_to_graph
@@ -115,6 +116,8 @@ IMPLEMENTED_TOOLS = [
     "validate_audit_results",
     "generate_audit_report",
     "compare_audits",
+    "diff_architecture_runs",
+    "record_ontology_arbitrations",
     "import_sarif",
     "import_kafka_crosscheck",
     "validate_and_render_specs",
@@ -134,6 +137,8 @@ IMPLEMENTED_TOOLS = [
     "get_review_queue",
     "export_remediation_issues",
     "review_dat_decision",
+    "get_architecture_choices",
+    "decide_architecture_choice",
     "list_audits",
     "get_audit_summary",
     "get_component_context",
@@ -291,6 +296,7 @@ def register_tools(
             )
             files: dict[str, Any] = dict(boot["files"])
             files.update(rep.get("generated_files") or {})
+            files.update(write_synthesis(boot["output_dir"]))
             if review_sheet.get("review_sheet_path"):
                 files["review_sheet"] = review_sheet["review_sheet_path"]
 
@@ -489,8 +495,8 @@ def register_tools(
             "Enregistre la relecture de constats et d'exigences (1 à 20). Champs : `id`, `verdict`, `why` (pourquoi c'est un problème dans ce code), `scenario` "
             "(ce qui arrive, à qui), `fix` (la correction ici), `evidence` (`chemin:début-fin` relus), `quote` (extrait exact), `counter_terms` (textes que l'outil "
             "cherche dans le code pour contredire le constat), `counter` (ce que cette recherche a donné). Verdicts d'un constat : confirmed, nuanced (avec "
-            "`proposed_severity`), refuted. D'une exigence : evidence_found (avec `proposed_status`), nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, et pour tout "
-            "verdict qui l'atténue. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
+            "`proposed_severity`), refuted. D'une exigence : evidence_found (avec `proposed_status`), nothing_found, ou not_applicable quand aucun des `counter_terms` n'existe dans le dépôt. La contre-lecture est obligatoire pour un constat élevé ou critique, pour tout "
+            "verdict qui l'atténue, et pour une exigence proposée `compliant`. Ne change ni score, ni criticité, ni verdict CAT : une personne tranche."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
     )
@@ -509,7 +515,7 @@ def register_tools(
     @server.tool(
         name="start_mission",
         description=(
-            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, relecture de l'audit, récit, puis documents. "
+            "Ouvre une mission d'architecture sur un dépôt, ou reprend celle du dossier de sortie : analyse, lecture du code, contre-vérification des risques, relecture de l'audit, récit, test des documents par des questions, puis documents. "
             "L'agent la déroule en boucle avec `next_mission_step` et `submit_mission_step`. Budget par défaut : 5 dollars et 1 500 000 jetons, comptés d'après ce que l'agent déclare."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
@@ -533,6 +539,7 @@ def register_tools(
         name="next_mission_step",
         description=(
             "Rend l'étape suivante d'une mission : `prompt` et `answer_schema` à donner tels quels à un modèle, sans aucun outil. `needs_model: false` : rendre l'étape sans réponse. "
+            "`avoid_models` : modèles à éviter si un autre est disponible, car ils ont écrit ce que l'étape contre-vérifie. "
             "`status: done` : la mission est finie. Redemander rend la même étape."
         ),
         annotations=OUTPUT_WRITE_ANNOTATIONS,
@@ -762,6 +769,56 @@ def register_tools(
             return compare_audit_results(
                 baseline_results_path=baseline_results_path,
                 current_results_path=current_results_path,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="diff_architecture_runs",
+        description=(
+            "Compare deux dossiers d'analyse en lecture seule (audit, graphe AKM v2, surfaces DAA API/Kafka/SQL, "
+            "paysage système et ontologie polyglotte) et retourne le diff structuré, le résumé Markdown "
+            "et le schéma Mermaid en diff visuel (vert/rouge/orange)."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def diff_architecture_runs_tool(
+        baseline_dir: str,
+        current_dir: str,
+        include_mermaid: bool = True,
+    ) -> dict[str, Any]:
+        from .arch_diff import compare_architecture_runs
+
+        try:
+            res = compare_architecture_runs(baseline_dir=baseline_dir, current_dir=current_dir, output_dir=None)
+            if not include_mermaid:
+                res.pop("mermaid", None)
+            return res
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="record_ontology_arbitrations",
+        description=(
+            "Enregistre les propositions d'arbitrage IA (`status='proposed'`, jamais auto-validées) sur les paires "
+            "ambiguës (`ambiguous_candidates`) d'un `system-landscape.json` pour validation humaine dans le Studio."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def record_ontology_arbitrations_tool(
+        landscape_path: str,
+        decisions: list[dict[str, Any]],
+        model: str = "",
+        challenger_model: str = "",
+    ) -> dict[str, Any]:
+        from myarchitec.repo_mcp.ontology_arbitration import record_ontology_arbitrations
+
+        try:
+            return record_ontology_arbitrations(
+                landscape_path=landscape_path,
+                decisions=decisions,
+                model=model,
+                challenger_model=challenger_model,
             )
         except AuditError as exc:
             return exc.to_dict()
@@ -1466,6 +1523,39 @@ def register_tools(
                 ErrorCode.VALIDATION_FAILED,
                 f"Impossible de lire/valider dat-knowledge.json : {exc}",
             ).to_dict()
+
+    @server.tool(
+        name="get_architecture_choices",
+        description=(
+            "Liste les choix d'architecture d'un dossier, avec leurs options, ce qu'elles coûtent, ce qui arrive si rien ne change, et les correctifs proposés. "
+            "À présenter à la personne qui décide. Avec `source_path`, `outdated` signale ceux dont le code cité a changé."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_architecture_choices_tool(output_dir: str, source_path: str | None = None, ref: str | None = None, pending_only: bool = False) -> dict[str, Any]:
+        from myarchitec.report_mcp.choices import list_choices
+
+        try:
+            return list_choices(output_dir, source_path, ref=ref, pending_only=pending_only)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="decide_architecture_choice",
+        description=(
+            "Enregistre la décision d'une personne sur un choix d'architecture ou un correctif. À appeler seulement après sa réponse explicite, jamais de sa propre initiative. "
+            "`option` : numéro de l'option retenue (1 pour un correctif), 0 pour écarter. `decided_by` : le nom de la personne. "
+            "`reason` : sa raison, dans ses mots, vide si elle n'en a pas donné. Un choix déjà tranché demande `replace`. Aucun code n'est modifié."
+        ),
+        annotations=OUTPUT_WRITE_ANNOTATIONS,
+    )
+    def decide_architecture_choice_tool(output_dir: str, item_id: str, option: int, decided_by: str, reason: str = "", replace: bool = False) -> dict[str, Any]:
+        from myarchitec.report_mcp.choices import record_decision
+
+        try:
+            return record_decision(output_dir, item_id, option, decided_by, reason, replace=replace)
+        except AuditError as exc:
+            return exc.to_dict()
 
     @server.tool(
         name="list_audits",

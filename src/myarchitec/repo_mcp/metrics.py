@@ -27,6 +27,7 @@ from myarchitec.common.dockerfiles import is_dockerfile
 from myarchitec.common.exclusions import iter_audit_files
 
 from .db_access import is_test_path
+from .csharp_env import development_spans
 from .kafka_topics import blank_java_comments
 from .metrics_code import _PY_COMMENT, CODE_EXTENSIONS, TIMER, CodeMetrics
 from .spec_surfaces import scan_roots
@@ -195,6 +196,9 @@ def _stack(m: _Module, app: _App) -> str:
             "pom.xml": "java", "build.gradle": "java", "build.gradle.kts": "java"}.get(name, "")
 
 
+_DEV_HEALTH = r"\.MapHealthChecks\s*\("
+
+
 def _observability(app: _App, search: Callable[[str], tuple[str, int] | None], log_config: tuple[str, int] | None) -> dict[str, str | None]:
     """Preuve de chaque signal lu dans l'application ; ``None`` : rien n'a été lu."""
 
@@ -206,6 +210,8 @@ def _observability(app: _App, search: Callable[[str], tuple[str, int] | None], l
 
     found = {
         "health": signal(_HEALTH),
+        # Une route de santé servie en développement seulement : lue, mais absente en production.
+        "health_development": None if signal(_HEALTH) else search(_DEV_HEALTH),
         "logs": signal(_JSON_LOGS) or setting(r"logging\.structured\.format\..+") or log_config,
         "traces": signal(_TRACES),
         "histograms": setting(r"management\.metrics\.distribution\.(?:percentiles-histogram|percentiles|slo)\..+", r"(?!false$).+"),
@@ -510,11 +516,13 @@ def _scan(source_path: str | Path, ref: str | None, extra_excludes: Sequence[str
     return {"modules": modules, "texts": texts, "agents": agents, "env": env, "platform": platform}
 
 
-def _search(rx: re.Pattern[str], text: str, ext: str) -> re.Match[str] | None:
-    """Première occurrence hors commentaire."""
+def _search(rx: re.Pattern[str], text: str, ext: str, operated: bool = False) -> re.Match[str] | None:
+    """Première occurrence hors commentaire ; avec ``operated``, hors de ce qu'un code C# ne fait qu'en développement."""
     if not rx.search(text):
         return None
-    return rx.search(_PY_COMMENT.sub(lambda m: m[1] or " " * len(m[0]), text) if ext == ".py" else blank_java_comments(text))
+    code = _PY_COMMENT.sub(lambda m: m[1] or " " * len(m[0]), text) if ext == ".py" else blank_java_comments(text)
+    aside = development_spans(text) if operated and ext == ".cs" else []
+    return next((m for m in rx.finditer(code) if not any(a <= m.start() <= b for a, b in aside)), None)
 
 
 def _module_of(rel: str, modules: dict[str, _Module]) -> str:
@@ -575,7 +583,7 @@ def extract_metrics(source_path: str | Path, ref: str | None = None, extra_exclu
         if (where, pattern) not in hits:
             rx = re.compile(pattern)
             hits[where, pattern] = next(((rel, _line(t, x.start())) for rel, t in code_of.get(where, [])
-                                         if (x := _search(rx, t, PurePosixPath(rel).suffix.lower()))), None)
+                                         if (x := _search(rx, t, PurePosixPath(rel).suffix.lower(), operated=pattern == _HEALTH[1]))), None)
         return hits[where, pattern]
 
     rows: list[dict[str, Any]] = []
@@ -666,6 +674,7 @@ def extract_metrics(source_path: str | Path, ref: str | None = None, extra_exclu
         observability = _observability(app, search, next((e for e in src["platform"]["log_config"] if _module_of(e[0], modules) in paths), None))
         if actuator:  # certaines librairies amènent Actuator, donc le contrôle de santé, sans le nommer
             observability["health"] = observability["health"] or _evidence(actuator)
+            observability["health_development"] = None
         if not observability["traces"] and (agent := next((e for e in src["agents"] if e[0] == 0 and any(s["library"] == _AGENTS[0][0] for s in sets)), None)):
             observability["traces"] = _evidence(agent[1:])
 

@@ -45,6 +45,8 @@ Une seule commande, `myarchitec analyze`, écrit l'ensemble.
 
 Ajoutez `--with-specs` pour le versant fonctionnel : cas d'usage, règles métier, permissions et scénarios. Les spécifications s'exportent aussi en OpenAPI 3.1, Structurizr, FINOS CALM et Backstage TechDocs.
 
+Ajoutez `--ai` pour confier la suite à un agent IA : il lit le code, contre-vérifie chaque risque, instruit les exigences, écrit le récit, propose des choix d'architecture et des correctifs en patch, puis teste le DAA et le DAT par des questions. Chaque avis cite le code et reste une proposition ; le budget est de 5 $ par défaut. [Comment ça marche](docs/mission-ia.md)
+
 <details>
 <summary><strong>Voir les documents, produits à partir de vrais dépôts</strong></summary>
 
@@ -103,6 +105,8 @@ Un dossier n'est utile que tant qu'il correspond au code. Dans votre pipeline, `
 myarchitec impact-pr . --baseline ./audit-output/mon-projet --base origin/main --fail-on-stale
 ```
 
+En option, `myarchitec review-pr` fait relire le code changé par un modèle : chaque remarque cite une ligne changée et passe une contre-vérification. L'avis ne bloque rien.
+
 Des modèles GitHub Actions et GitLab CI prêts à l'emploi sont dans [`docs/ci-templates/README.md`](docs/ci-templates/README.md).
 
 ## Au-delà d'un dépôt
@@ -124,11 +128,11 @@ Connectez Claude, Gemini, ChatGPT, Codex ou Antigravity par MCP, et demandez en 
 myarchitec setup --client all --write-instructions --target-dir .
 ```
 
-L'assistant passe par trois serveurs aux droits distincts, réunis derrière un point d'entrée. La lecture est le défaut ; l'exécution de scanners externes doit être autorisée. En tout : 75 outils, 12 Resources, 12 Prompts et 14 compétences.
+L'assistant passe par trois serveurs aux droits distincts, réunis derrière un point d'entrée. La lecture est le défaut ; l'exécution de scanners externes doit être autorisée. En tout : 82 outils, 12 Resources, 12 Prompts et 14 compétences.
 
 ```mermaid
 flowchart LR
-    Agent["Assistant IA<br/>+ 14 compétences"] -->|"lit"| Repo["repo-mcp"]
+    Agent["Assistant IA<br/>+ 15 compétences"] -->|"lit"| Repo["repo-mcp"]
     Agent -->|"exécute, si autorisé"| Tools["tools-mcp"]
     Agent -->|"écrit les rapports"| Report["report-mcp"]
     Repo -.-> Target["Votre dépôt<br/>(jamais modifié)"]
@@ -141,10 +145,10 @@ flowchart LR
 
 | Serveur MCP | Mode de permission | Outils exposés | Rôle principal |
 |---|---|---|---|
-| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `analyze_vap_dat`, `discover_topology`, `extract_spec_surfaces`, `kafka_flow_graph`, `kafka_landscape`, `data_model_graph`, `commit_impact`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`, `read_source_slice`, `search_code`, `get_reading_plan`, `get_story_brief`, `system_landscape`, `list_application_repositories` | Inventaire technique & EOL, cycles Tarjan, cartographie + séquences, AST polyglotte (Java/C#/Python/TS), hotspots, topologie (5 modes), surfaces fonctionnelles/techniques, flux Kafka & vues transverses SI, inventaire applicatif multi-dépôts, impact commit, ENF et manifeste ARGOS |
+| **`myarchitec-repo-mcp`** | `read_only` | `server_info`, `repository_inventory`, `dependency_graph`, `architecture_map`, `scan_heuristics`, `analyze_ast`, `analyze_debt_hotspots`, `analyze_context_signals`, `analyze_vap_dat`, `discover_topology`, `extract_spec_surfaces`, `kafka_flow_graph`, `kafka_landscape`, `data_model_graph`, `commit_impact`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`, `read_source_slice`, `search_code`, `find_callers`, `get_reading_plan`, `get_story_brief`, `system_landscape`, `list_application_repositories`, `align_polyglot_concepts`, `get_ontology_arbitration_brief` | Inventaire technique & EOL, cycles Tarjan, cartographie + séquences, AST polyglotte (Java/C#/Python/TS), hotspots, topologie (5 modes), surfaces fonctionnelles/techniques, flux Kafka & vues transverses SI, inventaire applicatif multi-dépôts, impact commit, ENF et manifeste ARGOS |
 | **`myarchitec-tools-mcp`** | `isolated_exec` (opt-in `--allow-exec`) | `server_info`, `list_available_tools`, `run_static_analysis`, `run_architecture_rules` | Détection des binaires, exécution isolée de `gitleaks` (avec fallback Python), `trufflehog`, `semgrep`, `trivy`, `osv-scanner`, `syft` (SBOM CycloneDX), `hadolint`, règles `ARCH-001..004` et `ArchUnit` / `NetArchTest` |
-| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `run_pre_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `get_audit_plan`, `record_examination`, `start_mission`, `next_mission_step`, `submit_mission_step`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `get_review_queue`, `export_review_sheet`, `apply_human_review`, `apply_batch_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `import_kafka_crosscheck`, `export_remediation_issues`, `validate_and_render_specs`, `generate_spec_report`, `generate_daa`, `generate_dex`, `export_rag_corpus`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts`, `generate_dat`, `compare_dat`, `manage_dat_mapping`, `review_dat_decision`, `list_audits`, `get_audit_summary`, `get_audit_history`, `get_component_context`, `get_business_rules`, `get_documentation_impact`, `validate_dossier_consistency`, `build_architecture_graph`, `record_code_notes`, `record_application_story`, `generate_application_dossier` | Pré-collecte & pré-audit sans LLM, ingestion SARIF & croisement Kafka, revue humaine YAML/lot, export Jira/GitHub, contrôle QA bloquant, génération Word/HTML/Markdown, export RAG `argos-rag-doc/v1`, exports OpenAPI/Structurizr/CALM/TechDocs, Auto-DAT arc42, graphe AKM v2, impact PR `STALE` et validation croisée |
-| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`75` outils uniques, filtrables via `--toolsets`) + `12` Resources & `12` Prompts MCP natifs | Point d'entrée unique en 1 seule déclaration `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
+| **`myarchitec-report-mcp`** | `state_write_output_only` | `server_info`, `bootstrap_audit`, `run_pre_audit`, `load_requirements`, `record_audit_evidence`, `get_audit_evidence`, `upsert_finding`, `set_compliance_status`, `get_audit_plan`, `record_examination`, `start_mission`, `next_mission_step`, `submit_mission_step`, `upsert_risk`, `upsert_remediation_action`, `set_human_review`, `get_review_queue`, `export_review_sheet`, `apply_human_review`, `apply_batch_review`, `validate_audit_results`, `generate_audit_report`, `compare_audits`, `import_sarif`, `import_kafka_crosscheck`, `export_remediation_issues`, `validate_and_render_specs`, `generate_spec_report`, `generate_daa`, `generate_dex`, `export_rag_corpus`, `build_project_dossier`, `bootstrap_spec_workspace`, `export_spec_artifacts`, `generate_dat`, `compare_dat`, `manage_dat_mapping`, `review_dat_decision`, `get_architecture_choices`, `decide_architecture_choice`, `list_audits`, `get_audit_summary`, `get_audit_history`, `get_component_context`, `get_business_rules`, `get_documentation_impact`, `validate_dossier_consistency`, `build_architecture_graph`, `record_code_notes`, `record_application_story`, `generate_application_dossier`, `diff_architecture_runs`, `record_ontology_arbitrations` | Pré-collecte & pré-audit sans LLM, ingestion SARIF & croisement Kafka, revue humaine YAML/lot, export Jira/GitHub, contrôle QA bloquant, génération Word/HTML/Markdown, export RAG `argos-rag-doc/v1`, exports OpenAPI/Structurizr/CALM/TechDocs, Auto-DAT arc42, graphe AKM v2, impact PR `STALE` et validation croisée |
+| **`myarchitec-mcp`** *(serveur unifié)* | `--profile read-only\|full` | Tous les outils ci-dessus (`82` outils uniques, filtrables via `--toolsets`) + `12` Resources & `12` Prompts MCP natifs | Point d'entrée unique en 1 seule déclaration `mcpServers` (`read-only` par défaut, `full` avec `--allow-exec`) |
 
 </details>
 
@@ -177,7 +181,7 @@ Un sidecar facultatif, [`compose/repowise-sidecar.yml`](compose/repowise-sidecar
 
 | Statut | Capacité |
 |---|---|
-| **Disponible** | Tout ce qui est décrit ci-dessus. La dernière version publiée est `v0.9.0` |
+| **Disponible** | Tout ce qui est décrit ci-dessus. La dernière version publiée est `v0.10.0` |
 | **À l'étude** | SQL écrit hors ORM (Dapper, JDBC, MyBatis), analyse plus fine de Java et C# par des compilateurs facultatifs, rendu complet de Kustomize |
 
 ## Documentation

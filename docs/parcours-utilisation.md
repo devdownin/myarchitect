@@ -36,7 +36,7 @@ flowchart TD
     S4["4. Unifier, Valider & Consolider\ngraph build · validate-dossier · dossier · ui\n→ Tout est-il cohérent et présentable ?"]
     S4 -->|"myarchitec-graph.json (AKM v2)\n6 contrôles croisés, dossier full/executive"| S5
 
-    S5["5. Gouverner en continu sur chaque PR\nimpact-pr · compare · get_audit_history\n→ Qu'est-ce qui dérive ? (STALE)"]
+    S5["5. Gouverner en continu sur chaque PR\nimpact-pr · diff · get_audit_history\n→ Qu'est-ce qui dérive ? (STALE / ARCH-DIFF)"]
     S5 -->|"Commentaire PR sans LLM\nCourbes de tendance multi-audits"| S6
 
     S6["6. Piloter le SI & Superviser (ARGOS)\nsystem-landscape · kafka-landscape · supervision-manifest\n→ Comment s'intègre-t-il dans le SI ?"]
@@ -78,7 +78,7 @@ flowchart TD
   ```
 - **Dossier d'architecture applicative :** `myarchitec daa ./mon-projet --out ./audit-output/daa` produit le DAA (Word, HTML, Markdown, JSON) : composants, modèle de données, versions et fins de support, interfaces, flux, métriques. Voir [`architecture-applicative.md`](./architecture-applicative.md).
 - **Dossier d'exploitation :** `myarchitec dex ./mon-projet --out ./audit-output/dex` produit le DEX (HTML, Word, Markdown, JSON). Complétez ensuite `myarchitec.dex.yml` : voir [`dossier-exploitation.md`](./dossier-exploitation.md).
-- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `compare_dat`.
+- **Outils MCP équivalents (`--toolsets dat`) :** `generate_dat`, `generate_dex`, `manage_dat_mapping`, `review_dat_decision`, `get_architecture_choices`, `decide_architecture_choice`, `compare_dat`.
 - **Livrables produits :** `dat-knowledge.json`, `dat.md` (12 sections arc42), `dat.docx` (même contenu, diagrammes en images), `dat.html` (offline avec diagrammes C4 SVG zoom/pan et tiroir contextuel au clic sur un composant).
 - **Guide détaillé :** [`dat-engine.md`](./dat-engine.md).
 
@@ -126,7 +126,7 @@ flowchart TD
   myarchitec ui --reports-dir ./audit-output --open
   ```
 - **Outils MCP équivalents (`--toolsets audit,specs,dat`) :** `build_architecture_graph`, `validate_dossier_consistency`, `build_project_dossier`, `get_component_context`.
-- **À lire d'abord :** `synthese.docx` (une page), `quoi-de-neuf.docx` (ce qui a changé depuis le dossier précédent) et `questions.docx`. Répondez dans le Studio, onglet « Questions et réponses », ou dans `myarchitec.answers.yml` : voir [`reglages-et-reponses.md`](./reglages-et-reponses.md).
+- **À lire d'abord :** `synthese.html` (lisible sur téléphone) ou `synthese.docx` (une page) : cinq problèmes, leur preuve, le correctif et ce qui n'a pas été examiné, `quoi-de-neuf.docx` (ce qui a changé depuis le dossier précédent) et `questions.docx`. Répondez dans le Studio, onglet « Questions et réponses », ou dans `myarchitec.answers.yml` : voir [`reglages-et-reponses.md`](./reglages-et-reponses.md).
 - **Livrables produits :** `myarchitec-graph.json`, `dossier-index.md`, `audit-executive-<projet>-<date>.docx`, `audit-dashboard.html` à onglets unifiés (Audit + Spécifications + DAT).
 
 ---
@@ -139,10 +139,14 @@ flowchart TD
   # Impact architectural & documentaire déterministe sur une PR (sans LLM)
   myarchitec impact-pr ./mon-projet --baseline ./audit-output --base main --head HEAD --out ./pr-impact
 
+  # Diff d'architecture complet entre deux dossiers d'analyse ou directement deux dépôts sources (avec schéma Mermaid diff)
+  myarchitec diff ./audit-v1 ./audit-v2 --output ./arch-diff
+  myarchitec diff ./repo-main ./repo-feature --from-source --output ./arch-diff
+
   # Comparer deux instantanés DAT dans le temps
   myarchitec dat compare ./audit-v1/dat/dat-knowledge.json ./audit-v2/dat/dat-knowledge.json
   ```
-- **Outils MCP équivalents :** `get_documentation_impact`, `commit_impact`, `compare_audits`, `get_audit_history`, `compare_dat`.
+- **Outils MCP équivalents :** `get_documentation_impact`, `commit_impact`, `diff_architecture_runs`, `compare_audits`, `get_audit_history`, `compare_dat`.
 - **Automatisation CI :** workflow réutilisable [`.github/workflows/architecture-pr-impact.yml`](../.github/workflows/architecture-pr-impact.yml).
 
 ---
@@ -183,8 +187,8 @@ flowchart TD
   myarchitec supervision-manifest ./mon-projet --out ./manifests-out
   ```
   *(Astuce dossiers sans `.git` : `kafka-landscape` et `system-landscape` découvrent automatiquement les projets imbriqués par manifeste build / `.sln` ; un dossier sans `.git` est retenu même à côté de dépôts Git. Utilisez `--no-discover` pour forcer une liste explicite.)*
-- **Livrables produits :** `system-landscape.{html,docx,md,json,mmd}` et `kafka-landscape.{html,docx,md,json}`. Le graphe producteurs / consommateurs figure dans le HTML et dans le Word.
-- **Outils MCP équivalents (`--toolsets kafka,argos`) :** `system_landscape`, `kafka_landscape`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`.
+- **Livrables produits :** `system-landscape.{html,docx,md,json,mmd}` (incluant l'ontologie polyglotte Java / .NET / Python et `domain_synonyms.yml`) et `kafka-landscape.{html,docx,md,json}`. Le graphe producteurs / consommateurs figure dans le HTML et dans le Word.
+- **Outils MCP équivalents (`--toolsets kafka,argos`) :** `system_landscape`, `kafka_landscape`, `align_polyglot_concepts`, `get_ontology_arbitration_brief`, `record_ontology_arbitrations`, `propose_nfr_candidates`, `extract_nfr_specs`, `export_supervision_manifest`.
 - **Guide détaillé :** [`supervision-manifest.md`](./supervision-manifest.md).
 
 ---
@@ -213,7 +217,7 @@ flowchart TD
 
 ### Statuts de conformité (Audit)
 - **`compliant` (Conforme)** : des preuves vérifiées démontrent le respect de l'exigence.
-- **`partially_compliant` (Partiellement conforme)** : respect partiel avec constat(s) lié(s).
+- **`partially_compliant` (Partiellement conforme)** : respect partiel avec constat(s) lié(s). Posé par l'outil et pas encore relu, il s'affiche « Indice à vérifier ».
 - **`non_compliant` (Non conforme)** : écart avéré prouvé par au moins un constat vérifié.
 - **`not_verifiable` (Non vérifiable)** : information absente ou outil non exécuté — **l'absence de preuve n'est jamais assimilée à une conformité**.
 - **`not_applicable` (Non applicable)** : hors périmètre, avec justification écrite obligatoire.

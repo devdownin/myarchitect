@@ -35,6 +35,7 @@ from myarchitec.common.project import ProjectContext, use_project
 from myarchitec.common.redaction import redact_structure
 from myarchitec.common.workspace import IsolatedWorkspace, infer_project_name, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.architecture import build_architecture_map
+from myarchitec.repo_mcp.architecture_risks import architecture_signals
 from myarchitec.repo_mcp.ast_analyzer import analyze_code_ast
 from myarchitec.repo_mcp.conformity import scan_conformity
 from myarchitec.repo_mcp.context_signals import analyze_context_signals
@@ -415,6 +416,7 @@ def _bootstrap_audit(
                 conformity=conformity,
                 unproven=unproven,
                 contracts=project.place.get("contracts") or (),
+                architecture=architecture_signals(Path(verify_root), extra_excludes),
             )
         if unproven:
             limitations.append(f"Indice(s) sans preuve relisible dans la source, donc sans constat : {', '.join(sorted(set(unproven)))}.")

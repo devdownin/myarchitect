@@ -1,0 +1,13 @@
+# Variante connectée de l'audit : semgrep, trivy et osv-scanner peuvent joindre leurs règles et leurs bases.
+# Le dépôt reste monté en lecture seule. Ce que ces outils envoient en ligne dépend d'eux : pour un code
+# qui ne doit avoir aucun accès au réseau, rester sur docker-compose.audit.yml seul.
+#
+#   AUDIT_TARGET=/chemin/du/depot \
+#     docker compose -f docker-compose.audit.yml -f compose/audit-online.yml up
+services:
+  myarchitec-pre-audit:
+    network_mode: bridge
+    environment:
+      # Racine en lecture seule : les scanners écrivent leurs réglages et leur cache dans /tmp
+      # (réglé ici seulement : hors ligne, semgrep attendrait plus d'une minute avant d'échouer)
+      HOME: /tmp

@@ -19,7 +19,7 @@ from myarchitec.common.code_notes import MIN_QUOTE, passages, quoted
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.labels import SEVERITY_FR
 from myarchitec.common.llm_usage import record_usage
-from myarchitec.common.models import AuditResults, ComplianceEntry, ComplianceStatus, Examination, ExaminationSearch, Finding, HumanReviewStatus, Severity
+from myarchitec.common.models import AuditResults, ComplianceEntry, ComplianceStatus, Confidence, Examination, ExaminationSearch, Finding, HumanReviewStatus, Severity
 from myarchitec.common.pagination import paginate_items
 from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.workspace import IsolatedWorkspace, resolve_source
@@ -31,9 +31,11 @@ from .state import _load_audit_results, _save_with_recalculated_summary
 
 VERDICT_FR = {"confirmed": "Confirmé", "nuanced": "Nuancé", "refuted": "Écarté", "evidence_found": "Preuve trouvée", "nothing_found": "Rien trouvé", "not_applicable": "Sans objet proposé"}
 MIN_TEXT = 40
+MAX_TEXT = 900
 _RANK = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
 _GATES = ("blocking_cat", "recommended", "advisory")
 _GRAVE = (Severity.CRITICAL, Severity.HIGH)
+MAX_TERMS = 20
 _FIELDS = {"id", "verdict", "why", "scenario", "fix", "evidence", "quote", "counter_terms", "counter", "proposed_severity", "proposed_status"}
 _STATUS_FR = {ComplianceStatus.COMPLIANT: "conforme", ComplianceStatus.PARTIALLY_COMPLIANT: "partiellement conforme", ComplianceStatus.NON_COMPLIANT: "non conforme"}
 
@@ -159,7 +161,7 @@ def build_audit_plan(audit_results_path: str | Path, source_path: str | Path, *,
         "progress": {"findings_examined": f"{stats['examined']}/{stats['findings']}", "findings_left": len(findings), "requirements_left": len(needs),
                      "blocking_left": sum(c.gate == "blocking_cat" for c in needs)},
         "how": {
-            "finding": "Lire `read`, chercher avec `search_code` ce qui répond à `look_for_the_opposite`, puis `record_examination`. "
+            "finding": "Lire `read`, chercher avec `search_code` et `find_callers` ce qui répond à `look_for_the_opposite`, puis `record_examination`. "
                        "`why`, `scenario` et `fix` parlent de ce code : noms, valeurs, conséquences réelles. Un texte général est inutile, le rapport l'a déjà.",
             "requirement": "Preuve trouvée : `set_compliance_status`, avec un constat si elle est négative. Rien trouvé après une vraie recherche : `record_examination`, "
                            "verdict `nothing_found`, avec les textes cherchés. Une absence ne prouve pas une non-conformité. "
@@ -174,9 +176,12 @@ def _said(raw: dict[str, Any], field: str, *, required: bool) -> str:
     text = " ".join(str(raw.get(field) or "").split())
     if (required or text) and len(text) < MIN_TEXT:
         raise ValueError(f"`{field}` : {MIN_TEXT} caractères au moins, propres à ce code")
-    if len(text) > 900:
-        raise ValueError(f"`{field}` : 900 caractères au plus")
-    return text
+    if len(text) <= MAX_TEXT:
+        return text
+    # Refuser ferait payer deux fois la même enquête : le texte s'arrête à la dernière phrase entière, et le dit.
+    cut = text[: MAX_TEXT - 4]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s)", cut)]
+    return (cut[: ends[-1]] if ends and ends[-1] >= MIN_TEXT else cut.rpartition(" ")[0] or cut) + " […]"
 
 
 def _norm(text: str) -> str:
@@ -198,14 +203,15 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
     scenario = _said(raw, "scenario", required=verdict == "confirmed")
     fix = _said(raw, "fix", required=verdict in ("confirmed", "nuanced"))
     grave = finding is not None and finding.severity in _GRAVE
-    must_search = grave or verdict not in ("confirmed", "evidence_found")
+    # Une conformité se prouve aussi en cherchant l'endroit qui ferait exception.
+    must_search = grave or verdict not in ("confirmed", "evidence_found") or (verdict == "evidence_found" and raw.get("proposed_status") == "compliant")
     counter = _said(raw, "counter", required=must_search)
     given = raw.get("counter_terms") or []
-    if not isinstance(given, list) or not all(isinstance(t, str) and 2 <= len(t.strip()) <= 120 for t in given) or len(given) > 10:
-        raise ValueError("`counter_terms` : 10 textes au plus, de 2 à 120 caractères")
-    terms = list(dict.fromkeys(t.strip() for t in given))
+    if not isinstance(given, list) or not all(isinstance(t, str) and 2 <= len(t.strip()) <= 120 for t in given):
+        raise ValueError("`counter_terms` : des textes de 2 à 120 caractères")
+    terms = list(dict.fromkeys(t.strip() for t in given))[:MAX_TERMS]
     if must_search and len(terms) < 2:
-        raise ValueError("`counter_terms` : au moins 2 textes à chercher, qui contrediraient ce constat" if finding else "`counter_terms` : au moins 2 textes cherchés comme preuve")
+        raise ValueError("`counter_terms` : au moins 2 textes à chercher, qui contrediraient ce constat" if finding else "`counter_terms` : au moins 2 textes cherchés, comme preuve ou comme exception")
     if finding and any(text and _norm(text) in (_norm(finding.impact), _norm(finding.recommendation)) for text in (why, scenario, fix)):
         raise ValueError("ce texte est celui du catalogue : dire ce que le constat signifie dans ce code")
     severity = None
@@ -226,7 +232,8 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
         raise ValueError("`evidence` : de 1 à 8 passages `chemin:début-fin`")
     found = passages(refs, read)
     quote = " ".join(str(raw.get("quote") or "").split())
-    if refs:
+    # « Rien trouvé » se prouve par la recherche : une ligne citée n'y est qu'un repère, sans extrait à recopier.
+    if refs and (finding or status or quote):
         if len(quote) < MIN_QUOTE or not quoted(quote, [text for _r, _d, text in found]):
             raise ValueError("`quote` ne se trouve pas dans les lignes citées : copier le texte exact")
     if leak := contains_unredacted_secret(" ".join([why, scenario, fix, counter, *terms])):
@@ -238,6 +245,16 @@ def _examine(raw: dict[str, Any], target: Finding | ComplianceEntry, root: Path,
         verdict=verdict, why=why, scenario=scenario, fix=fix, counter=counter, searches=[ExaminationSearch(term=t, matches=n) for t, n in counts.items()],
         evidence=[r for r, _d, _t in found], digests=[d for _r, d, _t in found], proofs_read=_proofs_read(finding, [r for r, _d, _t in found]) if finding else 0,
         proposed_severity=severity, proposed_status=status, examiner=" ".join(examiner.split())[:80], examined_on=date.today())
+
+
+def check_requirement(raw: dict[str, Any], req_id: str, root: Path) -> Examination:
+    """Les contrôles d'une enquête sur une exigence, hors audit : le jeu d'essai juge ce qui aurait été accepté."""
+    known = all_requirements()[req_id]
+    if set(raw) - _FIELDS:
+        raise ValueError(f"champs attendus : {', '.join(sorted(_FIELDS))}")
+    entry = ComplianceEntry(req_id=req_id, domain=known.domain, requirement=known.title, status=ComplianceStatus.NOT_VERIFIABLE, severity=known.severity, confidence=Confidence.LOW,
+                            justification="Jeu d'essai", origin="deterministic")
+    return _examine(raw, entry, root, "", known.applicability)
 
 
 def _range(ref: str) -> tuple[str, int, int]:
@@ -334,4 +351,4 @@ def examination_text(e: Examination | None, proofs: int = 0) -> str:
     return "\n".join(f"{label} : {text}" for label, text in examination_rows(e, proofs)) if e else ""
 
 
-__all__ = ["VERDICT_FR", "build_audit_plan", "examination_rows", "examination_sentence", "examination_stats", "examination_text", "proposed_not_applicable", "record_examinations", "search_sentence", "still_valid"]
+__all__ = ["VERDICT_FR", "build_audit_plan", "check_requirement", "examination_rows", "examination_sentence", "examination_stats", "examination_text", "proposed_not_applicable", "record_examinations", "search_sentence", "still_valid"]

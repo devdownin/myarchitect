@@ -64,6 +64,18 @@ Certaines règles ne signalent qu'une **présence** (`JAVA-002`, `JAVA-010`, `BA
 | `PY-004` : mode debug de Django ou Flask, hors réglages de développement | STD-020 |
 | `except: pass`, `except:` nu et `catch {}` ; fonctions et classes Python ou TypeScript trop longues ou complexes | STD-006, STD-004 |
 
+## Risques d'architecture
+
+Lus dans l'ensemble du dépôt (`repo_mcp/architecture_risks.py`), et non sur une ligne isolée.
+
+| Indice | Exigences |
+|---|---|
+| `ARCH-001` : route POST, PUT, PATCH ou DELETE sans contrôle lu sur la route, dans la méthode ni pour toute l'application ; muet dès qu'un filtre ou une règle globale existe | STD-020 |
+| `ARCH-002` : la documentation dit que l'application n'authentifie pas, et le code a des routes d'écriture | STD-020 |
+| `ARCH-003` : filtre `Retry` de Spring Cloud Gateway sur POST ou PATCH ; `ARCH-004` : `AddStandardResilienceHandler()` sans `DisableForUnsafeHttpMethods` | STD-017 |
+| `ARCH-005` : une base de l'AppHost Aspire utilisée par plusieurs applications | STD-002 |
+| `ARCH-006` : `Database.Migrate()` joué au démarrage, hors environnement de développement | STD-010 |
+
 ## Conteneurs / K8s / CI
 
 | Indice | Exigences |

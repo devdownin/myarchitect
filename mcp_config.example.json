@@ -1,5 +1,12 @@
 {
   "mcpServers": {
+    "myarchitec": {
+      "command": "python",
+      "args": ["-m", "myarchitec.unified_mcp", "--profile", "read-only"],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    },
     "myarchitec-repo": {
       "command": "python",
       "args": ["-m", "myarchitec.repo_mcp"],

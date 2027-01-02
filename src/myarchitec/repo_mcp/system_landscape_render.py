@@ -47,7 +47,7 @@ def system_sections(landscape: dict[str, Any]) -> list[Section]:
                "oui" if a["creates"] else "non", a["evidence"]]
               for d in landscape["shared_datastores"] for t in d["tables"] for a in t["applications"]]
     findings = sorted(landscape["findings"], key=lambda f: (SEVERITY_ORDER.get(f["severity"], 9), f["code"], f["subject"]))
-    return [
+    sections: list[Section] = [
         ("Liens entre applications", ["Source", "Cible", "Nature", "Détail", "Preuve chez la source"],
          [[e["source"], e["target"].removeprefix("db:"), KIND_FR.get(e["kind"], e["kind"]), edge_detail(e), ", ".join(e.get("evidence") or []) or "–"]
           for e in sorted(edges, key=lambda e: (e["kind"], e["source"], e["target"], e["detail"]))],
@@ -59,6 +59,27 @@ def system_sections(landscape: dict[str, Any]) -> list[Section]:
          [[a["name"], a["repository"] if a["repository"] != a["name"] else "–", a["system"] or "–", a["owner"] or "–", ", ".join(a["engines"]) or "–", ", ".join(a["datastores"]) or "–",
            str(count[a["name"]] or "aucun lu")] for a in sorted(apps, key=lambda a: a["name"])]), "Aucune application lue."),
     ]
+    concepts = (landscape.get("domain_ontology") or {}).get("canonical_concepts") or []
+    if concepts:
+        sections.append(
+            (
+                "Ontologie métier & concepts partagés",
+                ["Concept", "Applications", "Langages", "Score", "Canaux / Champs communs", "Statut"],
+                [
+                    [
+                        f"{c['canonical_name']} ({c['concept_id']})",
+                        ", ".join(c.get("applications") or []),
+                        ", ".join(c.get("languages") or []),
+                        str(c.get("score") or ""),
+                        ", ".join((c.get("shared_channels") or []) + (c.get("shared_fields") or [])[:5]) or "–",
+                        str(c.get("qualification") or "INFERRED"),
+                    ]
+                    for c in concepts
+                ],
+                "Aucun concept partagé inféré.",
+            )
+        )
+    return sections
 
 
 def _without_empty(head: list[str], rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:

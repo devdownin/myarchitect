@@ -97,6 +97,11 @@ def incident(**over: object) -> dict[str, object]:
             "steps": ["Lire l'état : `kubectl get pods -n <namespace>`", "Redémarrer avec OPS-003."], "postconditions": "La boutique répond pendant 15 minutes.", **over}
 
 
+def test_a_path_is_not_a_kubernetes_resource(shop: Path, tmp_path: Path) -> None:
+    raw = procedure(steps=["Lire : `docker compose -f stock-service/docker-compose.yml ps`", "Revenir : `kubectl rollout undo deployment/shop -n x`"])
+    assert not record_source_notes(shop, tmp_path / "out", [raw])["refused"]
+
+
 def test_plan_says_what_is_left_to_cover(shop: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     found = {t["kind"]: t for t in build_reading_plan(shop, out, limit=40)["next"] if t.get("to_cover")}
@@ -128,7 +133,7 @@ def test_specifications_follow_intentions(shop: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     before = json.loads(Path(bootstrap_spec_workspace(shop, out / "specs")["files"]["draft"]).read_text(encoding="utf-8"))
     assert [u["title"] for u in before["use_cases"]] == [
-        "Consulter « customers new » (GET /customers/new)", "Créer « customers » (POST /customers/new)", "Consulter « customers » (GET /customers.html)"] and before["glossary"] == []
+        "Créer « customers » (POST /customers/new)", "Consulter « customers new » (GET /customers/new)", "Consulter « customers » (GET /customers.html)"] and before["glossary"] == []
     record_source_notes(shop, out, [usecase(), term()])
     after = json.loads(Path(bootstrap_spec_workspace(shop, out / "specs")["files"]["draft"]).read_text(encoding="utf-8"))
     assert [u["title"] for u in after["use_cases"]] == ["Inscrire un client", "Consulter « customers » (GET /customers.html)"], "une route non couverte garde son cas d'usage"

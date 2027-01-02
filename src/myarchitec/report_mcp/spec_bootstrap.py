@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 import json
 from pathlib import Path
@@ -16,6 +16,7 @@ from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import use_project
 from myarchitec.common.redaction import redact_text
 from myarchitec.common.workspace import prepare_output_dir
+from myarchitec.dat.system_graph import graph_mermaid, links_between, names_of
 from myarchitec.repo_mcp.nfr_candidates import propose_nfr_candidates
 from myarchitec.repo_mcp.spec_surfaces import extract_specification_surfaces
 from myarchitec.repo_mcp.topology import discover_project_topology
@@ -66,14 +67,32 @@ _BACKING_IMAGES = (("postgres", "datastores", "PostgreSQL"), ("mysql", "datastor
                    ("mongo", "datastores", "MongoDB"), ("redis", "datastores", "Redis"), ("kafka", "brokers", "Kafka"), ("rabbitmq", "brokers", "RabbitMQ"))
 
 
+def _graph_context(graph: dict[str, Any], apps: list[dict[str, Any]], entry_paths: list[str]) -> str:
+    """Le graphe commun, précédé de ceux qui l'utilisent : ils arrivent là où aucun bloc n'appelle, sauf un traitement de fond."""
+    paths = {str(a.get("name")): str(a.get("path") or ".") for a in apps}
+    calls = links_between(graph, "container")
+    called, calling = {x["target"] for x in calls}, {x["source"] for x in calls}
+    behind = {x["source"] for x in links_between(graph, "container", "broker")}
+    doors = [n for n in names_of(graph, "container") if n not in called
+             and (n in calling or n not in behind or (path := paths.get(n, ".")) == "." or any(p.startswith(path + "/") for p in entry_paths))]
+    users = "Utilisateurs / Clients API"
+    return graph_mermaid(graph, before=(users,), entries=[(users, n) for n in doors])
+
+
 def _build_context_mermaid(
     project_name: str,
     topology: dict[str, Any],
     links: list[dict[str, Any]] | None = None,
     entry_paths: list[str] | None = None,
+    graph: dict[str, Any] | None = None,
 ) -> str:
-    """``links`` : appels entre applications ; ``entry_paths`` : fichiers des points d'entrée, qui disent qui reçoit un appelant."""
+    """``graph`` : le graphe commun aux documents ; ``entry_paths`` : fichiers des points d'entrée, qui disent qui reçoit un appelant.
+
+    Sans ``graph`` (surfaces lues ailleurs), le schéma vient de la topologie et de ``links``.
+    """
     apps = topology.get("applications") or []
+    if graph and graph.get("nodes"):
+        return _graph_context(graph, apps, entry_paths or [])
     inter = topology.get("inter_service_signals") or {}
     shown = spec_facts.deployed(apps)
     if len(shown) < 2:
@@ -145,6 +164,14 @@ def _derive_project_name(
 # Plafonds du brouillon. Ce qui les dépasse est compté dans `coverage` et affiché dans le document.
 MAX_DOMAINS = 20
 MAX_USE_CASES = 30
+# Connexion, consentement, diagnostic, bus de messages : utiles au système, pas son métier.
+_PLUMBING_RE = re.compile(
+    r"\b(?:log ?(?:in|out)|sign ?(?:in|out)|register|challenge|callback|consents?|device|grants?|oauth2?|oidc|token|home|index|errors?|fallback|diagnostics?"
+    r"|health\w*|actuator|liveness|readiness|ping|version|swagger|redoc|openapi|favicon|access denied|user code capture|event bus|outbox|migrat\w+|seed\w*"
+    r"|webhook received|redirect)\b", re.I)
+_WRITE_NAME_RE = re.compile(r"^(?i:add|apply|approve|book|buy|cancel|checkout|close|confirm|create|delete|import|open|order|pay|place|process|publish|register|reject|remove|save"
+                            r"|send|ship|start|submit|transfer|update|validate"
+                            r"|ajouter|annuler|cr[eé]er|enregistrer|envoyer|exp[eé]dier|modifier|payer|supprimer|valider)(?=[A-Z_]|$)")
 MAX_RULES = 40
 MAX_CONTEXT_APPS = 12
 MAX_INTERFACES = 80
@@ -649,6 +676,56 @@ def _collect_triggers(
     return triggers, ignored
 
 
+def _plumbing(trig: dict[str, Any]) -> bool:
+    """Un déclencheur technique : on lit les mots de la route, ou du traitement, jamais son service."""
+    det = trig["item"].get("details") or {}
+    words = str(det.get("route") or "") if trig["family"] == "http" else str(trig["item"].get("symbol") or "") if trig["family"] == "job" else ""
+    if trig["family"] == "http" and not words.strip("/ "):
+        return True
+    return bool(_PLUMBING_RE.search(re.sub(r"[^A-Za-z0-9]+", " ", re.sub(r"\{[^}]*\}|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", words))))
+
+
+def _importance(trig: dict[str, Any], publishers: set[str]) -> int:
+    """Ce qui change une donnée ou déclenche une suite passe avant ce qui la lit ; la technique ferme la liste."""
+    det = trig["item"].get("details") or {}
+    symbol = str(trig["item"].get("symbol") or "")
+    method = str(det.get("method") or "").upper()
+    name = str(det.get("operation") or det.get("tool_name") or str(det.get("route") or "").rpartition("/")[2] or symbol.rpartition(".")[2]) if trig["family"] != "consumer" else ""
+    score = 0
+    if method in ("POST", "PUT", "PATCH", "DELETE") or method not in ("GET", "HEAD") and trig["family"] in ("http", "wcf", "mcp") and _WRITE_NAME_RE.match(name):
+        score += 4 + (method == "POST" and bool(det.get("entities")))  # une création ouvre le cycle de vie que les autres suivent
+    elif trig["family"] == "consumer":
+        score += 1 if re.match(r"_|internal\b|topic non résolu", str(_topic_of(trig["item"]))) else 3
+    elif trig["family"] in ("job", "mcp", "wcf"):  # un outil MCP ou une opération WCF est un usage que l'équipe a nommé
+        score += 2 if trig["family"] == "job" else 3
+    score += 2 * bool(det.get("entities")) + 2 * (_owner(symbol) in publishers)
+    return score - 20 * _plumbing(trig)
+
+
+def _by_importance(domains: list[list[dict[str, Any]]], publishers: set[str], room: int) -> list[dict[str, Any]]:
+    """Les plus importants d'abord ; chaque cas retenu fait reculer les autres du même domaine, pour qu'aucun n'occupe toute la place."""
+    left = [sorted(((_importance(t, publishers), t) for t in trigs), key=lambda x: -x[0]) for trigs in domains]
+    taken = [0] * len(left)
+    out: list[dict[str, Any]] = []
+    while len(out) < room and any(left):
+        k = max((k for k in range(len(left)) if left[k]), key=lambda k: (left[k][0][0] - taken[k] * 0.75, -k))
+        out.append(left[k].pop(0)[1])
+        taken[k] += 1
+    return out
+
+
+def _merged(triggers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deux versions d'une même route dans une même classe : un cas d'usage, avec les deux preuves."""
+    kept: dict[tuple[str, ...], dict[str, Any]] = {}
+    for t in triggers:
+        key = (t["family"], t["domain"], t["label"], _owner(str(t["item"].get("symbol") or "")))
+        if key in kept and t["family"] == "http":
+            kept[key].setdefault("same", []).append(t)
+        else:
+            kept[key if key not in kept else (*key, str(id(t)))] = t
+    return list(kept.values())
+
+
 def _coverage(
     surfaces_res: dict[str, Any],
     triggers: list[dict[str, Any]],
@@ -660,7 +737,7 @@ def _coverage(
     in_intent: set[int],
 ) -> dict[str, Any]:
     """Ce qui a été trouvé et ce qui a été retenu : le brouillon dit ce qu'il a laissé de côté."""
-    selected = {(uc["evidence"][0], uc["title"]) for uc in use_cases}
+    selected = {(ev, uc["title"]) for uc in use_cases for ev in uc["evidence"]}
     families = []
     for family, label in TRIGGER_FAMILIES:
         found = [t for t in triggers if t["family"] == family]
@@ -895,8 +972,8 @@ def build_draft_spec_data(
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for trig in triggers:
         grouped[trig["domain"]].append(trig)
-    # Les plus gros domaines d'abord ; le reste est compté dans la couverture, jamais coupé en silence.
-    ranked = sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    # Les domaines du métier d'abord, les plus gros en tête ; le reste est compté dans la couverture, jamais coupé en silence.
+    ranked = sorted(grouped.items(), key=lambda kv: (all(map(_plumbing, kv[1])), -len(kv[1]), kv[0]))
     kept_domains = ranked[:MAX_DOMAINS]
 
     func_domains: list[dict[str, str]] = []
@@ -922,15 +999,13 @@ def build_draft_spec_data(
     in_intent = {id(t) for _n, trigs in intents for t in trigs}
     _name_domains(func_domains, kept_domains, intents, code_notes or [])
 
-    # Sélection répartie : un déclencheur par domaine à tour de rôle, au lieu des N premiers dans
-    # l'ordre des fichiers, qui laissait des domaines entiers sans cas d'usage.
-    selected: list[dict[str, Any]] = []
-    queues = [[t for t in trigs if id(t) not in in_intent] for _dom, trigs in kept_domains]
-    room = max(0, MAX_USE_CASES - len(intents))
-    while len(selected) < room and any(queues):
-        for queue in queues:
-            if queue and len(selected) < room:
-                selected.append(queue.pop(0))
+    publishers = {_owner(str(m.get("symbol") or "")) for m in messaging if str(m.get("kind") or "") not in CONSUMER_KINDS} - {"", "-"}
+    selected = _by_importance([_merged([t for t in trigs if id(t) not in in_intent]) for _dom, trigs in kept_domains], publishers,
+                              max(0, MAX_USE_CASES - len(intents)))
+    titles = Counter(t["title"] for t in selected)
+    for t in selected:  # le même événement traité par deux services : deux cas, dits chacun avec le sien
+        if titles[t["title"]] > 1 and t["family"] == "consumer":
+            t["title"] += f" ({t['domain']})"
 
     use_cases: list[dict[str, Any]] = [_intent_case(u_idx, note, trigs, feat_of) for u_idx, (note, trigs) in enumerate(intents, start=1)]
     for u_idx, trig in enumerate(selected, start=len(intents) + 1):
@@ -944,7 +1019,7 @@ def build_draft_spec_data(
                 "info_level": "deduction",
                 "symbol": str(trig["item"].get("symbol") or trig["title"]),
                 "source_anchors": _anchor_dict(trig["item"]),
-                "evidence": _uc_evidence(trig["item"]),
+                "evidence": list(dict.fromkeys([*_uc_evidence(trig["item"]), *(_fmt_ev(t["item"]) for t in trig.get("same") or [])])),
                 "actor": _access_actor(trig["item"]) or trig["actor"],
                 "trigger": trig["trigger"],
                 "preconditions": _access_text(trig["item"])
@@ -1112,7 +1187,7 @@ def build_draft_spec_data(
     if len(live) > 20:
         in_scope_list.append(count(len(live) - 20, "autre application", "autres applications"))
     shown_ids = {id(a) for a in live}
-    for role, one, many in (("library", "bibliothèque interne", "bibliothèques internes"), ("orchestrator", "projet de lancement local", "projets de lancement local"),
+    for role, one, many in (("library", "bibliothèque interne", "bibliothèques internes"), ("orchestrator", "projet d'orchestration Aspire", "projets d'orchestration Aspire"),
                             ("test", "projet de tests", "projets de tests")):
         if mine := [a for a in apps if a.get("role") == role and id(a) not in shown_ids]:
             in_scope_list.append(f"{count(len(mine), one, many)} : {_named(mine, 6)}")
@@ -1132,7 +1207,7 @@ def build_draft_spec_data(
         "commit": str(src.get("commit") or src.get("directory_sha256") or "N/A"),
         "generated_at": date.today().isoformat(),
         "overall_confidence": "Moyenne",
-        "purpose": (
+        "purpose": f"« {said['text']} » (`{said['evidence']}`)" if (said := facts.get("purpose")) else (
             f"À compléter : le code ne dit pas à quoi sert `{proj}`. Il montre {count(len(live), 'application')} et {entry_count}, "
             f"dans {count(len(func_domains), 'domaine')} : {domain_names}."
             if func_domains else f"À compléter : le code ne dit pas à quoi sert `{proj}`."
@@ -1141,7 +1216,7 @@ def build_draft_spec_data(
         "out_of_scope": ["Comportements dynamiques non observés statiquement (à valider en revue métier)."],
         "actors": actors,
         "external_systems": ext_systems,
-        "context_mermaid": _build_context_mermaid(proj, topology, facts.get("links"), [str(e.get("path")) for e in endpoints]),
+        "context_mermaid": _build_context_mermaid(proj, topology, facts.get("links"), [str(e.get("path")) for e in endpoints], facts.get("graph")),
         "applications": app_entries,
         "glossary": [{"term": n.subject + (f" ({', '.join(f'`{c}`' for c in n.covers)})" if n.covers else ""), "definition": n.statement,
                       "evidence": ", ".join(f"`{e}`" for e in n.evidence)}

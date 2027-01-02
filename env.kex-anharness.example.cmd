@@ -22,6 +22,8 @@ set "MYARCHITEC_PROFILE=read-only"
 
 rem Jeton Bearer optionnel pour proteger /mcp et /reports/ sur myarchitec-mcp (recommande hors 127.0.0.1)
 set "MYARCHITEC_MCP_AUTH_TOKEN="
+REM Si BIND_ADDR n'est plus 127.0.0.1 : definir le jeton et passer a false (demarrage refuse sans jeton)
+set "MYARCHITEC_MCP_ALLOW_UNAUTHENTICATED=true"
 
 rem Gouvernance Argos Supervisor (true = approbation humaine requise, cache lecture active)
 set "KEX_GOVERN_MYARCHITEC_EXEC=true"
@@ -34,7 +36,7 @@ rem Cle des liens vers les livrables. Vide : les liens cessent de marcher au red
 set "KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY="
 
 rem Outils Argos Architect exposes an Argos Supervisor : essential (parcours courant), all, ou une liste parmi essential,audit,specs,dat,kafka,argos,exec
-set "MYARCHITEC_TOOLSETS=essential"
+set "MYARCHITEC_TOOLSETS=essential,argos,kafka"
 
 rem Depot / dossier cible monte en lecture seule dans /target et dossier de livrables /audit-output
 set "AUDIT_TARGET=."

@@ -12,6 +12,7 @@ from typing import Any, Literal
 import yaml
 
 from myarchitec.common.application_story import story_sections
+from myarchitec.common.architecture_judgment import Judgment, choices_markdown, fixes_markdown, tradeoffs_markdown
 from myarchitec.common.code_notes import DOCUMENT_KINDS, render_notes, stale_line
 from myarchitec.common.dossier_text import dossier_texts, still_written
 from myarchitec.common.errors import AuditError, ErrorCode
@@ -26,9 +27,9 @@ from .c4_builder import render_c4_svg
 from .block_facts import names
 from .c4_builder import STATUS_FR
 from .code_reading import carry_read_adrs, chapter_markdown, placed_notes, proof, reading_notice
-from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge
-from .models import ArchitectureKnowledgeModel
-from .runtime_topology import ONE_SHOT, TOOLCHAIN
+from .knowledge_builder import build_architecture_knowledge, reconcile_knowledge, uncovered_chapters
+from .models import ArchitectureKnowledgeModel, RiskItemDat, RuntimeWorkload
+from .runtime_topology import DEV_PLATFORMS, ONE_SHOT, PLATFORMS_FR, TOOLCHAIN
 from .template_engine import render_dat_template
 
 MAX_WORKLOAD_ROWS = 40
@@ -82,7 +83,9 @@ def _worded(data: dict[str, Any]) -> None:
         x["severity"], x["category"] = LEVELS_FR[x["severity"]], CATEGORIES_FR.get(x["category"], x["category"])
     for x in data["risks"]:
         x["criticality"], x["probability"] = LEVELS_FR[x["criticality"]], LEVELS_FR[x["probability"]]
-        x["origin"] = x["risk_id"].replace("RISK-", "DIV-")
+        proof = ", ".join(f"`{e}`" for e in x["evidence_refs"][:3])
+        x["told"] = (f"{x['impact']} {x['recommendation']}" + (f" Preuve : {proof}." if proof else "") if x["source"] == "audit"
+                     else f"voir `{x['risk_id'].replace('RISK-', 'DIV-')}` au § 11.1")
 
 
 def _established_only(data: dict[str, Any]) -> dict[str, Any]:
@@ -101,19 +104,23 @@ def _established_only(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _platforms(workloads: Sequence[RuntimeWorkload]) -> str:
+    return " et ".join(dict.fromkeys(PLATFORMS_FR[w.platform].split(",")[0] for w in workloads))
+
+
 def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
     """Déploiement déclaré, prêt pour le gabarit : la cible d'exploitation d'abord, Compose résumé s'il y en a une autre."""
     topo = model.runtime
     if topo is None:
         return None
     severity = {"high": "élevée", "medium": "moyenne", "low": "faible"}
-    main = [w for w in topo.workloads if w.platform != "compose"] or topo.workloads
-    dev = [w for w in topo.workloads if w.platform == "compose"] if main is not topo.workloads else []
+    main = [w for w in topo.workloads if w.platform not in DEV_PLATFORMS] or topo.workloads
+    dev = [w for w in topo.workloads if w.platform in DEV_PLATFORMS] if main is not topo.workloads else []
     roles = {"application": "application", "database": "données", "broker": "messages", "platform": "outillage"}
     rows = [{
         "name": w.name, "kind": w.kind if w.kind in (ONE_SHOT, TOOLCHAIN) else f"{w.kind}, {roles[w.role]}", "target": w.environment or w.namespace or "non précisé",
-        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "1 (défaut)"),
-        "probes": ", ".join(w.probes) or "aucune", "needs": ", ".join(d.target for d in w.depends_on) or "–",
+        "image": ", ".join(w.images), "count": w.autoscaling or (str(w.replicas) if w.replicas is not None else "non lu" if w.platform.startswith("aspire") else "1 (défaut)"),
+        "probes": ", ".join(w.probes) or ("non lu" if w.platform.startswith("aspire") else "aucune"), "needs": ", ".join(d.target for d in w.depends_on) or "–",
         "evidence": w.evidence, "qualification": w.qualification.value,
     } for w in sorted(main, key=lambda w: (w.kind in (ONE_SHOT, TOOLCHAIN), list(roles).index(w.role), w.environment or "", w.name))]
     exposures = [{
@@ -126,9 +133,9 @@ def _runtime_view(model: ArchitectureKnowledgeModel) -> dict[str, Any] | None:
     return {
         **view, "diagrams": [d.model_dump(mode="json") for d in model.c4_diagrams if d.level == "deployment"],
         "more": str(len(rows) - MAX_WORKLOAD_ROWS) if len(rows) > MAX_WORKLOAD_ROWS else "",
-        "compose_only": bool(topo.workloads) and all(w.platform == "compose" for w in topo.workloads),
-        "charts": ", ".join(topo.unrendered_charts) if all(w.platform == "compose" for w in topo.workloads) else "",
-        "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
+        "dev_only": _platforms(topo.workloads) if topo.workloads and all(w.platform in DEV_PLATFORMS for w in topo.workloads) else "",
+        "charts": ", ".join(topo.unrendered_charts) if all(w.platform in DEV_PLATFORMS for w in topo.workloads) else "",
+        "dev_name": _platforms(dev), "dev_summary": f"{len(names)} service(s) : " + ", ".join(names[:12]) + ("…" if len(names) > 12 else "") if names else "",
         "limits": topo.limits,
     }
 
@@ -167,6 +174,11 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["adr_details"] = [{**a, "options": " ; ".join(a["considered_options"])} for a in (*data["adrs_validated"], *data["adrs_proposed"]) if a["trust"]]
     data["runtime_view"] = _runtime_view(model)
     data["read"] = chapter_markdown(model.chapter_readings)
+    project = current_project()
+    judged, old = (project.judgment, project.judgment_stale) if project else (Judgment(), set[str]())
+    data["choices"] = choices_markdown(judged, old)
+    for chapter, text in (("quality", tradeoffs_markdown(judged, old)), ("risks", fixes_markdown(judged, old))):
+        data["read"][chapter] = "\n\n".join(x for x in (data["read"][chapter], text) if x)
     data["reading_notice"] = reading_notice(model.reading)
     data["open_questions"] = _sanitize_md_table_cells(data["open_questions"])
     data["suggestions"] = [q for q in data["open_questions"] if q["suggestion"]]
@@ -175,6 +187,7 @@ def _build_template_context(model: ArchitectureKnowledgeModel) -> dict[str, Any]
     data["support_notes"] = support_notes(data["support"]) if data["support"] else []
     data["answered_questions"] = _sanitize_md_table_cells([
         {**a, "date": a["date"] + (" (à reconfirmer)" if a["stale"] else ""), "evidence": a["evidence"] or "—"} for a in data["answered_questions"]])
+    data["uncovered"] = ", ".join(model.completeness.uncovered_sections) if model.completeness else ""
     data["missing_count"] = str(len(model.completeness.missing_items)) if model.completeness else "0"
 
     gen_meta_payload = {"generation_metadata": data["generation_metadata"]}
@@ -739,6 +752,38 @@ def carry_dat_decisions(model: ArchitectureKnowledgeModel, previous: Path) -> in
     return count
 
 
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def audit_risks(audit: dict[str, Any]) -> list[RiskItemDat]:
+    """Les risques de l'audit, avec leur identifiant et leur niveau : le DAT et l'audit parlent du même registre."""
+    from myarchitec.report_mcp.remediation_guide import RISK_NAMES
+
+    findings = {f["finding_id"]: f for f in audit.get("findings") or []}
+    out = []
+    for r in audit.get("risks") or []:
+        linked = sorted((findings[i] for i in r.get("related_findings") or [] if i in findings), key=lambda f: _SEVERITY_RANK.get(f["severity"], 4))
+        refs = [f"{p['path']}:{p['start_line']}" if p.get("start_line") else p["path"] for f in linked for p in f.get("proofs") or []]
+        titles = [f["title"].removeprefix("[Indice automatique] ").rstrip(" .") for f in linked]
+        out.append(RiskItemDat(
+            risk_id=r["risk_id"], title=RISK_NAMES.get(r["risk_id"].removeprefix("R-").lower(), r["risk_id"]), criticality=_level(r["level"]), probability=_level(r["likelihood"]),
+            impact=r["description"], recommendation=f"D'après l'audit : {' ; '.join(titles[:3])}{f' et {len(titles) - 3} de plus' if len(titles) > 3 else ''}." if titles else "",
+            evidence_refs=list(dict.fromkeys(refs))[:5], source="audit"))
+    return out
+
+
+def _level(value: str) -> Any:
+    return "low" if value == "info" else value
+
+
+def _read_audit(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def generate_dat(
     source_path: str | Path,
     output_dir: str | Path,
@@ -756,8 +801,12 @@ def generate_dat(
     stale_after_days: int = 7,
     strict_mode: bool = False,
     formats: Sequence[Literal["md", "html", "json", "docx"]] = DAT_FORMATS,
+    audit_results_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé."""
+    """Pipeline complet Auto-DAT : extraction AKM → réconciliation → rendu multi-formats validé.
+
+    ``audit_results_path`` : l'audit du même code, dont le § 11.2 reprend les risques.
+    """
     out = Path(output_dir).expanduser()
     with use_project(source_path, ref=ref, output_dirs=(out, out.parent)):
         model = build_architecture_knowledge(
@@ -774,5 +823,10 @@ def generate_dat(
             stale_after_days=stale_after_days,
             strict_mode=strict_mode,
         )
+        if audit_results_path and (audit := _read_audit(Path(audit_results_path))):
+            model.risks = [*audit_risks(audit), *(r for r in model.risks if r.source != "audit")]
+            if model.completeness:
+                model.completeness.uncovered_sections = uncovered = uncovered_chapters(model)
+                model.completeness.covered_sections = model.completeness.total_sections - len(uncovered)
         carry_dat_decisions(model, out / "dat-knowledge.json")
         return render_dat_outputs(model, output_dir, template_path=template_path, formats=formats)

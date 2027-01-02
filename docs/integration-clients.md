@@ -9,8 +9,9 @@ Ce guide explique comment brancher les skills [`software-architecture-audit`](..
 > | Besoin | Mode recommandé | Pourquoi ? |
 > |---|---|---|
 > | **Analyser vite en local ou sans LLM** | CLI `myarchitec` + Studio (`myarchitec ui`) | Déterministe, 100 % offline, idéal pour démarrer en 2 min |
-> | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 70 outils MCP + 14 skills en lecture seule |
+> | **Enrichir spécifications, ADR et constats avec une IA** | Assistant IDE (`setup --client gemini\|claude\|codex`) | Accès direct aux 82 outils MCP + 15 skills en lecture seule |
 > | **Contrôler chaque Pull Request automatiquement** | GitHub Actions (`pre-audit`, `impact-pr`) | Zéro coût LLM, détection `STALE` et portes qualité bloquantes |
+> | **Faire relire le code d'une PR par une IA** | CI (`review-pr`) | Remarques citées et contre-vérifiées, 1 $ par passage au plus, ne bloque rien |
 > | **Exécuter en environnement isolé / air-gapped** | Docker (`docker-compose.audit.yml`) | Cible montée `:ro`, réseau coupé, image GHCR reproductible |
 > | **Gouverner une équipe avec validation humaine** | Stack Argos Supervisor + MCP HTTP (`--serve-reports`) | Politique `governed-only`, Bearer/OIDC, cache lecture et galerie `/reports/` |
 
@@ -51,10 +52,10 @@ Vérifiez d'abord votre environnement puis générez la configuration MCP, les s
 
 Options utiles :
 - `--mode unified|split` : serveur MCP unifié `myarchitec` (défaut) ou 3 serveurs séparés (`myarchitec-repo`, `myarchitec-tools`, `myarchitec-report`).
-- `--profile read-only|full` : lecture seule par défaut ou exécution isolée (`--allow-exec`).
+- `--profile strict-read-only|read-only|full` : lecture seule par défaut ou exécution isolée (`--allow-exec`).
 - `--scope project|user` : configuration locale au projet (défaut) ou profil utilisateur global.
 - `--transport stdio|http` et `--http-url http://127.0.0.1:8090/mcp`.
-- `--skills all|audit|specs` : `all` (défaut) copie les 14 compétences ; `audit` et `specs` se limitent à leur domaine.
+- `--skills all|audit|specs` : `all` (défaut) copie les 15 compétences ; `audit` et `specs` se limitent à leur domaine.
 
 ---
 
@@ -191,8 +192,8 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
    - **`http://localhost:8081/`** (console experte) ou **`http://localhost:8081/app`** (espace utilisateur, avec l'ensemble `./skills:/app/skills:ro` monté en lecture seule).
    - **`http://127.0.0.1:8090/reports/`** (et `/reports/audit-dashboard.html`, `/reports/dat/dat.html`, `/reports/specs/specs-dashboard.html`, `/reports/dossier-index.md`) : consultation directe des livrables générés (`--serve-reports /audit-output`), protégée par `MYARCHITEC_MCP_AUTH_TOKEN` si configuré ; les outils de rendu renvoient directement les URLs dans `report_urls`, et dès que `specs/` est présent, `audit-dashboard.html` inclut les onglets Spécifications fonctionnelles & techniques.
    - **Vues et livrables :** Argos Supervisor met en forme les résultats d'audit sous ses réponses et ouvre les livrables par son propre relais, sans exposer le jeton d'Argos Architect (`KEX_UI_A2UI_ENABLED=true` par défaut ici). Fixer `KEX_UI_A2UI_AUDIT_REPORTS_SIGNING_KEY` pour que les liens survivent à un redémarrage.
-   - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `set_human_review`, `apply_human_review`, `apply_batch_review`, `manage_dat_mapping`, `review_dat_decision`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, `read_source_slice`, `compare_dat`, `get_review_queue`, outils Repowise) utilisent le `read-cache` (5–15 min). Le filtrage `MYARCHITEC_TOOLSETS` (`--toolsets` : `audit`, `specs`, `dat`, `kafka`, `argos`, `exec`) permet en outre de restreindre le catalogue MCP exposé.
-   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **14 compétences Argos Architect** (`software-architecture-audit`, `software-specification-discovery`, les 6 `spec-*` et les 6 skills transverses `architecture-diff-and-impact`, `cross-deliverable-validation`, `adr-lifecycle`, `architecture-review-brief`, `multi-repository-mapping`, `project-dossiers`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de Argos Supervisor, cliquez sur **Découvrir les compétences** puis **Proposer à Argos Supervisor** (revue humaine `PENDING`), ou lancez l'import depuis le Studio (`myarchitec ui`, Intégrations > Argos Supervisor) ou la CLI. Après une mise à jour d'Argos Architect, relancer l'import et approuver les nouvelles versions.
+   - **Gouvernance & cache (`compose/kex-myarchitec.yml`) :** `run_static_analysis`, `run_architecture_rules`, `set_human_review`, `apply_human_review`, `apply_batch_review`, `manage_dat_mapping`, `review_dat_decision`, `decide_architecture_choice`, `set_finding_status` et `generate_refactoring_code` sont configurés en `governed-only: true` (approbation humaine explicite requise dans la console) ; les outils lecture seule (`repository_inventory`, `dependency_graph`, `analyze_ast`, `discover_topology`, `extract_spec_surfaces`, `read_source_slice`, `compare_dat`, `get_review_queue`, outils Repowise) utilisent le `read-cache` (5–15 min). Le filtrage `MYARCHITEC_TOOLSETS` (`--toolsets` : `audit`, `specs`, `dat`, `kafka`, `argos`, `exec`) permet en outre de restreindre le catalogue MCP exposé.
+   - **Catalogue natif `kex://skills` & import en 1 clic :** `myarchitec-mcp` publie nativement le manifeste `kex://skills` et le gabarit `skill://{name}/SKILL.md` avec les **15 compétences Argos Architect** (`software-architecture-audit`, `software-specification-discovery`, les 6 `spec-*` et les 6 skills transverses `architecture-diff-and-impact`, `cross-deliverable-validation`, `adr-lifecycle`, `architecture-review-brief`, `multi-repository-mapping`, `project-dossiers`, chacune `<= 3 000` caractères avec empreinte SHA-256 vérifiée). Depuis la fiche MCP `myarchitec` de Argos Supervisor, cliquez sur **Découvrir les compétences** puis **Proposer à Argos Supervisor** (revue humaine `PENDING`), ou lancez l'import depuis le Studio (`myarchitec ui`, Intégrations > Argos Supervisor) ou la CLI. Après une mise à jour d'Argos Architect, relancer l'import et approuver les nouvelles versions.
    - **Diagnostic :** la sonde (CLI ou Studio) lit la connexion réelle dans Argos Supervisor et signale les outils de décision laissés au modèle, les compétences en attente ou absentes, et l'étape suivante. La clé saisie dans le Studio n'est ni enregistrée ni renvoyée :
    - **Sonde, import & compétences condensées (`<= 3 000` car.) :**
      ```powershell
@@ -211,7 +212,7 @@ docker compose -f docker-compose.kex-anharness.yml -f compose/repowise-sidecar.y
 
 ## 6. Prompts & Resources MCP natifs
 
-Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides, schémas et gabarits en **12 Resources** natives (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://referential/packs`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`, `myarchitec://schemas/dat-knowledge`, `myarchitec://schemas/supervision-manifest`, `myarchitec://schemas/myarchitec-graph`, `myarchitec://schemas/spec-registry`, `myarchitec://templates/dat-arc42`, `kex://skills` + **5 templates dynamiques** `skill://{name}/SKILL.md` avec les 14 compétences calibrées `<= 3 000` car., `myarchitec://audits/{audit_id}`, `myarchitec://dossiers/{dossier_id}/graph`, `myarchitec://dossiers/{dossier_id}/spec-registry` et `myarchitec://standards/{version}`) ainsi que **12 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`, `dat-generate`, `dat-review-divergences`, `kafka-and-argos-review`, `kafka-crosscheck-audit`, `explain-audit`, `prepare-architecture-review`, `architecture-impact-review`, `system-landscape-review`).
+Les serveurs `myarchitec-mcp` et `myarchitec-report-mcp` exposent directement les guides, schémas et gabarits en **12 Resources** natives (`myarchitec://skill/software-architecture-audit`, `myarchitec://skill/software-specification-discovery`, `myarchitec://referential/standard`, `myarchitec://referential/packs`, `myarchitec://heuristics/detection`, `myarchitec://schemas/audit-results`, `myarchitec://schemas/dat-knowledge`, `myarchitec://schemas/supervision-manifest`, `myarchitec://schemas/myarchitec-graph`, `myarchitec://schemas/spec-registry`, `myarchitec://templates/dat-arc42`, `kex://skills` + **5 templates dynamiques** `skill://{name}/SKILL.md` avec les 15 compétences calibrées `<= 3 000` car., `myarchitec://audits/{audit_id}`, `myarchitec://dossiers/{dossier_id}/graph`, `myarchitec://dossiers/{dossier_id}/spec-registry` et `myarchitec://standards/{version}`) ainsi que **12 Prompts** prêts à l'emploi (`audit-readonly`, `audit-full`, `audit-compare`, `spec-discovery`, `dat-generate`, `dat-review-divergences`, `kafka-and-argos-review`, `kafka-crosscheck-audit`, `explain-audit`, `prepare-architecture-review`, `architecture-impact-review`, `system-landscape-review`).
 
 ---
 
@@ -247,3 +248,23 @@ docker compose -f docker-compose.openrouter.yml up
 ```
 
 Voir les workflows prêts à l'emploi dans `.github/workflows/ci.yml`, `.github/workflows/architecture-pre-audit.yml` et `.github/workflows/architecture-pr-impact.yml`.
+
+---
+
+## 9. Intégration ARCH-DIFF & ONTO-4 dans Argos Supervisor (`Kex-anHarness`)
+
+> Spécification détaillée, contrats JSON complets, diagramme de séquence et feuille de route par lots pour le dépôt `Kex-anHarness` : [`kex-anharness-evolutions.md`](./kex-anharness-evolutions.md).
+
+### Point 1 — Cache lecture & gouvernance MCP (`compose/kex-myarchitec.yml`)
+- **Cache lecture (`read-cache.ttl`)** : `align_polyglot_concepts: 5m`, `get_ontology_arbitration_brief: 2m`, `diff_architecture_runs: 5m`.
+- **Gouvernance `governed-only`** : `record_ontology_arbitrations` reste appelable par le modèle car il n'écrit que des propositions (`status: "proposed"`). Toute action de validation humaine ou d'écriture dans `domain_synonyms.yml` doit rester `governed-only: ${KEX_GOVERN_MYARCHITEC_REVIEW:true}`.
+- **Diagnostic** : `myarchitec kex-probe` vérifie automatiquement `archdiff_onto_tools_present` et signale tout outil manquant si `system_landscape` est exposé.
+
+### Point 2 — Contrats Argos RAG (`AS-RAG`) & Cartes A2UI (`Kex-anHarness`, Lot 1)
+- **Nouvelles facettes `argos_doc_type` (`argos-rag-doc/v1`)** : `ONTOLOGY` (`domain-ontology.md`), `ARCH_DIFF` (`arch-diff.md`), `SYSTEM_LANDSCAPE` (`system-landscape.md`) et `APPLICATION_DOSSIER` (`applications/*/application.md`). Utiliser `domain-ontology.md` pour l'expansion de requête (*query expansion*) sur les synonymes polyglottes validés.
+- **Carte A2UI `ARCH-DIFF`** (sur la sortie de `diff_architecture_runs`) : bandeau delta CAT + score de maturité (`summary.score_delta`), compteurs (`endpoints_added/removed`, `topics_added/removed`, `tables_changed`, `nodes_added/removed`, `concept_drifts_new`), rendu Mermaid diff coloré (`mermaid`) et lien signé vers `arch-diff.html`.
+- **Carte A2UI `Ontologie`** (sur `align_polyglot_concepts` / `record_ontology_arbitrations`) : table des concepts canoniques + alertes `SL-CONCEPT-DRIFT` et paires ambiguës (`AMB-NNN`) avec boutons gouvernés **Valider + Synonyme** / **Écarter**.
+
+### Point 3 — Arbitrage IA bande grise & Alerte proactive (`Kex-anHarness`, Lot 2)
+- **Orchestrateur d'arbitrage bande grise** : `get_ontology_arbitration_brief(landscape_path, repos_root)` → lots de 3–5 paires au modèle lecteur (JSON strict conforme à `response_schema`) → contre-vérification par modèle challenger sur les `SAME_CONCEPT` → `record_ontology_arbitrations(..., model=..., challenger_model=...)` (`status: "proposed"`).
+- **Veille proactive post-mission** : en fin d'analyse d'un composant déjà audité, exécuter `diff_architecture_runs(previous_run, current_run)` et lever une alerte gouvernée si le verdict CAT régresse, si un endpoint/topic disparaît ou si `concept_drifts_new > 0`.

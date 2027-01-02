@@ -14,13 +14,15 @@ import re
 from typing import Any
 
 from myarchitec.common.application_story import Sources, load_story, outdated, story_sections
-from myarchitec.common.code_notes import CodeNote, current_notes, load_notes
+from myarchitec.common.code_notes import CodeNote, current_notes, load_notes, without_dismissed
+from myarchitec.common.domain_filter import DOMAIN_SYNONYMS_FILENAME, load_domain_synonyms
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.project import PLACES_FILENAME
 from myarchitec.common.redaction import html_secret_error, redact_text
 from myarchitec.common.workspace import IsolatedWorkspace, prepare_output_dir, resolve_source
 from myarchitec.repo_mcp.application_map import INFRA_RE, KIND_FR, MESSAGES, application_view, map_root, outages, repositories_of, source_label
 from myarchitec.repo_mcp.coherence import COHERENCE_FILENAME, coherence_summary, load_target, measure_coherence
+from myarchitec.repo_mcp.concept_alignment import align_polyglot_concepts
 from myarchitec.repo_mcp.contracts import compare_contracts
 from myarchitec.repo_mcp.reading_plan import source_reader
 
@@ -399,8 +401,43 @@ def _reference(view: dict[str, Any]) -> list[str]:
             "| De | Vers | Nature | Contenu | Code émetteur | Code récepteur |", "|---|---|---|---|---|---|", *rows, ""] if rows else []
 
 
+def _ontology(ontology: dict[str, Any] | None) -> list[str]:
+    """Glossaire canonique des concepts métier partagés et alertes de dérive polyglotte (ONTO-4)."""
+    if not ontology:
+        return []
+    concepts = ontology.get("canonical_concepts") or []
+    drifts = ontology.get("drift_findings") or []
+    if not concepts and not drifts:
+        return []
+    out = [
+        "Concepts métier alignés automatiquement entre les composants de l'application (qualification `INFERRED`, à confirmer en revue).",
+        "",
+    ]
+    if concepts:
+        rows = []
+        for c in concepts[:25]:
+            apps = ", ".join(c.get("applications") or [])
+            langs = " / ".join(c.get("languages") or [])
+            fields = ", ".join((c.get("shared_fields") or [])[:5]) or "–"
+            rows.append(
+                f"| {c.get('canonical_name', '')} (`{c.get('concept_id', '')}`) | {apps} ({langs}) | {c.get('score', '')} | {fields} | {c.get('qualification', 'INFERRED')} |"
+            )
+        out += [
+            "| Concept canonique | Composants & langages | Score | Champs partagés | Statut |",
+            "|---|---|---|---|---|",
+            *rows,
+            "",
+        ]
+    if drifts:
+        out += ["### Dérives de types détectées (`SL-CONCEPT-DRIFT`)", ""]
+        for df in drifts[:15]:
+            out += [f"- **{df.get('subject', '')}** : {df.get('message', '')}"]
+        out.append("")
+    return out
+
+
 def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence[CodeNote], story: Any, stale: set[str],
-                                coherence: dict[str, Any] | None = None) -> str:
+                                coherence: dict[str, Any] | None = None, ontology: dict[str, Any] | None = None) -> str:
     sources = Sources(stale)
     chapters = story_sections(story, stale=stale, shared=sources)
     holders = next((m["parts"] for m in (coherence or {}).get("measures", []) if m["subject"] == "data"), [])
@@ -409,7 +446,9 @@ def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence
     sections = [*(chapters or [("En bref", _brief(view, coherence))]), ("Le rôle de chaque dépôt" if several else "Le rôle de chaque composant", roles),
                 ("Comment ils travaillent ensemble", _exchanges(view, notes, sources)),
                 ("Si un dépôt s'arrête" if several else "Si un composant s'arrête", _stops(view, notes, sources)),
-                ("Ce qui tient ensemble, ce qui diverge", _coherence(view, coherence)), ("Liens avec l'extérieur", _outside(view)),
+                ("Ce qui tient ensemble, ce qui diverge", _coherence(view, coherence)),
+                ("Concepts métier partagés & dérives", _ontology(ontology)),
+                ("Liens avec l'extérieur", _outside(view)),
                 ("Ce qui reste à vérifier", _doubts(view, notes, story.missing() if story else None)), ("Référence : tous les échanges", _reference(view)),
                 ("Sources", sources.table())]
     lines = [f"# {TITLE} : {name}", "", f"_Généré le {date.today().isoformat()}. Les échanges viennent d'une lecture statique du code._", ""]
@@ -418,14 +457,23 @@ def render_application_markdown(name: str, view: dict[str, Any], notes: Sequence
     return redact_text("\n".join(lines).rstrip() + "\n", code_context=True).text
 
 
-def _write(folder: Path, name: str, view: dict[str, Any], markdown: str, coherence: dict[str, Any]) -> dict[str, str]:
+def _write(folder: Path, name: str, view: dict[str, Any], markdown: str, coherence: dict[str, Any],
+           ontology: dict[str, Any] | None = None) -> dict[str, str]:
     from myarchitec.daa.docx import write_blocks_docx
     from myarchitec.dex.html import blocks_html, blocks_page
 
     folder.mkdir(parents=True, exist_ok=True)
     files = {k: folder / f"application.{k}" for k in ("md", "json", "docx", "html")}
     files["md"].write_text(markdown, encoding="utf-8")
-    files["json"].write_text(redact_text(json.dumps({"name": name, **view, "outages": outages(view["parts"], [*view["links"], *view["outside"]]), "coherence": coherence}, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
+    payload: dict[str, Any] = {
+        "name": name,
+        **view,
+        "outages": outages(view["parts"], [*view["links"], *view["outside"]]),
+        "coherence": coherence,
+    }
+    if ontology is not None:
+        payload["domain_ontology"] = ontology
+    files["json"].write_text(redact_text(json.dumps(payload, indent=2, ensure_ascii=False), code_context=True).text, encoding="utf-8")
     size = f"{len(view['parts'])} composants, {len({(x['source'], x['target']) for x in view['links']})} relations"
     word = write_blocks_docx(markdown, files["docx"], title=TITLE, header=TITLE, project=name, label="d'application",
                              meta=[["Application", name], ["Date", date.today().isoformat()], ["Taille", size], ["Dépôts", ", ".join(view["group"]["repositories"])]])
@@ -494,7 +542,7 @@ def generate_application_dossiers(source_path: str | Path, output_dir: str | Pat
         found: dict[str, Any] = {}
         amap = map_root(Path(root), label=source_label(source_path), folders=[out], extra_excludes=extra_excludes,
                         repositories=None if ref else repositories_of(source_path), read=found)
-        notes = current_notes(load_notes(out), read)[0]
+        notes = current_notes(without_dismissed(load_notes(out)), read)[0]
         write_places(out, amap)
         views = [(g["name"], g["name"], application_view(amap, g["name"])) for g in amap["applications"] if len(g["parts"]) > 1]
         if not views and len(amap["parts"]) > 1 and len({p["repository"] for p in amap["parts"]}) == 1:
@@ -503,15 +551,46 @@ def generate_application_dossiers(source_path: str | Path, output_dir: str | Pat
             views = [(name, "", {"group": {"name": name, "repositories": [name]}, "parts": amap["parts"], "links": amap["links"], "outside": []})]
         target = load_target([Path(root), out], [p["repository"] for p in amap["parts"]]) if views else None
         contracts = compare_contracts(Path(root), amap["parts"], amap["links"], found, extra_excludes) if views else None
+        synonyms: dict[str, str] = {}
+        for syn_root in (Path(root), out):
+            syn_file = syn_root / DOMAIN_SYNONYMS_FILENAME
+            if syn_file.is_file():
+                synonyms.update(load_domain_synonyms(syn_file))
         gaps: dict[str, list[dict[str, Any]]] = {}
         for name, key, view in views:
             story = load_story(out, key)
             coherence = measure_coherence(Path(root), view["parts"], view["links"], target, extra_excludes=extra_excludes, contracts=contracts)
             gaps[name] = coherence["gaps"]
-            markdown = render_application_markdown(name, view, notes, story, outdated(story, read) if story else set(), coherence)
+            part_folders: dict[str, list[Path]] = {}
+            for p in view["parts"]:
+                p_rel = str(p.get("path") or ".")
+                p_dir = Path(root) if p_rel == "." else (Path(root) / p_rel)
+                if p_dir.is_dir():
+                    part_folders.setdefault(p["name"], []).append(p_dir)
+            link_edges = [
+                {
+                    "source": x.get("source", ""),
+                    "target": x.get("target", ""),
+                    "kind": "kafka" if x.get("kind") == "kafka" else ("message" if x.get("kind") in MESSAGES else str(x.get("kind") or "")),
+                    "detail": str(x.get("label") or ""),
+                    "evidence": list(x.get("sends") or []),
+                }
+                for x in view["links"]
+            ]
+            ontology = (
+                align_polyglot_concepts(
+                    part_folders,
+                    edges=link_edges,
+                    extra_excludes=extra_excludes,
+                    synonyms=synonyms or None,
+                )
+                if len(part_folders) >= 2
+                else None
+            )
+            markdown = render_application_markdown(name, view, notes, story, outdated(story, read) if story else set(), coherence, ontology)
             folder = out / APPLICATIONS_DIR / _slug(name)
             done.append({"name": name, "repositories": view["group"]["repositories"], "links": len(view["links"]), "story": bool(story), "coherence": coherence_summary(coherence),
-                         "files": _write(folder, name, view, markdown, coherence)})
+                         "files": _write(folder, name, view, markdown, coherence, ontology)})
         if any(g["axis"] == "contracts" for found_gaps in gaps.values() for g in found_gaps):
             write_places(out, amap, gaps, Path(root))
     alone = [p["repository"] for p in amap["parts"] if not any(p["repository"] in g["repositories"] for g in amap["applications"])] if amap["applications"] else []

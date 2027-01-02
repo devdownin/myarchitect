@@ -68,6 +68,14 @@ def _classify_doc(rel_posix: str) -> str | None:
         return "KAFKA_FLOW"
     if name == "pr-impact.md":
         return "PR_IMPACT"
+    if name == "arch-diff.md":
+        return "ARCH_DIFF"
+    if name == "system-landscape.md":
+        return "SYSTEM_LANDSCAPE"
+    if name == "domain-ontology.md":
+        return "ONTOLOGY"
+    if name == "application.md" and "applications" in parts[:-1]:
+        return "APPLICATION_DOSSIER"
     if name == "remediation-issues.md":
         return "REMEDIATION"
     if name in ("audit-report.md", "executive-summary.md"):
@@ -187,6 +195,82 @@ def _collect_markdown_files(audit_dir: Path) -> list[tuple[Path, str, str]]:
     return found
 
 
+def _synthesize_ontology_markdown(audit_dir: Path) -> str | None:
+    """Synthétise un document Markdown `domain-ontology.md` depuis `system-landscape.json` ou `application.json`."""
+    sources: list[tuple[str, dict[str, Any]]] = []
+    sl_path = audit_dir / "system-landscape.json"
+    if sl_path.is_file():
+        try:
+            sl_data = json.loads(sl_path.read_text(encoding="utf-8"))
+            if isinstance(sl_data, dict) and isinstance(sl_data.get("domain_ontology"), dict):
+                sources.append(("system-landscape.json", sl_data["domain_ontology"]))
+        except (OSError, ValueError):
+            pass
+    apps_dir = audit_dir / "applications"
+    if apps_dir.is_dir():
+        for app_json in sorted(apps_dir.glob("*/application.json")):
+            try:
+                adata = json.loads(app_json.read_text(encoding="utf-8"))
+                if isinstance(adata, dict) and isinstance(adata.get("domain_ontology"), dict):
+                    sources.append((app_json.relative_to(audit_dir).as_posix(), adata["domain_ontology"]))
+            except (OSError, ValueError):
+                continue
+
+    concepts: list[dict[str, Any]] = []
+    drifts: list[dict[str, Any]] = []
+    seen_c: set[tuple[str, tuple[str, ...]]] = set()
+    for _src, onto in sources:
+        for c in onto.get("canonical_concepts") or []:
+            if not isinstance(c, dict):
+                continue
+            key = (str(c.get("canonical_name") or ""), tuple(sorted(c.get("applications") or [])))
+            if key[0] and key not in seen_c:
+                seen_c.add(key)
+                concepts.append(c)
+        for df in onto.get("drift_findings") or []:
+            if isinstance(df, dict):
+                drifts.append(df)
+
+    if not concepts and not drifts:
+        return None
+
+    lines = [
+        "# Ontologie & Concepts Métier Partagés",
+        "",
+        "Glossaire canonique des concepts métier alignés entre dépôts et langages (Java / C# / Python).",
+        "",
+    ]
+    if concepts:
+        lines.extend(["## Concepts canoniques", ""])
+        for c in concepts:
+            apps = ", ".join(c.get("applications") or [])
+            langs = " / ".join(c.get("languages") or [])
+            fields = ", ".join((c.get("shared_fields") or [])[:12]) or "—"
+            channels = ", ".join(c.get("shared_channels") or []) or "—"
+            lines.append(
+                f"### {c.get('canonical_name')} (`{c.get('concept_id', '')}` — {c.get('qualification', 'INFERRED')})"
+            )
+            lines.append("")
+            lines.append(f"- **Applications :** {apps} ({langs})")
+            lines.append(f"- **Score d'alignement :** {c.get('score')}")
+            lines.append(f"- **Champs partagés :** {fields}")
+            lines.append(f"- **Canaux partagés :** {channels}")
+            occs = [
+                f"`{o.get('app')}:{o.get('name')}` (`{o.get('evidence')}`)"
+                for o in (c.get("occurrences") or [])
+                if isinstance(o, dict) and o.get("name")
+            ]
+            if occs:
+                lines.append(f"- **Implémentations :** {', '.join(occs)}")
+            lines.append("")
+    if drifts:
+        lines.extend(["## Dérives de types détectées (`SL-CONCEPT-DRIFT`)", ""])
+        for df in drifts:
+            lines.append(f"- **{df.get('subject', '')}** : {df.get('message', '')}")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def export_rag_corpus(
     audit_dir: str | Path,
     output_dir: str | Path | None = None,
@@ -207,7 +291,9 @@ def export_rag_corpus(
     comp_id = identity["component_id"]
 
     candidates = _collect_markdown_files(audit_root)
-    if not candidates:
+    has_explicit_ontology = any(rel == "domain-ontology.md" for _p, rel, _dt in candidates)
+    synth_ontology = None if has_explicit_ontology else _synthesize_ontology_markdown(audit_root)
+    if not candidates and not synth_ontology:
         raise AuditError(
             ErrorCode.INVALID_INPUT,
             f"Aucun livrable Markdown exploitable trouvé dans {audit_root} (attendu : dex.md, dat.md, daa.md, specs/*.md, ADR-*.md…).",
@@ -230,6 +316,16 @@ def export_rag_corpus(
         corpus_hasher.update(b"\0")
         corpus_hasher.update(body.encode("utf-8"))
         contents.append((rel_posix, doc_type, body))
+
+    if synth_ontology and synth_ontology.strip():
+        if found_secrets := contains_unredacted_secret(synth_ontology):
+            raise AuditError(
+                ErrorCode.SECRET_EXPOSURE_BLOCKED,
+                f"Secret non masqué détecté dans domain-ontology.md ({', '.join(found_secrets)}) : export RAG bloqué.",
+            )
+        corpus_hasher.update(b"domain-ontology.md\0")
+        corpus_hasher.update(synth_ontology.encode("utf-8"))
+        contents.append(("domain-ontology.md", "ONTOLOGY", synth_ontology))
 
     if not contents:
         raise AuditError(ErrorCode.INVALID_INPUT, f"Tous les livrables Markdown de {audit_root} sont vides.")

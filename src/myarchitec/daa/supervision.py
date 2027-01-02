@@ -276,6 +276,10 @@ def _actions(k: dict[str, Any], apps: Sequence[dict[str, Any]], business: Sequen
     add("Restreindre les endpoints d'administration", "Tous les endpoints Actuator sont ouverts, y compris ceux qui montrent la configuration ou la mémoire.", wide,
         "Remplacer `*` par `health,info,prometheus`, et servir l'administration sur un port interne (`management.server.port`).", wide[0]["observability"]["open_endpoints"] if wide else None)
     sick = [a for a in apps if not a["observability"]["health"]]
+    dev = [a for a in sick if a["observability"].get("health_development")]
+    add("Servir le contrôle de santé hors développement", "La route de santé existe, mais seulement sous `IsDevelopment()` : la production n'en a aucune.", dev,
+        "Sortir `MapHealthChecks` de la condition, sur un port interne ou derrière une autorisation.", dev[0]["observability"]["health_development"] if dev else None)
+    sick = [a for a in sick if a not in dev]
     add("Ajouter un contrôle de santé", "Aucune route de santé n'a été lue : une panne partielle ne se verrait que par les utilisateurs.", sick, _how(_HEALTH, sick, _OTHER_HEALTH))
     if platform["workloads"] and not platform["probes"]:
         add("Déclarer les sondes Kubernetes", "Des déploiements sont décrits sans sonde : un conteneur bloqué continue de recevoir des requêtes.", apps,

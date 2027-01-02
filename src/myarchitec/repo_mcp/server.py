@@ -36,6 +36,7 @@ from .kafka_flow import extract_kafka_flow
 from .kafka_landscape import extract_kafka_landscape
 from .nfr_candidates import propose_nfr_candidates
 from .nfr_specs import extract_nfr_specs
+from .callers import find_callers
 from .reading_plan import build_reading_plan, search_code
 from .supervision_export import export_supervision_manifests
 from .storytelling import story_brief
@@ -73,10 +74,13 @@ IMPLEMENTED_TOOLS = [
     "export_supervision_manifest",
     "read_source_slice",
     "search_code",
+    "find_callers",
     "get_reading_plan",
     "get_story_brief",
     "system_landscape",
     "list_application_repositories",
+    "align_polyglot_concepts",
+    "get_ontology_arbitration_brief",
 ]
 
 
@@ -712,6 +716,30 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
             return exc.to_dict()
 
     @server.tool(
+        name="find_callers",
+        description=(
+            "Dit qui appelle une méthode ou une classe (Java, C#, Python, TypeScript), appels à travers une interface compris, ce qu'elle appelle et ce qui l'implémente. "
+            "`symbols` : de 1 à 5 noms, `Type#methode`, `methode`, `Type` ou `chemin:ligne`. `depth` 2 ou 3 remonte aux appelants des appelants. "
+            "À appeler avant d'écrire qu'une donnée est perdue, qu'une erreur est ignorée ou qu'un code ne sert pas. "
+            "`possible_callers` et `notes` disent ce qui n'a pas pu être résolu : aucun appelant trouvé ne prouve pas qu'il n'y en a pas."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def find_callers_tool(
+        source_path: str,
+        symbols: list[str],
+        depth: int = 1,
+        include_tests: bool = False,
+        context: int = 0,
+        limit: int = 20,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return find_callers(source_path, symbols, ref=ref, depth=depth, include_tests=include_tests, context=context, limit=limit)
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
         name="get_reading_plan",
         description=(
             "Dit à l'agent quoi lire pour comprendre l'application : objet, règles, traitements, erreurs, sécurité, exploitation, "
@@ -828,6 +856,115 @@ def register_tools(server: MCPServer, include_server_info: bool = True) -> None:
                 "applications_count": len(apps),
                 "applications": [a.as_dict() for a in apps],
             }
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="align_polyglot_concepts",
+        description=(
+            "Aligne de façon déterministe les concepts métier entre plusieurs dépôts polyglottes "
+            "(Java, C#/.NET, Python) en combinant filtrage boilerplate, normalisation des radicaux, "
+            "similarité de forme de données (tree-sitter) et canaux partagés (Kafka, bus .NET, tables). "
+            "Retourne les concepts canoniques (INFERRED), les dérives de types SL-CONCEPT-DRIFT, "
+            "les relations sémantiques induites et la bande grise ambiguë à arbitrer."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def align_polyglot_concepts_tool(
+        sources: list[str],
+        discover: bool = True,
+        threshold: float = 0.72,
+        review_threshold: float = 0.48,
+        synonyms_path: str | None = None,
+        extra_excludes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        from pathlib import Path
+
+        from myarchitec.common.domain_filter import load_domain_synonyms
+
+        from .concept_alignment import align_polyglot_concepts
+        from .kafka_landscape import discover_repositories, extract_kafka_landscape
+
+        try:
+            raw_sources = [str(s) for s in sources if str(s).strip()]
+            if not raw_sources:
+                raise AuditError(ErrorCode.VALIDATION_FAILED, "Au moins une source est requise pour align_polyglot_concepts.")
+
+            repo_paths: list[Path] = []
+            if discover:
+                for src in raw_sources:
+                    p = Path(src).expanduser().resolve()
+                    if p.is_dir():
+                        found = discover_repositories(p)
+                        if found:
+                            repo_paths.extend(Path(f) for f in found)
+                        else:
+                            subs = [d for d in sorted(p.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+                            repo_paths.extend(subs if subs else [p])
+            else:
+                repo_paths = [Path(s).expanduser().resolve() for s in raw_sources if Path(s).expanduser().resolve().is_dir()]
+
+            unique_repos = list(dict.fromkeys(rp for rp in repo_paths if rp.is_dir()))
+            if not unique_repos:
+                raise AuditError(ErrorCode.REPO_INACCESSIBLE, "Aucun dépôt ou dossier analysable trouvé.")
+
+            excludes = tuple(extra_excludes or ())
+            folders = {rp.name: [rp] for rp in unique_repos}
+            repo_to_app = {rp.name: rp.name for rp in unique_repos}
+            kafka_data = extract_kafka_landscape(unique_repos, output_dir=None, extra_excludes=excludes, discover=False)
+            edges: list[dict[str, Any]] = []
+            for topic in kafka_data.get("topics") or []:
+                tname = str(topic.get("name") or "")
+                for prod in topic.get("producers") or []:
+                    for cons in topic.get("consumers") or []:
+                        if prod.get("repository") and cons.get("repository"):
+                            edges.append(
+                                {
+                                    "source": prod["repository"],
+                                    "target": cons["repository"],
+                                    "kind": "kafka",
+                                    "detail": f"topic:{tname}",
+                                    "evidence": list(prod.get("sites") or [])[:3],
+                                }
+                            )
+            synonyms = load_domain_synonyms(synonyms_path)
+            return align_polyglot_concepts(
+                folders,
+                edges=edges,
+                kafka_data=kafka_data,
+                repo_to_app=repo_to_app,
+                extra_excludes=excludes,
+                threshold=threshold,
+                review_threshold=review_threshold,
+                synonyms=synonyms,
+            )
+        except AuditError as exc:
+            return exc.to_dict()
+
+    @server.tool(
+        name="get_ontology_arbitration_brief",
+        description=(
+            "Prépare un brief ciblé (lecture seule) pour arbitrer les paires ambiguës (`ambiguous_candidates`) "
+            "d'un fichier `system-landscape.json` avec les extraits sources masqués des deux classes côte à côte "
+            "et le schéma JSON de décision attendu (`SAME_CONCEPT`, `SUBTYPE`, `DISTINCT_CONCEPT`)."
+        ),
+        annotations=READ_ONLY_ANNOTATIONS,
+    )
+    def get_ontology_arbitration_brief_tool(
+        landscape_path: str,
+        repos_root: str | None = None,
+        max_pairs: int = 12,
+        max_lines_per_class: int = 80,
+    ) -> dict[str, Any]:
+        from .ontology_arbitration import build_ontology_arbitration_brief
+
+        try:
+            return build_ontology_arbitration_brief(
+                landscape_path=landscape_path,
+                repos_root=repos_root,
+                max_pairs=max_pairs,
+                max_lines_per_class=max_lines_per_class,
+            )
         except AuditError as exc:
             return exc.to_dict()
 

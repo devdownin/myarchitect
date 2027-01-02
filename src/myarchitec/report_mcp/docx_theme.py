@@ -260,7 +260,7 @@ def semantic_fill(text: str, *, col_header: str = "") -> tuple[str, RGBColor | N
     # Statuts de conformité
     if upper == "CONFORME" or upper == "OUI":
         return "DCFCE7", RGBColor(0x16, 0x65, 0x34)
-    if "PARTIELLEMENT CONFORME" in upper:
+    if "PARTIELLEMENT CONFORME" in upper or "INDICE À VÉRIFIER" in upper:
         return "FEF3C7", RGBColor(0x92, 0x40, 0x0E)
     if "NON CONFORME" in upper:
         return "FEE2E2", RGBColor(0x99, 0x1B, 0x1B)

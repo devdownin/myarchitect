@@ -7,59 +7,15 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-LINES = "arrow=Lien lu dans le dépôt|soft=Lien supposé"
 MAX_PACKAGES = 28
 
 
-def render_context_diagram(
-    project_name: str,
-    datastores: Sequence[dict[str, Any]],
-    brokers: Sequence[dict[str, Any]],
-    has_external_http: bool,
-    output_path: Path,
-) -> Path:
-    """Contexte : qui appelle le système, et ce dont il dépend."""
-    from myarchitec.daa.figures import DiagramEdge, DiagramNode, render_diagram
+def render_system_view(spec: Any, output_path: Path) -> Path:
+    """Une vue C4 du graphe commun, dessinée comme dans le DAT."""
+    from myarchitec.daa.figures import render_diagram
+    from myarchitec.dat.c4_builder import c4_drawing
 
-    nodes = [DiagramNode("clients", "Clients de l'API", "à confirmer", "link", dashed=True), DiagramNode("system", project_name)]
-    edges = [DiagramEdge("clients", "system", dashed=True)]
-    for items, note, tone in ((datastores, "Stockage", "database"), (brokers, "Messages", "topic")):
-        for item in items:
-            nodes.append(DiagramNode(f"{tone}:{item['name']}", str(item["name"]), note, tone))
-            edges.append(DiagramEdge("system", f"{tone}:{item['name']}"))
-    if has_external_http:
-        nodes.append(DiagramNode("http", "Services HTTP externes", "à confirmer", "link", dashed=True))
-        edges.append(DiagramEdge("system", "http", dashed=True))
-    return render_diagram(nodes, edges, output_path, legend=LINES).path
-
-
-def render_containers_diagram(
-    module_nodes: Sequence[str],
-    module_edges: Sequence[dict[str, str]],
-    module_cycles: Sequence[Sequence[str]],
-    datastores: Sequence[dict[str, Any]],
-    brokers: Sequence[dict[str, Any]],
-    owners: dict[str, list[str]],
-    output_path: Path,
-) -> Path:
-    """Modules, bases et brokers. ``owners`` donne les modules dont les fichiers citent chaque base ou broker.
-
-    Une base qu'aucun module ne cite reste sans lien et le dit : un lien supposé serait lu comme un fait.
-    """
-    from myarchitec.common.diagram_labels import shared_prefix
-    from myarchitec.daa.figures import DiagramEdge, DiagramNode, render_diagram
-
-    prefix = shared_prefix(module_nodes)
-    looped = {n for c in module_cycles for n in c}
-    nodes = [DiagramNode(n, n.removeprefix(prefix), "", "cycle" if n in looped else "app", full=n) for n in module_nodes]
-    edges = [DiagramEdge(e["from"], e["to"], cycle=_in_cycle(e, module_cycles)) for e in module_edges]
-    for items, note, tone in ((datastores, "Stockage", "database"), (brokers, "Messages", "topic")):
-        for item in items:
-            name = str(item["name"])
-            users = owners.get(name, [])
-            nodes.append(DiagramNode(f"{tone}:{name}", name, note if users else f"{note} · module non identifié", tone))
-            edges += [DiagramEdge(u, f"{tone}:{name}") for u in users]
-    legend = ("arrow=Cité dans les fichiers du module" if edges else "") + (f"|=Préfixe commun retiré : {prefix}" if prefix else "")
+    nodes, edges, legend = c4_drawing(spec)
     return render_diagram(nodes, edges, output_path, legend=legend or "|").path
 
 

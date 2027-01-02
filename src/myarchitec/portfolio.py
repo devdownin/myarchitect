@@ -21,11 +21,11 @@ from myarchitec.common.redaction import html_secret_error, redact_text
 INDEX_FILENAME = "index.html"
 # Colonnes de la page d'accueil : titre, puis motifs des fichiers dans le dossier du projet et leur libellé.
 DOCUMENTS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("Synthèse", (("synthese.html", "HTML"), ("synthese.docx", "Word"))),
     ("Audit", (("audit-dashboard.html", "HTML"), ("audit-*.docx", "Word"))),
     ("DAA", (("daa/daa.html", "HTML"), ("daa/daa.docx", "Word"))),
     ("DAT", (("dat/dat.html", "HTML"), ("dat/dat.docx", "Word"))),
     ("DEX", (("dex/dex.html", "HTML"), ("dex/dex.docx", "Word"))),
-    ("Synthèse", (("synthese.docx", "Word"),)),
 )
 Progress = Callable[[str], None]
 # Les lignes viennent du tableau déjà écrit dans la page ; seul leur rangement change.

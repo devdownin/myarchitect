@@ -72,6 +72,19 @@ def is_open_finding(finding: Any) -> bool:
     return status != "contested" and not _is_active_waiver(finding)
 
 
+def is_unconfirmed_hint(item: Any) -> bool:
+    """« Partiel » posé par l'outil et que personne n'a confirmé : un indice relevé, pas un écart établi."""
+    return _field(item, "status") == "partially_compliant" and _field(item, "origin") == "deterministic" and _review_status(item) in ("", "pending")
+
+
+def partial_text(items: Iterable[Any]) -> str:
+    """Compte des exigences « partielles » : les indices à vérifier à part des écarts partiels confirmés."""
+    partial = [i for i in items if _field(i, "status") == "partially_compliant"]
+    hints = sum(map(is_unconfirmed_hint, partial))
+    said = [f"{hints} avec un indice à vérifier"] if hints or not partial else []
+    return ", ".join([*said, *([f"{len(partial) - hints} partiellement conforme(s)"] if len(partial) > hints else [])])
+
+
 @dataclass(frozen=True)
 class CatVerdict:
     """Verdict de la porte Go/No-Go CAT et ventilation des exigences bloquantes."""
@@ -92,7 +105,9 @@ class CatVerdict:
 
     def reserves(self) -> list[tuple[list[Any], str, str]]:
         """Motifs de réserve non vides : exigences, libellé au singulier, libellé au pluriel."""
-        return [r for r in ((self.partial, "en partie satisfaite", "en partie satisfaites"),
+        hints = [e for e in self.partial if is_unconfirmed_hint(e)]
+        return [r for r in ((hints, "avec un indice à vérifier", "avec un indice à vérifier"),
+                            ([e for e in self.partial if not is_unconfirmed_hint(e)], "en partie satisfaite", "en partie satisfaites"),
                             (self.unconfirmed, "conforme d'après l'outil, à confirmer", "conformes d'après l'outil, à confirmer"),
                             (self.undated, "sous dérogation sans date de fin", "sous dérogation sans date de fin")) if r[0]]
 
@@ -189,7 +204,7 @@ def linked_score(audit_data: dict[str, Any]) -> str:
 def cat_counts_text(cat: CatVerdict) -> str:
     base = (
         f"{len(cat.entries)} exigence(s) bloquante(s) CAT — {len(cat.non_compliant)} non conforme(s), "
-        f"{len(cat.partial)} partielle(s), {len(cat.not_verifiable)} non vérifiable(s)"
+        f"{partial_text(cat.partial)}, {len(cat.not_verifiable)} non vérifiable(s)"
     )
     if cat.waived:
         base += f", {len(cat.waived)} dérogation(s) active(s)"

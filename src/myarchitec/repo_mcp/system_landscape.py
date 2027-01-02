@@ -11,11 +11,13 @@ from typing import Any
 
 import yaml
 
+from myarchitec.common.domain_filter import DOMAIN_SYNONYMS_FILENAME, load_domain_synonyms
 from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.exclusions import iter_audit_files
 from myarchitec.common.redaction import contains_unredacted_secret, redact_text
 from myarchitec.common.workspace import prepare_output_dir
 
+from .concept_alignment import align_polyglot_concepts
 from .db_access import is_test_path
 from .kafka_landscape import discover_repositories, extract_kafka_landscape, unique_label
 from .rabbit_links import extract_rabbit_links
@@ -285,6 +287,36 @@ def extract_system_landscape(
             }
         )
 
+    # 3bis. Alignement polyglotte de concepts métier (ONTO-2 / ONTO-4)
+    synonyms: dict[str, str] = {}
+    syn_candidates: list[Path] = []
+    for raw_src in sources:
+        sp = Path(raw_src).expanduser().resolve()
+        if sp.is_dir():
+            syn_candidates.append(sp / DOMAIN_SYNONYMS_FILENAME)
+    for rp in unique_repos:
+        syn_candidates.append(rp / DOMAIN_SYNONYMS_FILENAME)
+        syn_candidates.append(rp.parent / DOMAIN_SYNONYMS_FILENAME)
+    if output_dir is not None:
+        syn_candidates.append(Path(output_dir).expanduser().resolve() / DOMAIN_SYNONYMS_FILENAME)
+    seen_syn: set[Path] = set()
+    for cand in syn_candidates:
+        if cand not in seen_syn and cand.is_file():
+            seen_syn.add(cand)
+            synonyms.update(load_domain_synonyms(cand))
+
+    domain_ontology = align_polyglot_concepts(
+        folders,
+        edges=edges,
+        kafka_data=kafka_data,
+        shared_datastores=shared_datastores,
+        repo_to_app=app_by_repo,
+        extra_excludes=extra_excludes,
+        synonyms=synonyms or None,
+    )
+    for drift in domain_ontology.get("drift_findings") or []:
+        findings.append(dict(drift))
+
     # 4. Diagramme Mermaid consolidé
     from .system_landscape_render import KIND_FR, edge_detail, system_sections
 
@@ -301,6 +333,7 @@ def extract_system_landscape(
         mmd_lines.append(f'    {s_id} -->|"{lbl[:60]}"| {t_id}')
     mermaid = "\n".join(mmd_lines) + "\n"
 
+    onto_sum = domain_ontology.get("summary") or {}
     summary = {
         "repositories_count": len(unique_repos),
         "applications_count": len(apps),
@@ -311,6 +344,10 @@ def extract_system_landscape(
         },
         "shared_datastores_count": len(shared_datastores),
         "shared_tables_count": sum(len(d["tables"]) for d in shared_datastores),
+        "canonical_concepts_count": int(onto_sum.get("canonical_concepts_count") or 0),
+        "cross_language_concepts_count": int(onto_sum.get("cross_language_concepts_count") or 0),
+        "concept_drifts_count": int(onto_sum.get("concept_drifts_count") or 0),
+        "boilerplate_filtered_count": int(onto_sum.get("boilerplate_filtered_count") or 0),
         "findings_count": len(findings),
     }
 
@@ -348,6 +385,23 @@ def extract_system_landscape(
                     table = f"{t['schema']}.{t['table']}" if t["schema"] else t["table"]
                     for a in t["applications"]:
                         md_lines.append(f"| `{db}` | `{table}` | {a['name']} | {', '.join(a['entities']) or '–'} | {'oui' if a['creates'] else 'non'} | `{a['evidence']}` |")
+            concepts = domain_ontology.get("canonical_concepts") or []
+            if concepts:
+                md_lines.extend(
+                    [
+                        "",
+                        "## Ontologie métier & concepts partagés",
+                        "",
+                        "| Concept | Applications | Langages | Score | Canaux / Champs communs | Statut |",
+                        "|---|---|---|---|---|---|",
+                    ]
+                )
+                for c in concepts:
+                    ev_txt = ", ".join(c.get("shared_channels") or c.get("shared_fields", [])[:5]) or "–"
+                    md_lines.append(
+                        f"| **{c['canonical_name']}** (`{c['concept_id']}`) | {', '.join(c['applications'])} | "
+                        f"{', '.join(c['languages'])} | {c['score']} | {ev_txt} | `{c['qualification']}` |"
+                    )
             md_txt = "\n".join(md_lines) + "\n"
             if contains_unredacted_secret(md_txt):
                 raise AuditError(ErrorCode.SECRET_EXPOSURE_BLOCKED, "Secret détecté dans system-landscape.md.")
@@ -361,6 +415,7 @@ def extract_system_landscape(
                     "applications": apps,
                     "edges": edges,
                     "shared_datastores": shared_datastores,
+                    "domain_ontology": domain_ontology,
                     "findings": findings,
                 },
                 indent=2,
@@ -374,7 +429,7 @@ def extract_system_landscape(
         from .system_landscape_render import write_system_documents
 
         written.update(write_system_documents(
-            {"summary": summary, "applications": apps, "edges": edges, "shared_datastores": shared_datastores, "findings": findings},
+            {"summary": summary, "applications": apps, "edges": edges, "shared_datastores": shared_datastores, "domain_ontology": domain_ontology, "findings": findings},
             out, fmts))
 
     if summary_only:
@@ -382,6 +437,7 @@ def extract_system_landscape(
             "summary_only": True,
             "summary": summary,
             "shared_datastores": shared_datastores,
+            "domain_ontology": {"summary": onto_sum},
             "findings": findings,
             "written_files": written,
         }
@@ -391,6 +447,7 @@ def extract_system_landscape(
         "applications": apps,
         "edges": edges,
         "shared_datastores": shared_datastores,
+        "domain_ontology": domain_ontology,
         "findings": findings,
         "mermaid": mermaid,
         "written_files": written,

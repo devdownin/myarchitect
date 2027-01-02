@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 import html
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from myarchitec.common.domain_filter import (
+    DOMAIN_SYNONYMS_FILENAME,
+    load_domain_synonyms,
+    normalize_concept_stem,
+    save_domain_synonym,
+)
+from myarchitec.common.errors import AuditError, ErrorCode
 from myarchitec.common.governance import CAT_UNDETERMINED, compute_cat_verdict, format_score, is_open_finding
 from myarchitec.common.project import PLACES_FILENAME, PROJECTS_DIR
+from myarchitec.common.redaction import contains_unredacted_secret
 from myarchitec.common.visual_theme import app_icon_uri, font_face_css
 from myarchitec.common.labels import MATURITY_LEVEL_FR, MaturityLevel
 from myarchitec.report_mcp.project_views import project_profile, source_segments
@@ -212,6 +221,7 @@ def scan_reports_gallery(reports_root: str | Path) -> list[dict[str, Any]]:
                 "specs_docx_rel": _newest_matching(specs_dir, "specifications-*.docx", root),
                 "md_rel": _rel_posix(proj_dir / "architecture-overview.md", root),
                 "index_rel": _rel_posix(proj_dir / "dossier-index.md", root),
+                "synthesis_html_rel": _rel_posix(proj_dir / "synthese.html", root),
                 "synthesis_docx_rel": _rel_posix(proj_dir / "synthese.docx", root),
                 "news_docx_rel": _rel_posix(proj_dir / "quoi-de-neuf.docx", root),
                 "questions_docx_rel": _rel_posix(proj_dir / "questions.docx", root),
@@ -387,6 +397,7 @@ def render_reports_gallery_html(
     for p in projects:
         links: list[str] = []
         for key, label, primary in (
+            ("synthesis_html_rel", "Synthèse d'une page", True),
             ("html_rel", "Ouvrir portail HTML", True),
             ("docx_rel", "Rapport Word (.docx)", False),
             ("exec_docx_rel", "Synthèse CODIR (.docx)", False),
@@ -771,6 +782,14 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
             continue
         folder = sl_file.parent.resolve()
         rel_folder = "." if folder == root else folder.relative_to(root).as_posix()
+        domain_onto = sl_data.get("domain_ontology") or {}
+        syn_file = folder / DOMAIN_SYNONYMS_FILENAME
+        synonyms_count = len(load_domain_synonyms(syn_file)) if syn_file.is_file() else 0
+        ai_proposals_count = sum(
+            1
+            for a in (domain_onto.get("ambiguous_candidates") or [])
+            if isinstance(a, dict) and isinstance(a.get("ai_proposal"), dict)
+        )
         system_landscapes.append(
             {
                 "name": rel_folder,
@@ -778,6 +797,9 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
                 "shared_datastores": sl_data.get("shared_datastores") or [],
                 "edges_preview": (sl_data.get("edges") or [])[:30],
                 "findings": (sl_data.get("findings") or [])[:20],
+                "domain_ontology": domain_onto,
+                "synonyms_count": synonyms_count,
+                "ai_proposals_count": ai_proposals_count,
                 "rel_json": _rel_posix(sl_file, root),
                 "rel_html": _rel_posix(folder / "system-landscape.html", root),
                 "rel_docx": _rel_posix(folder / "system-landscape.docx", root),
@@ -786,6 +808,15 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
             }
         )
 
+    kpis["canonical_concepts_total"] = sum(
+        len(((sl.get("domain_ontology") or {}).get("canonical_concepts")) or [])
+        for sl in system_landscapes
+    )
+    kpis["concept_drifts_total"] = sum(
+        len(((sl.get("domain_ontology") or {}).get("drift_findings")) or [])
+        for sl in system_landscapes
+    )
+
     return {
         "reports_dir": str(root),
         "kpis": kpis,
@@ -793,3 +824,174 @@ def scan_portfolio_overview(reports_root: str | Path, *, max_depth: int = 3) -> 
         "kafka_landscapes": kafka_landscapes,
         "system_landscapes": system_landscapes,
     }
+
+
+def apply_ontology_review_decision(
+    sl_file: Path,
+    *,
+    concept_id: str = "",
+    pair_id: str = "",
+    decision: Literal["validated", "contested", "pending"],
+    reviewer: str = "",
+    notes: str = "",
+    save_synonym: bool = False,
+    canonical_name: str = "",
+) -> dict[str, Any]:
+    """Enregistre une décision de revue humaine sur un concept ou une paire ambiguë de `system-landscape.json` (ONTO-3/4)."""
+    if decision not in ("validated", "contested", "pending"):
+        raise AuditError(
+            ErrorCode.INVALID_INPUT,
+            f"Décision invalide '{decision}' (attendu : validated, contested ou pending).",
+        )
+    if not concept_id and not pair_id:
+        raise AuditError(ErrorCode.INVALID_INPUT, "concept_id ou pair_id requis.")
+    if not sl_file.is_file():
+        raise AuditError(ErrorCode.INVALID_INPUT, "Fichier system-landscape.json introuvable.")
+
+    try:
+        data = json.loads(sl_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise AuditError(ErrorCode.INVALID_INPUT, f"JSON invalide : {exc}") from exc
+
+    onto = data.get("domain_ontology")
+    if not isinstance(onto, dict):
+        raise AuditError(ErrorCode.INVALID_INPUT, "Aucune section domain_ontology dans ce system-landscape.json.")
+    concepts = onto.setdefault("canonical_concepts", [])
+    if not isinstance(concepts, list):
+        raise AuditError(ErrorCode.INVALID_INPUT, "Format invalide pour canonical_concepts.")
+    ambiguous = onto.setdefault("ambiguous_candidates", [])
+    if not isinstance(ambiguous, list):
+        ambiguous = []
+        onto["ambiguous_candidates"] = ambiguous
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    review_block = {
+        "status": decision,
+        "reviewer": reviewer.strip() or None,
+        "notes": notes.strip() or None,
+        "updated_at": now_iso,
+    }
+    synonyms_path: str | None = None
+    synonyms_count: int | None = None
+    target: dict[str, Any] | None = None
+
+    if pair_id:
+        pair_idx = next(
+            (
+                i
+                for i, p in enumerate(ambiguous)
+                if isinstance(p, dict) and str(p.get("pair_id") or f"AMB-{i + 1:03d}") == pair_id
+            ),
+            None,
+        )
+        if pair_idx is None:
+            raise AuditError(ErrorCode.INVALID_INPUT, f"Paire ambiguë '{pair_id}' introuvable.")
+        pair = ambiguous[pair_idx]
+        if decision == "validated":
+            left = pair.get("left") or {}
+            right = pair.get("right") or {}
+            l_name = str(left.get("name") or "")
+            r_name = str(right.get("name") or "")
+            ai_prop = pair.get("ai_proposal") if isinstance(pair.get("ai_proposal"), dict) else {}
+            l_stem = normalize_concept_stem(l_name)
+            r_stem = normalize_concept_stem(r_name)
+            chosen_name = (
+                canonical_name.strip()
+                or str(ai_prop.get("canonical_name") or "").strip()
+                or " ".join(w.capitalize() for w in min((s for s in (l_stem, r_stem) if s), key=len, default=l_name).split())
+                or l_name
+            )
+            chosen_stem = normalize_concept_stem(chosen_name) or l_stem or r_stem or chosen_name.lower()
+            existing_nums = [
+                int(str(c.get("concept_id") or "").removeprefix("CONCEPT-"))
+                for c in concepts
+                if isinstance(c, dict) and str(c.get("concept_id") or "").startswith("CONCEPT-") and str(c.get("concept_id") or "").removeprefix("CONCEPT-").isdigit()
+            ]
+            next_cid = f"CONCEPT-{(max(existing_nums, default=0) + 1):03d}"
+            langs = sorted({str(left.get("language") or ""), str(right.get("language") or "")} - {""})
+            apps = sorted({str(left.get("app") or ""), str(right.get("app") or "")} - {""})
+            promoted: dict[str, Any] = {
+                "concept_id": next_cid,
+                "canonical_name": chosen_name,
+                "canonical_stem": chosen_stem,
+                "qualification": "VALIDATED",
+                "confidence": "high",
+                "score": pair.get("score", 0.5),
+                "languages": langs,
+                "applications": apps,
+                "cross_language": len(langs) > 1,
+                "occurrences": [
+                    {
+                        "app": str(side.get("app") or ""),
+                        "language": str(side.get("language") or ""),
+                        "name": str(side.get("name") or ""),
+                        "evidence": str(side.get("evidence") or ""),
+                    }
+                    for side in (left, right)
+                ],
+                "shared_fields": list(pair.get("shared_fields") or []),
+                "shared_channels": list(pair.get("shared_channels") or []),
+                "field_divergences": [],
+                "promoted_from_pair_id": pair_id,
+                "human_review": review_block,
+            }
+            concepts.append(promoted)
+            ambiguous.pop(pair_idx)
+            target = promoted
+            if save_synonym:
+                syn_file = sl_file.parent / DOMAIN_SYNONYMS_FILENAME
+                aliases = [x for x in (l_stem, r_stem, l_name.lower(), r_name.lower()) if x and x != chosen_stem]
+                saved = save_domain_synonym(syn_file, chosen_stem, aliases)
+                synonyms_path = str(syn_file)
+                synonyms_count = sum(len(v) for v in saved.values())
+        else:
+            pair["review_status"] = decision
+            pair["human_review"] = review_block
+            target = pair
+    else:
+        target = next(
+            (c for c in concepts if isinstance(c, dict) and str(c.get("concept_id") or "") == concept_id),
+            None,
+        )
+        if target is None:
+            raise AuditError(ErrorCode.INVALID_INPUT, f"Concept '{concept_id}' introuvable.")
+        qual_map = {"validated": "VALIDATED", "contested": "CONFLICT", "pending": "INFERRED"}
+        target["qualification"] = qual_map[decision]
+        target["human_review"] = review_block
+        if decision == "validated" and save_synonym:
+            chosen_stem = str(target.get("canonical_stem") or normalize_concept_stem(str(target.get("canonical_name") or ""))).strip().lower()
+            if chosen_stem:
+                aliases = []
+                for occ in target.get("occurrences") or []:
+                    if isinstance(occ, dict) and occ.get("name"):
+                        ostem = normalize_concept_stem(str(occ["name"]))
+                        if ostem and ostem != chosen_stem:
+                            aliases.append(ostem)
+                        aliases.append(str(occ["name"]).strip().lower())
+                if aliases:
+                    syn_file = sl_file.parent / DOMAIN_SYNONYMS_FILENAME
+                    saved = save_domain_synonym(syn_file, chosen_stem, aliases)
+                    synonyms_path = str(syn_file)
+                    synonyms_count = sum(len(v) for v in saved.values())
+
+    summary = onto.setdefault("summary", {})
+    if isinstance(summary, dict):
+        summary["canonical_concepts_count"] = len(concepts)
+        summary["cross_language_concepts_count"] = sum(
+            1 for c in concepts if isinstance(c, dict) and c.get("cross_language")
+        )
+        summary["ambiguous_candidates_count"] = len(ambiguous)
+
+    serialized = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    leaked = contains_unredacted_secret(serialized)
+    if leaked:
+        raise AuditError(
+            ErrorCode.SECRET_EXPOSURE_BLOCKED,
+            f"Secret détecté lors de la sauvegarde de {sl_file.name}: {', '.join(leaked)}.",
+        )
+    sl_file.write_text(serialized, encoding="utf-8")
+    out: dict[str, Any] = {"concept": target, "summary": summary}
+    if synonyms_path is not None:
+        out["synonyms_path"] = synonyms_path
+        out["synonyms_count"] = synonyms_count
+    return out
